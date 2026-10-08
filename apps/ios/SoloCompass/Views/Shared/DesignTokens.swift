@@ -6,7 +6,10 @@ import SwiftUI
 // layer of the design system. CT (CompareTokens.swift) owns *color*; this file
 // owns *space, radius, elevation, and material*. Together they replace the
 // scattered magic numbers the audit flagged (15 cornerRadius values, 15 padding
-// values, 76 hand-written shadows, 54 ad-hoc materials).
+// values, 76 hand-written shadows, 54 ad-hoc materials). These primitives and
+// CT are implementation mappings of the shipped UI pending an approved Figma
+// token handoff — not a design source competing with Figma
+// (see docs/design/README.md).
 //
 // Adoption is incremental and non-breaking: introducing these tokens changes
 // nothing visually until a call site opts in. Each value below maps a real
@@ -60,15 +63,6 @@ public enum Radius {
     /// continuous corner is Apple's platform standard and matches Liquid Glass.
     public static func shape(_ r: CGFloat) -> RoundedRectangle {
         RoundedRectangle(cornerRadius: r, style: .continuous)
-    }
-}
-
-public extension View {
-    /// Clips to a continuous rounded rectangle at `r`. Replaces bare
-    /// `.cornerRadius(r)` / `RoundedRectangle(cornerRadius: r)` (no `.continuous`)
-    /// so every card corner in the app is a squircle (audit radius-04).
-    func ctCornerRadius(_ r: CGFloat) -> some View {
-        clipShape(Radius.shape(r))
     }
 }
 
@@ -223,7 +217,7 @@ public extension View {
 
 // MARK: - Dynamic Type — size-preserving scaled fonts (audit font-01)
 //
-// The CT.display/body/mono(size:) factories return a *fixed* .system(size:) that
+// The CT.body/mono(size:) factories return a *fixed* .system(size:) that
 // never responds to the user's text-size setting — the root cause the audit
 // flagged for ~144 body-text call sites. These modifiers wrap the SAME point
 // size in @ScaledMetric so the exact size (13, 13.5, 14 …) is preserved at the
@@ -250,34 +244,6 @@ private struct ScaledFontModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content.font(.system(size: size, weight: weight, design: design))
-    }
-}
-
-// MARK: - Hero tracking (audit font-03)
-//
-// Large SF display text reads too loose at its default tracking; apple-design
-// says tighten it. But CJK must NOT get negative tracking — squeezing Han
-// glyphs looks broken. `heroTracking` applies a small negative tracking ONLY
-// when the string is Latin-script (no CJK unified ideographs), and nothing
-// otherwise, so a mixed title stays safe.
-
-private func containsCJK(_ s: String) -> Bool {
-    s.unicodeScalars.contains { scalar in
-        (0x4E00...0x9FFF).contains(scalar.value)   // CJK Unified Ideographs
-            || (0x3400...0x4DBF).contains(scalar.value)  // Ext A
-            || (0x3040...0x30FF).contains(scalar.value)  // Hiragana + Katakana
-            || (0xAC00...0xD7AF).contains(scalar.value)  // Hangul syllables
-    }
-}
-
-public extension Text {
-    /// Tightens tracking for a large Latin hero title (−0.2 at 20–28pt, −0.3 at
-    /// ≥30pt); a no-op for CJK/mixed titles. Pass the title string so the
-    /// script can be detected.
-    func heroTracking(size: CGFloat, content: String) -> Text {
-        guard !containsCJK(content) else { return self }
-        let amount: CGFloat = size >= 30 ? -0.3 : -0.2
-        return tracking(amount)
     }
 }
 

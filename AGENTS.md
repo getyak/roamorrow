@@ -138,3 +138,10 @@ Skills available for common tasks:
 ## Imported Claude Cowork project instructions
 
 旅游类型的项目
+
+
+## UI Design Source
+
+Follow `docs/design/README.md`: future UI design comes from Figma, with verified TestFlight AS-IS reconstruction kept separate from TO-BE refinements. Record the release baseline, Figma node/revision, token/state mapping, and affected native validation. Existing user authorization remains valid; this policy does not require repeated approval for each node.
+
+The current `6kgoI04LJ1gbF5WWHNCNZF` file is a conceptual flow draft, not verified TestFlight fidelity. Do not apply it directly to production. Historical HTML handoffs and retired audits are provenance only. Keep in-use native style mappings until their Figma migration is defined. Delete obsolete symbols only with reference evidence; regenerate the XcodeGen project when removing a Swift source file. Preserve platform navigation, accessibility, dark mode, and iOS 17 fallback behavior.

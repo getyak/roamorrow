@@ -1,8 +1,18 @@
 # SoloCompass 设计交付对照审计（Design Handoff Audit）
 
+> **⚠️ 历史归档（Historical record，2026-10-08 退役）**：本文是一次性 HTML
+> 原型对照修复的存档记录，**不再是设计权威来源**。现行 UI 设计来源政策
+> （TestFlight AS-IS 重建与 Figma TO-BE 分离、设计交付与实现映射）见
+> [`docs/design/README.md`](design/README.md)；本批清理审计见
+> [`docs/design/2026-10-08-ui-cleanup-audit.md`](design/2026-10-08-ui-cleanup-audit.md)。
+> 以下事实性记录按原样保留。
+
 > 一次性工程记录：把 Claude Design 的 HTML/CSS 原型（`SoloCompassApp-handoff`，
 > 列表视图 + 路线锚定同伴系统）对照到现有 SwiftUI 实现，做像素级差距审计与修复。
-> 设计原型为真值（颜色/间距/字体/状态），SwiftUI 复刻其视觉输出，而非其结构。
+> 当时以该 HTML 原型作为视觉参考基准，SwiftUI 复刻其视觉输出，而非其结构（历史做法）。
+> 该基准已失效：**经版本核验的 TestFlight 实屏为 AS-IS 基线**；`CT`/`DesignTokens` 是实现映射，
+> 等待对应 Figma 设计映射，而非与 Figma 竞争的设计源。来源政策见
+> [`docs/design/README.md`](design/README.md)。
 
 ## 来源
 
@@ -12,6 +22,9 @@
 - 原型文件：`SoloCompass.html` → `styles.css`(3490) / `data.js` / `route.jsx` / `sheet.jsx` / `app.jsx` / `companion.jsx`
 
 ## Design Token → Swift（`CompareTokens.swift` 的 `CT`）
+
+> 历史映射记录：`CT` 现为实现映射（见上文来源政策）；2026-10-08 清理了其中
+> 未被引用的 token，详见 [`docs/design/2026-10-08-ui-cleanup-audit.md`](design/2026-10-08-ui-cleanup-audit.md)。
 
 本次为 `CT` 补全了缺失 token，并修正了 status tone 的取值：
 

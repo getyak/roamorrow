@@ -1,9 +1,13 @@
 import SwiftUI
 import UIKit
 
-// Design tokens lifted verbatim from CompareCanvas.html (claude.ai/design handoff).
-// Use these when a view is a direct port of a Route / Companion design surface.
-// For everything else, prefer SwiftUI system semantic colors so dark mode keeps working.
+// Implementation color mapping for the shipped warm-amber surfaces. The values
+// were originally matched to the legacy CompareCanvas.html handoff (2026-05)
+// and now describe what the app actually renders — CT is an implementation
+// mapping pending an approved Figma token handoff, NOT a design source
+// competing with Figma (see docs/design/README.md for the source policy).
+// Preserve current callers until a Figma change supplies a concrete token/state
+// mapping. Keep existing semantic platform colors and dark-mode behavior intact.
 public enum CT {
 
     // MARK: - Color palette (mirrors --bg-warm / --fg-* / --accent-* / surface / border in styles.css)
@@ -111,8 +115,8 @@ public enum CT {
     // MARK: - City OS v2 · sanctioned exceptions (PRD solo-city-os-v2 §2)
     //
     // The first color axiom is "don't invent new color semantics". These three
-    // are the ONLY exception, and they come from the claude.ai/design handoff
-    // bundle — not from an ad-hoc choice here:
+    // are the ONLY exception, and they were introduced via the legacy design
+    // handoff bundle (provenance) — not as an ad-hoc choice here:
     //   • Limited-time events read as a distinct register from the warm map
     //     (they expire — the timer ring on the回流 marker + the "仅本周" chip).
     //     A burnt-orange, warmer and more urgent than sunGold, carries that
@@ -133,36 +137,28 @@ public enum CT {
 
     // MARK: - Scrims & overlays (audit H10)
     //
-    // Use these tokens when the dim / wash / shadow is applied *over a
-    // warm-amber surface* and should evolve with the palette — for example
-    // peek-sheet handle bars, modal scrims, glassmorphism capsules over a
-    // map background, or shadow tints on cards.
+    // Use these tokens when the dim / shadow is applied *over a warm-amber
+    // surface* and should evolve with the palette — for example peek-sheet
+    // handle bars or shadow tints on cards.
     //
     // What NOT to convert: `Color.black/.white.opacity()` is the *right*
     // primitive when the surface is intentionally a deep dark-bubble
     // (chat AI bubble, share-card hero gradient, voice-record mic, dark
     // marker) — those want literal black/white regardless of palette and
     // forcing them through this namespace would invert the contrast when
-    // someone tweaks the warm scrim later. The audit (H10) flagged ~17
-    // files; a careful pass shows ~13 are this decorative-on-dark case
-    // (ShareCard*, AttachmentBubble, VoiceButton mic, MarkerIconView
-    // fallback, ChatSheet dark-bubble overlay, etc.) and should stay as
-    // literal `Color.black/.white.opacity()`. The remaining four are
-    // FilterBar badge highlights and the SkeletonView shimmer — small
-    // enough that introducing wash tokens for them costs more than the
-    // duplication. Conclusion: keep these tokens available for the
-    // *new* surfaces that need to be palette-aware; do not bulk-rewrite
-    // existing call sites.
+    // someone tweaks the warm scrim later. Do not bulk-rewrite existing
+    // call sites.
+    //
+    // The unreferenced scrimModal / washLight / washCapsule entries that used
+    // to sit here were removed in the 2026-10-08 UI cleanup (zero call sites
+    // across app/widget/tests/resources; see
+    // docs/design/2026-10-08-ui-cleanup-audit.md). Don't reintroduce tokens
+    // speculatively — new visual tokens arrive via approved Figma token
+    // mappings (docs/design/README.md).
     /// Light dim used over warm map backgrounds (e.g. peek sheet handle bar).
     public static let scrimSoft     = Color.black.opacity(0.08)
     /// Card / sheet shadow tint.
     public static let scrimShadow   = Color.black.opacity(0.12)
-    /// Heavier overlay used behind modal alerts / takeover sheets.
-    public static let scrimModal    = Color.black.opacity(0.32)
-    /// White wash used over hero photos to lift legibility of overlay text.
-    public static let washLight     = Color.white.opacity(0.85)
-    /// Glassmorphism capsule fill — warm white with subtle translucency.
-    public static let washCapsule   = Color.white.opacity(0.72)
 
     // MARK: - Adaptive color tokens (audit color-02)
     //
@@ -211,19 +207,13 @@ public enum CT {
         })
     }
 
-    // MARK: - Typography (Space Grotesk / Inter / JetBrains Mono → system fallback)
-    // `display` keeps the existing default-design fallback so chat/route surfaces
-    // that already shipped stay byte-identical. `displayRounded` is the new
-    // detail-page title face: SF Rounded is the closest system match to Space
-    // Grotesk's geometric sans.
-    public static func display(_ size: CGFloat, _ weight: Font.Weight = .semibold) -> Font {
-        .system(size: size, weight: weight, design: .default)
-    }
-
-    public static func displayRounded(_ size: CGFloat, _ weight: Font.Weight = .semibold) -> Font {
-        .system(size: size, weight: weight, design: .rounded)
-    }
-
+    // MARK: - Fixed-size export / decorative typography
+    // Fixed-size factories kept for surfaces that must NOT scale with Dynamic
+    // Type (share-card ImageRenderer canvases, decorative glyphs). For
+    // on-screen text prefer the Dynamic Type-aware `ctBody` / `ctDisplay` /
+    // `ctMono` modifiers in DesignTokens.swift. The unused `display` /
+    // `displayRounded` factories were removed in the 2026-10-08 UI cleanup
+    // (zero call sites; see docs/design/2026-10-08-ui-cleanup-audit.md).
     public static func body(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
         .system(size: size, weight: weight, design: .default)
     }
