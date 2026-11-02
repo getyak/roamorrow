@@ -44,6 +44,9 @@ targets:
       properties:
         CFBundleDevelopmentRegion: en
         CFBundleDisplayName: Roamorrow
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        RoamorrowSourceRevision: $(ROAMORROW_SOURCE_REVISION)
         CFBundleLocalizations:
           - en
           - zh-Hans

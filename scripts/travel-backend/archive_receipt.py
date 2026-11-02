@@ -21,6 +21,8 @@ def verify_archive(ipa, values, revision):
         executable = info['CFBundleExecutable']
         if info['CFBundleIdentifier'] != 'com.solocompass.app' or '/' in executable:
             raise ValueError('Unexpected app identity')
+        if info.get('RoamorrowSourceRevision') != revision:
+            raise ValueError('Archive source revision mismatch')
         binary = archive.read(prefix + executable)
         if any(values[key].encode() not in binary for key in fields):
             raise ValueError('Beta executable is missing required public configuration')
@@ -36,7 +38,7 @@ def main():
     values = dict(line.split('=', 1) for line in (root / '.env').read_text().splitlines()
                   if '=' in line and not line.startswith('#'))
     try:
-        receipt = verify_archive(root / 'build/SoloCompass.ipa', values, os.environ.get('GITHUB_SHA', ''))
+        receipt = verify_archive(root / 'build/SoloCompass.ipa', values, os.environ.get('RELEASE_SOURCE_REVISION', os.environ.get('GITHUB_SHA', '')))
     except Exception as error:
         raise SystemExit('Beta archive verification failed: ' + type(error).__name__)
     (root / 'build/testflight-archive-receipt.json').write_text(json.dumps(receipt, indent=2) + '\n')

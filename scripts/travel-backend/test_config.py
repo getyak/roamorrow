@@ -48,7 +48,7 @@ class RuntimeConfigTests(unittest.TestCase):
         receipt_module=module('archive_receipt')
         values={'SUPABASE_URL':'https://project.supabase.co','SUPABASE_ANON_KEY':'public-fixture-token','SOLO_HARNESS_BASE_URL':'https://api.example.test'}
         ipa=Path(self.temp.name)/'fixture.ipa'
-        info={'CFBundleExecutable':'SoloCompass','CFBundleIdentifier':'com.solocompass.app','CFBundleShortVersionString':'1.0.1','CFBundleVersion':'1'}
+        info={'CFBundleExecutable':'SoloCompass','CFBundleIdentifier':'com.solocompass.app','CFBundleShortVersionString':'1.0.1','CFBundleVersion':'1','RoamorrowSourceRevision':'a'*40}
         def write(binary):
             with zipfile.ZipFile(ipa,'w') as z:
                 z.writestr('Payload/SoloCompass.app/Info.plist',plistlib.dumps(info))
@@ -58,6 +58,7 @@ class RuntimeConfigTests(unittest.TestCase):
         receipt=receipt_module.verify_archive(ipa,values,'a'*40)
         self.assertEqual(receipt['build'],'1')
         self.assertNotIn(values['SUPABASE_ANON_KEY'],str(receipt))
+        with self.assertRaises(ValueError):receipt_module.verify_archive(ipa,values,'b'*40)
         write('unconfigured executable')
         with self.assertRaises(ValueError):receipt_module.verify_archive(ipa,values,'a'*40)
 

@@ -50,9 +50,12 @@ policy change, leave existing routes intact and record the blocked gate.
 
 Set GitHub repository variable `SOLO_HARNESS_BASE_URL` to the verified origin
 and repository secrets `SUPABASE_URL` / `SUPABASE_ANON_KEY` to the same existing
-project's public configuration. TestFlight checks the backend from a hosted
-runner outside the tailnet before signing/upload; its revision must equal the
-release commit. The workflow injects these settings into the archive. Model
+project's public configuration. The one-time local publisher setup checks the
+backend from a hosted runner outside the tailnet; its revision must equal the
+reviewed release commit. Normal deployment and TestFlight publishing now use
+[the local publisher](local-publishing.md), which deploys and checks the exact
+backend source before signing, then verifies configuration in the exported
+executable. The hosted TestFlight workflow is a manual recovery path. Model
 access still follows the existing account/BYO-key rules.
 
 ## Pause and recovery

@@ -1,15 +1,8 @@
 name: Deploy to TestFlight
 
 on:
-  push:
-    branches:
-      - main
-    paths-ignore:
-      - "docs/**"
-      - "scripts/ralph/**"
-      - "**.md"
-      - ".gitignore"
-
+  # The owner now publishes from this Mac. This remains an explicit recovery
+  # path only; a main push must never start another hosted upload.
   workflow_dispatch:
     inputs:
       lane:

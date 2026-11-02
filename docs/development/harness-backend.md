@@ -18,8 +18,11 @@ runtime contract that were implemented against it.
 - Runtime: `deploy/compose.harness.yml`, `deploy/harness.runtime-env.example`
   (the real file `deploy/harness.runtime-env` is git-ignored and must never be committed),
   `scripts/harness/**`.
+- Persistent travel beta runtime and local publishing are separate from that
+  disposable stack; see the [backend runbook](../operations/travel-beta-backend.md)
+  and [local publisher](../operations/local-publishing.md).
 
-## Runtime contract
+## Disposable harness runtime contract
 
 Project `roamorrow-harness-local` (`deploy/compose.harness.yml`):
 
@@ -72,14 +75,42 @@ must verify the selected HTTPS backend, archive configuration and installed
 client separately. A successful build/upload alone does not establish them.
 The external beta deployment procedure and its separate public HTTPS listener
 are documented in [the travel beta runbook](../operations/travel-beta-backend.md).
-Read deployment and upload results from the GET-364 release record; this
-configuration description alone is not evidence that a service is live.
+The normal backend/TestFlight publisher now runs on this Mac; see
+[local publishing](../operations/local-publishing.md). Read deployment and upload
+results separately; this configuration description alone is not evidence that
+an archive was uploaded or accepted by Apple.
 
 `scripts/ios/account-acceptance.sh <registered-artifact>` builds the focused
 `AccountAcceptance` scheme inside the shared iOS session, then executes the
 account regression and onboarding UI tests. Reuse an existing matching
 `.xctestrun` with `xcodebuild test-without-building` inside `dev-ios-session`
 for follow-up runs; use a new result-bundle path in that registered directory.
+
+## Local beta release record (2026-11-03)
+
+The owner selected local deployment and made `getyak/roamorrow` private.
+Travel data uses this Mac's dedicated resident PostgreSQL container; Supabase
+remains the existing account identity provider. This choice does not migrate
+accounts or move the travel database into Supabase.
+
+The owner enabled the separate Funnel HTTPS listener on port `10000`, forwarding
+to the loopback API. Source-gateway reading was verified through that HTTPS
+origin from this Mac, and existing Serve handlers were preserved. This is local
+HTTPS/runtime evidence, not an outside-network or installed-iPhone acceptance
+result. Database ports and private runtime files remain outside the listener.
+
+Backend updates and TestFlight publishing are now implemented as local commands
+in `scripts/release`, documented in the [local publisher runbook](../operations/local-publishing.md).
+Main pushes no longer trigger the hosted TestFlight uploader; its manual recovery
+path remains available. No merge or TestFlight upload has been confirmed in this
+record. A public source read does not establish account-plan or calendar access.
+
+The default test account's two login attempts returned HTTP `400`. The public
+key's `anon` role and project reference matched the existing project, and the
+Auth settings request returned HTTP `200`; those configuration checks do not
+prove a successful login or authenticated profile/plan readback. The current
+full-native CI and Apple processing results must still be recorded separately in
+[the implementation/release record](../superpowers/specs/2026-11-02-link-to-trip-implementation.md).
 
 ## Wire contract (as implemented)
 

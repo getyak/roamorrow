@@ -4,7 +4,7 @@
 `codex/link-research-itinerary-design`；基线为 `6dd904ed`。用户随后明确要求发布
 TestFlight beta，发布准备继续于 `codex/get-364-link-to-trip`，由
 [GET-364](https://linear.app/getyak/issue/GET-364/build-travel-plans-from-shared-links-and-ship-the-beta)
-跟踪。本记录描述源码能力与证据范围，不代表已合并、部署或完成真实账号/真机验收。
+跟踪。本记录分别列出源码实现、后端运行、CI、上传和账号/真机验收；各项状态互不替代。
 
 用户在聊天发送链接后，立即保留研究卡，再读取正文、结合当前消息和已有上下文研究。
 明确目的地优先于地图城市；已授权定位只提供附近公共城市中心，不另行请求定位权限。
@@ -75,19 +75,47 @@ A42 现在还要求 native 证据：已通过的目的地时区断言不能代�
 日期无变化保存清空时间、日历旧回执复活已删除绑定、确认响应丢失后无查询入口、
 以及真实模型因时间窗口缺时区连续保存失败、把设备时区当作目的地时区。地点 provider 的 IANA 时区现已进入草稿/服务端校验；已知目的地时区不能被设备时钟替换。失败日志与后续回归分别保留，重跑本身不算修复。
 
+## 2026-11-03 发布准备记录
+
+用户已将 `getyak/roamorrow` 设为私有，并明确选择后续后端和 TestFlight 均在本机发布。
+旅行数据使用 Mac 上专属常驻 PostgreSQL；Supabase 继续提供原项目的账号身份验证，
+不因此创建替代账号或迁移历史。操作入口见[本地发布 runbook](../../operations/local-publishing.md)
+与[后端 runbook](../../operations/travel-beta-backend.md)。`scripts/release` 已实现本地发布流程，
+main push 自动上传已移除，原 hosted 上传只保留手动恢复路径；本记录尚未确认 merge 或上传。
+
+用户已启用独占 Funnel `10000` HTTPS 入口，本机通过该 origin 验证了来源网关读取，
+原有 Serve handlers 未改动。该证据只说明本机 HTTPS/runtime 路径可读，不能替代外网视角、
+账号端到端、最终 archive 配置或实际 TestFlight 手机验收。
+
+`73a4450b` 的一次新 eval 为 29 通过、1 失败、22 未验证。独立复核确认 A14 的失败来自
+grader 对字段别名及“来源明确说明未知”表述的误判：地点 `place.openingHours` 为 unknown，
+有依据的来源 claim 只支持“来源没有给出/明确未知”，不支持“场馆已开放”。`378469e8` 已修正
+[判定器](../../../scripts/evals/link-to-trip/availability.py)，
+加入[捕获 fixture](../../../scripts/evals/link-to-trip/fixtures/a14-captured-uncertainty.json)
+与 5 项[negative/alias 回归](../../../scripts/evals/link-to-trip/test_availability.py)。这没有放宽产品的
+事实、来源或 unknown 边界；新的完整 eval 尚待生成，不能把旧失败报告改写成当前全通过。
+
+早期 `03c2c087` 候选已完成完整 App 编译；该轮单元记录有 2176 项测试、14 项跳过，
+并暴露一个旧 catalog 断言失败，后续已修复。仓库改为私有前后，`73a4450b` 原生 CI 在排队时
+取消，不能记作当前完整原生门禁通过。初轮 Sentry 下载超时、早期编译结果、后续修复和当前
+提交的 CI 结果须分别保留。
+
+默认测试账号两次登录均返回 HTTP `400`。已核对公钥的 anon role 与项目引用匹配，
+Auth settings 返回 `200`；这些只证明配置读取，不能宣称登录、profile 或账号行程读回已通过。
+
 ## 当前限制与发布门槛
 
 1. 原 Muse 分享实测返回访问受限。保留 blocked 卡和补充材料入口，不声称读到了正文。
 2. 旧 `ItineraryStore` 的 v1 owner/同步迁移、旧 itinerary 绑定后原位修改尚未实现；
    A46/A47 保持未验证。v2 正式行程独立保存，不进入旧 LWW 同步，不自动迁移历史记录。
-3. 原生组件测试不能代替全应用构建。既有 Sentry 8.58.2 二进制依赖下载超时阻塞了
-   canonical `build-for-testing`；没有降级依赖或修改产品 SDK 来绕过。
+3. 原生组件测试与早期完整 App 编译不能代替当前提交的完整原生门禁。初轮曾受
+   Sentry 8.58.2 下载超时阻塞；后续编译、单元修复和排队取消记录见上文，当前尚无完整原生通过结果。
 4. Apple 实际保存与系统中改时间、Google 真实账号读写/ETag/回执故障场景、
    compact/VoiceOver 和物理设备体验仍需各自证据；本轮没有写入真实用户日历。
 5. 初轮实现时 Linear 工具不可用，因此当时未创建无关联 PR。发布回合已建立 GET-364；
    PR、当前提交 CI、合并、上传和 Apple 处理结果仍须分别读回，不能由 issue 的存在推定。
-6. 研究后端尚未部署，也未配置进 Release/TestFlight archive。仅自己设备使用的
-   Tailscale 入口或面向网络外测试者的公开后端仍待确定；这里不预设或宣称任何线上地址可用。
+6. 本机专属数据库和 Funnel 来源网关已有运行证据；最终 Release/TestFlight archive 的
+   配置、账号端到端和物理设备仍未验收。后端可读与本地发布脚本存在不等于已经上传或 Apple 已处理完成。
 
 以上限制均阻止宣称“52 项全部通过”或“已上线”。已有实现和回归可以继续评审，
 迁移与真实 provider 验收需要补齐后才能开放对应能力。
