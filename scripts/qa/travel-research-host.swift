@@ -176,6 +176,37 @@ import Foundation
         _ = try workspace.saveDraft(.object(zoneArgs), taskID: zoneTask.id)
         precondition(workspace.task(zoneTask.id)?.draft?.plan.allStops.first?.time.timezone == "Asia/Tokyo")
         print("PASS A42 destination time windows preserve the provider timezone; device-zone mismatch cannot save")
+        let lateModel = try workspace.start(messageID: UUID(), url: "https://example.com/late-model", context: context)
+        try workspace.cacheSource(source, taskID: lateModel.id)
+        let (enteredModel, modelSignal) = AsyncStream<Void>.makeStream()
+        var releaseModel: CheckedContinuation<TravelModelResponse, Never>?
+        var accountLeaseCurrent = true
+        let lateCoordinator = TravelResearchCoordinator(workspace: workspace, model: { _, _ in
+            await withCheckedContinuation { releaseModel = $0; modelSignal.yield(()) }
+        }, provider: { _, _, _ in preconditionFailure("cached task dispatched a provider") }, isCurrent: { accountLeaseCurrent })
+        let oldModelRun = Task { try await lateCoordinator.respond(taskID: lateModel.id) }
+        for await _ in enteredModel { break }
+        accountLeaseCurrent = false
+        try workspace.update(lateModel.id) { $0.contextRevision += 1; $0.invocationID = UUID(); $0.state = "running"; $0.answer = "new invocation retained" }
+        releaseModel!.resume(returning: .init(text: "late old account answer", calls: []))
+        do { _ = try await oldModelRun.value; preconditionFailure("stale account invocation returned") }
+        catch is CancellationError { }
+        precondition(workspace.task(lateModel.id)?.state == "running" && workspace.task(lateModel.id)?.answer == "new invocation retained")
+        print("PASS A09 A38 A44 late model completion cannot replace or pause a newer invocation after scope invalidation")
+        let lateSource = try workspace.start(messageID: UUID(), url: "https://example.com/late-source", context: context)
+        let (enteredSource, sourceSignal) = AsyncStream<Void>.makeStream()
+        var releaseSource: CheckedContinuation<TravelJSON, Never>?
+        let lateSourceCoordinator = TravelResearchCoordinator(workspace: workspace, model: { _, _ in preconditionFailure("deleted source task reached model") }, provider: { _, _, _ in
+            await withCheckedContinuation { releaseSource = $0; sourceSignal.yield(()) }
+        }, isCurrent: { true })
+        let oldSourceRun = Task { try await lateSourceCoordinator.respond(taskID: lateSource.id) }
+        for await _ in enteredSource { break }
+        try workspace.forget(lateSource.id)
+        releaseSource!.resume(returning: source)
+        do { _ = try await oldSourceRun.value; preconditionFailure("late provider resurrected a deleted task") }
+        catch is CancellationError { }
+        precondition(workspace.task(lateSource.id) == nil)
+        print("PASS A39 A44 provider result arriving after deletion cannot restore source data")
         do { try TravelToolArguments.validate(name: "save_itinerary_draft", args: .object(["approved": .bool(true)])); preconditionFailure("model approval accepted") }
         catch TravelResearchError.invalidArguments { }
         precondition(!TravelResearchCoordinator.toolNames.contains("confirm_change"))

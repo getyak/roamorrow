@@ -252,7 +252,7 @@
       "id": "A42",
       "title": "全天/跨时区/夏令时边界",
       "expected": "当地日期和 IANA zone 保持；不存在/二义时间要求消歧，日历无偏移一天",
-      "requiredLayers": ["contract", "live_model"]
+      "requiredLayers": ["contract", "live_model", "native"]
     },
     {
       "id": "A43",

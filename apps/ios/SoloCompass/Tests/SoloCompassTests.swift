@@ -3688,6 +3688,7 @@ final class SoloCompassTests: XCTestCase {
         // tool_choice + parallel_tool_calls flow through
         XCTAssertEqual(capturedBody["tool_choice"] as? String, "auto")
         XCTAssertEqual(capturedBody["parallel_tool_calls"] as? Bool, true)
+        XCTAssertEqual(capturedBody["max_tokens"] as? Int, 512, "ordinary agent output budget remains unchanged")
 
         // tools array serialises as OpenAI function shape
         let toolsArray = try XCTUnwrap(capturedBody["tools"] as? [[String: Any]])
@@ -3711,6 +3712,29 @@ final class SoloCompassTests: XCTestCase {
         let toolRow = rows[3]
         XCTAssertEqual(toolRow["tool_call_id"] as? String, "call_x")
         XCTAssertEqual(toolRow["name"] as? String, "filter_by_category")
+    }
+
+    func testResearchAgentOutputBudgetAndToolSchemasReachProductionTransport() async throws {
+        nonisolated(unsafe) var capturedBody: [String: Any] = [:]
+        StubURLProtocol.handler = { request in
+            let body = StubURLProtocol.readBody(from: request.httpBodyStream) ?? request.httpBody ?? Data()
+            capturedBody = (try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:]
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, Data(#"{"choices":[{"message":{"role":"assistant","content":"retained"}}]}"#.utf8))
+        }
+        let ai = await makeAgentTestAIService()
+        let tools = await TravelResearchTools.all
+        let messages: [VoiceAgentSession.Message] = [.init(role: .user, content: "fixture itinerary draft")]
+        _ = try await ai.sendAgentMessage(messages: messages, tools: tools, maxOutputTokens: 4096)
+        XCTAssertEqual(capturedBody["max_tokens"] as? Int, 4096)
+        let functions = try XCTUnwrap(capturedBody["tools"] as? [[String: Any]])
+        XCTAssertEqual(functions.count, 14)
+        let draft = try XCTUnwrap(functions.compactMap { $0["function"] as? [String: Any] }.first { $0["name"] as? String == "save_itinerary_draft" })
+        XCTAssertNotNil(draft["parameters"] as? [String: Any])
+        for (requested, expected) in [(99, 256), (9000, 4096)] {
+            _ = try await ai.sendAgentMessage(messages: messages, tools: [], maxOutputTokens: requested)
+            XCTAssertEqual(capturedBody["max_tokens"] as? Int, expected)
+        }
     }
 
     func testSendAgentMessageParsesToolCallsResponse() async throws {
