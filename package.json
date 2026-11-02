@@ -33,7 +33,7 @@
     "security:patch-check": "node --test scripts/security/*.test.cjs"
   },
   "devDependencies": {
-    "@types/node": "^22.7.0",
+    "@types/node": "^26.6.6",
     "glob": "14.0.2",
     "prettier": "3.9.10",
     "ts-morph": "^24.0.0",
