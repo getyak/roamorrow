@@ -462,7 +462,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
               entry.status == .failed || entry.status == .queued else { return }
         // A received reply may still be waiting for its final local save. Preserve
         // that exact response and its tool receipts rather than regenerating it.
-        if entries.contains(where: { $0.replyToID == id && $0.status == .delivered }),
+        if entries.contains(where: { $0.replyToID == id && $0.status == .delivered && $0.researchReference == nil }),
            let index = entries.firstIndex(where: { $0.id == id }) {
             entries[index].status = .delivered
             if persist() {

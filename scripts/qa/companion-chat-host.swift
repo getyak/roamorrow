@@ -54,8 +54,10 @@ import Observation
     }
 
     @MainActor final class ResearchAgent: CompanionHomeResponding {
+        var calls = 0
         var onResponse: (() async -> Void)?
         func respond(to entries: [CompanionHomeEntry]) async throws -> CompanionHomeAgentResult {
+            calls += 1
             await onResponse?()
             throw URLError(.notConnectedToInternet)
         }
@@ -442,6 +444,9 @@ import Observation
         require(restored.entries.first?.researchReference == reference, "accepted continuation remains recoverable")
         require(restored.entries.contains { $0.role == .companion && $0.researchReference == reference }, "failed final response preserves partial research")
         let inputID = restored.entries.first!.id
+        require(agent.calls == 1, "original research input was admitted once")
+        await store.retry(id: inputID)
+        require(agent.calls == 2, "retry resumes research instead of treating its progress card as a final answer")
         let rejected = await store.retainResearchCard(reference, replyTo: inputID, admission: UUID())
         require(!rejected, "late progress cannot attach to a completed or replaced input")
         require(store.clearLocalData(), "Forget Me clears research continuation")
