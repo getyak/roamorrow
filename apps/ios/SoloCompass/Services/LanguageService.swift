@@ -39,9 +39,11 @@ public final class LanguageService {
     public private(set) var current: Option
 
     private let defaults: UserDefaults
+    private let systemLocaleOverride: Locale?
 
-    public init(defaults: UserDefaults = .standard) {
+    public init(defaults: UserDefaults = .standard, systemLocale: Locale? = nil) {
         self.defaults = defaults
+        self.systemLocaleOverride = systemLocale
         if let raw = defaults.string(forKey: Self.overrideKey),
            let option = Option(rawValue: raw) {
             self.current = option
@@ -53,7 +55,7 @@ public final class LanguageService {
             // resolution picks .en due to a stale AppleLanguages value
             // left by another app. This makes the "iPhone in 中文 → app
             // opens in Chinese" expectation actually hold on first launch.
-            let sysCode = Locale.current.language.languageCode?.identifier ?? ""
+            let sysCode = (systemLocale ?? .current).language.languageCode?.identifier ?? ""
             if sysCode.lowercased().hasPrefix("zh") {
                 self.current = .simplifiedChinese
                 defaults.set(Option.simplifiedChinese.rawValue, forKey: Self.overrideKey)
@@ -65,7 +67,7 @@ public final class LanguageService {
     /// Effective locale to pass to AI / formatters. Falls back to system
     /// when the user picked `.system`.
     public var effectiveLocale: Locale {
-        current.locale ?? .current
+        current.locale ?? systemLocaleOverride ?? .current
     }
 
     /// Persist the user's choice. Returns `true` when a relaunch is needed

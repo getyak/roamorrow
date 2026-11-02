@@ -58,6 +58,30 @@ backend source before signing, then verifies configuration in the exported
 executable. The hosted TestFlight workflow is a manual recovery path. Model
 access still follows the existing account/BYO-key rules.
 
+The canonical [iOS dependency lock](../../apps/ios/Package.resolved) fixes the
+original 11 SDKs at the same versions. When upstream SDK downloads are slow,
+prepare a project-owned cache with [the SDK helper](../../scripts/release/sdk_cache.py):
+
+```bash
+ROAMORROW_PIN_HASH="$(shasum -a 256 apps/ios/Package.resolved | awk '{print $1}')"
+ROAMORROW_SDK_CACHE="$HOME/.local/share/roamorrow/sdk-cache/$ROAMORROW_PIN_HASH"
+python3 scripts/release/sdk_cache.py --pins apps/ios/Package.resolved \
+  --cache-root "$ROAMORROW_SDK_CACHE"
+```
+
+Preparation checks each official version tag against the pinned commit SHA and
+checks Sentry ZIPs against the SHA-256 values in its pinned official manifest.
+The normal local `publish.py` command optionally accepts
+`--sdk-cache "$ROAMORROW_SDK_CACHE"`; the cache must match the committed pins.
+Git mirror mappings apply only through that publisher process's environment and
+its child commands. The helper does not change global Git configuration or
+substitute another SDK version.
+
+The complete App and test build succeeded locally. The subsequent full unit run
+executed 2,179 tests with zero failures and 22 explicit skips; live-provider skips
+remain separate from acceptance. This record has no TestFlight upload or Apple
+processing evidence yet.
+
 ## Pause and recovery
 
 Disable only this public listener with `tailscale funnel --https=10000 off`.

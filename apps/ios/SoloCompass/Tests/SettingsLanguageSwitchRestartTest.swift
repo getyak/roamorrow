@@ -45,7 +45,7 @@ final class SettingsLanguageSwitchRestartTest: XCTestCase {
     }
 
     func testSwitchingLanguageSchedulesRestartPrompt() {
-        let service = LanguageService(defaults: defaults)
+        let service = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "en_US"))
         XCTAssertEqual(service.current, .system, "Precondition: fresh service follows system")
 
         var showingRestartAlert = false
@@ -58,7 +58,7 @@ final class SettingsLanguageSwitchRestartTest: XCTestCase {
     }
 
     func testReselectingCurrentLanguageDoesNotPrompt() {
-        let service = LanguageService(defaults: defaults)
+        let service = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "en_US"))
         // Land on English first (this would have prompted).
         _ = service.setLanguage(.english)
 
@@ -72,7 +72,7 @@ final class SettingsLanguageSwitchRestartTest: XCTestCase {
     }
 
     func testEachDistinctSwitchReschedulesPrompt() {
-        let service = LanguageService(defaults: defaults)
+        let service = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "en_US"))
 
         var firstSwitch = false
         tapLanguageRow(.english, on: service, showingRestartAlert: &firstSwitch)

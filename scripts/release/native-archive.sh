@@ -12,8 +12,16 @@ SOURCE_REVISION="$(git -C "$SOURCE_ROOT" rev-parse HEAD)"
 bash "$SOURCE_ROOT/scripts/generate_secrets.sh"
 cd "$SOURCE_ROOT/apps/ios"
 xcodegen generate --spec project.yml
+PIN_DESTINATION="$SOURCE_ROOT/apps/ios/SoloCompass.xcodeproj/project.xcworkspace/xcshareddata/swiftpm"
+mkdir -p "$PIN_DESTINATION"
+cp "$SOURCE_ROOT/apps/ios/Package.resolved" "$PIN_DESTINATION/Package.resolved"
+SDK_ARGS=(-scmProvider system -onlyUsePackageVersionsFromResolvedFile -disableAutomaticPackageResolution -skipPackageUpdates)
+if [[ -n "${ROAMORROW_SWIFT_PACKAGE_CACHE:-}" ]]; then
+  SDK_ARGS+=(-packageCachePath "$ROAMORROW_SWIFT_PACKAGE_CACHE")
+fi
 xcodebuild archive \
   -jobs 2 \
+  "${SDK_ARGS[@]}" \
   -project SoloCompass.xcodeproj -scheme SoloCompass -configuration Release \
   -destination 'generic/platform=iOS' \
   -derivedDataPath "$ARTIFACT_ROOT/DerivedData" \

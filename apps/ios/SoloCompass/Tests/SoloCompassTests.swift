@@ -4587,13 +4587,13 @@ final class LanguageServiceTests: XCTestCase {
     }
 
     func testDefaultsToSystemWhenNoOverride() {
-        let svc = LanguageService(defaults: defaults)
+        let svc = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "en_US"))
         XCTAssertEqual(svc.current, .system)
         XCTAssertNil(LanguageService.Option.system.locale)
     }
 
     func testSetEnglishPersistsAppleLanguages() {
-        let svc = LanguageService(defaults: defaults)
+        let svc = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "en_US"))
         let changed = svc.setLanguage(.english)
         XCTAssertTrue(changed)
         XCTAssertEqual(svc.current, .english)
@@ -4603,20 +4603,20 @@ final class LanguageServiceTests: XCTestCase {
     }
 
     func testSetZhHansPersistsAppleLanguages() {
-        let svc = LanguageService(defaults: defaults)
+        let svc = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "en_US"))
         XCTAssertTrue(svc.setLanguage(.simplifiedChinese))
         XCTAssertEqual(defaults.stringArray(forKey: LanguageService.appleLanguagesKey), ["zh-Hans"])
         XCTAssertEqual(svc.effectiveLocale.identifier, "zh-Hans")
     }
 
     func testSettingSameLanguageReturnsFalse() {
-        let svc = LanguageService(defaults: defaults)
+        let svc = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "en_US"))
         XCTAssertTrue(svc.setLanguage(.english))
         XCTAssertFalse(svc.setLanguage(.english))
     }
 
     func testSettingSystemClearsOverride() {
-        let svc = LanguageService(defaults: defaults)
+        let svc = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "en_US"))
         _ = svc.setLanguage(.simplifiedChinese)
         XCTAssertTrue(svc.setLanguage(.system))
         // override marker is what we own — once cleared, `Bundle` will fall
@@ -4629,8 +4629,22 @@ final class LanguageServiceTests: XCTestCase {
 
     func testInitRestoresPersistedOverride() {
         defaults.set("zh-Hans", forKey: LanguageService.overrideKey)
-        let svc = LanguageService(defaults: defaults)
+        let svc = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "en_US"))
         XCTAssertEqual(svc.current, .simplifiedChinese)
+    }
+
+    func testChineseSystemFirstLaunchSelectsChinese() {
+        let service = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "zh_CN"))
+        XCTAssertEqual(service.current, .simplifiedChinese)
+        XCTAssertEqual(defaults.string(forKey: LanguageService.overrideKey), "zh-Hans")
+        XCTAssertEqual(defaults.stringArray(forKey: LanguageService.appleLanguagesKey), ["zh-Hans"])
+    }
+
+    func testChineseSystemPreservesExplicitEnglishChoice() {
+        defaults.set("en", forKey: LanguageService.overrideKey)
+        let service = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "zh_CN"))
+        XCTAssertEqual(service.current, .english)
+        XCTAssertEqual(service.effectiveLocale.identifier, "en")
     }
 
     // MARK: - US-001 SkeletonView

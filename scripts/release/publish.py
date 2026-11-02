@@ -12,6 +12,7 @@ import subprocess
 import sys
 from apple import Apple
 from credentials import private_write
+from sdk_cache import environment as sdk_environment
 
 ROOT = Path(__file__).resolve().parents[2]
 ORIGIN = 'https://smile-m4-minimac-mini.tail25e61f.ts.net:10000'
@@ -69,6 +70,7 @@ def main():
     parser.add_argument('--go', required=True, help='Verified Go executable matching go.mod')
     parser.add_argument('--artifact-dir', help='Reuse an existing registered local-release artifact')
     parser.add_argument('--upload', action='store_true')
+    parser.add_argument('--sdk-cache', help='Verified task-owned official SDK cache; versions must match the committed lock')
     args = parser.parse_args()
     lock_path = Path.home() / '.local/share/roamorrow/local-publish.lock'
     lock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -145,7 +147,7 @@ def main():
         command(['dev-ios-session', 'run', '--', 'bash', str(source / 'scripts/release/native-archive.sh'),
             str(source), str(out), receipt['version'], receipt['build'], str(key_path),
             values['APP_STORE_CONNECT_API_KEY_ID'], values['APP_STORE_CONNECT_ISSUER_ID'], values['DEVELOPMENT_TEAM']],
-            cwd=source, log=out / 'native-archive.log')
+            cwd=source, env=sdk_environment(source / 'apps/ios/Package.resolved', args.sdk_cache, os.environ), log=out / 'native-archive.log')
         exported = list((out / 'Export').glob('*.ipa'))
         if len(exported) != 1:
             raise ValueError('Expected exactly one exported IPA')
