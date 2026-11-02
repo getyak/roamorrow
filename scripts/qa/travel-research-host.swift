@@ -12,8 +12,8 @@ import Foundation
         let task = try workspace.start(messageID: input, url: "https://example.com/travel", context: context)
         let duplicate = try workspace.start(messageID: input, url: "https://example.com/travel", context: context)
         precondition(task.id == duplicate.id)
-        precondition(task.context.message.contains("京都") && task.context.selectedArea == "Tokyo")
-        print("PASS A07 A08 A10 A17 frozen context and stable input")
+        precondition(task.context.message.contains("京都") && task.context.message.contains("下午留空") && task.context.selectedArea == "Tokyo")
+        print("PASS A07 A08 A10 A16 A17 frozen context, hard constraints and stable input")
         let source = try TravelJSON.parse(#"{"contractVersion":1,"status":"partial","data":{"id":"src","title":"Guide","displayURL":"https://example.com","accessStatus":"partial","contentBlocks":[{"blockId":"b1","sourceRef":"src","text":"A real excerpt"}],"children":[]},"coverage":{"kind":"partial","missing":["hours"]}}"#)
         try workspace.cacheSource(source, taskID: task.id)
         let saved = try workspace.saveResearch(try TravelJSON.parse(#"{"sourceRefs":["src"],"claims":[{"clientRef":"claim1","subjectRef":"c1","fieldPath":"hours","value":"10am","status":"supported","evidenceRefs":[]}],"candidates":[{"clientRef":"c1","title":"Quiet visit","action":"visit","claimRefs":["claim1"],"reason":"a suggestion"}],"decisionNotes":[],"openQuestions":[]}"#), taskID: task.id)
@@ -161,6 +161,21 @@ import Foundation
         try device.setDates(taskID:deviceTask.id,start:firstDate,timezone:"Asia/Tokyo")
         precondition(device.task(deviceTask.id)!.draft == beforeNoOp,"date editor no-op lost times or changed version")
         print("PASS A19 A42 date no-op preserves locked fixed times")
+        let zoneTask = try workspace.start(messageID: UUID(), url: "https://example.com/place-zone", context: context)
+        try workspace.update(zoneTask.id) { record in
+            record.research = resumed.research
+            record.places["kyoto"] = .init(ref: "kyoto", name: "EVAL Kyoto place", coordinates: [135.76,35.01], timezone: "Asia/Tokyo")
+        }
+        var zoneArgs = draftArgs.object
+        func zoneDays(_ zone: String) -> TravelJSON { .array([.object(["clientDayRef": .string("day1"), "label": .string("Morning"), "stops": .array([.object(["clientStopRef": .string("s1"), "candidateRef": .string("c1"), "placeRef": .string("kyoto"), "claimRefs": .array([]), "time": .object(["kind": .string("window"), "startLocal": .string("09:00"), "endLocal": .string("12:00"), "timezone": .string(zone)])])])])]) }
+        zoneArgs["days"] = zoneDays("Asia/Shanghai")
+        do { _ = try workspace.saveDraft(.object(zoneArgs), taskID: zoneTask.id); preconditionFailure("device timezone replaced the known destination zone") }
+        catch TravelResearchError.placeTimezoneMismatch { }
+        precondition(workspace.task(zoneTask.id)?.draft == nil)
+        zoneArgs["days"] = zoneDays("Asia/Tokyo")
+        _ = try workspace.saveDraft(.object(zoneArgs), taskID: zoneTask.id)
+        precondition(workspace.task(zoneTask.id)?.draft?.plan.allStops.first?.time.timezone == "Asia/Tokyo")
+        print("PASS A42 destination time windows preserve the provider timezone; device-zone mismatch cannot save")
         do { try TravelToolArguments.validate(name: "save_itinerary_draft", args: .object(["approved": .bool(true)])); preconditionFailure("model approval accepted") }
         catch TravelResearchError.invalidArguments { }
         precondition(!TravelResearchCoordinator.toolNames.contains("confirm_change"))

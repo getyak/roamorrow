@@ -75,7 +75,7 @@ enum TravelIdentity {
     static func hash(_ raw: String) -> String { SHA256.hash(data: Data(raw.utf8)).map { String(format: "%02x", $0) }.joined() }
 }
 enum TravelResearchError: Error, Equatable {
-    case invalidArguments, notFound, versionConflict, lockedField, budgetExhausted, scopeChanged, persistence, expired, unavailable
+    case invalidArguments, notFound, versionConflict, lockedField, budgetExhausted, scopeChanged, persistence, expired, unavailable, placeTimezoneMismatch
 }
 
 struct TravelLocationHint: Sendable {
@@ -115,6 +115,7 @@ struct TravelPlace: Codable, Equatable, Sendable {
     var ref: String
     var name: String
     var coordinates: [Double] // GeoJSON [longitude, latitude].
+    var timezone: String? = nil // Host/provider IANA zone, never the device clock zone.
 }
 struct TravelStop: Codable, Equatable, Identifiable, Sendable {
     var id: String

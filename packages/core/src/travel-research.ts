@@ -19,6 +19,7 @@ export interface TravelPlace {
   name: string;
   /** WGS84 GeoJSON [longitude, latitude]. */
   coordinates: number[];
+  timezone?: string;
 }
 export interface TravelStop {
   id: string;

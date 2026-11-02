@@ -67,6 +67,7 @@ final class TravelResearchWorkspace {
         case .lockedField: return "locked_field"
         case .notFound: return "not_found"
         case .budgetExhausted: return "budget_exhausted"
+        case .placeTimezoneMismatch: return "place_timezone_mismatch_use_returned_place_timezone"
         default: return "invalid_arguments"
         }
     }
@@ -256,6 +257,7 @@ final class TravelResearchWorkspace {
                 let placeRef = stop["placeRef"].string
                 guard placeRef.isEmpty || current.places[placeRef] != nil else { throw TravelResearchError.notFound }
                 let time = try stop["time"].decoded(TravelStopTime.self)
+                try validatePlaceTime(time, place: current.places[placeRef])
                 try validateTime(time, date: day["date"].string, dateScope: args["dateScope"])
                 let duration = stop["durationMinutes"].isNull ? nil : stop["durationMinutes"].int
                 if let duration, !(1...1440).contains(duration) { throw TravelResearchError.invalidArguments }
@@ -371,7 +373,9 @@ final class TravelResearchWorkspace {
                   let di = draft.plan.days.firstIndex(where: { $0.stops.contains { $0.id == stopID } }),
                   let si = draft.plan.days[di].stops.firstIndex(where: { $0.id == stopID }),
                   f.string(from: instant) == draft.plan.days[di].date else { throw TravelResearchError.invalidArguments }
-            draft.plan.days[di].stops[si].time = TravelStopTime(kind: "fixed", instant: instant.ISO8601Format(), timezone: timezone)
+            let selectedTime = TravelStopTime(kind: "fixed", instant: instant.ISO8601Format(), timezone: timezone)
+            try validatePlaceTime(selectedTime, place: draft.plan.days[di].stops[si].place)
+            draft.plan.days[di].stops[si].time = selectedTime
             draft.plan.days[di].stops[si].durationMinutes = durationMinutes
             draft.plan.days[di].stops[si].lockedFields = ["title", "time", "place", "order"]
             draft.plan.assumptions.append("User selected time and duration for " + stopID)
@@ -385,6 +389,7 @@ final class TravelResearchWorkspace {
                   let si = draft.plan.days[di].stops.firstIndex(where: { $0.id == stopID }) else { throw TravelResearchError.notFound }
             guard expectedVersion == nil || draft.version == expectedVersion else { throw TravelResearchError.versionConflict }
             if let schedule {
+                try validatePlaceTime(schedule, place: draft.plan.days[di].stops[si].place)
                 try validateTime(schedule, date: draft.plan.days[di].date ?? "", dateScope: try .from(draft.plan.dateScope))
                 guard let durationMinutes, (1...1440).contains(durationMinutes) else { throw TravelResearchError.invalidArguments }
                 draft.plan.days[di].stops[si].time = schedule
@@ -427,6 +432,11 @@ final class TravelResearchWorkspace {
               let parsed = TravelIdentity.instant(instant) else { throw TravelResearchError.invalidArguments }
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: zone); f.dateFormat = "yyyy-MM-dd"
         guard f.string(from: parsed) == date else { throw TravelResearchError.invalidArguments }
+    }
+    private func validatePlaceTime(_ time: TravelStopTime, place: TravelPlace?) throws {
+        if time.kind != "unscheduled", let known = place?.timezone, time.timezone != known {
+            throw TravelResearchError.placeTimezoneMismatch
+        }
     }
     private func validClock(_ value: String) -> Bool {
         let parts = value.split(separator: ":"); return value.count == 5 && parts.count == 2 && (0...23).contains(Int(parts[0]) ?? -1) && (0...59).contains(Int(parts[1]) ?? -1)

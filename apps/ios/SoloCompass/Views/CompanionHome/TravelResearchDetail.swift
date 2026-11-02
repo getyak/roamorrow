@@ -33,7 +33,7 @@ import MapKit
                             Text(draft.plan.title).font(.title3.weight(.medium))
                             Text(draft.plan.dateScope.kind == "undated" ? travelText("travel.undated", "日期未定") : "\(draft.plan.dateScope.startDate ?? "") – \(draft.plan.dateScope.endDate ?? "") · \(draft.plan.dateScope.timezone ?? "")")
                                 .font(.subheadline).foregroundStyle(.secondary)
-                            Button { dateEditor = .init(taskID: task.id, scopeRef: reference.scopeRef, draftVersion: draft.version, timezone: draft.plan.dateScope.timezone ?? TimeZone.current.identifier) } label: {
+                            Button { dateEditor = .init(taskID: task.id, scopeRef: reference.scopeRef, draftVersion: draft.version, timezone: draft.plan.dateScope.timezone ?? draft.plan.allStops.compactMap { $0.place?.timezone ?? $0.time.timezone }.first ?? TimeZone.current.identifier) } label: {
                                 Label(travelText("travel.setDates", "设置日期与时区"), systemImage: "calendar").frame(minHeight: 44)
                             }.accessibilityIdentifier("travel.dates")
                             TravelDraftMap(plan: draft.plan)
@@ -41,7 +41,7 @@ import MapKit
                         ForEach(draft.plan.days) { day in
                             Section {
                                 ForEach(day.stops) { stop in
-                                    Button { editing = .init(taskID: task.id, scopeRef: reference.scopeRef, draftVersion: draft.version, stop: stop, dayDate: day.date, timezone: draft.plan.dateScope.timezone ?? TimeZone.current.identifier) } label: {
+                                    Button { editing = .init(taskID: task.id, scopeRef: reference.scopeRef, draftVersion: draft.version, stop: stop, dayDate: day.date, timezone: stop.place?.timezone ?? stop.time.timezone ?? draft.plan.dateScope.timezone ?? TimeZone.current.identifier) } label: {
                                         VStack(alignment: .leading, spacing: 6) {
                                             HStack {
                                                 Text(stop.title).font(.body.weight(.medium))

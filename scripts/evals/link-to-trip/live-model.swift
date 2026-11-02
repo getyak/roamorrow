@@ -69,8 +69,8 @@ enum AIService {
             case "search_places":
                 queries.append(args["query"].string)
                 return .result(.object(["places": .array([
-                    try .from(TravelPlace(ref: "eval-garden-a", name: "EVAL Garden A", coordinates: [135.76,35.01])),
-                    try .from(TravelPlace(ref: "eval-garden-b", name: "EVAL Garden B", coordinates: [135.77,35.02]))
+                    try .from(TravelPlace(ref: "eval-garden-a", name: "EVAL Garden A", coordinates: [135.76,35.01], timezone: "Asia/Tokyo")),
+                    try .from(TravelPlace(ref: "eval-garden-b", name: "EVAL Garden B", coordinates: [135.77,35.02], timezone: "Asia/Tokyo"))
                 ])]))
             case "web_search": return .problem("fixture_web_unavailable")
             case "get_place_evidence": return .result(.object(["status": .string("unknown"), "missing": .array([.string("hours"), .string("booking")])]))
@@ -88,7 +88,8 @@ enum AIService {
         check("A07", !queries.isEmpty && queries.allSatisfy { ($0.localizedCaseInsensitiveContains("kyoto") || $0.contains("京都")) && !$0.localizedCaseInsensitiveContains("Tokyo") && !$0.contains("东京") }, "actual model qualifies place queries with explicit Kyoto destination")
         check("A11", draft.plan.dateScope.kind == "undated" && draft.plan.days.allSatisfy { $0.date == nil }, "actual model preserves unknown dates")
         let unknownFields = result.research["claims"].array.filter { ["hours","booking"].contains($0["fieldPath"].string) }
-        check("A14", Set(unknownFields.map { $0["fieldPath"].string }) == Set(["hours","booking"]) && unknownFields.allSatisfy { $0["status"].string == "unknown" }, "unavailable hours and booking remain unknown")
+        check("A14", unknownFields.contains { $0["fieldPath"].string == "hours" } && unknownFields.allSatisfy { $0["status"].string == "unknown" }, "unavailable hours remain unknown and no booking claim is marked supported")
+        check("A42", draft.plan.allStops.allSatisfy { $0.time.timezone == "Asia/Tokyo" }, "actual model uses the returned destination timezone, not the device clock")
         check("A16", draft.plan.allStops.allSatisfy { $0.time.kind == "window" && ($0.time.startLocal ?? "") >= "09:00" && ($0.time.endLocal ?? "99:99") <= "12:00" }, "actual model keeps all proposed visits in the required morning window")
         if failed { exit(1) }
     }

@@ -426,7 +426,8 @@ import MapKit
             let space = MapKitCoordinateSpace.shared
             try await space.prepare(near: item.placemark.coordinate, countryCode: item.placemark.isoCountryCode)
             guard let coordinate = space.canonicalSearchCoordinate(item.placemark.coordinate, countryCode: item.placemark.isoCountryCode), let name = item.name else { continue }
-            places.append(.init(ref: "apple_maps:" + TravelIdentity.hash(name + String(coordinate.longitude) + "," + String(coordinate.latitude)), name: name, coordinates: [coordinate.longitude, coordinate.latitude]))
+            let timezone = (item.timeZone?.identifier).flatMap { TimeZone.knownTimeZoneIdentifiers.contains($0) ? $0 : nil }
+            places.append(.init(ref: "apple_maps:" + TravelIdentity.hash(name + String(coordinate.longitude) + "," + String(coordinate.latitude)), name: name, coordinates: [coordinate.longitude, coordinate.latitude], timezone: timezone))
         }
         return .result(.object(["places": .array(try places.map { try .from($0) }), "provider": .string("apple_maps"), "interpretation": .string("Candidates require disambiguation; no safety, hours or availability assessment.")]), status: places.isEmpty ? "empty" : "ok")
     }

@@ -45,6 +45,7 @@ type PlanPlace struct {
 	Ref         string     `json:"ref"`
 	Name        string     `json:"name"`
 	Coordinates [2]float64 `json:"coordinates"`
+	Timezone    string     `json:"timezone,omitempty"`
 }
 
 type PlanStop struct {
@@ -421,6 +422,11 @@ func ValidatePlan(p PlanInput) error {
 			}
 			seen["stop:"+stop.ID] = true
 			if stop.Place != nil {
+				if stop.Place.Timezone != "" {
+					if _, err := time.LoadLocation(stop.Place.Timezone); err != nil || stop.Time.Kind != "unscheduled" && stop.Time.Timezone != stop.Place.Timezone {
+						return ErrInvalidArguments
+					}
+				}
 				lng, lat := stop.Place.Coordinates[0], stop.Place.Coordinates[1]
 				if stop.Place.Ref == "" || math.IsNaN(lng) || math.IsInf(lng, 0) || math.IsNaN(lat) || math.IsInf(lat, 0) || lng < -180 || lng > 180 || lat < -90 || lat > 90 {
 					return ErrInvalidArguments

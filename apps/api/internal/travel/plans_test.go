@@ -279,3 +279,17 @@ func TestPlanA19OnlyTrustedUserPreviewCanChangeLockedFields(t *testing.T) {
 		t.Fatal("trusted preview could not apply explicit user edit", err)
 	}
 }
+
+func TestPlanA42KnownPlaceTimezoneCannotBecomeDeviceTimezone(t *testing.T) {
+	s, _ := testService()
+	p := fixturePlan()
+	p.Days[0].Stops[0].Place = &PlanPlace{Ref: "kyoto", Name: "EVAL Kyoto place", Coordinates: [2]float64{135.76, 35.01}, Timezone: "Asia/Tokyo"}
+	p.Days[0].Stops[0].Time = StopTime{Kind: "window", StartLocal: "09:00", EndLocal: "12:00", Timezone: "Asia/Shanghai"}
+	if _, err := s.PreviewPlan(context.Background(), "owner", PlanPreviewRequest{Plan: p}, "wrong-zone"); !errors.Is(err, ErrInvalidArguments) {
+		t.Fatalf("accepted wrong destination zone: %v", err)
+	}
+	p.Days[0].Stops[0].Time.Timezone = "Asia/Tokyo"
+	if _, err := s.PreviewPlan(context.Background(), "owner", PlanPreviewRequest{Plan: p}, "right-zone"); err != nil {
+		t.Fatal(err)
+	}
+}
