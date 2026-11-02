@@ -136,3 +136,38 @@ func TestPostgresA43A48OwnerScopeAndRLS(t *testing.T) {
 		t.Fatalf("RLS leaked owner row: %d %v", count, err)
 	}
 }
+
+func TestPostgresA49DisconnectedAuthorityDoesNotApplyOnReconnect(t *testing.T) {
+	store := isolatedPostgres(t)
+	service := NewService(store)
+	owner := newID("owner_")
+	initial := adopt(t, service, owner, fixturePlan())
+	changed := fixturePlan()
+	changed.Title = "Explicitly reviewed replacement"
+	proposal, err := service.PreviewPlan(context.Background(), owner, PlanPreviewRequest{TargetID: initial.Plan.ID, ExpectedVersion: 1, Plan: changed}, newID("preview_"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = service.Confirm(context.Background(), owner, ConfirmRequest{ProposalID: proposal.ID, Digest: proposal.Digest, IdempotencyKey: newID("offline_")}); err == nil {
+		t.Fatal("disconnected authority applied a plan")
+	}
+	reconnected := NewService(isolatedPostgres(t))
+	plan, err := reconnected.GetPlan(context.Background(), owner, initial.Plan.ID)
+	if err != nil || plan.Version != 1 || plan.Title != initial.Plan.Title {
+		t.Fatalf("reconnection replayed an unconfirmed mutation: %+v %v", plan, err)
+	}
+	if _, err = reconnected.GetProposalOperation(context.Background(), owner, proposal.ID); !errors.Is(err, ErrUncertain) {
+		t.Fatalf("offline attempt falsely has a receipt: %v", err)
+	}
+	fresh, err := reconnected.PreviewPlan(context.Background(), owner, PlanPreviewRequest{TargetID: plan.ID, ExpectedVersion: plan.Version, Plan: changed}, newID("fresh_"))
+	if err != nil || fresh.ID == proposal.ID {
+		t.Fatalf("fresh review unavailable: %+v %v", fresh, err)
+	}
+	still, err := reconnected.GetPlan(context.Background(), owner, plan.ID)
+	if err != nil || still.Version != 1 {
+		t.Fatal("fresh preview itself wrote the plan")
+	}
+}

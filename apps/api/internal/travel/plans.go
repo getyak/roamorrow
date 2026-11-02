@@ -91,6 +91,7 @@ type PlanPreviewRequest struct {
 }
 
 type Proposal struct {
+	UserEdit        bool          `json:"userEdit,omitempty"`
 	ID              string        `json:"id"`
 	Kind            string        `json:"kind"`
 	Digest          string        `json:"digest"`
@@ -190,6 +191,15 @@ func validKey(key string) bool {
 }
 
 func (s *Service) PreviewPlan(ctx context.Context, owner string, request PlanPreviewRequest, key string) (Proposal, error) {
+	return s.previewPlan(ctx, owner, request, key, false)
+}
+
+// PreviewUserPlan is a trusted host-only preview for explicit native edits or
+// unlocking. Models use PreviewPlan and cannot bypass inherited field locks.
+func (s *Service) PreviewUserPlan(ctx context.Context, owner string, request PlanPreviewRequest, key string) (Proposal, error) {
+	return s.previewPlan(ctx, owner, request, key, true)
+}
+func (s *Service) previewPlan(ctx context.Context, owner string, request PlanPreviewRequest, key string, userEdit bool) (Proposal, error) {
 	var result Proposal
 	if owner == "" || s.store == nil {
 		return result, ErrUnavailable
@@ -197,7 +207,10 @@ func (s *Service) PreviewPlan(ctx context.Context, owner string, request PlanPre
 	if !validKey(key) || ValidatePlan(request.Plan) != nil {
 		return result, ErrInvalidArguments
 	}
-	hash := canonicalHash(request)
+	hash := canonicalHash(struct {
+		Request  PlanPreviewRequest
+		UserEdit bool
+	}{request, userEdit})
 	err := s.store.Update(ctx, owner, func(state *AccountState) error {
 		state.initialize()
 		if previous, ok := state.Keys["preview:"+key]; ok {
@@ -211,7 +224,7 @@ func (s *Service) PreviewPlan(ctx context.Context, owner string, request PlanPre
 			}
 			return nil
 		}
-		result = Proposal{ID: newID("proposal_"), Kind: "itinerary", TargetID: request.TargetID, BaseVersion: request.ExpectedVersion, After: request.Plan, ExpiresAt: s.now().Add(15 * time.Minute), ContextRevision: request.ContextRevision, DraftVersion: request.DraftVersion}
+		result = Proposal{ID: newID("proposal_"), Kind: "itinerary", UserEdit: userEdit, TargetID: request.TargetID, BaseVersion: request.ExpectedVersion, After: request.Plan, ExpiresAt: s.now().Add(15 * time.Minute), ContextRevision: request.ContextRevision, DraftVersion: request.DraftVersion}
 		if request.TargetID != "" {
 			before, ok := state.Plans[request.TargetID]
 			if !ok {
@@ -220,7 +233,7 @@ func (s *Service) PreviewPlan(ctx context.Context, owner string, request PlanPre
 			if before.Version != request.ExpectedVersion || before.StablePlanID != request.Plan.StablePlanID {
 				return ErrVersionConflict
 			}
-			if err := checkLocked(before.PlanInput, request.Plan); err != nil {
+			if err := checkLocked(before.PlanInput, request.Plan); err != nil && !userEdit {
 				return err
 			}
 			result.Before = &before
@@ -298,7 +311,7 @@ func (s *Service) Confirm(ctx context.Context, owner string, request ConfirmRequ
 			if old.Version != proposal.BaseVersion {
 				return ErrVersionConflict
 			}
-			if err := checkLocked(old.PlanInput, proposal.After); err != nil {
+			if err := checkLocked(old.PlanInput, proposal.After); err != nil && !proposal.UserEdit {
 				return err
 			}
 		} else {
@@ -505,4 +518,28 @@ func containsString(values []string, value string) bool {
 		}
 	}
 	return false
+}
+
+// GetProposalOperation is a read-only recovery path when confirmation reached
+// the server but its response never returned an operation ID to the client.
+func (s *Service) GetProposalOperation(ctx context.Context, owner, proposalID string) (Operation, error) {
+	if s.store == nil {
+		return Operation{}, ErrUnavailable
+	}
+	state, err := s.store.Read(ctx, owner)
+	if err != nil {
+		return Operation{}, err
+	}
+	proposal, ok := state.Proposals[proposalID]
+	if !ok {
+		return Operation{}, ErrNotFound
+	}
+	if proposal.OperationID == "" {
+		return Operation{}, ErrUncertain
+	}
+	operation, ok := state.Operations[proposal.OperationID]
+	if !ok || operation.Digest != proposal.Digest {
+		return Operation{}, ErrUncertain
+	}
+	return operation, nil
 }

@@ -16,19 +16,25 @@ type Problem struct {
 	NextAction string `json:"nextAction"`
 }
 
+type SourceUsage struct {
+	SourceReads int `json:"sourceReads"`
+}
+
 type Result[T any] struct {
-	ContractVersion int       `json:"contractVersion"`
-	Status          string    `json:"status"`
-	Data            T         `json:"data"`
-	Coverage        Coverage  `json:"coverage"`
-	Warnings        []Problem `json:"warnings"`
-	Error           *Problem  `json:"error"`
-	ObservedAt      string    `json:"observedAt"`
+	ContractVersion int          `json:"contractVersion"`
+	Status          string       `json:"status"`
+	Data            T            `json:"data"`
+	Coverage        Coverage     `json:"coverage"`
+	Warnings        []Problem    `json:"warnings"`
+	Error           *Problem     `json:"error"`
+	Usage           *SourceUsage `json:"usage,omitempty"`
+	ObservedAt      string       `json:"observedAt"`
 }
 
 type SourceRequest struct {
-	URL           string `json:"url"`
-	MaxCharacters int    `json:"maxCharacters,omitempty"`
+	URL            string `json:"url"`
+	MaxSourceReads int    `json:"maxSourceReads,omitempty"`
+	MaxCharacters  int    `json:"maxCharacters,omitempty"`
 }
 
 type SourceBlock struct {

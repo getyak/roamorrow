@@ -127,6 +127,8 @@ func (r *SourceReader) pinnedDial(ctx context.Context, network, address string) 
 	return r.dialContext(ctx, network, net.JoinHostPort(addresses[0].IP.String(), port))
 }
 
+type sourceReadLimitKey struct{}
+
 func (r *SourceReader) Read(ctx context.Context, req SourceRequest) Result[SourceDocument] {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -137,9 +139,18 @@ func (r *SourceReader) Read(ctx context.Context, req SourceRequest) Result[Sourc
 	if limit < 1000 || limit > 24000 {
 		return sourceFailure(req.URL, "invalid_arguments", "blocked", "none")
 	}
+	maxReads := req.MaxSourceReads
+	if maxReads == 0 {
+		maxReads = 8
+	}
+	if maxReads < 1 || maxReads > 8 {
+		return sourceFailure(req.URL, "invalid_arguments", "blocked", "none")
+	}
+	ctx = context.WithValue(ctx, sourceReadLimitKey{}, maxReads)
 	visited := map[string]bool{}
 	reads := 0
 	result := r.read(ctx, req.URL, "", limit, 0, visited, &reads)
+	result.Usage = &SourceUsage{SourceReads: reads}
 	boundSourceMetadata(&result.Data)
 	if len(result.Data.Blocks) > 128 {
 		result.Data.Blocks = result.Data.Blocks[:128]
@@ -189,7 +200,11 @@ func (r *SourceReader) read(ctx context.Context, raw, parent string, limit, dept
 	if err != nil {
 		return sourceFailure(raw, "source_blocked", "blocked", "provide_content")
 	}
-	if depth > 2 || *reads >= 8 || visited[u.String()] {
+	maxReads, ok := ctx.Value(sourceReadLimitKey{}).(int)
+	if !ok {
+		maxReads = 8
+	}
+	if depth > 2 || *reads >= maxReads || visited[u.String()] {
 		return sourceFailure(raw, "budget_exhausted", "partial", "provide_content")
 	}
 	visited[u.String()] = true
@@ -246,6 +261,9 @@ func (r *SourceReader) read(ctx context.Context, raw, parent string, limit, dept
 	if tooLarge {
 		body = body[:5<<20]
 	}
+	var truncatedHTML bool
+	body, truncatedHTML = boundedHTML(body)
+	tooLarge = tooLarge || truncatedHTML
 	doc, err := html.Parse(strings.NewReader(string(body)))
 	if err != nil {
 		return sourceFailure(raw, "extraction_incomplete", "partial", "provide_content")
@@ -253,6 +271,7 @@ func (r *SourceReader) read(ctx context.Context, raw, parent string, limit, dept
 	data := SourceDocument{ID: "src_" + hashText(u.String() + string(body))[:24], ContentHash: hashText(string(body)), DisplayURL: DisplayURL(raw), ParentSourceID: parent, AccessStatus: "read", Trust: "untrusted_source", Blocks: []SourceBlock{}, References: []string{}, Children: []SourceDocument{}}
 	var main *html.Node
 	var frames []string
+	omittedFrames := false
 	var scan func(*html.Node)
 	scan = func(n *html.Node) {
 		if n.Type == html.ElementNode {
@@ -266,7 +285,11 @@ func (r *SourceReader) read(ctx context.Context, raw, parent string, limit, dept
 				for _, a := range n.Attr {
 					if a.Key == "src" && a.Val != "" {
 						if ref, e := url.Parse(a.Val); e == nil {
-							frames = append(frames, response.Request.URL.ResolveReference(ref).String())
+							if len(frames) < 8 {
+								frames = append(frames, response.Request.URL.ResolveReference(ref).String())
+							} else {
+								omittedFrames = true
+							}
 						}
 					}
 				}
@@ -302,11 +325,15 @@ func (r *SourceReader) read(ctx context.Context, raw, parent string, limit, dept
 		for _, part := range strings.Split(text, "\n") {
 			part = strings.TrimSpace(part)
 			if part != "" {
+				if len(data.Blocks) >= 128 {
+					tooLarge = true
+					break
+				}
 				data.Blocks = append(data.Blocks, SourceBlock{ID: "b_" + hashText(part)[:20], SourceID: data.ID, Text: part})
 			}
 		}
 	}
-	incompleteEmbed := false
+	incompleteEmbed := omittedFrames
 	for _, frame := range frames {
 		child := r.read(ctx, frame, data.ID, limit, depth+1, visited, reads)
 		if child.Coverage.Kind != "complete" {
@@ -423,5 +450,32 @@ func boundSourceMetadata(d *SourceDocument) {
 	}
 	for i := range d.Children {
 		boundSourceMetadata(&d.Children[i])
+	}
+}
+
+// Bound DOM construction before parsing. A small public response may otherwise
+// expand into hundreds of thousands of nodes and iframe failure documents.
+func boundedHTML(body []byte) ([]byte, bool) {
+	tokenizer := html.NewTokenizer(strings.NewReader(string(body)))
+	consumed, depth := 0, 0
+	for count := 0; ; count++ {
+		kind := tokenizer.Next()
+		if kind == html.ErrorToken {
+			return body, false
+		}
+		consumed += len(tokenizer.Raw())
+		if kind == html.StartTagToken {
+			name, _ := tokenizer.TagName()
+			switch string(name) {
+			case "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr":
+			default:
+				depth++
+			}
+		} else if kind == html.EndTagToken && depth > 0 {
+			depth--
+		}
+		if count >= 50000 || depth > 256 {
+			return body[:min(consumed, len(body))], true
+		}
 	}
 }

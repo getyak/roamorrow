@@ -67,9 +67,9 @@ func (s *Server) registerTravel(r *gin.Engine) {
 	}
 	for _, route := range []struct{ method, path string }{
 		{"GET", "/capabilities"}, {"POST", "/source"}, {"POST", "/tools/call"},
-		{"POST", "/plans/preview"}, {"POST", "/proposals/confirm"}, {"GET", "/plans"}, {"GET", "/plans/:id"},
-		{"POST", "/calendar/list"}, {"POST", "/calendar/preview"}, {"POST", "/calendar/confirm"}, {"GET", "/calendar/bindings"},
-		{"GET", "/operations/:id"}, {"POST", "/operations/:id/reconcile"},
+		{"POST", "/plans/preview-user-edit"}, {"POST", "/plans/preview"}, {"POST", "/proposals/confirm"}, {"GET", "/plans"}, {"GET", "/plans/:id"},
+		{"POST", "/calendar/bindings/preview-delete"}, {"POST", "/calendar/list"}, {"POST", "/calendar/preview"}, {"POST", "/calendar/confirm"}, {"GET", "/calendar/bindings"},
+		{"GET", "/proposals/:id/operation"}, {"GET", "/operations"}, {"GET", "/operations/:id"}, {"POST", "/operations/:id/reconcile"},
 	} {
 		group.Handle(route.method, route.path, serve)
 	}

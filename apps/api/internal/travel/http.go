@@ -151,6 +151,23 @@ func (h *HTTP) ServeOwner(w http.ResponseWriter, r *http.Request, owner string) 
 		travelJSON(w, 200, page)
 		return
 	}
+	if r.Method == http.MethodPost && path == "/calendar/bindings/preview-delete" {
+		var body struct {
+			Binding        CalendarBinding `json:"binding"`
+			IdempotencyKey string          `json:"idempotencyKey"`
+		}
+		if err := decodeRequest(w, r, &body); err != nil {
+			travelError(w, err)
+			return
+		}
+		proposal, err := h.service.PreviewBoundCalendarDelete(r.Context(), owner, body.Binding, body.IdempotencyKey)
+		if err != nil {
+			travelError(w, err)
+			return
+		}
+		travelJSON(w, 200, proposal)
+		return
+	}
 	if r.Method == http.MethodPost && path == "/calendar/preview" {
 		var body struct {
 			CalendarPreviewRequest
@@ -205,7 +222,7 @@ func (h *HTTP) ServeOwner(w http.ResponseWriter, r *http.Request, owner string) 
 		travelJSON(w, 200, op)
 		return
 	}
-	if r.Method == http.MethodPost && path == "/plans/preview" {
+	if r.Method == http.MethodPost && (path == "/plans/preview" || path == "/plans/preview-user-edit") {
 		var body struct {
 			PlanPreviewRequest
 			IdempotencyKey string `json:"idempotencyKey"`
@@ -214,7 +231,13 @@ func (h *HTTP) ServeOwner(w http.ResponseWriter, r *http.Request, owner string) 
 			travelError(w, err)
 			return
 		}
-		proposal, err := h.service.PreviewPlan(r.Context(), owner, body.PlanPreviewRequest, body.IdempotencyKey)
+		var proposal Proposal
+		var err error
+		if path == "/plans/preview-user-edit" {
+			proposal, err = h.service.PreviewUserPlan(r.Context(), owner, body.PlanPreviewRequest, body.IdempotencyKey)
+		} else {
+			proposal, err = h.service.PreviewPlan(r.Context(), owner, body.PlanPreviewRequest, body.IdempotencyKey)
+		}
 		if err != nil {
 			travelError(w, err)
 			return
@@ -262,6 +285,36 @@ func (h *HTTP) ServeOwner(w http.ResponseWriter, r *http.Request, owner string) 
 			return plans[i].UpdatedAt > plans[j].UpdatedAt
 		})
 		travelJSON(w, 200, map[string]any{"plans": plans})
+		return
+	}
+	if r.Method == http.MethodGet && strings.HasPrefix(path, "/proposals/") && strings.HasSuffix(path, "/operation") {
+		id := strings.TrimSuffix(strings.TrimPrefix(path, "/proposals/"), "/operation")
+		operation, err := h.service.GetProposalOperation(r.Context(), owner, id)
+		if err != nil {
+			travelError(w, err)
+			return
+		}
+		travelJSON(w, 200, operation)
+		return
+	}
+	if r.Method == http.MethodGet && path == "/operations" {
+		state, err := h.service.store.Read(r.Context(), owner)
+		if err != nil {
+			travelError(w, err)
+			return
+		}
+		operations := []map[string]string{}
+		for _, op := range state.Operations {
+			if op.State == "uncertain" || op.State == "executing" || op.State == "partial" {
+				operations = append(operations, map[string]string{"id": op.ID, "proposalId": op.ProposalID, "state": op.State, "readbackStatus": op.ReadbackStatus})
+			}
+		}
+		sort.Slice(operations, func(i, j int) bool { return operations[i]["id"] < operations[j]["id"] })
+		hasMore := len(operations) > 100
+		if hasMore {
+			operations = operations[:100]
+		}
+		travelJSON(w, 200, map[string]any{"operations": operations, "hasMore": hasMore})
 		return
 	}
 	if r.Method == http.MethodGet && strings.HasPrefix(path, "/operations/") {

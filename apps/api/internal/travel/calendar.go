@@ -14,7 +14,7 @@ func (s *Service) PreviewCalendar(ctx context.Context, owner string, request Cal
 	if owner == "" || s.store == nil || s.calendar == nil {
 		return result, ErrUnavailable
 	}
-	if !validKey(key) || ValidatePlan(request.Plan) != nil || request.SourceID == "" || request.SourceVersion < 1 || (request.SourceKind != "draft" && request.SourceKind != "itinerary") || request.CalendarRef == "" || len(request.CalendarRef) > 256 || len(request.Changes) < 1 || len(request.Changes) > 10 {
+	if !validKey(key) || ValidatePlan(request.Plan) != nil || request.SourceID == "" || request.SourceVersion < 1 || (request.SourceKind != "draft" && request.SourceKind != "itinerary" && request.SourceKind != "binding") || request.CalendarRef == "" || len(request.CalendarRef) > 256 || len(request.Changes) < 1 || len(request.Changes) > 10 {
 		return result, ErrInvalidArguments
 	}
 	if err := s.calendar.CheckAccess(ctx, owner, true); err != nil {
@@ -39,6 +39,14 @@ func (s *Service) PreviewCalendar(ctx context.Context, owner string, request Cal
 		}
 		if plan.Version != request.SourceVersion || canonicalHash(plan.PlanInput) != canonicalHash(request.Plan) {
 			return result, ErrVersionConflict
+		}
+	}
+	if request.SourceKind == "binding" {
+		binding, ok := state.Bindings[request.SourceID]
+		operation, exists := state.Operations[binding.OperationID]
+		original, present := state.Proposals[operation.ProposalID]
+		if !ok || !exists || !present || original.Calendar == nil || request.SourceVersion != 1 || len(request.Changes) != 1 || request.Changes[0].Action != "delete" || request.Changes[0].StopID != binding.StopID || request.CalendarRef != binding.CalendarRef || canonicalHash(request.Plan) != canonicalHash(original.After) {
+			return result, ErrNotFound
 		}
 	}
 	stops := map[string]PlanStop{}
@@ -348,7 +356,9 @@ func (s *Service) persistCalendarReceipt(ctx context.Context, owner string, oper
 				operation.Items[i] = stored.Items[i]
 				continue
 			}
-			if item.State != "succeeded" {
+			if item.State != "succeeded" || i < len(stored.Items) && stored.Items[i].State == "succeeded" {
+				// Binding changes commit with the first successful receipt. A
+				// duplicate/late receipt must not undo a later adoption/removal.
 				continue
 			}
 			key := calendarBindingKey(calendar.StablePlanID, item.Change.StopID, calendar.CalendarRef)
@@ -496,4 +506,30 @@ func ValidateCalendarRange(value CalendarRange) error {
 		return ErrInvalidArguments
 	}
 	return nil
+}
+
+// PreviewBoundCalendarDelete keeps calendar cleanup available after the local
+// research/draft was deleted. The original server intent is the source of truth.
+func (s *Service) PreviewBoundCalendarDelete(ctx context.Context, owner string, selected CalendarBinding, idempotencyKey string) (Proposal, error) {
+	if s.store == nil {
+		return Proposal{}, ErrUnavailable
+	}
+	state, err := s.store.Read(ctx, owner)
+	if err != nil {
+		return Proposal{}, err
+	}
+	key := calendarBindingKey(selected.StablePlanID, selected.StopID, selected.CalendarRef)
+	binding, ok := state.Bindings[key]
+	if !ok || binding.ProviderEventRef != selected.ProviderEventRef {
+		return Proposal{}, ErrNotFound
+	}
+	operation, ok := state.Operations[binding.OperationID]
+	if !ok {
+		return Proposal{}, ErrNotFound
+	}
+	original, ok := state.Proposals[operation.ProposalID]
+	if !ok || original.Calendar == nil {
+		return Proposal{}, ErrNotFound
+	}
+	return s.PreviewCalendar(ctx, owner, CalendarPreviewRequest{SourceKind: "binding", SourceID: key, SourceVersion: 1, ContextRevision: 1, Plan: original.After, CalendarRef: binding.CalendarRef, Changes: []CalendarChange{{StopID: binding.StopID, Action: "delete", EventRef: binding.ProviderEventRef}}}, idempotencyKey)
 }

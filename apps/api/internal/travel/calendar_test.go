@@ -281,3 +281,39 @@ func TestCalendarA33EquivalentProviderTimestampFormatsAreVerified(t *testing.T) 
 		t.Fatal("changed instant falsely verified")
 	}
 }
+
+func TestCalendarA51DeletedDraftKeepsBindingAndSeparateRemovalPreview(t *testing.T) {
+	s, store, p := calendarService()
+	ctx := context.Background()
+	proposal, err := s.PreviewCalendar(ctx, "owner", calendarFixture(), "initial-preview")
+	if err != nil {
+		t.Fatal(err)
+	}
+	op, err := s.ConfirmCalendar(ctx, "owner", ConfirmRequest{ProposalID: proposal.ID, Digest: proposal.Digest, IdempotencyKey: "initial-confirm"})
+	if err != nil || op.State != "succeeded" {
+		t.Fatal(err, op.State)
+	}
+	state, _ := store.Read(ctx, "owner")
+	var binding CalendarBinding
+	for _, b := range state.Bindings {
+		binding = b
+	}
+	removal, err := s.PreviewBoundCalendarDelete(ctx, "owner", binding, "remove-preview")
+	if err != nil || removal.Calendar.Items[0].Before == nil || removal.Calendar.Items[0].After != nil || len(p.events) != 1 {
+		t.Fatal("removal preview changed or lost external event", err)
+	}
+	if _, err := s.PreviewBoundCalendarDelete(ctx, "other", binding, "remove-other"); !errors.Is(err, ErrNotFound) {
+		t.Fatal("binding leaked across owner", err)
+	}
+	removed, err := s.ConfirmCalendar(ctx, "owner", ConfirmRequest{ProposalID: removal.ID, Digest: removal.Digest, ContextRevision: removal.ContextRevision, IdempotencyKey: "remove-confirm"})
+	if err != nil || removed.State != "succeeded" || len(p.events) != 0 {
+		t.Fatal("separately confirmed removal failed", err, removed.State)
+	}
+	if err := s.persistCalendarReceipt(ctx, "owner", op, *proposal.Calendar); err != nil {
+		t.Fatal(err)
+	}
+	latest, _ := store.Read(ctx, "owner")
+	if len(latest.Bindings) != 0 {
+		t.Fatal("late original receipt resurrected deleted calendar binding")
+	}
+}

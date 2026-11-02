@@ -184,7 +184,7 @@ func TestPlanA21A36TransactionFailureDoesNotConsumeOrWrite(t *testing.T) {
 	}
 }
 
-func TestPlanA11A20A42A47UndatedCandidateNeedsNoFabricatedExperience(t *testing.T) {
+func TestPlanA11A20A42UndatedCandidateNeedsNoFabricatedExperience(t *testing.T) {
 	s, _ := testService()
 	op := adopt(t, s, "owner-a", fixturePlan())
 	stop := op.Plan.Days[0].Stops[0]
@@ -232,5 +232,50 @@ func TestPlanA19NativeTitleAndPlaceLocksSurviveAuthority(t *testing.T) {
 	changed.Days[0].Stops[0].Place = &place
 	if err := checkLocked(p, changed); !errors.Is(err, ErrLockedField) {
 		t.Fatal("place lock not enforced", err)
+	}
+}
+
+func TestPlanA24A33ProposalLookupRecoversLostConfirmationReceipt(t *testing.T) {
+	s, _ := testService()
+	ctx := context.Background()
+	proposal, err := s.PreviewPlan(ctx, "owner", PlanPreviewRequest{Plan: fixturePlan()}, "lookup-preview")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetProposalOperation(ctx, "owner", proposal.ID); !errors.Is(err, ErrUncertain) {
+		t.Fatal("unsubmitted preview claimed a result", err)
+	}
+	confirmed, err := s.Confirm(ctx, "owner", ConfirmRequest{ProposalID: proposal.ID, Digest: proposal.Digest, IdempotencyKey: "lookup-confirm"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := s.GetProposalOperation(ctx, "owner", proposal.ID)
+	if err != nil || recovered.ID != confirmed.ID {
+		t.Fatal("lost response cannot be resolved by proposal", err)
+	}
+	if _, err := s.GetProposalOperation(ctx, "other", proposal.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatal("lookup disclosed other owner", err)
+	}
+}
+
+func TestPlanA19OnlyTrustedUserPreviewCanChangeLockedFields(t *testing.T) {
+	s, _ := testService()
+	ctx := context.Background()
+	p := fixturePlan()
+	p.Days[0].Stops[0].LockedFields = []string{"title"}
+	old := adopt(t, s, "owner", p)
+	changed := fixturePlan()
+	changed.Days[0].Stops[0].Title = "User edited title"
+	changed.Days[0].Stops[0].LockedFields = []string{"title"}
+	request := PlanPreviewRequest{TargetID: old.Plan.ID, ExpectedVersion: old.Plan.Version, Plan: changed}
+	if _, err := s.PreviewPlan(ctx, "owner", request, "model-locked"); !errors.Is(err, ErrLockedField) {
+		t.Fatal("model bypassed lock", err)
+	}
+	proposal, err := s.PreviewUserPlan(ctx, "owner", request, "user-locked")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Confirm(ctx, "owner", ConfirmRequest{ProposalID: proposal.ID, Digest: proposal.Digest, IdempotencyKey: "user-confirm"}); err != nil {
+		t.Fatal("trusted preview could not apply explicit user edit", err)
 	}
 }
