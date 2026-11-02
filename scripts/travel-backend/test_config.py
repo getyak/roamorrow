@@ -4,6 +4,8 @@ import tempfile
 import unittest
 import plistlib
 import zipfile
+import io
+import json
 
 
 def module(name):
@@ -58,6 +60,20 @@ class RuntimeConfigTests(unittest.TestCase):
         self.assertNotIn(values['SUPABASE_ANON_KEY'],str(receipt))
         write('unconfigured executable')
         with self.assertRaises(ValueError):receipt_module.verify_archive(ipa,values,'a'*40)
+
+    def test_public_probe_requires_body_and_exact_revision(self):
+        class Response(io.BytesIO):
+            def __init__(self,code,data):super().__init__(json.dumps(data).encode());self.code=code
+        class Opener:
+            def __init__(self,blocked=False):self.blocked=blocked
+            def open(inner,request,timeout):
+                if request.full_url.endswith('/readyz'):return Response(200,{'status':'ready','revision':'a'*40})
+                if request.full_url.endswith('/plans'):return Response(401,{'error':'unauthorized'})
+                self.assertIn('japan.travel',json.loads(request.data)['url'])
+                return Response(200,{'contractVersion':1,'status':'blocked' if inner.blocked else 'partial','data':{'contentBlocks':[] if inner.blocked else [{'text':'fixture body'}]}})
+        self.assertTrue(self.probe.run_probe('https://api.example.test','a'*40,Opener())['publicSourceContract'])
+        with self.assertRaises(RuntimeError):self.probe.run_probe('https://api.example.test','b'*40,Opener())
+        with self.assertRaises(RuntimeError):self.probe.run_probe('https://api.example.test','a'*40,Opener(blocked=True))
 
 
 if __name__=='__main__':unittest.main()

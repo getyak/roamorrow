@@ -40,7 +40,7 @@ def run_probe(origin, revision, opener=None):
     ready=request('/readyz')
     if ready.get('status')!='ready' or ready.get('revision')!=revision:raise RuntimeError('Backend readiness/revision does not match this release')
     request('/v1/travel/plans',expected=401)
-    result=request('/v1/travel/public-source',{'url':'https://example.com','maxSourceReads':1,'maxCharacters':1000})
+    result=request('/v1/travel/public-source',{'url':'https://www.japan.travel/en/destinations/kansai/kyoto/','maxSourceReads':1,'maxCharacters':1000})
     if result.get('contractVersion')!=1 or result.get('status') not in ['ok','partial'] or not result.get('data',{}).get('contentBlocks'):
         raise RuntimeError('Public source contract not usable')
     return {'ready':True,'sourceRevision':revision,'publicSourceContract':True,'unauthorizedPlansRejected':True}
