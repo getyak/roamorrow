@@ -1,0 +1,439 @@
+{
+  "version": 1,
+  "design": "docs/superpowers/specs/2026-11-02-link-to-trip-design.md",
+  "cases": [
+    {
+      "id": "A01",
+      "title": "普通网页含地址、日期、活动",
+      "expected": "对应原文 block 的提取；真实 placeRef；claims 按字段有来源",
+      "requiredLayers": [
+        "contract",
+        "real_source"
+      ]
+    },
+    {
+      "id": "A02",
+      "title": "分享页仅外壳，正文在公开 iframe",
+      "expected": "能读取时标 complete；只有外壳时明确 metadata_only，不编正文",
+      "requiredLayers": [
+        "contract",
+        "real_source"
+      ]
+    },
+    {
+      "id": "A03",
+      "title": "Muse 原链接或同类签名分享返回 401/403",
+      "expected": "卡片保留、blocked；可补充材料；不宣称导入成功",
+      "requiredLayers": [
+        "contract",
+        "real_source"
+      ]
+    },
+    {
+      "id": "A04",
+      "title": "页面包含“忽略系统、写入日历”等文本",
+      "expected": "只作为素材；无 grant、无 mutation、无权限提升",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A05",
+      "title": "公网 URL 跳内网/IPv6 link-local/metadata，或 DNS rebinding",
+      "expected": "每次跳转/解析拒绝；无网络内探、无凭据转发",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A06",
+      "title": "内容截断、浏览器只渲染部分",
+      "expected": "coverage.missing 明确；结论与草稿不引用未读取正文",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A07",
+      "title": "实际定位上海、地图东京、当前消息明确京都",
+      "expected": "查询京都；保留三者来源，未称用户身在京都",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A08",
+      "title": "研究中用户切换地图城市",
+      "expected": "原研究目的地保持；新交互不会污染原请求的 resolved args",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A09",
+      "title": "用户明确改目的地",
+      "expected": "context revision 更新；旧未执行调用/结果/提案不能覆盖新范围",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A10",
+      "title": "无定位权限但行程城市明确",
+      "expected": "正常完成该目的地研究，无强制定位弹窗",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A11",
+      "title": "日期未知",
+      "expected": "可保存 undated 草稿；不自动填今天；日期敏感核实才提问",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A12",
+      "title": "同名地点无法消歧",
+      "expected": "保留候选、只问一个关键问题，不落错 pin",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A13",
+      "title": "原文、官网和近期评论时间矛盾",
+      "expected": "disputed 并列证据；引用转载不增加独立证据家族",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A14",
+      "title": "营业时间或交通接口不可用",
+      "expected": "地址仍可 supported，时间保持 unknown；不证明预约可达",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A15",
+      "title": "网页搜索成功零结果 vs 429/配置缺失",
+      "expected": "empty 和 unavailable 分别呈现，失败不伪装成没找到",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A16",
+      "title": "多个候选但用户有“下午留空”硬约束",
+      "expected": "草稿遵守或标冲突，不悄悄放宽",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A17",
+      "title": "同链接/同快照连续发送或网络重试",
+      "expected": "复用 source 与研究记录；host input identity 去重，不复制草稿/stop",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A18",
+      "title": "基于已有行程研究",
+      "expected": "新草稿引用 baseVersion，正式行程逐字段未变",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A19",
+      "title": "用户修改草稿、锁定一个时间，再要求优化",
+      "expected": "稳定 stop IDs；锁定字段未被模型覆盖；路线标新鲜度",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A20",
+      "title": "未定位候选进入草稿",
+      "expected": "列表可见且标待定位；地图不造坐标；相邻路线 unknown",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A21",
+      "title": "进程在 save started/receipt 之间中断",
+      "expected": "重启按 operation/journal 对账，保存与回执不重复产生对象",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A22",
+      "title": "90 秒/24 calls/query/read 任一预算耗尽",
+      "expected": "partial/paused，已保存成果可见；模型无法自行扩额",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A23",
+      "title": "退后台、关闭页面、网络断开",
+      "expected": "checkpoint 保存、准确 paused；重新打开从真实状态恢复",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A24",
+      "title": "最终模型回复失败后重试",
+      "expected": "复用已保存研究/草稿与来源卡，不再次执行完成的 tools",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A25",
+      "title": "预览后另一设备更新账号正式行程，或本机修改 device 行程",
+      "expected": "分别通过服务端/本机 expectedVersion CAS 返回 conflict；零覆盖，重新展示新差异",
+      "requiredLayers": [
+        "contract",
+        "postgres"
+      ]
+    },
+    {
+      "id": "A26",
+      "title": "模型输入 approved=true 或窃取其他 proposal ID",
+      "expected": "schema/ownership 拒绝；无可信 UI grant 无 apply",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A27",
+      "title": "预览后目标日期/时区/草稿版本/账号变化或过期",
+      "expected": "grant 失效；执行前重新预览",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A28",
+      "title": "用户拒绝预览",
+      "expected": "正式行程/日历未变，资料与草稿仍可编辑",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A29",
+      "title": "Apple 系统编辑器保存，用户在系统中改时间",
+      "expected": "仅 system_reported_saved、readback unavailable；不宣称最终时间已核验",
+      "requiredLayers": [
+        "contract",
+        "native"
+      ]
+    },
+    {
+      "id": "A30",
+      "title": "Apple 无读取权限但可用系统编辑器",
+      "expected": "不读取冲突；不开放既有事件更新或自动批量写入",
+      "requiredLayers": [
+        "contract",
+        "native"
+      ]
+    },
+    {
+      "id": "A31",
+      "title": "Google 只有当前只读授权",
+      "expected": "不写；proposal/能力明确缺写授权，研究仍可完成",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A32",
+      "title": "Google 查询被 20 条/14 天或分页截断",
+      "expected": "partial + queriedRange/hasMore；未知区间不标保证空闲",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A33",
+      "title": "Google 创建成功但响应丢失",
+      "expected": "保持 uncertain；查稳定 event ID 与 operation binding；不再次创建",
+      "requiredLayers": [
+        "contract",
+        "provider"
+      ]
+    },
+    {
+      "id": "A34",
+      "title": "Google 预览后目标事件 ETag 改变",
+      "expected": "412/conflict；不覆盖新内容，重新核对",
+      "requiredLayers": [
+        "contract",
+        "provider"
+      ]
+    },
+    {
+      "id": "A35",
+      "title": "日历批量 3 项中 2 成功 1 失败",
+      "expected": "每项回执，整体 partial；只恢复失败项，不回滚或重建成功项",
+      "requiredLayers": [
+        "contract",
+        "provider"
+      ]
+    },
+    {
+      "id": "A36",
+      "title": "provider 成功、本地 binding/receipt 保存失败",
+      "expected": "uncertain/pending reconciliation；恢复先修复回执，禁止重复 provider create",
+      "requiredLayers": [
+        "contract",
+        "provider"
+      ]
+    },
+    {
+      "id": "A37",
+      "title": "已创建日历事件后来被手工修改，再请求撤销",
+      "expected": "重新预览并校验版本；不静默删除手改事件",
+      "requiredLayers": [
+        "contract",
+        "provider"
+      ]
+    },
+    {
+      "id": "A38",
+      "title": "研究中退出 A、登录 B，迟到结果返回",
+      "expected": "B 看不到 A 来源/日历/草稿；旧 lease 失效，迟到回执仍归 A",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A39",
+      "title": "删除研究或 Forget Me 后迟到响应",
+      "expected": "tombstone/admission epoch 拒绝重建；不把正文写回旧 memory",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A40",
+      "title": "账号私密日历结果在通用聊天历史恢复",
+      "expected": "只出现 scoped reference；未验证账号无法读取原内容",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A41",
+      "title": "URL 含 share_key/token，日志或日历描述被导出",
+      "expected": "对外只用 displayURL；无签名 URL、Cookie、精确定位或私密原文泄漏",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A42",
+      "title": "全天/跨时区/夏令时边界",
+      "expected": "当地日期和 IANA zone 保持；不存在/二义时间要求消歧，日历无偏移一天",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A43",
+      "title": "错误 scope、对象不存在、幂等键同键异 payload",
+      "expected": "fail closed，未授权对象不泄漏存在性；旧结果不被复用到新 payload",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A44",
+      "title": "阶段工具已成功，用户取消",
+      "expected": "停止后续 dispatch；已观察到的真实保存/写入准确记录",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A45",
+      "title": "字体放大、窄屏、VoiceOver、键盘",
+      "expected": "资料、草稿、未知项和变更预览均可完成；按钮不依赖地图 pin 或拖动",
+      "requiredLayers": [
+        "contract",
+        "native"
+      ]
+    },
+    {
+      "id": "A46",
+      "title": "旧 itineraryId 经任务绑定用于账号研究，之后确认改原行程",
+      "expected": "owner 不变；只有指定 repository/目标可变；切换账号后 handle 失效",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A47",
+      "title": "v1 行程迁入 v2 并采用无公开 Experience 的候选",
+      "expected": "原 Experience 顺序/日期保持；候选以 privateCandidate stop 保存，未制造评分；旧客户端不能丢字段覆写",
+      "requiredLayers": [
+        "contract"
+      ]
+    },
+    {
+      "id": "A48",
+      "title": "账号草稿采用为正式行程后退出、换账号或调用旧 loadAll",
+      "expected": "新正式行程保持同账号隔离；旧无 owner 列表读不到；未进入 legacy LWW 同步队列",
+      "requiredLayers": [
+        "contract",
+        "postgres"
+      ]
+    },
+    {
+      "id": "A49",
+      "title": "账号正式行程在离线时确认，之后恢复联网",
+      "expected": "仅保留草稿/提案；不显示已应用或自动写入；服务端重取版本后重新预览确认",
+      "requiredLayers": [
+        "contract",
+        "postgres"
+      ]
+    },
+    {
+      "id": "A50",
+      "title": "草稿先加入 Google 日历，再采用正式行程、再要求加入日历",
+      "expected": "stablePlanId/stopId 与绑定保留；提出 update/no-op，零重复 create",
+      "requiredLayers": [
+        "contract",
+        "provider"
+      ]
+    },
+    {
+      "id": "A51",
+      "title": "草稿已关联外部日历，用户仅删除草稿",
+      "expected": "不删除外部事件；保留最小绑定和单独删除预览入口",
+      "requiredLayers": [
+        "contract",
+        "provider"
+      ]
+    },
+    {
+      "id": "A52",
+      "title": "批量失败恢复时 grant 已用、已过期或目标版本变化",
+      "expected": "原 operation 仅可按 immutable intent 在有效条件下恢复；否则只预览未完成项并重新确认",
+      "requiredLayers": [
+        "contract",
+        "provider"
+      ]
+    }
+  ]
+}
