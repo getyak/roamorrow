@@ -228,18 +228,24 @@ jobs:
           echo "--- pbxproj after patch ---"
           grep "CURRENT_PROJECT_VERSION\|MARKETING_VERSION" apps/ios/SoloCompass.xcodeproj/project.pbxproj
 
-
       # ── 7. Write .env from GitHub Secrets ────────────────────────────────
       - name: Create .env from secrets
         env:
-          DEEPSEEK_API_KEY:    ${{ secrets.DEEPSEEK_API_KEY }}
-          DEEPSEEK_BASE_URL:   ${{ secrets.DEEPSEEK_BASE_URL }}
-          SENTRY_DSN:          ${{ secrets.SENTRY_DSN }}
-          DEVELOPMENT_TEAM:    ${{ secrets.DEVELOPMENT_TEAM }}
-          AMAP_API_KEY:        ${{ secrets.AMAP_API_KEY }}
-          FOURSQUARE_API_KEY:  ${{ secrets.FOURSQUARE_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          DEEPSEEK_BASE_URL: ${{ secrets.DEEPSEEK_BASE_URL }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          DEVELOPMENT_TEAM: ${{ secrets.DEVELOPMENT_TEAM }}
+          AMAP_API_KEY: ${{ secrets.AMAP_API_KEY }}
+          FOURSQUARE_API_KEY: ${{ secrets.FOURSQUARE_API_KEY }}
           OPENWEATHER_API_KEY: ${{ secrets.OPENWEATHER_API_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SOLO_HARNESS_BASE_URL: ${{ vars.SOLO_HARNESS_BASE_URL }}
         run: |
+          set -euo pipefail
+          : "${SUPABASE_URL:?Set the project-owned Supabase URL}"
+          : "${SUPABASE_ANON_KEY:?Set the project-owned public anon key}"
+          : "${SOLO_HARNESS_BASE_URL:?Set the verified public research API origin}"
           printf 'DEEPSEEK_API_KEY=%s\n'    "${DEEPSEEK_API_KEY}" > .env
           printf 'DEEPSEEK_BASE_URL=%s\n'   "${DEEPSEEK_BASE_URL:-https://api.deepseek.com/v1}" >> .env
           # All built-in routes ship on deepseek-flash; the model is not
@@ -251,7 +257,20 @@ jobs:
           printf 'FOURSQUARE_API_KEY=%s\n'  "${FOURSQUARE_API_KEY}" >> .env
           printf 'OPENWEATHER_API_KEY=%s\n' "${OPENWEATHER_API_KEY}" >> .env
           printf 'DEVELOPMENT_TEAM=%s\n'    "${DEVELOPMENT_TEAM}" >> .env
+          printf 'SUPABASE_URL=%s\n'        "${SUPABASE_URL}" >> .env
+          printf 'SUPABASE_ANON_KEY=%s\n'   "${SUPABASE_ANON_KEY}" >> .env
+          printf 'SOLO_HARNESS_BASE_URL=%s\n' "${SOLO_HARNESS_BASE_URL}" >> .env
           echo ".env written ($(wc -l < .env) lines)"
+
+      # A GitHub-hosted runner has no tailnet membership. This proves the same
+      # HTTPS API origin is reachable by external beta devices, is running this
+      # exact source, reads public content and rejects unauthorized plan reads.
+      - name: Verify public research backend before signing or upload
+        env:
+          SOLO_HARNESS_BASE_URL: ${{ vars.SOLO_HARNESS_BASE_URL }}
+        run: |
+          python3 scripts/travel-backend/probe.py \
+            --origin "$SOLO_HARNESS_BASE_URL" --revision "$GITHUB_SHA"
 
       # ── 7b. Re-seed GeneratedSecrets.swift with REAL .env values ─────────
       # The pre-seed at step 4b ran before .env existed → it emitted empty
@@ -315,25 +334,25 @@ jobs:
       # ── 9. Run Fastlane ──────────────────────────────────────────────────
       - name: Run Fastlane
         env:
-          DEVELOPMENT_TEAM:                     ${{ secrets.DEVELOPMENT_TEAM }}
-          APP_STORE_CONNECT_API_KEY_ID:         ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
-          APP_STORE_CONNECT_ISSUER_ID:          ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-          APP_STORE_CONNECT_API_KEY_CONTENT:    ${{ secrets.APP_STORE_CONNECT_API_KEY_CONTENT }}
-          MATCH_PASSWORD:                       ${{ secrets.MATCH_PASSWORD }}
-          MATCH_KEYCHAIN_PASSWORD:              ${{ secrets.MATCH_KEYCHAIN_PASSWORD }}
+          DEVELOPMENT_TEAM: ${{ secrets.DEVELOPMENT_TEAM }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_CONTENT: ${{ secrets.APP_STORE_CONNECT_API_KEY_CONTENT }}
+          MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+          MATCH_KEYCHAIN_PASSWORD: ${{ secrets.MATCH_KEYCHAIN_PASSWORD }}
           # MATCH_GIT_URL is exported (normalized to the alias host) into
           # $GITHUB_ENV by the "Setup match SSH key" step. Do NOT re-declare it
           # here — a step-level env would override the normalized value with the
           # raw secret and reintroduce the github.com Permission-denied failure.
-          MATCH_GIT_BRANCH:                     ${{ secrets.MATCH_GIT_BRANCH }}
-          FASTLANE_USER:                        ${{ secrets.FASTLANE_USER }}
-          GH_TOKEN:                             ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REF_NAME:                      ${{ steps.version.outputs.release_tag }}
-          GITHUB_REF_TYPE:                      tag
-          RELEASE_VERSION:                      ${{ steps.version.outputs.release_version }}
-          RELEASE_CHANGELOG_FILE:               ${{ steps.changelog.outputs.changelog_path }}
-          FASTLANE_XCODE_LIST_TIMEOUT:          "120"
-          FASTLANE_SKIP_UPDATE_CHECK:           "1"
+          MATCH_GIT_BRANCH: ${{ secrets.MATCH_GIT_BRANCH }}
+          FASTLANE_USER: ${{ secrets.FASTLANE_USER }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REF_NAME: ${{ steps.version.outputs.release_tag }}
+          GITHUB_REF_TYPE: tag
+          RELEASE_VERSION: ${{ steps.version.outputs.release_version }}
+          RELEASE_CHANGELOG_FILE: ${{ steps.changelog.outputs.changelog_path }}
+          FASTLANE_XCODE_LIST_TIMEOUT: "120"
+          FASTLANE_SKIP_UPDATE_CHECK: "1"
         run: |
           LANE="${{ github.event.inputs.lane || 'beta' }}"
           echo "Running lane=$LANE for version=$RELEASE_VERSION"

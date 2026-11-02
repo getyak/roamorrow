@@ -81,6 +81,11 @@ jobs:
           bash -n scripts/sc-executor/run.sh
           bash -n scripts/user-story-rubric/run.sh
           bash -n scripts/qa/two-sim-friend-loop.sh
+          bash -n scripts/travel-backend/up.sh
+          bash -n scripts/travel-backend/pause.sh
+
+      - name: Public beta runtime configuration contracts
+        run: python3 -m unittest discover -s scripts/travel-backend -p 'test_*.py'
 
   go-security:
     name: Go test + vulnerability scan

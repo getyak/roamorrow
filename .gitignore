@@ -125,3 +125,6 @@ apps/ios/SoloCompass/Resources/JSON/seed_experiences.json.backup
 # Generated browser verification evidence
 **/.playwright-cli/
 apps/web/output/
+
+# Private persistent travel beta runtime
+deploy/travel.runtime-env

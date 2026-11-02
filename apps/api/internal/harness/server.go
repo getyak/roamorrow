@@ -17,14 +17,15 @@ import (
 // encrypted Google tokens, bounded read tools, the DeepSeek loop and the
 // authenticated MCP endpoint.
 type Server struct {
-	cfg      Config
-	store    Store
-	verifier Verifier
-	google   GoogleReader
-	deepseek DeepSeekClient
-	crypto   *Cipher
-	limiter  *Limiter
-	now      func() time.Time
+	cfg         Config
+	store       Store
+	verifier    Verifier
+	google      GoogleReader
+	deepseek    DeepSeekClient
+	crypto      *Cipher
+	limiter     *Limiter
+	authLimiter *Limiter
+	now         func() time.Time
 }
 
 // NewServer builds a Server. Missing optional config degrades to disabled
@@ -32,10 +33,11 @@ type Server struct {
 // are assigned so interface fields never carry typed nils.
 func NewServer(cfg Config, store Store) *Server {
 	s := &Server{
-		cfg:     cfg,
-		store:   store,
-		limiter: NewLimiter(cfg.RatePerMin, cfg.MaxConcurrentUser, cfg.MaxConcurrentTotal),
-		now:     time.Now,
+		cfg:         cfg,
+		store:       store,
+		limiter:     NewLimiter(cfg.RatePerMin, cfg.MaxConcurrentUser, cfg.MaxConcurrentTotal),
+		authLimiter: NewLimiter(120, 4, 8),
+		now:         time.Now,
 	}
 	if v := NewSupabaseVerifier(cfg.SupabaseURL, cfg.SupabaseAnonKey); v != nil {
 		s.verifier = v

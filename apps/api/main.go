@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"log"
 	"net/http"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"github.com/getyak/solo-compass/api/migrate"
 	"github.com/gin-gonic/gin"
 )
+
+var buildRevision = "unknown"
 
 func main() {
 	db, err := reviews.OpenDB(os.Getenv("DATABASE_URL"))
@@ -40,6 +43,7 @@ func main() {
 	}
 
 	var store harness.Store
+	var privateDB *sql.DB
 	if cfg.DatabaseDSN != "" {
 		hdb, err := harness.OpenHarnessDB(cfg.DatabaseDSN)
 		if err != nil {
@@ -49,6 +53,7 @@ func main() {
 				log.Fatalf("harness migrations failed: %v", err)
 			}
 			store = harness.NewPostgresStore(hdb)
+			privateDB = hdb
 		}
 	}
 
@@ -61,8 +66,13 @@ func main() {
 
 	// Health check — always available, no DB dependency.
 	r.GET("/healthz", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"status": "ok"})
+		c.JSON(http.StatusOK, gin.H{"status": "ok", "revision": buildRevision})
 	})
+	var ping func(context.Context) error
+	if privateDB != nil {
+		ping = privateDB.PingContext
+	}
+	r.GET("/readyz", readiness(ping))
 
 	// v1 API — requires database.
 	v1 := r.Group("/v1")

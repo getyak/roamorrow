@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Bounded readiness/source/auth-contract probe. No tokens or page body logged."""
+import argparse
+import json
+import urllib.error
+import urllib.parse
+import urllib.request
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def validated_origin(raw, loopback=False):
+    u=urllib.parse.urlsplit(raw)
+    if u.username or u.password or u.query or u.fragment or u.path not in ['', '/'] or not u.hostname:
+        raise ValueError('Expected an origin without credentials, path, query or fragment')
+    if loopback:
+        if u.scheme!='http' or u.hostname!='127.0.0.1' or u.port!=4437:raise ValueError('Only the owned loopback listener is accepted')
+    elif u.scheme!='https' or u.hostname in ['localhost','127.0.0.1','::1']:
+        raise ValueError('Public release origin must use HTTPS')
+    return raw.rstrip('/')
+
+
+def run_probe(origin, revision, opener=None):
+    opener=opener or urllib.request.build_opener(NoRedirect())
+    def request(path, body=None, expected=200):
+        raw=None if body is None else json.dumps(body).encode()
+        req=urllib.request.Request(origin+path,data=raw,headers={'Content-Type':'application/json'})
+        try:
+            response=opener.open(req,timeout=20)
+        except urllib.error.HTTPError as e:
+            response=e
+        with response:
+            if response.code!=expected:raise RuntimeError('Contract HTTP status mismatch at '+path)
+            data=response.read(256_001)
+            if len(data)>256_000:raise RuntimeError('Oversized probe response')
+            return json.loads(data) if data else {}
+    ready=request('/readyz')
+    if ready.get('status')!='ready' or ready.get('revision')!=revision:raise RuntimeError('Backend readiness/revision does not match this release')
+    request('/v1/travel/plans',expected=401)
+    result=request('/v1/travel/public-source',{'url':'https://example.com','maxSourceReads':1,'maxCharacters':1000})
+    if result.get('contractVersion')!=1 or result.get('status') not in ['ok','partial'] or not result.get('data',{}).get('contentBlocks'):
+        raise RuntimeError('Public source contract not usable')
+    return {'ready':True,'sourceRevision':revision,'publicSourceContract':True,'unauthorizedPlansRejected':True}
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--origin',required=True)
+    parser.add_argument('--revision',required=True)
+    parser.add_argument('--loopback',action='store_true')
+    args=parser.parse_args()
+    try:
+        origin=validated_origin(args.origin,args.loopback)
+        result=run_probe(origin,args.revision)
+    except Exception as e:
+        # Never print raw network/JSON/provider exceptions or signed URLs.
+        raise SystemExit('Backend probe did not pass: '+type(e).__name__)
+    print(json.dumps(result))
+
+
+if __name__=='__main__':main()
