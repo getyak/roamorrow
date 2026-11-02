@@ -13,3 +13,4 @@ swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors -parse-
  "$ROOT/apps/ios/SoloCompass/Services/TravelResearch/TravelResearchTools.swift" \
  "$ROOT/scripts/evals/link-to-trip/live-model.swift" -o "$OUT/live-model"
 "$OUT/live-model" "$OUT"
+python3 "$ROOT/scripts/evals/link-to-trip/availability.py" "$OUT"
