@@ -24,7 +24,7 @@ import MapKit
     func configure(aiService: AIService) { self.aiService = aiService }
     var currentScope: TravelScope { .init(owner: account.identity?.userID ?? "device", generation: account.generation) }
     func visibleTask(_ reference: TravelResearchReference) -> TravelResearchTask? {
-        guard foreground, initializedScope == currentScope, reference.scopeRef == currentScope.reference else { return nil }
+        guard initializedScope == currentScope, reference.scopeRef == currentScope.reference else { return nil }
         return workspace?.task(reference.taskID)
     }
     func refreshIdentity() async {
@@ -100,6 +100,9 @@ import MapKit
             // Retrying the original persisted input restores its journal rather than starting new actions.
             followUp = (existing.activeMessageID ?? existing.messageID) == user.id ? nil : context.message
         } else { return nil }
+        // Capability changes are host-owned. Refresh them on admission without
+        // replacing the task's frozen destination/map/location snapshot.
+        try workspace.update(task.id) { $0.context.capabilities = context.capabilities }
         if let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
             let urls = detector.matches(in: user.text, range: NSRange(user.text.startIndex..., in: user.text)).compactMap { $0.url?.absoluteString }
             try workspace.registerSourceURLs(urls, taskID: task.id)
