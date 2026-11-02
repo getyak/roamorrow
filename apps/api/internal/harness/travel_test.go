@@ -82,3 +82,27 @@ func containsScope(scopes []string, wanted string) bool {
 	}
 	return false
 }
+
+func TestTravelA10AnonymousPublicReaderKeepsAccountRoutesAuthenticated(t *testing.T) {
+	h := newTestHarness(t)
+	for _, tc := range []struct {
+		path, body string
+		status     int
+	}{
+		{"/v1/travel/public-source", `{"url":"http://127.0.0.1/secret"}`, 200},
+		{"/v1/travel/public-source", `{"url":"https://example.com","owner":"other","approved":true}`, 400},
+		{"/v1/travel/plans/preview", `{}`, 401},
+		{"/v1/travel/calendar/confirm", `{}`, 401},
+	} {
+		request := httptest.NewRequest("POST", tc.path, strings.NewReader(tc.body))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		h.engine.ServeHTTP(response, request)
+		if response.Code != tc.status {
+			t.Fatalf("route %s: got %d want %d", tc.path, response.Code, tc.status)
+		}
+		if tc.status == 200 && !strings.Contains(response.Body.String(), `"status":"blocked"`) {
+			t.Fatal("anonymous reader did not block internal URL")
+		}
+	}
+}

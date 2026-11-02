@@ -275,3 +275,22 @@ func (h *HTTP) ServeOwner(w http.ResponseWriter, r *http.Request, owner string) 
 	}
 	travelJSON(w, 404, map[string]string{"error": "not_found"})
 }
+
+// ServePublicSource reads only caller-supplied public content. It has no account
+// repository access; its host route must enforce per-IP and global read limits.
+func (h *HTTP) ServePublicSource(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var body SourceRequest
+	if err := decodeRequest(w, r, &body); err != nil {
+		travelError(w, err)
+		return
+	}
+	if h.sources == nil {
+		travelError(w, ErrUnavailable)
+		return
+	}
+	travelJSON(w, http.StatusOK, h.sources.Read(r.Context(), body))
+}

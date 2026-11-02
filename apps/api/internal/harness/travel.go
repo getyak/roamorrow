@@ -33,6 +33,21 @@ func (s *Server) registerTravel(r *gin.Engine) {
 		}
 	}
 	handler := travel.NewHTTP(service, travel.NewSourceReader())
+	// Public links also work for a device-only traveler. This endpoint cannot read
+	// or mutate account state and never forwards credentials to source websites.
+	r.POST("/v1/travel/public-source", func(c *gin.Context) {
+		// 256 fixed IP groups keep anonymous limiter memory bounded. Group
+		// collisions share a conservative budget; all use the same global cap.
+		group := sha256.Sum256([]byte(c.RemoteIP()))
+		release, err := s.limiter.Acquire("public-source:" + base64.RawURLEncoding.EncodeToString(group[:1]))
+		if err != nil {
+			c.Header("Retry-After", "60")
+			failJSON(c, 429, "rate limit exceeded")
+			return
+		}
+		defer release()
+		handler.ServePublicSource(c.Writer, c.Request)
+	})
 	group := r.Group("/v1/travel", s.AuthMiddleware)
 	group.POST("/google/start", s.handleTravelGoogleStart)
 	serve := func(c *gin.Context) {

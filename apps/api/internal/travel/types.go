@@ -32,9 +32,10 @@ type SourceRequest struct {
 }
 
 type SourceBlock struct {
-	ID       string `json:"blockId"`
-	SourceID string `json:"sourceRef"`
-	Text     string `json:"text"`
+	ID          string `json:"blockId"`
+	SourceID    string `json:"sourceRef"`
+	Text        string `json:"text"`
+	ExcerptHash string `json:"excerptHash"`
 }
 
 type SourceDocument struct {

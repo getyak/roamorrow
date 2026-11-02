@@ -344,7 +344,7 @@ func (s *Service) persistCalendarReceipt(ctx context.Context, owner string, oper
 		for i, item := range operation.Items {
 			// A concurrent reconciliation cannot be overwritten by an older
 			// nonterminal snapshot from another item in this batch.
-			if i < len(stored.Items) && stored.Items[i].State == "succeeded" && item.State != "succeeded" {
+			if i < len(stored.Items) && calendarStateRank(stored.Items[i].State) > calendarStateRank(item.State) {
 				operation.Items[i] = stored.Items[i]
 				continue
 			}
@@ -433,9 +433,34 @@ func normalizeCalendarOperation(operation *Operation) {
 	}
 }
 
+func calendarStateRank(state string) int {
+	switch state {
+	case "pending":
+		return 0
+	case "started":
+		return 1
+	case "uncertain":
+		return 2
+	case "failed":
+		return 3
+	case "succeeded":
+		return 4
+	default:
+		return -1
+	}
+}
+func sameInstant(a, b string) bool {
+	x, err := time.Parse(time.RFC3339Nano, a)
+	if err != nil {
+		return false
+	}
+	y, err := time.Parse(time.RFC3339Nano, b)
+	return err == nil && x.Equal(y)
+}
+
 func sameCalendarFields(a, b CalendarEvent) bool {
 	// Provider ETags and private operation metadata are checked separately.
-	if a.ID != b.ID || a.Title != b.Title || a.Start != b.Start || a.End != b.End || a.Timezone != b.Timezone || a.Location != b.Location || a.UseDefaultReminders != b.UseDefaultReminders || a.HasAttendees || a.Recurring || len(a.ReminderMinutes) != len(b.ReminderMinutes) {
+	if a.ID != b.ID || a.Title != b.Title || !sameInstant(a.Start, b.Start) || !sameInstant(a.End, b.End) || a.Timezone != b.Timezone || a.Location != b.Location || a.UseDefaultReminders != b.UseDefaultReminders || a.HasAttendees || b.HasAttendees || a.Recurring || b.Recurring || a.AllDay != b.AllDay || len(a.ReminderMinutes) != len(b.ReminderMinutes) {
 		return false
 	}
 	for index, minutes := range a.ReminderMinutes {

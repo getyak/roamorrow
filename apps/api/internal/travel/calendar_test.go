@@ -244,3 +244,40 @@ func TestCalendarA52ExpiredFailedOperationNeedsNewPreview(t *testing.T) {
 		t.Fatal("used/expired confirmation retried provider write")
 	}
 }
+
+func TestCalendarA33A36LateReceiptCannotRegressStartedItemToPending(t *testing.T) {
+	s, store, _ := calendarService()
+	intent := calendarFixture()
+	calendar := CalendarPlan{StablePlanID: intent.Plan.StablePlanID, SourceKind: "draft", SourceID: "d", SourceVersion: 1, CalendarRef: "primary"}
+	old := Operation{ID: "op", Digest: "digest", Items: []CalendarItem{{State: "uncertain", Change: CalendarChange{StopID: "s1"}}, {State: "pending", Change: CalendarChange{StopID: "s2"}}}}
+	if err := store.Update(context.Background(), "owner", func(st *AccountState) error {
+		latest := old
+		latest.Items = append([]CalendarItem{}, old.Items...)
+		latest.Items[1].State = "started"
+		st.Operations["op"] = latest
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.persistCalendarReceipt(context.Background(), "owner", old, calendar); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetOperation(context.Background(), "owner", "op")
+	if err != nil || got.Items[1].State != "started" {
+		t.Fatalf("late reconciliation lost dispatched claim: %+v %v", got, err)
+	}
+}
+
+func TestCalendarA33EquivalentProviderTimestampFormatsAreVerified(t *testing.T) {
+	a := CalendarEvent{ID: "e", Title: "Visit", Start: "2026-11-02T09:00:00Z", End: "2026-11-02T10:00:00Z", Timezone: "Asia/Tokyo"}
+	b := a
+	b.Start = "2026-11-02T18:00:00.000+09:00"
+	b.End = "2026-11-02T19:00:00+09:00"
+	if !sameCalendarFields(a, b) {
+		t.Fatal("equivalent normalized provider instants falsely uncertain")
+	}
+	b.End = "2026-11-02T19:01:00+09:00"
+	if sameCalendarFields(a, b) {
+		t.Fatal("changed instant falsely verified")
+	}
+}

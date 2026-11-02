@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -41,11 +42,20 @@ func hashText(s string) string {
 // Fetching the original user-supplied link never grants permission to forward
 // authentication headers or browser cookies to that host.
 func DisplayURL(raw string) string {
+	if len(raw) > 4096 {
+		return ""
+	}
 	u, err := url.Parse(raw)
 	if err != nil {
 		return ""
 	}
 	u.User, u.Fragment = nil, ""
+	if strings.EqualFold(u.Hostname(), "muse.ai") && strings.HasPrefix(u.Path, "/s/") {
+		u.Path, u.RawPath = "/s/", ""
+	}
+	if len(u.Path) > 1024 {
+		u.Path, u.RawPath = "/", ""
+	}
 	q := u.Query()
 	for key := range q {
 		k := strings.ToLower(key)
@@ -129,7 +139,42 @@ func (r *SourceReader) Read(ctx context.Context, req SourceRequest) Result[Sourc
 	}
 	visited := map[string]bool{}
 	reads := 0
-	return r.read(ctx, req.URL, "", limit, 0, visited, &reads)
+	result := r.read(ctx, req.URL, "", limit, 0, visited, &reads)
+	boundSourceMetadata(&result.Data)
+	if len(result.Data.Blocks) > 128 {
+		result.Data.Blocks = result.Data.Blocks[:128]
+		result.Status = "partial"
+		result.Coverage = Coverage{Kind: "partial", Missing: []string{"truncated_blocks"}}
+	}
+	for i := range result.Data.Blocks {
+		result.Data.Blocks[i].ExcerptHash = hashText(result.Data.Blocks[i].Text)
+	}
+	// Bound the entire JSON envelope, including UTF-8/JSON escaping and block metadata.
+	for {
+		raw, _ := json.Marshal(result)
+		if len(raw) <= 64000 {
+			break
+		}
+		result.Status = "partial"
+		result.Coverage = Coverage{Kind: "partial", Missing: []string{"truncated_envelope"}}
+		if n := len(result.Data.Blocks); n > 0 {
+			last := &result.Data.Blocks[n-1]
+			runes := []rune(last.Text)
+			if len(runes) > 128 {
+				last.Text = string(runes[:len(runes)/2])
+			} else {
+				result.Data.Blocks = result.Data.Blocks[:n-1]
+			}
+		} else if len(result.Data.Children) > 0 {
+			result.Data.Children = result.Data.Children[:len(result.Data.Children)-1]
+		} else {
+			break
+		}
+	}
+	for i := range result.Data.Blocks {
+		result.Data.Blocks[i].ExcerptHash = hashText(result.Data.Blocks[i].Text)
+	}
+	return result
 }
 
 func sourceFailure(raw, code, status, action string) Result[SourceDocument] {
@@ -261,8 +306,12 @@ func (r *SourceReader) read(ctx context.Context, raw, parent string, limit, dept
 			}
 		}
 	}
+	incompleteEmbed := false
 	for _, frame := range frames {
 		child := r.read(ctx, frame, data.ID, limit, depth+1, visited, reads)
+		if child.Coverage.Kind != "complete" {
+			incompleteEmbed = true
+		}
 		if child.Coverage.Kind == "complete" || child.Coverage.Kind == "partial" && len(child.Data.Blocks) > 0 {
 			data.Blocks = append(data.Blocks, child.Data.Blocks...)
 			metadataOnly = false
@@ -294,6 +343,9 @@ func (r *SourceReader) read(ctx context.Context, raw, parent string, limit, dept
 		if remaining < 0 {
 			remaining = 0
 		}
+	}
+	if incompleteEmbed && !metadataOnly {
+		result.Status, result.Coverage = "partial", Coverage{Kind: "partial", Missing: []string{"unread_embedded_content"}}
 	}
 	if tooLarge && !metadataOnly {
 		result.Status, result.Coverage = "partial", Coverage{Kind: "partial", Missing: []string{"truncated_body"}}
@@ -350,4 +402,26 @@ func nodeText(n *html.Node) string {
 		parts[i] = strings.Join(strings.Fields(parts[i]), " ")
 	}
 	return strings.TrimSpace(strings.Join(parts, "\n"))
+}
+
+func boundSourceMetadata(d *SourceDocument) {
+	d.Title = string([]rune(d.Title)[:min(512, utf8.RuneCountInString(d.Title))])
+	if len(d.References) > 10 {
+		d.References = d.References[:10]
+	}
+	for i, ref := range d.References {
+		if len(ref) > 1024 {
+			if u, err := url.Parse(ref); err == nil {
+				d.References[i] = u.Scheme + "://" + u.Hostname()
+			} else {
+				d.References[i] = ""
+			}
+		}
+	}
+	if len(d.Children) > 8 {
+		d.Children = d.Children[:8]
+	}
+	for i := range d.Children {
+		boundSourceMetadata(&d.Children[i])
+	}
 }

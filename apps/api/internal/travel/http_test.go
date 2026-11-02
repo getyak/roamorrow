@@ -51,3 +51,13 @@ func TestHTTPA49AbsentAuthorityCannotSilentlySaveAnAccountPlan(t *testing.T) {
 		t.Fatalf("absent authoritative repository falsely saved: %d", response.Code)
 	}
 }
+
+func TestHTTPA10PublicSourceCannotReachAccountCommands(t *testing.T) {
+	h := NewHTTP(nil, nil)
+	request := httptest.NewRequest(http.MethodPost, "/v1/travel/public-source", strings.NewReader(`{"url":"https://example.com","owner":"other"}`))
+	response := httptest.NewRecorder()
+	h.ServePublicSource(response, request)
+	if response.Code != 400 {
+		t.Fatal("public source accepted account fields", response.Code)
+	}
+}

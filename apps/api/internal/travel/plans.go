@@ -9,6 +9,7 @@ import (
 	"math"
 	"strings"
 	"time"
+	_ "time/tzdata" // Alpine runtime has no host zoneinfo; keep IANA validation self-contained.
 )
 
 var (
@@ -449,13 +450,20 @@ func ValidatePlan(p PlanInput) error {
 				return ErrInvalidArguments
 			}
 			for _, key := range stop.LockedFields {
-				if key != "time" && key != "date" && key != "order" {
+				if key != "time" && key != "date" && key != "order" && key != "title" && key != "place" {
 					return ErrInvalidArguments
 				}
 			}
 		}
 	}
 	return nil
+}
+
+func samePlace(a, b *PlanPlace) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 func checkLocked(before, after PlanInput) error {
@@ -481,7 +489,7 @@ func checkLocked(before, after PlanInput) error {
 				if !containsString(value.stop.LockedFields, key) {
 					return ErrLockedField
 				}
-				if key == "time" && value.stop.Time != stop.Time || key == "date" && value.day != day.Date || key == "order" && (value.index != i || value.dayID != day.ID) {
+				if key == "title" && value.stop.Title != stop.Title || key == "place" && !samePlace(value.stop.Place, stop.Place) || key == "time" && (value.stop.Time != stop.Time || value.stop.DurationMinutes != nil && stop.DurationMinutes != nil && *value.stop.DurationMinutes != *stop.DurationMinutes || (value.stop.DurationMinutes == nil) != (stop.DurationMinutes == nil)) || key == "date" && value.day != day.Date || key == "order" && (value.index != i || value.dayID != day.ID) {
 					return ErrLockedField
 				}
 			}

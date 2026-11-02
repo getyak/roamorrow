@@ -211,3 +211,26 @@ func TestPlanA19LockedOrderCannotMoveToAnotherUndatedDay(t *testing.T) {
 		t.Fatalf("locked stop moved to another day: %v", err)
 	}
 }
+
+func TestPlanA19NativeTitleAndPlaceLocksSurviveAuthority(t *testing.T) {
+	p := fixturePlan()
+	p.Days[0].Stops[0].LockedFields = []string{"title", "place", "time", "order"}
+	p.Days[0].Stops[0].Place = &PlanPlace{Ref: "real", Name: "Garden", Coordinates: [2]float64{139, 35}}
+	if err := ValidatePlan(p); err != nil {
+		t.Fatal("native lock schema rejected:", err)
+	}
+	changed := p
+	changed.Days = append([]PlanDay{}, p.Days...)
+	changed.Days[0].Stops = append([]PlanStop{}, p.Days[0].Stops...)
+	changed.Days[0].Stops[0].Title = "Replaced"
+	if err := checkLocked(p, changed); !errors.Is(err, ErrLockedField) {
+		t.Fatal("title lock not enforced", err)
+	}
+	changed.Days[0].Stops[0].Title = p.Days[0].Stops[0].Title
+	place := *p.Days[0].Stops[0].Place
+	place.Coordinates[0] = 140
+	changed.Days[0].Stops[0].Place = &place
+	if err := checkLocked(p, changed); !errors.Is(err, ErrLockedField) {
+		t.Fatal("place lock not enforced", err)
+	}
+}
