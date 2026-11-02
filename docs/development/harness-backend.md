@@ -70,7 +70,10 @@ were present in an uploaded archive. The
 [GET-364 TestFlight beta](https://linear.app/getyak/issue/GET-364/build-travel-plans-from-shared-links-and-ship-the-beta)
 must verify the selected HTTPS backend, archive configuration and installed
 client separately. A successful build/upload alone does not establish them.
-No research backend deployment or configured release origin is claimed here.
+The external beta deployment procedure and its separate public HTTPS listener
+are documented in [the travel beta runbook](../operations/travel-beta-backend.md).
+Read deployment and upload results from the GET-364 release record; this
+configuration description alone is not evidence that a service is live.
 
 `scripts/ios/account-acceptance.sh <registered-artifact>` builds the focused
 `AccountAcceptance` scheme inside the shared iOS session, then executes the

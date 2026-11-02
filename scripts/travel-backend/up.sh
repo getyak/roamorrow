@@ -25,8 +25,9 @@ if [[ -n "${TRAVEL_GO_BIN:-}" ]]; then
   docker run --rm --network none "$RUNTIME_BASE" test -s /etc/ssl/cert.pem
   TARGET_ARCH="$(docker info --format '{{.Architecture}}')"
   case "$TARGET_ARCH" in aarch64|arm64) TARGET_ARCH=arm64 ;; x86_64|amd64) TARGET_ARCH=amd64 ;; *) echo 'Unsupported Docker architecture' >&2; exit 65 ;; esac
-  (cd "$BUILD_ROOT/apps/api" && GOTOOLCHAIN=local GOMAXPROCS=2 CGO_ENABLED=0 GOOS=linux GOARCH="$TARGET_ARCH" \
-    "$TRAVEL_GO_BIN" build -p 2 -trimpath -ldflags "-X main.buildRevision=$SOURCE_REVISION" -o api-server .)
+  (cd "$BUILD_ROOT/apps/api" && GOWORK=off GOENV=off GOFLAGS= GOTOOLCHAIN=local "$TRAVEL_GO_BIN" mod verify)
+  (cd "$BUILD_ROOT/apps/api" && GOWORK=off GOENV=off GOFLAGS= GOTOOLCHAIN=local GOMAXPROCS=2 CGO_ENABLED=0 GOOS=linux GOARCH="$TARGET_ARCH" \
+    "$TRAVEL_GO_BIN" build -mod=readonly -p 2 -trimpath -ldflags "-X main.buildRevision=$SOURCE_REVISION" -o api-server .)
   git -C "$ROOT" show "$SOURCE_REVISION:deploy/Dockerfile.travel-prebuilt" > "$BUILD_ROOT/apps/api/Dockerfile.prebuilt"
   docker build --pull=false --network=none -f "$BUILD_ROOT/apps/api/Dockerfile.prebuilt" \
     -t "roamorrow-travel-api:$SOURCE_REVISION" "$BUILD_ROOT/apps/api"
