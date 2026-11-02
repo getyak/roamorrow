@@ -3819,9 +3819,16 @@ final class SoloCompassTests: XCTestCase {
         router: VoiceAgentToolRouter,
         vm: MapViewModel,
         prefs: UserPreferences,
-        seededIds: [String]
+        seededIds: [String],
+        defaults: UserDefaults
     ) {
-        let prefs = UserPreferences()
+        let suite = "router.fixture.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("Unable to create isolated router fixture preferences")
+        }
+        defaults.removePersistentDomain(forName: suite)
+        addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let prefs = UserPreferences(defaults: defaults)
         let vm = MapViewModel(
             locationService: LocationService(),
             experienceService: ExperienceService(),
@@ -3830,7 +3837,7 @@ final class SoloCompassTests: XCTestCase {
         )
         let seeded = vm.visibleExperiences.prefix(2).map(\.id)
         let router = VoiceAgentToolRouter(mapViewModel: vm, preferences: prefs)
-        return (router, vm, prefs, Array(seeded))
+        return (router, vm, prefs, Array(seeded), defaults)
     }
 
     func testToolRouterAllToolsAreWellFormedSchemas() {
@@ -3919,6 +3926,16 @@ final class SoloCompassTests: XCTestCase {
         XCTAssertTrue(result.contains(#""outcome":"retryable"#), "got: \(result)")
     }
 
+    func testToolRouterFixturesDoNotSharePersistedFavorites() {
+        let first = makeRouterTestRig()
+        let id = "router-fixture-\(UUID().uuidString)"
+        first.prefs.toggleFavorite(id)
+        defer { first.prefs.toggleFavorite(id) }
+        XCTAssertTrue(first.prefs.isFavorited(id))
+        let second = makeRouterTestRig()
+        XCTAssertFalse(second.prefs.isFavorited(id), "Independent router fixtures must not inherit another test's saved favorites")
+    }
+
     func testToolRouterSaveToFavoritesKeepsPersistenceOnRepeatedSave() async throws {
         let rig = makeRouterTestRig()
         guard let firstId = rig.seededIds.first else {
@@ -3941,6 +3958,8 @@ final class SoloCompassTests: XCTestCase {
         ))
         XCTAssertTrue(result2.contains(#""now_favorited":true"#))
         XCTAssertTrue(rig.prefs.isFavorited(firstId))
+        XCTAssertTrue(UserPreferences(defaults: rig.defaults).isFavorited(firstId),
+                      "Repeated saves must also survive a fresh preferences instance")
     }
 
     func testToolRouterDismissRemovesFromVisible() async throws {

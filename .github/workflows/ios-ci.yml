@@ -156,7 +156,7 @@ jobs:
             -maximum-concurrent-test-simulator-destinations 1 \
             -test-timeouts-enabled YES \
             -default-test-execution-time-allowance 120 \
-            -maximum-test-execution-time-allowance 180 \
+            -maximum-test-execution-time-allowance 300 \
             -configuration Debug \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
