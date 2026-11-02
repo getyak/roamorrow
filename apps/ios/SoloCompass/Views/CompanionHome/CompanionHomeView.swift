@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import CoreLocation
 import OSLog
 
 /// One persistent conversation and one map, with four independently reachable surfaces.
@@ -112,10 +113,18 @@ struct CompanionHomeView: View {
             }
         }
         .task {
+            TravelResearchService.shared.setForeground(true)
             await routeSession.refresh(experiences: experiences.allExperiences)
             guard !didConfigure else { return }
             didConfigure = true
             store.configure(aiService: aiService, experienceService: experiences)
+            configureResearchService()
+            await refreshResearchIdentity()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: TravelResearchService.continueInChat)) { notification in
+            guard let reference = notification.object as? TravelResearchReference,
+                  TravelResearchService.shared.visibleTask(reference) != nil else { return }
+            if store.setNextTurnResearch(reference) { selectTab(.now); focusComposer = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: RouteStore.didChange)) { _ in
             Task { await routeSession.refresh(experiences: experiences.allExperiences) }
@@ -133,12 +142,19 @@ struct CompanionHomeView: View {
         }
         .onDisappear {
             _ = store.savePresentation()
+            TravelResearchService.shared.setForeground(false)
             recordAfterDismiss = false
             mediaAudio.cancelPendingPermission()
             mediaAudio.stopPlayback()
             if mediaAudio.isRecording, let recording = mediaAudio.finishRecording() { _ = store.stageAttachment(recording) }
         }
+        .onChange(of: EmailAccountService.shared.generation) { _, _ in
+            TravelResearchService.shared.invalidate()
+            _ = store.setNextTurnResearch(nil)
+            Task { await refreshResearchIdentity() }
+        }
         .onChange(of: scenePhase) { _, phase in
+            TravelResearchService.shared.setForeground(phase == .active)
             if phase == .background { _ = store.savePresentation(); mediaAudio.stopPlayback() }
             if phase == .active { Task { await routeSession.refresh(experiences: experiences.allExperiences) } }
         }
@@ -171,6 +187,14 @@ struct CompanionHomeView: View {
                     .frame(width: viewport.size.width, height: viewport.size.height)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if store.nextTurnResearchReference != nil {
+                HStack {
+                    Label(travelText("travel.composerScope", "下一条消息用于这份旅行研究"), systemImage: "text.book.closed").font(.footnote)
+                    Spacer()
+                    Button { _ = store.setNextTurnResearch(nil) } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
+                        .accessibilityLabel(travelText("travel.clearScope", "取消研究上下文"))
+                }.padding(.leading, 16)
+            }
             CompanionComposer(text: $store.composerDraft, isWorking: store.isWorking, isActive: surface == .now && sheet == nil,
                 onSend: { Task { await store.send() } }, onCancel: { store.cancel() }, store: store,
                 onAddMedia: { sheet = .addMedia }, onOpenMedia: openMedia,
@@ -319,10 +343,43 @@ struct CompanionHomeView: View {
         focusComposer = true
     }
 
+    private func refreshResearchIdentity() async {
+        await TravelResearchService.shared.refreshIdentity()
+        if let reference = store.nextTurnResearchReference, reference.scopeRef != TravelResearchService.shared.currentScope.reference { _ = store.setNextTurnResearch(nil) }
+    }
+
+    private func authorizedResearchCityHint() -> TravelLocationHint? {
+        guard let model = mapModel else { return nil }
+        let location = LocationService.shared
+        guard location.authorizationStatus == .authorizedWhenInUse || location.authorizationStatus == .authorizedAlways,
+              let fix = location.currentLocation, fix.horizontalAccuracy >= 0, fix.horizontalAccuracy <= 5_000,
+              Date().timeIntervalSince(fix.timestamp) >= -60, Date().timeIntervalSince(fix.timestamp) <= 900 else { return nil }
+        let nearest = model.availableCities.map { city in
+            (city, fix.distance(from: CLLocation(latitude: city.center.latitude, longitude: city.center.longitude)))
+        }.min { $0.1 < $1.1 }
+        guard let (city, distance) = nearest, distance <= 25_000 else { return nil }
+        let name = CompanionPlacePresentation.cityName(code: city.code, fallback: city.name)
+        return .init(label: "Authorized approximate city estimate: " + name + "; location snapshot: " + fix.timestamp.ISO8601Format() + "; search bias is public city center, not precise GPS.", longitude: city.center.longitude, latitude: city.center.latitude)
+    }
+
+    private func configureResearchService() {
+        TravelResearchService.shared.configure(aiService: aiService)
+        store.configureResearch(responder: { [weak store] entries, area in
+            guard let store, let input = entries.last(where: { $0.role == .user }), let admission = store.researchAdmission(for: input.id) else { throw CancellationError() }
+            return try await TravelResearchService.shared.respond(entries: entries, area: area, progress: { _ in }, locationHint: { authorizedResearchCityHint() },
+                isAdmitted: { [weak store] in store?.researchAdmission(for: input.id) == admission },
+                onAccepted: { [weak store] reference in
+                    guard await store?.retainResearchCard(reference, replyTo: input.id, admission: admission) == true else { throw CancellationError() }
+                })
+        }, forget: { try TravelResearchService.shared.forgetAll() })
+    }
+
     private func configureTools(_ model: MapViewModel) {
         mapModel = model
         if !didConfigure {
             store.configure(aiService: aiService, experienceService: experiences)
+            configureResearchService()
+            Task { await refreshResearchIdentity() }
             didConfigure = true
         }
         // Ordinary messages receive only an explicitly selected public city

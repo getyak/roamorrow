@@ -9,6 +9,8 @@ enum CompanionActivity: Equatable, Sendable {
     }
 }
 
+struct TravelResearchReference: Codable, Equatable, Sendable { var taskID: UUID; var scopeRef: String }
+
 struct CompanionHomeEntry: Identifiable, Codable, Equatable, Sendable {
     enum Role: String, Codable, Sendable { case user, companion }
     enum Status: String, Codable, Sendable { case queued, working, delivered, failed }
@@ -18,6 +20,7 @@ struct CompanionHomeEntry: Identifiable, Codable, Equatable, Sendable {
     var createdAt: Date = Date()
     var status: Status = .queued
     var sourceTitles: [String] = []
+    var researchReference: TravelResearchReference? = nil
     var placeID: String?
     /// Frozen candidate identities returned for this reply, separate from map browsing.
     var placeIDs: [String]? = nil

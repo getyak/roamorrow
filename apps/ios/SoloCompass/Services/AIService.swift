@@ -711,7 +711,8 @@ public final class AIService {
     /// have per-session quotas to enforce.
     public func sendAgentMessage(
         messages: [VoiceAgentSession.Message],
-        tools: [AgentTool]
+        tools: [AgentTool],
+        maxOutputTokens: Int = 512
     ) async throws -> AgentResponse {
         await MainActor.run { self.isProcessing = true }
         defer { Task { @MainActor [weak self] in self?.isProcessing = false } }
@@ -729,7 +730,7 @@ public final class AIService {
             "tools": Self.serializeAgentTools(tools),
             "tool_choice": "auto",
             "parallel_tool_calls": true,
-            "max_tokens": 512,
+            "max_tokens": max(256, min(4096, maxOutputTokens)),
             "temperature": 0.3,
         ]
         // tighter than synthesis: agent turn budget is 30s total

@@ -50,6 +50,14 @@ indirect enum TravelJSON: Codable, Equatable, Sendable {
                  "coverage": .object(["kind": .string("unknown"), "missing": .array([.string(code)])]),
                  "error": .object(["code": .string(code), "retryable": .bool(true)])])
     }
+    static func webSearchResult(queries: [Self], missing: [String], fetchRefs: [String: Self]) -> Self {
+        let status = queries.isEmpty && !missing.isEmpty ? "unavailable"
+            : !missing.isEmpty ? "partial"
+            : queries.allSatisfy({ $0["results"].array.isEmpty }) ? "empty" : "ok"
+        var envelope = result(.object(["queries": .array(queries)]), status: status, missing: missing).object
+        envelope["_hostFetchRefs"] = .object(fetchRefs)
+        return .object(envelope)
+    }
 }
 
 struct TravelScope: Codable, Equatable, Sendable {
@@ -59,10 +67,21 @@ struct TravelScope: Codable, Equatable, Sendable {
     var isAccount: Bool { owner != "device" }
 }
 enum TravelIdentity {
+    static func instant(_ raw: String) -> Date? {
+        let formatter = ISO8601DateFormatter(); formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.date(from: raw) ?? ISO8601DateFormatter().date(from: raw)
+    }
+    static func fetchRef(_ url: String) -> String { "fetch_" + hash(url) }
     static func hash(_ raw: String) -> String { SHA256.hash(data: Data(raw.utf8)).map { String(format: "%02x", $0) }.joined() }
 }
 enum TravelResearchError: Error, Equatable {
     case invalidArguments, notFound, versionConflict, lockedField, budgetExhausted, scopeChanged, persistence, expired, unavailable
+}
+
+struct TravelLocationHint: Sendable {
+    var label: String
+    var longitude: Double
+    var latitude: Double
 }
 
 struct TravelContext: Codable, Equatable, Sendable {
@@ -73,8 +92,11 @@ struct TravelContext: Codable, Equatable, Sendable {
     var history: String = ""
     var capturedAt: String = Date().ISO8601Format()
     var clockTimezone: String = TimeZone.current.identifier
+    var capabilities: [String: Bool]?
     var areaLongitude: Double?
     var areaLatitude: Double?
+    var authorizedAreaLongitude: Double?
+    var authorizedAreaLatitude: Double?
 }
 struct TravelDateScope: Codable, Equatable, Sendable {
     var kind: String
@@ -160,11 +182,14 @@ struct TravelResearchTask: Codable, Equatable, Identifiable, Sendable {
     var dispatches: Int = 0
     var modelSteps: Int = 0
     var activeSeconds: Double = 0
+    var sourceFetchRefs: [String: String]?
     var sources: [String: TravelJSON] = [:]
     var places: [String: TravelPlace] = [:]
     var research: TravelJSON = .null
     var researchVersion: Int = 0
+    var usedCalendarContext: Bool?
     var draft: TravelDraft?
+    var userEditedDraft: Bool?
     var proposals: [String: TravelJSON] = [:]
     var operations: [String: TravelJSON] = [:]
     var steps: [TravelStep] = []

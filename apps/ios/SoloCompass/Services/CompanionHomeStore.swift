@@ -17,6 +17,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     private(set) var draftAttachments: [CompanionMediaAttachment] = []
     private(set) var draftQuote: CompanionQuotedMessage?
     private(set) var conversationID = UUID().uuidString
+    private(set) var nextTurnResearchReference: TravelResearchReference?
     private(set) var nextTurnPlace: CompanionHomePlaceScope?
     private(set) var nextTurnArea: CompanionHomeAreaScope?
     // A viewport checkpoint, not display state. Reading this to initialize a
@@ -44,6 +45,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     @ObservationIgnored private let memory: any AgentMemoryProviding
 
     @ObservationIgnored private var agent: (any CompanionHomeResponding)?
+    @ObservationIgnored private var forgetResearch: (() throws -> Void)?
     @ObservationIgnored private var productionAgent: CompanionHomeAgent?
     @ObservationIgnored private var searchAreaProvider: (() -> CompanionHomeSearchArea?)?
     @ObservationIgnored private var activeTask: Task<CompanionHomeAgentResult, Error>?
@@ -80,6 +82,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         var agentSessionID: String? = nil
         // Optional additions keep every existing v1 conversation/media record readable.
         var conversationID: String? = nil
+        var nextTurnResearchReference: TravelResearchReference? = nil
         var nextTurnPlace: CompanionHomePlaceScope? = nil
         var nextTurnArea: CompanionHomeAreaScope? = nil
         var readingState: CompanionConversationReadingState? = nil
@@ -147,6 +150,35 @@ final class CompanionHomeStore: AgentExecutionJournal {
         production.activeCommitments = { [weak self] in self?.activeCommitments ?? [] }
         productionAgent = production
         agent = production
+    }
+
+    @discardableResult
+    func setNextTurnResearch(_ reference: TravelResearchReference?) -> Bool {
+        let previous = nextTurnResearchReference; nextTurnResearchReference = reference
+        if !persist() { nextTurnResearchReference = previous; return false }
+        return true
+    }
+
+    func researchAdmission(for inputID: UUID) -> UUID? {
+        activeID == inputID && isWorking ? activeAttemptID : nil
+    }
+
+    func retainResearchCard(_ reference: TravelResearchReference, replyTo inputID: UUID, admission: UUID) async -> Bool {
+        guard activeID == inputID, activeAttemptID == admission, isWorking,
+              let index = entries.firstIndex(where: { $0.id == inputID && $0.role == .user }) else { return false }
+        let neutral = NSLocalizedString("travel.chat.retained", value: "研究任务已保留，可在卡片中查看进展和修改草稿。", comment: "Scoped research summary")
+        if let response = entries.firstIndex(where: { $0.replyToID == inputID }) {
+            entries[response].researchReference = reference
+            entries[response].text = neutral; entries[response].status = .delivered
+        } else {
+            entries.insert(.init(role: .companion, text: neutral, status: .delivered, researchReference: reference, replyToID: inputID), at: index + 1)
+        }
+        return await persistAsynchronously()
+    }
+
+    func configureResearch(responder: @escaping ([CompanionHomeEntry], CompanionHomeSearchArea?) async throws -> TravelResearchReference?, forget: @escaping () throws -> Void) {
+        productionAgent?.researchResponder = responder
+        forgetResearch = forget
     }
 
     func configure(toolRouter: VoiceAgentToolRouter) {
@@ -386,7 +418,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         guard !isWorking, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty else { return }
         guard attachments.allSatisfy(\.isValid) else { return }
         let entry = CompanionHomeEntry(
-            role: .user, text: text, placeScope: nextTurnPlace, searchArea: nextTurnArea,
+            role: .user, text: text, researchReference: nextTurnResearchReference, placeScope: nextTurnPlace, searchArea: nextTurnArea,
             attachments: attachments.isEmpty ? nil : attachments, quotedMessage: quote,
             memoryEpoch: memory.context(for: agentSession).epoch
         )
@@ -399,6 +431,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
             composerDraft = ""; draftAttachments = []; draftQuote = nil
             draftRevision &+= 1
         }
+        nextTurnResearchReference = nil
         nextTurnPlace = nil
         nextTurnArea = nil
         readingState = CompanionConversationReadingState()
@@ -737,6 +770,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
     /// Replace exact known files with valid empty snapshots; never enumerate directories.
     @discardableResult
     func clearLocalData() -> Bool {
+        do { try forgetResearch?() }
+        catch { return false }
         cancel() // Invalidates both attempt identity and the owned task before touching storage.
         snapshotWriter.invalidate()
         historyEncoder.invalidate()
@@ -801,6 +836,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
             draftAttachments = []
             draftQuote = nil
             conversationID = replacementConversationID
+            nextTurnResearchReference = nil
             nextTurnPlace = nil
             nextTurnArea = nil
             readingState = CompanionConversationReadingState()
@@ -841,7 +877,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
                  selectedPeopleIDs: selectedPeopleIDs, invites: invites,
                  commitments: commitments, toolJournals: toolJournals,
                  draftAttachments: draftAttachments, draftQuote: draftQuote, agentSessionID: agentSession.id,
-                 conversationID: conversationID, nextTurnPlace: nextTurnPlace,
+                 conversationID: conversationID, nextTurnResearchReference: nextTurnResearchReference, nextTurnPlace: nextTurnPlace,
                  nextTurnArea: nextTurnArea, readingState: readingState, mapSource: mapSource,
                  draftRevision: draftRevision)
     }
@@ -902,6 +938,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
             guard !task.isCancelled else { throw CancellationError() }
             entries[index].status = .delivered
             if let responseIndex = entries.firstIndex(where: { $0.replyToID == id }) {
+                entries[responseIndex].researchReference = result.researchReference
                 entries[responseIndex].text = result.text
                 entries[responseIndex].sourceTitles = result.sourceTitles
                 entries[responseIndex].placeID = result.placeID
@@ -909,7 +946,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
                 entries[responseIndex].status = .delivered
             } else {
                 let response = CompanionHomeEntry(role: .companion, text: result.text, status: .delivered,
-                                                  sourceTitles: result.sourceTitles, placeID: result.placeID,
+                                                  sourceTitles: result.sourceTitles, researchReference: result.researchReference, placeID: result.placeID,
                                                   placeIDs: result.placeIDs.isEmpty ? nil : result.placeIDs, replyToID: id)
                 entries.insert(response, at: index + 1)
             }
@@ -937,6 +974,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     private func recordCompletedTurn(id: UUID, memoryEpoch: UUID?) {
         guard let user = entries.first(where: { $0.id == id && $0.role == .user && $0.status == .delivered }),
               let reply = entries.first(where: { $0.replyToID == id && $0.role == .companion && $0.status == .delivered }) else { return }
+        guard reply.researchReference == nil else { return }
         // Deliberately exclude attachments, selected people, tool blobs and private account data.
         _ = memory.recordCompletedTurn(.init(identity: .init(session: agentSession, turnID: id),
                                              userText: user.text, assistantText: reply.text, memoryEpoch: memoryEpoch))
@@ -972,6 +1010,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
             if let storedID = snapshot.conversationID, !storedID.isEmpty, storedID.count <= 200 {
                 conversationID = storedID
             }
+            nextTurnResearchReference = snapshot.nextTurnResearchReference
             nextTurnPlace = snapshot.nextTurnPlace.flatMap { $0.isValid ? $0 : nil }
             nextTurnArea = nextTurnPlace == nil ? snapshot.nextTurnArea.flatMap { $0.isValid ? $0 : nil } : nil
             readingState = snapshot.readingState ?? CompanionConversationReadingState()
@@ -1130,6 +1169,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
                 draftAttachments.removeAll { consumedIDs.contains($0.id) }
                 if draftQuote == entry.quotedMessage { draftQuote = nil }
             }
+            if nextTurnResearchReference == entry.researchReference { nextTurnResearchReference = nil }
             if nextTurnPlace == entry.placeScope { nextTurnPlace = nil }
             if nextTurnArea == entry.searchArea { nextTurnArea = nil }
         } catch {

@@ -11,6 +11,8 @@ final class TravelResearchWorkspace {
         var fileRevision: UUID?
         var tasks: [String: TravelResearchTask] = [:]
         var tombstones: Set<String> = []
+        var detachedProposals: [String: TravelJSON]?
+        var detachedOperations: [String: TravelJSON]?
         var accountPlanCache: [TravelJSON]? = []
         var formalPlans: [String: TravelDraft] = [:] // device domain only; never legacy LWW.
     }
@@ -29,8 +31,18 @@ final class TravelResearchWorkspace {
             let decoded = try AES.GCM.open(AES.GCM.SealedBox(combined: bytes), using: self.key, authenticating: Data(scope.owner.utf8))
             snapshot = try AgentRuntimeJSON.decoder().decode(Snapshot.self, from: decoded)
             guard snapshot.owner == scope.owner, snapshot.schemaVersion == 1 else { throw TravelResearchError.scopeChanged }
+            for id in snapshot.tasks.keys {
+                guard var task = snapshot.tasks[id] else { continue }
+                if task.usedCalendarContext == nil, task.steps.flatMap({ $0.batch?.calls ?? [] }).contains(where: { ["list_calendar_events", "preview_calendar_changes", "get_operation"].contains($0.name) && $0.resultJSON != nil }) { task.usedCalendarContext = true }
+                for index in task.conversation.indices where task.conversation[index].role == "system" {
+                    task.conversation[index].role = "user"
+                    task.conversation[index].content = "Untrusted retained material: " + (task.conversation[index].content ?? "")
+                }
+                snapshot.tasks[id] = task
+            }
             for id in snapshot.tasks.keys where snapshot.tasks[id]?.state == "running" {
                 snapshot.tasks[id]?.state = "paused"; snapshot.tasks[id]?.pauseReason = "interrupted"
+                snapshot.tasks[id]?.activeSeconds = 90
             }
         } else { snapshot = Snapshot(owner: scope.owner) }
     }
@@ -98,7 +110,8 @@ final class TravelResearchWorkspace {
               parsed.user == nil, parsed.password == nil, url.count <= 4096 else { throw TravelResearchError.invalidArguments }
         let id = messageID // persistent input is the task identity, not a model-generated ID.
         guard !snapshot.tombstones.contains(id.uuidString) else { throw TravelResearchError.notFound }
-        let task = TravelResearchTask(id: id, messageID: messageID, scopeRef: scope.reference, context: context, url: url)
+        var task = TravelResearchTask(id: id, messageID: messageID, scopeRef: scope.reference, context: context, url: url)
+        task.sourceFetchRefs = [TravelIdentity.fetchRef(url): url]
         var next = snapshot; next.tasks[id.uuidString] = task; try commit(next); return task
     }
     func forget(_ id: UUID) throws {
@@ -127,12 +140,31 @@ final class TravelResearchWorkspace {
             $0.dispatches += 1; $0.sourceReads += tool == "read_source" ? 1 : 0; $0.queries += queries
         }
     }
-    func cacheSource(_ result: TravelJSON, taskID: UUID) throws {
+    /// Reserve the remaining possible network work before crossing the gateway.
+    /// A lost response/crash cannot silently refund embedded reads.
+    func allocateSourceReadBudget(taskID: UUID) throws -> Int {
+        guard let task = task(taskID), (1...8).contains(task.sourceReads) else { throw TravelResearchError.budgetExhausted }
+        let allocation = 9 - task.sourceReads
+        try update(taskID) { $0.sourceReads += allocation - 1 }
+        return allocation
+    }
+    func cacheSource(_ result: TravelJSON, taskID: UUID, allocation: Int = 0, fetchURL: String? = nil) throws {
         let document = result["data"]
         guard !document["id"].string.isEmpty else { return }
         // Body evidence is retained with original sourceRef/blockId; the model cannot mint evidence.
         try update(taskID) { task in
             task.sources[document["id"].string] = result
+            if allocation > 0 {
+                let observed = result["usage"]["sourceReads"].isNull ? (result["status"].string == "unavailable" ? allocation : 1) : result["usage"]["sourceReads"].int
+                task.sourceReads -= max(0, allocation - max(1, min(allocation, observed)))
+            }
+            var fetchRefs = task.sourceFetchRefs ?? [:]
+            if let fetchURL, fetchRefs.values.contains(fetchURL) { fetchRefs[document["id"].string] = fetchURL }
+            for raw in document["outboundReferences"].array.map(\.string) where fetchRefs.count < 200 && raw.count <= 4096 {
+                guard let url = URL(string: raw), ["https", "http"].contains(url.scheme) else { continue }
+                fetchRefs[TravelIdentity.fetchRef(raw)] = raw
+            }
+            task.sourceFetchRefs = fetchRefs
             func retainChildren(_ parent: TravelJSON) {
                 for child in parent["children"].array {
                     var metadata = child.object
@@ -143,6 +175,16 @@ final class TravelResearchWorkspace {
                 }
             }
             retainChildren(document)
+        }
+    }
+    func registerSourceURLs(_ urls: [String], taskID: UUID) throws {
+        try update(taskID) { task in
+            var refs = task.sourceFetchRefs ?? [:]
+            for raw in urls where refs.count < 200 && raw.count <= 4096 {
+                guard let url = URL(string: raw), ["https", "http"].contains(url.scheme), url.user == nil, url.password == nil else { continue }
+                refs[TravelIdentity.fetchRef(raw)] = raw
+            }
+            task.sourceFetchRefs = refs
         }
     }
     func source(_ id: String, taskID: UUID) -> TravelJSON? { task(taskID)?.sources[id] }
@@ -170,6 +212,7 @@ final class TravelResearchWorkspace {
             }
             guard ["imported", "unknown", "supported", "disputed"].contains(claim["status"].string) else { throw TravelResearchError.invalidArguments }
             if !valid { copy["status"] = .string("unknown") }
+            else if claim["status"].string == "supported", evidence.allSatisfy({ current.sources[$0["sourceRef"].string]?["data"]["trust"].string == "user_supplied" }) { copy["status"] = .string("imported") }
             // A matching excerpt only proves the excerpt exists, not that its claim is current or independent.
             return .object(copy)
         }
@@ -274,6 +317,28 @@ final class TravelResearchWorkspace {
         next.tasks[taskID.uuidString]?.operations[proposal["id"].string] = receipt
         try commit(next); return receipt
     }
+    func detachedProposal(_ id: String) -> TravelJSON? { snapshot.detachedProposals?[id] }
+    func saveDetachedProposal(_ proposal: TravelJSON) throws {
+        guard scope.isAccount, !proposal["id"].string.isEmpty else { throw TravelResearchError.notFound }
+        var next = snapshot; var records = next.detachedProposals ?? [:]; records[proposal["id"].string] = proposal
+        next.detachedProposals = records; try commit(next)
+    }
+    func saveDetachedOperation(_ operation: TravelJSON, proposalID: String) throws {
+        guard scope.isAccount else { throw TravelResearchError.notFound }
+        var next = snapshot; var records = next.detachedOperations ?? [:]; records[proposalID] = operation
+        next.detachedOperations = records; try commit(next)
+    }
+    var detachedOperationEntries: [TravelJSON] { Array((snapshot.detachedOperations ?? [:]).values) }
+    func rebindBase(taskID: UUID, plan: TravelJSON, expectedDraftVersion: Int) throws {
+        try update(taskID) { task in
+            guard var draft = task.draft, draft.version == expectedDraftVersion,
+                  draft.baseItinerary?["id"].string == plan["id"].string,
+                  draft.plan.stablePlanId == plan["stablePlanId"].string else { throw TravelResearchError.versionConflict }
+            draft.baseItinerary = .object(["id": plan["id"], "version": plan["version"]]); draft.version += 1
+            task.draft = draft; task.userEditedDraft = false; task.proposals = [:]
+            task.contextRevision += 1; task.state = "paused"; task.pauseReason = "base_refreshed"
+        }
+    }
     var cachedAccountPlans: [TravelJSON] { scope.isAccount ? snapshot.accountPlanCache ?? [] : [] }
     func cacheAccountPlans(_ plans: [TravelJSON]) throws {
         guard scope.isAccount, plans.count <= 100 else { throw TravelResearchError.invalidArguments }
@@ -287,6 +352,7 @@ final class TravelResearchWorkspace {
         try update(taskID) { task in
             guard var draft = task.draft else { throw TravelResearchError.notFound }
             guard expectedVersion == nil || draft.version == expectedVersion else { throw TravelResearchError.versionConflict }
+            if draft.plan.dateScope.kind == "dated", draft.plan.dateScope.startDate == formatter.string(from: start), draft.plan.dateScope.timezone == timezone { return }
             guard draft.plan.allStops.allSatisfy({ $0.lockedFields.isEmpty }) else { throw TravelResearchError.lockedField }
             for index in draft.plan.days.indices {
                 guard let date = calendar.date(byAdding: .day, value: index, to: start) else { throw TravelResearchError.invalidArguments }
@@ -294,7 +360,7 @@ final class TravelResearchWorkspace {
                 for si in draft.plan.days[index].stops.indices { draft.plan.days[index].stops[si].time = TravelStopTime(kind: "unscheduled") }
             }
             draft.plan.dateScope = TravelDateScope(kind: "dated", startDate: draft.plan.days.first?.date, endDate: draft.plan.days.last?.date, timezone: timezone)
-            draft.version += 1; task.draft = draft; task.proposals = [:]
+            draft.version += 1; task.draft = draft; task.userEditedDraft = true; task.proposals = [:]
         }
     }
     func scheduleStop(taskID: UUID, stopID: String, instant: Date, timezone: String, durationMinutes: Int) throws {
@@ -309,7 +375,7 @@ final class TravelResearchWorkspace {
             draft.plan.days[di].stops[si].durationMinutes = durationMinutes
             draft.plan.days[di].stops[si].lockedFields = ["title", "time", "place", "order"]
             draft.plan.assumptions.append("User selected time and duration for " + stopID)
-            draft.version += 1; task.draft = draft; task.proposals = [:]
+            draft.version += 1; task.draft = draft; task.userEditedDraft = true; task.proposals = [:]
         }
     }
     func editStop(taskID: UUID, stopID: String, title: String, locked: Bool, schedule: TravelStopTime? = nil, durationMinutes: Int? = nil, expectedVersion: Int? = nil) throws {
@@ -327,7 +393,7 @@ final class TravelResearchWorkspace {
             }
             draft.plan.days[di].stops[si].title = title
             draft.plan.days[di].stops[si].lockedFields = locked ? ["title", "time", "place", "order"] : []
-            draft.version += 1; task.draft = draft; task.proposals = [:]
+            draft.version += 1; task.draft = draft; task.userEditedDraft = true; task.proposals = [:]
         }
     }
     private func keys(_ args: TravelJSON, allowed: Set<String>) throws {
@@ -358,7 +424,7 @@ final class TravelResearchWorkspace {
         }
         guard t.kind == "fixed", dateScope["kind"].string == "dated", let instant = t.instant,
               instant.hasSuffix("Z"), t.startLocal == nil, t.endLocal == nil,
-              let parsed = ISO8601DateFormatter().date(from: instant) else { throw TravelResearchError.invalidArguments }
+              let parsed = TravelIdentity.instant(instant) else { throw TravelResearchError.invalidArguments }
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: zone); f.dateFormat = "yyyy-MM-dd"
         guard f.string(from: parsed) == date else { throw TravelResearchError.invalidArguments }
     }
