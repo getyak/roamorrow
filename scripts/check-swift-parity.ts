@@ -39,6 +39,7 @@ const TS_GLOBS = [
   "packages/core/src/companion.ts",
   "packages/core/src/route.ts",
   "packages/core/src/friend.ts",
+  "packages/core/src/travel-research.ts",
 ];
 
 // ---------------------------------------------------------------------------
