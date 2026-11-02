@@ -42,7 +42,9 @@ jobs:
 
   build-and-test:
     name: Build iOS app (placeholder secrets)
-    runs-on: macos-latest
+    # Match the validated release image; the floating label repeatedly failed
+    # to allocate this job after the repository became private.
+    runs-on: macos-26
     # Baseline SDK build + 2015 unit tests + native UI startup exceeded 30m.
     # Keep all acceptance steps and their individual test timeouts enabled.
     # Retain existing full gates plus long-history and profile accessibility UI.
