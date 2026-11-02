@@ -239,6 +239,8 @@ final class MarkerStatePerformanceTest: XCTestCase {
         XCTAssertGreaterThan(baselineP95, 0, "Baseline p95 must be measurable")
 
         let improvement = (baselineP95 - cachedP95) / baselineP95
+        print("MARKER_PERF_BASELINE_SAMPLES seconds=\(baseline)")
+        print("MARKER_PERF_CACHED_SAMPLES seconds=\(cached)")
         print("MARKER_PERF passesPerBatch=\(Self.passesPerBatch) samples=\(batchCount) "
               + "baselineP95=\(baselineP95) cachedP95=\(cachedP95) improvement=\(improvement)")
         XCTAssertGreaterThanOrEqual(
