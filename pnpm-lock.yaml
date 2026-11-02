@@ -31,8 +31,8 @@
           "version": "22.20.1"
         },
         "glob": {
-          "specifier": "14.0.2",
-          "version": "14.0.2"
+          "specifier": "14.0.3",
+          "version": "14.0.3"
         },
         "prettier": {
           "specifier": "3.9.10",
@@ -171,8 +171,8 @@
           "version": "19.3.0(@types/react@19.3.0)"
         },
         "autoprefixer": {
-          "specifier": "^10.6.1",
-          "version": "10.6.1(postcss@8.5.26)"
+          "specifier": "^10.6.2",
+          "version": "10.6.2(postcss@8.5.26)"
         },
         "postcss": {
           "specifier": "8.5.26",
@@ -3189,18 +3189,6 @@
         "node": ">=12"
       }
     },
-    "autoprefixer@10.6.1": {
-      "resolution": {
-        "integrity": "sha512-cL1Qz6ADZhcEbny/8HPfe99J6HhNoYtpX2LFLIbhgGE7Q1hlQVkYFdetDN7Id3KiQxhDrHwzlHr/YQCnZ8+xSA=="
-      },
-      "engines": {
-        "node": "^10 || ^12 || >=14"
-      },
-      "hasBin": true,
-      "peerDependencies": {
-        "postcss": "8.5.26"
-      }
-    },
     "balanced-match@4.0.4": {
       "resolution": {
         "integrity": "sha512-BLrgEcRTwX2o6gGxGOCNyMvGSp35YofuYzw9h1IMTRmKqttAZZVU67bdb9Pr2vUHA8+j3i2tJfjO6C6+4myGTA=="
@@ -5477,6 +5465,34 @@
           "optional": true
         }
       }
+    },
+    "autoprefixer@10.6.2": {
+      "resolution": {
+        "integrity": "sha512-VOw9/yGTGwPPgzFcODtcv6zhEPIeIWkRSe10L2ri2f5vZ7ID7lCt6jZzRF5/ubgOZ+szYydmEF5AYsA5jxX1tA=="
+      },
+      "engines": {
+        "node": "^10 || ^12 || >=14"
+      },
+      "hasBin": true,
+      "peerDependencies": {
+        "postcss": "8.5.26"
+      }
+    },
+    "glob@14.0.3": {
+      "resolution": {
+        "integrity": "sha512-A1vjIwC3qpdCso45Iw127gnp7sPhqgY8lUQhDrArIs+GbmfaaVPFuoyy7WyLT9EPZCRZ7j7aLdwUhQmHWesEow=="
+      },
+      "engines": {
+        "node": "18 || 20 || >=22"
+      }
+    },
+    "minimatch@11.0.3": {
+      "resolution": {
+        "integrity": "sha512-iny/40PEGkNJQ5/Pv6z3nm6FbRAby32GeZRjCUJk2WnNDbgPSTcdI+DDvLqsgBdD4cD5sMtMheqPPnehCCa8Nw=="
+      },
+      "engines": {
+        "node": "18 || 20 || >=22"
+      }
     }
   },
   "snapshots": {
@@ -6575,16 +6591,6 @@
       }
     },
     "assertion-error@2.0.1": {},
-    "autoprefixer@10.6.1(postcss@8.5.26)": {
-      "dependencies": {
-        "browserslist": "4.29.0",
-        "caniuse-lite": "1.0.30001810",
-        "fraction.js": "5.3.4",
-        "picocolors": "1.1.1",
-        "postcss": "8.5.26",
-        "postcss-value-parser": "4.2.0"
-      }
-    },
     "balanced-match@4.0.4": {},
     "baseline-browser-mapping@2.11.25": {},
     "binary-extensions@2.3.0": {},
@@ -7873,6 +7879,29 @@
       },
       "optionalDependencies": {
         "@opentelemetry/api": "1.9.1"
+      }
+    },
+    "autoprefixer@10.6.2(postcss@8.5.26)": {
+      "dependencies": {
+        "browserslist": "4.29.0",
+        "caniuse-lite": "1.0.30001810",
+        "fraction.js": "5.3.4",
+        "picocolors": "1.1.1",
+        "postcss": "8.5.26",
+        "postcss-value-parser": "4.2.0"
+      }
+    },
+    "glob@14.0.3": {
+      "dependencies": {
+        "minimatch": "11.0.3",
+        "minipass": "7.1.3",
+        "path-scurry": "3.0.0"
+      }
+    },
+    "minimatch@11.0.3": {
+      "dependencies": {
+        "@isaacs/nonrecursive-glob-match": "1.0.3",
+        "brace-expansion": "5.0.12"
       }
     }
   }
