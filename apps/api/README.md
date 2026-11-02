@@ -8,6 +8,8 @@ Go service that provides the RAG (retrieval-augmented generation) pipeline for R
 - Compute aggregate Solo Scores from real review data.
 - Extract structured solo metrics from review text via DeepSeek's
   OpenAI-compatible chat/completions API (`internal/reviews/extractor.go`).
+- Read public travel sources and retain versioned account plans with separate
+  previews, confirmations and operation receipts (`internal/travel`).
 
 ## Endpoints
 
@@ -29,6 +31,31 @@ migrations in `migrations/harness`) and verified Supabase bearer auth.
   `restart: no`) with `scripts/harness/{up,status,probe,migrate,down}.sh`
 - `api-server migrate` applies the idempotent harness migrations and exits
   (they also run automatically at startup).
+
+## Travel research and confirmed actions
+
+The same binary also serves `/v1/travel/*`. `POST /v1/travel/public-source`
+reads bounded public page/iframe content without an account bearer; it cannot
+read or change account records. The remaining travel routes require the same
+verified Supabase identity as the harness. Account plans, proposals, calendar
+bindings and operation receipts use `HARNESS_DATABASE_URL`, including migrations
+`0002_travel_plans.sql` and `0003_calendar_write_selection.sql`.
+
+The native foreground research host exposes 14 domain tools. Its automatic
+writes save research and independent drafts; existing plans and calendars need
+the user's concrete preview confirmation. This does not expand the old `/mcp`
+read-tool catalog: `/v1/travel/tools/call` only dispatches `read_source`, and
+confirmation routes are not model tools.
+
+- [Travel routes and configuration](../../docs/development/harness-backend.md#travel-research-and-confirmed-action-routes)
+- [Native flow and 14-tool contract](../../docs/superpowers/specs/2026-11-02-link-to-trip-tools.md)
+- [Implementation and remaining release gates](../../docs/superpowers/specs/2026-11-02-link-to-trip-implementation.md)
+- [Layered evals and reproducible commands](../../scripts/evals/link-to-trip/README.md)
+
+[GET-364](https://linear.app/getyak/issue/GET-364/build-travel-plans-from-shared-links-and-ship-the-beta)
+tracks the TestFlight beta. Source implementation and controlled tests do not
+prove a deployed HTTPS backend, injected archive configuration, Apple processing
+or physical-device acceptance.
 
 ## Environment variables
 
