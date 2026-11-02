@@ -67,6 +67,7 @@ export interface TravelResult<T> {
   status: TravelResultStatus;
   data: T;
   coverage: TravelCoverage;
+  usage?: { sourceReads: number };
   observedAt?: string;
   error?: TravelProblem | null;
 }

@@ -1,6 +1,6 @@
 # 从链接到行程：研究与行动 Agent v1
 
-设计日期：2026-11-02。状态：**待评审设计，尚未实现**。
+设计日期：2026-11-02。状态：**用户已批准设计方向并授权实现；实现与验收状态见[实施记录](2026-11-02-link-to-trip-implementation.md)**。
 
 本文定义用户体验、上下文与数据归属、执行流程和分期；[tools 契约](2026-11-02-link-to-trip-tools.md)定义接口；[验收场景](2026-11-02-link-to-trip-acceptance.md)定义完成标准。
 
@@ -12,7 +12,7 @@
 
 这授权产品自动完成本次请求内的阅读、研究、资料保存和**新草稿**写入。用户继续修改该草稿也可直接保存。已有正式行程、用户手动锁定的安排和外部日历需要具体变更预览及明确确认。研究不授权付款、预订、联系他人或创建长期监测。
 
-以下架构、工具数量、资源限额和交付分期是设计者建议，尚未代表用户逐项批准。本文是设计交付，不启动产品实现、数据库迁移或真实日历写入。
+以下是本轮实现采用的设计基线。用户随后已授权实现和 eval；真实日历写入仍遵守具体预览确认，不能由实现授权代替。
 
 ## 2. 用户最终得到什么
 
@@ -29,26 +29,26 @@
 
 核对基线：`origin/main`，`6dd904ed8d2edb2a155f925f772796badb131bb9`。这是源码观察，不代表线上服务、供应商或真机验收。
 
-| 现有模块 | 可复用部分 | 需要补齐的部分 |
-| --- | --- | --- |
-| `Services/CompanionHomeAgent.swift` | 聊天、当前消息范围、来源呈现 | 当前 allowlist 只有地点搜索、网页搜索、详情和本地待办；没有本文的新工具 |
-| `Services/AgentRuntime/`、[统一执行设计](../../architecture/unified-agent-runtime.md) | 会话/轮次身份、先记计划再执行、回执、取消与 uncertain 恢复 | 目前每轮最多 5 calls，Companion 默认 30 秒；需要研究任务协调器，不直接把上限放大 |
-| `Services/WebSearchService.swift` | 真实联网搜索、results/empty/unavailable 区分 | 只能获得搜索内容，不能保证读取复杂分享页、嵌入正文或逐字段核实 |
-| `Services/VoiceAgentToolRouter.swift` | 地点查询、现有路线编排与 provider 适配 | 部分工具会改变地图/UI；研究工具需要无 UI 副作用的适配器 |
-| `Models/Itinerary.swift`、`Persistence/ItineraryStore.swift`、`packages/core/src/companion.ts` | 已有行程身份、归属、日期、体验列表、持久化 | 现有模型没有完整时间轴、独立草稿版本、证据链或变更提案，不能直接视为本文 Trip 模型 |
-| `apps/api/internal/harness/` | 已验证账号、Google OAuth 和限定只读日历 | 当前日历仅 primary、未来 14 天、最多 20 项；缺写权限、完整覆盖和写入回执 |
-| [Agent Map Layer](../../design/agent-map-layer-v1/design.md) | 地点引用、版本、路线与跨天移动的既有设计 | 属于独立设计/边界原型，不等于聊天已连通生产地图持久化 |
-| [Trip presence](../../design/trip-presence-20261029/design.md) | 来源候选、Trip 真相、变更确认的设计原则 | 概念设计不计为已实现能力 |
+| 现有模块                                                                                       | 可复用部分                                                 | 需要补齐的部分                                                                     |
+| ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `Services/CompanionHomeAgent.swift`                                                            | 聊天、当前消息范围、来源呈现                               | 当前 allowlist 只有地点搜索、网页搜索、详情和本地待办；没有本文的新工具            |
+| `Services/AgentRuntime/`、[统一执行设计](../../architecture/unified-agent-runtime.md)          | 会话/轮次身份、先记计划再执行、回执、取消与 uncertain 恢复 | 目前每轮最多 5 calls，Companion 默认 30 秒；需要研究任务协调器，不直接把上限放大   |
+| `Services/WebSearchService.swift`                                                              | 真实联网搜索、results/empty/unavailable 区分               | 只能获得搜索内容，不能保证读取复杂分享页、嵌入正文或逐字段核实                     |
+| `Services/VoiceAgentToolRouter.swift`                                                          | 地点查询、现有路线编排与 provider 适配                     | 部分工具会改变地图/UI；研究工具需要无 UI 副作用的适配器                            |
+| `Models/Itinerary.swift`、`Persistence/ItineraryStore.swift`、`packages/core/src/companion.ts` | 已有行程身份、归属、日期、体验列表、持久化                 | 现有模型没有完整时间轴、独立草稿版本、证据链或变更提案，不能直接视为本文 Trip 模型 |
+| `apps/api/internal/harness/`                                                                   | 已验证账号、Google OAuth 和限定只读日历                    | 当前日历仅 primary、未来 14 天、最多 20 项；缺写权限、完整覆盖和写入回执           |
+| [Agent Map Layer](../../design/agent-map-layer-v1/design.md)                                   | 地点引用、版本、路线与跨天移动的既有设计                   | 属于独立设计/边界原型，不等于聊天已连通生产地图持久化                              |
+| [Trip presence](../../design/trip-presence-20261029/design.md)                                 | 来源候选、Trip 真相、变更确认的设计原则                    | 概念设计不计为已实现能力                                                           |
 
 早期产品简报将多日规划放在范围外；本次需求明确要求行程草稿，因此本设计提出这一范围扩展。Experience 仍是有情境、时间与来源的体验单元；Itinerary 是编排层。导航和首页布局不在本次变更内。
 
 ## 4. 方案选择
 
-| 方案 | 工作方式 | 代价与取舍 |
-| --- | --- | --- |
-| A：在一次聊天工具循环中补读链接和保存 | 最小改动，当前 foreground loop 完成一切 | 适合短资料；遇到多来源、离开页面或超时，难以形成完整任务与恢复语义 |
-| **B：持久化研究任务 + 领域工具 + 主机确认入口** | 每个任务有上下文、研究成果和草稿；执行器按有限步骤推进 | 增加任务与草稿存储，但能复用现有 runtime；建议选用 |
-| C：服务器长期自主研究与多 Agent 编排 | 后端持续运行、跨设备接力和周期监测 | 需要额外身份、调度、通知、成本与后台验收；当前需求不依赖它 |
+| 方案                                            | 工作方式                                               | 代价与取舍                                                         |
+| ----------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------ |
+| A：在一次聊天工具循环中补读链接和保存           | 最小改动，当前 foreground loop 完成一切                | 适合短资料；遇到多来源、离开页面或超时，难以形成完整任务与恢复语义 |
+| **B：持久化研究任务 + 领域工具 + 主机确认入口** | 每个任务有上下文、研究成果和草稿；执行器按有限步骤推进 | 增加任务与草稿存储，但能复用现有 runtime；建议选用                 |
+| C：服务器长期自主研究与多 Agent 编排            | 后端持续运行、跨设备接力和周期监测                     | 需要额外身份、调度、通知、成本与后台验收；当前需求不依赖它         |
 
 **采用 B 作为本轮设计基线。** 这是基于用户确认行为作出的架构建议。v1 的研究由当前打开产品的可信 host 驱动；客户端进入后台、进程结束或网络不可用时保存检查点并暂停，重新打开后可恢复。关闭 App 后持续运行和长期监测归入后续能力，界面不会承诺已经在后台继续。
 
@@ -102,14 +102,14 @@ flowchart TD
 
 先推进可以独立完成的部分。只有缺失信息会改变当前可行方案且无法安全保留为未知时，才提出一个阻塞问题。
 
-| 缺失信息 | 默认行为 |
-| --- | --- |
-| 日期未定 | 保存未定日期草稿，按“第 1 天/下午”组织；研究日期敏感活动前再问 |
-| 两个同名地点、不同城市且上下文不能消歧 | 保留两种解释，问具体地点，避免错误定位 |
-| 预算未说 | 给少量有价格来源的选择，标注价格未知，不编预算 |
-| 日历未连接 | 完成研究与草稿；显示“尚未检查日历冲突”，按需连接 |
-| 链接正文不可读、又没有足够实体 | 保留链接与失败状态，请用户粘贴内容或提供可访问材料 |
-| 指代“之前那趟”无法唯一匹配 | 问目标行程；继续保存不依赖该选择的资料 |
+| 缺失信息                               | 默认行为                                                       |
+| -------------------------------------- | -------------------------------------------------------------- |
+| 日期未定                               | 保存未定日期草稿，按“第 1 天/下午”组织；研究日期敏感活动前再问 |
+| 两个同名地点、不同城市且上下文不能消歧 | 保留两种解释，问具体地点，避免错误定位                         |
+| 预算未说                               | 给少量有价格来源的选择，标注价格未知，不编预算                 |
+| 日历未连接                             | 完成研究与草稿；显示“尚未检查日历冲突”，按需连接               |
+| 链接正文不可读、又没有足够实体         | 保留链接与失败状态，请用户粘贴内容或提供可访问材料             |
+| 指代“之前那趟”无法唯一匹配             | 问目标行程；继续保存不依赖该选择的资料                         |
 
 对用户的问题不因重启重复出现；保存 `question_id / context_revision / answered_by_message_id`。
 
@@ -135,18 +135,18 @@ flowchart TD
 
 这些是新增设计契约，尚未修改现有 TS/Swift schema。ID 在实现时使用 branded types / 对应 Swift 包装，坐标统一 `[longitude, latitude]`。
 
-| 对象 | 必要字段及职责 |
-| --- | --- |
-| ResearchTask | id、scopeRef、parentMessageId、contextRevision、state、budget、stepCursor、sourceIds、draftIds、openQuestions、lastError |
-| TravelContext | id/revision、capturedAt、destination + origin、deviceLocation 元数据、dateScope、timezone、constraintRefs、selectedItineraryRef、capabilities |
-| SourceRecord | id、scopeRef、originalURL 私密引用、displayURL、canonicalURL、parentSourceId、title、coverage、accessStatus、snapshotHash、fetchedAt、publicationDate、extractorVersion |
-| Claim | id、subjectRef、fieldPath、value 或 null、status、evidenceRefs、effectiveRange、observedAt、familyId、supersedes |
-| ResearchNote | id、taskId、version、claimIds、candidateIds、decisionNotes、openQuestions；保存观点并区分事实与推断 |
-| ExperienceCandidate | id、placeRef 可空、experienceId 可空、体验动作与情境、claimIds、selectionReason、status；未经核实的候选不写入公开 Experience 库 |
-| ItineraryDraft | id、taskId、version、baseItineraryId/baseVersion 可空、dateScope、timezone、days/stops、constraints、locks、routeEvidence、unknowns |
-| ChangeProposal | id、scopeRef、kind、targetRefs、baseVersions、draftVersion、contextRevision、exactPatch、diff、digest、expiresAt、state |
-| Operation | id、proposalId、digest、idempotencyKey、state、itemReceipts、readbackStatus、retryPolicy、createdAt/updatedAt |
-| CalendarBinding | scope/provider/calendarRef、stablePlanId、source(kind=draft\|itinerary,id,revision)、stopId、providerEventRef、providerVersion、operationId；一站多日历显式建不同绑定 |
+| 对象                | 必要字段及职责                                                                                                                                                          |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ResearchTask        | id、scopeRef、parentMessageId、contextRevision、state、budget、stepCursor、sourceIds、draftIds、openQuestions、lastError                                                |
+| TravelContext       | id/revision、capturedAt、destination + origin、deviceLocation 元数据、dateScope、timezone、constraintRefs、selectedItineraryRef、capabilities                           |
+| SourceRecord        | id、scopeRef、originalURL 私密引用、displayURL、canonicalURL、parentSourceId、title、coverage、accessStatus、snapshotHash、fetchedAt、publicationDate、extractorVersion |
+| Claim               | id、subjectRef、fieldPath、value 或 null、status、evidenceRefs、effectiveRange、observedAt、familyId、supersedes                                                        |
+| ResearchNote        | id、taskId、version、claimIds、candidateIds、decisionNotes、openQuestions；保存观点并区分事实与推断                                                                     |
+| ExperienceCandidate | id、placeRef 可空、experienceId 可空、体验动作与情境、claimIds、selectionReason、status；未经核实的候选不写入公开 Experience 库                                         |
+| ItineraryDraft      | id、taskId、version、baseItineraryId/baseVersion 可空、dateScope、timezone、days/stops、constraints、locks、routeEvidence、unknowns                                     |
+| ChangeProposal      | id、scopeRef、kind、targetRefs、baseVersions、draftVersion、contextRevision、exactPatch、diff、digest、expiresAt、state                                                 |
+| Operation           | id、proposalId、digest、idempotencyKey、state、itemReceipts、readbackStatus、retryPolicy、createdAt/updatedAt                                                           |
+| CalendarBinding     | scope/provider/calendarRef、stablePlanId、source(kind=draft\|itinerary,id,revision)、stopId、providerEventRef、providerVersion、operationId；一站多日历显式建不同绑定   |
 
 Claim 的主张与 SourceRecord 原文分开，原文改动生成新快照而非覆盖旧证据。保存以 `(scopeRef, canonicalURL, snapshotHash)` 去重；相同请求重复提交通过幂等键复用记录。保留可能带访问密钥的原 URL 于受保护存储，展示、搜索日志和遥测使用移除敏感查询参数的 displayURL。
 
@@ -185,15 +185,15 @@ P1 包含服务端 plan/stop/revision 存储、owner 校验、CAS 端点和客�
 
 原始输入之后先做低成本读取/上下文，再按缺口分配搜索预算。相关查询可批量；读写依赖顺序执行。预览/确认恢复可以成为后续显式用户操作，不受原先研究的剩余联网预算阻塞，但有独立受限预算。
 
-| 状态 | 含义与可执行动作 |
-| --- | --- |
-| queued / reading / researching | 正在推进本次有界研究；可暂停或取消 |
-| needs_input | 保存已完成成果，只等待一个关键答案 |
-| draft_ready | 资料与草稿已落盘；可继续研究、修改或创建变更预览 |
-| partial | 部分成果可用；展示未知项和继续入口 |
-| paused | 前台退出、网络或预算导致暂停；恢复前验证身份和 context revision |
-| failed | 无可用成果；保留原消息和明确重试入口 |
-| cancelled | 不再 dispatch；已经确认保存的材料可保留，用户可另行删除 |
+| 状态                           | 含义与可执行动作                                                |
+| ------------------------------ | --------------------------------------------------------------- |
+| queued / reading / researching | 正在推进本次有界研究；可暂停或取消                              |
+| needs_input                    | 保存已完成成果，只等待一个关键答案                              |
+| draft_ready                    | 资料与草稿已落盘；可继续研究、修改或创建变更预览                |
+| partial                        | 部分成果可用；展示未知项和继续入口                              |
+| paused                         | 前台退出、网络或预算导致暂停；恢复前验证身份和 context revision |
+| failed                         | 无可用成果；保留原消息和明确重试入口                            |
+| cancelled                      | 不再 dispatch；已经确认保存的材料可保留，用户可另行删除         |
 
 ChangeProposal 和 Operation 是独立状态机，不把“草稿已完成”和“日历已写入”合成一个任务状态。
 
@@ -245,12 +245,12 @@ v1 日历变更只含没有参与人的单次事件，不添加 attendees、不�
 
 ## 12. 分期与发布门槛
 
-| 阶段 | 用户可用结果 | 依赖与验收 |
-| --- | --- | --- |
-| P0：资料与研究 | 链接读取、授权上下文、真实搜索、证据保存、暂停恢复 | 复杂分享页完整性、401/403 降级、来源与身份隔离 |
-| P1：可改草稿 | 单一草稿在聊天/地图/时间轴编辑；正式行程预览与确认 | TS/Swift parity、版本迁移、device CAS、账号正式行程服务端 CAS/owner 隔离、专用同步路径 |
-| P2：日历 | 系统编辑器创建；Google 只读覆盖检查；实现后再开放确认式 Google 写入 | 真实 provider 权限、冲突、读回、partial 与 uncertain 对账 |
-| P3：持续工作 | 用户明确开启的跨设备研究任务、后台研究或指定变化追踪 | 研究/草稿同步、服务端执行/通知/成本限制与撤销；另行设计 |
+| 阶段           | 用户可用结果                                                        | 依赖与验收                                                                             |
+| -------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| P0：资料与研究 | 链接读取、授权上下文、真实搜索、证据保存、暂停恢复                  | 复杂分享页完整性、401/403 降级、来源与身份隔离                                         |
+| P1：可改草稿   | 单一草稿在聊天/地图/时间轴编辑；正式行程预览与确认                  | TS/Swift parity、版本迁移、device CAS、账号正式行程服务端 CAS/owner 隔离、专用同步路径 |
+| P2：日历       | 系统编辑器创建；Google 只读覆盖检查；实现后再开放确认式 Google 写入 | 真实 provider 权限、冲突、读回、partial 与 uncertain 对账                              |
+| P3：持续工作   | 用户明确开启的跨设备研究任务、后台研究或指定变化追踪                | 研究/草稿同步、服务端执行/通知/成本限制与撤销；另行设计                                |
 
 P0/P1 合起来是“链接到行程草稿”的首个完整交付闭环。P2 在真实 provider 门槛通过前只暴露实际可用能力。任何阶段都分别记录契约测试、源码集成、模拟器、真实来源/provider、线上版本和真机接受情况。
 

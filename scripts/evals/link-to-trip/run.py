@@ -59,7 +59,7 @@ def source_identity(root):
         if not raw:
             continue
         relative = raw.decode()
-        if not relative.endswith((".go", ".swift", ".ts", ".tsx", ".py", ".sh", ".sql", "go.mod", "go.sum")):
+        if not relative.endswith((".go", ".swift", ".ts", ".tsx", ".py", ".sh", ".sql", ".strings", ".json", ".yml", ".yaml", ".plist", ".pbxproj", ".resolved", ".lock", "go.mod", "go.sum")):
             continue
         path = root / relative
         digest.update(raw)
@@ -77,7 +77,8 @@ def import_go(path, revision, fingerprint, exit_code):
         if event.get("Action") not in {"pass", "fail", "skip"} or not event.get("Test"):
             continue
         for case_id in set(re.findall(r"A\d{2}", event["Test"])):
-            records.append({"caseId": case_id, "layer": "contract",
+            layer = "real_source" if event["Test"].startswith("TestRealSource") else "postgres" if event["Test"].startswith("TestPostgres") else "contract"
+            records.append({"caseId": case_id, "layer": layer,
                             "status": {"pass": "pass", "fail": "fail", "skip": "unverified"}[event["Action"]],
                             "evidence": str(path.resolve()), "test": event["Test"]})
     return {"sourceRevision": revision, "sourceFingerprint": fingerprint,

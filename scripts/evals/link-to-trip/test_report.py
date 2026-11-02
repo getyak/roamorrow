@@ -1,5 +1,6 @@
 import importlib.util
 import unittest
+import tempfile
 from pathlib import Path
 
 
@@ -37,6 +38,20 @@ class EvidenceTests(unittest.TestCase):
         got = self.api.evaluate(self.cases, [self.evidence(), self.evidence(layer="real_source")], "abc")
         self.assertEqual(got["cases"][0]["status"], "pass")
         self.assertEqual(got["counts"], {"pass": 1, "fail": 0, "unverified": 0})
+
+    def test_same_revision_with_different_worktree_content_is_stale(self):
+        evidence = self.evidence()
+        evidence["sourceFingerprint"] = "before-edit"
+        got = self.api.evaluate(self.cases, [evidence], "abc", fingerprint="after-edit")
+        self.assertEqual(got["cases"][0]["status"], "unverified")
+
+    def test_live_and_postgres_tests_keep_their_own_evidence_layer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "go.jsonl"
+            path.write_text('{"Action":"pass","Test":"TestRealSourceA01Article"}\n'
+                            '{"Action":"pass","Test":"TestPostgresA25CAS"}\n')
+            run = self.api.import_go(path, "abc", "fingerprint", 0)
+            self.assertEqual([r["layer"] for r in run["records"]], ["real_source", "postgres"])
 
     def test_unknown_case_or_unattributed_evidence_is_rejected(self):
         evidence = self.evidence()

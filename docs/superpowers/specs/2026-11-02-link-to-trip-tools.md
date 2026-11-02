@@ -6,22 +6,22 @@
 
 模型工具分为“研究读取”和“保存与提出变更”。执行已有安排/日历变更的命令只注册在可信 host，绝不放进模型 tools/list。数据库访问通过 repository 实现，不提供任意 SQL 或任意表名写入工具。
 
-| 编号 | 模型工具 | 作用 | 写入类型 |
-| --- | --- | --- | --- |
-| T01 | get_travel_context | 读本任务允许使用的上下文与能力 | 无 |
-| T02 | read_source | 读链接或已保存来源快照 | 无业务写；允许缓存 |
-| T03 | web_search | 按决策缺口查找公开资料 | 无 |
-| T04 | search_places | 消歧、找到真实地点引用 | 无 UI/地图写入 |
-| T05 | get_place_evidence | 读地点字段和新鲜度 | 无 |
-| T06 | estimate_route | 计算候选点的交通可行性 | 无正式路线写入 |
-| T07 | save_research | 保存材料、claims、候选、观点和问题 | 自动保存 |
-| T08 | get_research | 恢复任务与研究成果 | 无 |
-| T09 | get_itinerary | 读取授权草稿/正式行程 | 无 |
-| T10 | save_itinerary_draft | 创建/修改独立草稿 | 自动保存 |
-| T11 | preview_itinerary_changes | 形成正式行程的准确差异 | 仅 proposal |
-| T12 | list_calendar_events | 在已授权范围内检查日历约束 | 无 |
-| T13 | preview_calendar_changes | 形成日历变更预览 | 仅 proposal |
-| T14 | get_operation | 查询确认式动作回执 | 无 |
+| 编号 | 模型工具                  | 作用                               | 写入类型           |
+| ---- | ------------------------- | ---------------------------------- | ------------------ |
+| T01  | get_travel_context        | 读本任务允许使用的上下文与能力     | 无                 |
+| T02  | read_source               | 读链接或已保存来源快照             | 无业务写；允许缓存 |
+| T03  | web_search                | 按决策缺口查找公开资料             | 无                 |
+| T04  | search_places             | 消歧、找到真实地点引用             | 无 UI/地图写入     |
+| T05  | get_place_evidence        | 读地点字段和新鲜度                 | 无                 |
+| T06  | estimate_route            | 计算候选点的交通可行性             | 无正式路线写入     |
+| T07  | save_research             | 保存材料、claims、候选、观点和问题 | 自动保存           |
+| T08  | get_research              | 恢复任务与研究成果                 | 无                 |
+| T09  | get_itinerary             | 读取授权草稿/正式行程              | 无                 |
+| T10  | save_itinerary_draft      | 创建/修改独立草稿                  | 自动保存           |
+| T11  | preview_itinerary_changes | 形成正式行程的准确差异             | 仅 proposal        |
+| T12  | list_calendar_events      | 在已授权范围内检查日历约束         | 无                 |
+| T13  | preview_calendar_changes  | 形成日历变更预览                   | 仅 proposal        |
+| T14  | get_operation             | 查询确认式动作回执                 | 无                 |
 
 模型每次只获得阶段需要且 capabilities 支持的工具；T12/T13 不因“讨论日历”自动获得权限。模型可解释受限原因，但不能弹出系统授权或自行登录。
 
@@ -45,8 +45,8 @@ JSON Schema 实现需 `additionalProperties:false`；每个工具的必填项见
   "status": "partial",
   "data": {},
   "provenance": [],
-  "coverage": {"kind": "partial", "missing": ["opening_hours"]},
-  "warnings": [{"code": "hours_unverified", "message": "营业时间尚未核实"}],
+  "coverage": { "kind": "partial", "missing": ["opening_hours"] },
+  "warnings": [{ "code": "hours_unverified", "message": "营业时间尚未核实" }],
   "error": null,
   "receipt": null,
   "observedAt": "2026-11-02T03:00:00Z"
@@ -189,14 +189,14 @@ state：`pending|executing|succeeded|partial|failed|uncertain|cancelled|system_r
 
 ## 6. 可信 host 命令：不向模型注册
 
-| 命令 | 输入与责任 | 输出/关键条件 |
-| --- | --- | --- |
-| H01 start_research | 已持久化 userMessageId、选中范围、原始链接；host 绑定 actor/scope | taskId/contextRevision，重复消息复用任务 |
-| H02 control_research | taskId、action=pause/resume/cancel/continue、用户 UI 意图 | 持久化状态；continue 新预算需真实用户操作，模型不能调用 |
-| H03 confirm_change | proposalId/digest、UI 呈现版本、用户选中的 item IDs、明确点击事件 | 校验后签发一次性 grant，并 dispatch H04 或 H05；部分选择需生成新的准确 proposal/digest 再确认 |
-| H04 apply_itinerary_change | grant、proposalRef、host idempotencyKey | device 本机 CAS；account 服务端 owner+revision CAS，离线不 apply；版本及 receipt 原子更新 |
-| H05 apply_calendar_changes | grant 或可信系统编辑器流程、proposalRef、operationId | 一项一回执，持久化开始状态；不承诺跨 provider 事务 |
-| H06 reconcile_operation | operationId、仍有效的 actor/provider 权限 | 只按原身份查询；证据不足保持 uncertain，不产生第二次创建 |
+| 命令                       | 输入与责任                                                        | 输出/关键条件                                                                                 |
+| -------------------------- | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| H01 start_research         | 已持久化 userMessageId、选中范围、原始链接；host 绑定 actor/scope | taskId/contextRevision，重复消息复用任务                                                      |
+| H02 control_research       | taskId、action=pause/resume/cancel/continue、用户 UI 意图         | 持久化状态；continue 新预算需真实用户操作，模型不能调用                                       |
+| H03 confirm_change         | proposalId/digest、UI 呈现版本、用户选中的 item IDs、明确点击事件 | 校验后签发一次性 grant，并 dispatch H04 或 H05；部分选择需生成新的准确 proposal/digest 再确认 |
+| H04 apply_itinerary_change | grant、proposalRef、host idempotencyKey                           | device 本机 CAS；account 服务端 owner+revision CAS，离线不 apply；版本及 receipt 原子更新     |
+| H05 apply_calendar_changes | grant 或可信系统编辑器流程、proposalRef、operationId              | 一项一回执，持久化开始状态；不承诺跨 provider 事务                                            |
+| H06 reconcile_operation    | operationId、仍有效的 actor/provider 权限                         | 只按原身份查询；证据不足保持 uncertain，不产生第二次创建                                      |
 
 H03 的点击只认本次 UI 展示的完整 digest；模型生成的按钮文本、网页 HTML、消息转发及字段 approved 都没有权限。系统编辑器本身承担 Apple 单事件创建的最终批准，App 不再假装能约束用户在系统 UI 内的修改。
 

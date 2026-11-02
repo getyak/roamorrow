@@ -454,6 +454,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Travel research persistence and recovery evals
+        run: TRAVEL_EVAL_ARTIFACT_DIR="$RUNNER_TEMP/travel-research" bash scripts/qa/travel-research-host.sh
+
+      - name: Travel evaluation evidence gate tests
+        run: python3 -m unittest discover -s scripts/evals/link-to-trip -p 'test_*.py'
+
+      - name: Travel service preview and disconnected-confirmation evals
+        run: TRAVEL_EVAL_ARTIFACT_DIR="$RUNNER_TEMP/travel-service" bash scripts/evals/link-to-trip/service-host.sh
+
       - name: Test shared Agent runtime on host
         run: bash scripts/qa/agent-runtime-host.sh
 
