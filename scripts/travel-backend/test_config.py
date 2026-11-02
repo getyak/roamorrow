@@ -2,6 +2,8 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+import plistlib
+import zipfile
 
 
 def module(name):
@@ -39,6 +41,23 @@ class RuntimeConfigTests(unittest.TestCase):
         for raw in ['http://api.example.test','https://name:secret@api.example.test','https://api.example.test/path','https://api.example.test?token=private','https://localhost']:
             with self.assertRaises(ValueError):self.probe.validated_origin(raw)
         self.assertEqual(self.probe.validated_origin('https://api.example.test/'),'https://api.example.test')
+
+    def test_archive_receipt_checks_main_executable_without_leaking_auth_key(self):
+        receipt_module=module('archive_receipt')
+        values={'SUPABASE_URL':'https://project.supabase.co','SUPABASE_ANON_KEY':'public-fixture-token','SOLO_HARNESS_BASE_URL':'https://api.example.test'}
+        ipa=Path(self.temp.name)/'fixture.ipa'
+        info={'CFBundleExecutable':'SoloCompass','CFBundleIdentifier':'com.solocompass.app','CFBundleShortVersionString':'1.0.1','CFBundleVersion':'1'}
+        def write(binary):
+            with zipfile.ZipFile(ipa,'w') as z:
+                z.writestr('Payload/SoloCompass.app/Info.plist',plistlib.dumps(info))
+                z.writestr('Payload/SoloCompass.app/SoloCompass',binary)
+                z.writestr('Payload/SoloCompass.app/irrelevant.txt',' '.join(values.values()))
+        write(' '.join(values.values()))
+        receipt=receipt_module.verify_archive(ipa,values,'a'*40)
+        self.assertEqual(receipt['build'],'1')
+        self.assertNotIn(values['SUPABASE_ANON_KEY'],str(receipt))
+        write('unconfigured executable')
+        with self.assertRaises(ValueError):receipt_module.verify_archive(ipa,values,'a'*40)
 
 
 if __name__=='__main__':unittest.main()

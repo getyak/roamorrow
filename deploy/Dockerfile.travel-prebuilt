@@ -1,0 +1,9 @@
+# Alternative packaging when Docker Hub is unavailable. up.sh compiles the
+# immutable Git archive with the exact go.mod toolchain before this step.
+FROM alpine@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b
+WORKDIR /app
+COPY api-server /app/api-server
+COPY migrations /app/migrations
+USER 65532:65532
+EXPOSE 8080
+ENTRYPOINT ["/app/api-server"]

@@ -32,6 +32,12 @@ pre-migration PostgreSQL dump, applies migrations and checks readiness, revision
 public-source reading and unauthorized plan rejection. PostgreSQL has no host
 port. API and database each have a 256 MiB memory limit and bounded logs.
 
+If Docker Hub is unavailable, set `TRAVEL_GO_BIN` to an absolute, verified local
+Go executable with the exact version in `go.mod`. The script cross-compiles the
+same immutable archive with CGO disabled and packages it using the already cached
+pinned Alpine image. It refuses a different Go version or a missing cached base;
+it does not replace the toolchain or reconfigure the shared Docker service.
+
 After local and authenticated account checks, enable only the owned public port:
 
 ```bash
