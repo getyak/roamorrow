@@ -3,6 +3,7 @@ import XCTest
 final class StudioFlowTests: XCTestCase {
     @MainActor func testCreateEditRestoreUndoAndExport() throws {
         let app = XCUIApplication()
+        defer { app.terminate() }
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         let sample = app.buttons["Try a sample composition"]

@@ -41,7 +41,11 @@ jobs:
     name: Preview build, unit and UI tests
     # Standard Intel pool avoids the reported hosted arm64 capacity shortage.
     runs-on: macos-26-intel
-    timeout-minutes: 25
+    # The standard Intel image took 11 minutes to start the unit host and
+    # passed its UI assertions in 168s after exceeding the former 120s case
+    # budget. The ensuing recovery hit the 25-minute job limit. Keep every
+    # test and the no-skips result gate, with bounded Intel-specific headroom.
+    timeout-minutes: 45
 
     steps:
       - name: Checkout
@@ -77,6 +81,11 @@ jobs:
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: brew install xcodegen
+
+      - name: Wait for selected simulator readiness
+        env:
+          PREVIEW_SIMULATOR_ID: ${{ steps.simulator.outputs.udid }}
+        run: xcrun simctl bootstatus "$PREVIEW_SIMULATOR_ID" -b
 
       - name: Generate standalone preview project
         working-directory: apps/ios
@@ -133,7 +142,7 @@ jobs:
             -only-testing:LifeStudioPreviewUITests \
             -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 \
             -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 180 \
+            -default-test-execution-time-allowance 240 -maximum-test-execution-time-allowance 300 \
             -resultBundlePath "$RUNNER_TEMP/life-studio-preview/UITests.xcresult" \
             CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
             2>&1 | tee "$RUNNER_TEMP/life-studio-preview/ui.log"
