@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS harness.oauth_states (
     generation    BIGINT NOT NULL DEFAULT 0,
     verifier_enc  BYTEA NOT NULL,
     want_calendar BOOLEAN NOT NULL DEFAULT FALSE,
+    want_calendar_write BOOLEAN NOT NULL DEFAULT FALSE,
     want_mail     BOOLEAN NOT NULL DEFAULT FALSE,
     expires_at    TIMESTAMPTZ NOT NULL,
     used_at       TIMESTAMPTZ,

@@ -77,6 +77,10 @@ func (s *Server) Register(r *gin.Engine) {
 	// 405 (no SSE) answer.
 	r.GET("/mcp", s.checkOrigin, s.handleMCPMethodNotAllowed)
 	r.DELETE("/mcp", s.checkOrigin, s.handleMCPMethodNotAllowed)
+
+	// Travel research has its own versioned wire contract and trusted UI
+	// commands. The frozen read-only onboarding MCP catalog is unchanged.
+	s.registerTravel(r)
 }
 
 // checkOrigin validates browser Origin headers on /mcp against the configured

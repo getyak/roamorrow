@@ -284,9 +284,9 @@ func (s *PostgresStore) CreateState(ctx context.Context, st StateRecord) error {
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO harness.oauth_states
-				(state, user_id, generation, verifier_enc, want_calendar, want_mail, expires_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-			st.State, st.UserID, epoch, st.VerifierEnc, st.WantCalendar, st.WantMail, st.ExpiresAt); err != nil {
+				(state, user_id, generation, verifier_enc, want_calendar, want_mail, expires_at, want_calendar_write)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			st.State, st.UserID, epoch, st.VerifierEnc, st.WantCalendar, st.WantMail, st.ExpiresAt, st.WantCalendarWrite); err != nil {
 			return fmt.Errorf("harness: create oauth state: %w", err)
 		}
 		return nil
@@ -303,9 +303,9 @@ func (s *PostgresStore) ConsumeState(ctx context.Context, state string, now time
 		UPDATE harness.oauth_states
 		SET used_at = NOW()
 		WHERE state = $1 AND used_at IS NULL AND expires_at > $2
-		RETURNING user_id, generation, verifier_enc, want_calendar, want_mail, expires_at`,
+		RETURNING user_id, generation, verifier_enc, want_calendar, want_mail, expires_at, want_calendar_write`,
 		state, now).
-		Scan(&rec.UserID, &rec.Generation, &ver, &rec.WantCalendar, &rec.WantMail, &rec.ExpiresAt)
+		Scan(&rec.UserID, &rec.Generation, &ver, &rec.WantCalendar, &rec.WantMail, &rec.ExpiresAt, &rec.WantCalendarWrite)
 	if err == nil {
 		rec.VerifierEnc = ver
 		return rec, nil
