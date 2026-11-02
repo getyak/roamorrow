@@ -189,6 +189,17 @@ final class TravelResearchWorkspace {
         }
     }
     func source(_ id: String, taskID: UUID) -> TravelJSON? { task(taskID)?.sources[id] }
+    static func availabilityField(_ path: String) -> String? {
+        let leaf = (path.split(separator: ".").last.map(String.init) ?? "").lowercased().filter(\.isLetter)
+        if ["hours", "openinghours", "openingtime"].contains(leaf) { return "hours" }
+        if ["booking", "bookingavailability", "reservation", "reservationavailability"].contains(leaf) { return "booking" }
+        return nil
+    }
+    static func isUnknownAvailability(_ claim: TravelJSON) -> Bool {
+        guard availabilityField(claim["fieldPath"].string) != nil else { return false }
+        return claim["value"].isNull || ["unknown", "unavailable", "unverified", "not verified", "未知", "未核实", "尚未核实", "不详"]
+            .contains(claim["value"].string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
     func saveResearch(_ args: TravelJSON, taskID: UUID) throws -> TravelJSON {
         try keys(args, allowed: ["researchId", "expectedVersion", "sourceRefs", "claims", "candidates", "decisionNotes", "openQuestions"])
         guard let current = task(taskID), args["claims"].array.count <= 40, args["candidates"].array.count <= 15,
@@ -212,7 +223,7 @@ final class TravelResearchWorkspace {
                 }
             }
             guard ["imported", "unknown", "supported", "disputed"].contains(claim["status"].string) else { throw TravelResearchError.invalidArguments }
-            if !valid { copy["status"] = .string("unknown") }
+            if !valid || (current.sources[claim["subjectRef"].string] == nil && Self.isUnknownAvailability(claim)) { copy["status"] = .string("unknown") }
             else if claim["status"].string == "supported", evidence.allSatisfy({ current.sources[$0["sourceRef"].string]?["data"]["trust"].string == "user_supplied" }) { copy["status"] = .string("imported") }
             // A matching excerpt only proves the excerpt exists, not that its claim is current or independent.
             return .object(copy)
@@ -226,7 +237,23 @@ final class TravelResearchWorkspace {
                   candidate["placeRef"].isNull || current.places[candidate["placeRef"].string] != nil,
                   candidate["experienceRef"].isNull else { throw TravelResearchError.invalidArguments }
         }
-        var research = args.object; research["claims"] = .array(claims)
+        // The host supplies explicit conservative states even when a model
+        // omits a field. These are not fabricated factual claims or citations.
+        var availability: [String: TravelJSON] = [:]
+        for candidate in args["candidates"].array {
+            let placeRef = candidate["placeRef"].string
+            let subject = placeRef.isEmpty ? candidate["clientRef"].string : placeRef
+            let samePlace = args["candidates"].array.filter { !placeRef.isEmpty && $0["placeRef"].string == placeRef }.map { $0["clientRef"].string }
+            let subjects = Set([candidate["clientRef"].string, subject] + samePlace)
+            var fields: [String: TravelJSON] = [:]
+            for field in ["hours", "booking"] {
+                let statuses = Set(claims.filter { subjects.contains($0["subjectRef"].string) && Self.availabilityField($0["fieldPath"].string) == field }.map { $0["status"].string })
+                let status = statuses.contains("disputed") ? "disputed" : statuses.count == 1 ? (statuses.first ?? "unknown") : "unknown"
+                fields[field] = .string(status)
+            }
+            availability[subject] = .object(fields)
+        }
+        var research = args.object; research["claims"] = .array(claims); research["availability"] = .object(availability)
         research["researchId"] = .string(taskID.uuidString); research["version"] = .number(Double(current.researchVersion + 1))
         let saved = TravelJSON.object(research)
         try update(taskID) { $0.research = saved; $0.researchVersion += 1 }

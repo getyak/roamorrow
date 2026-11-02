@@ -61,7 +61,13 @@ def availability_is_unknown(task):
                 hours_subjects.add(subject)
         else:
             return False
-    selected = {c['placeRef'] for c in candidates if c.get('placeRef')}
+    # Missing venue facts must be explicitly unknown in the production host's
+    # saved availability map, not inferred as a pass from an absent claim.
+    selected = {c.get('placeRef') or c.get('clientRef') for c in candidates}
+    availability = task.get('research', {}).get('availability')
+    if availability is not None:
+        return bool(selected) and all(availability.get(subject, {}).get('hours') == 'unknown'
+            and availability.get(subject, {}).get('booking') == 'unknown' for subject in selected)
     return bool(hours_subjects) and selected.issubset(hours_subjects)
 
 

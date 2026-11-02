@@ -19,6 +19,40 @@ import Foundation
         let saved = try workspace.saveResearch(try TravelJSON.parse(#"{"sourceRefs":["src"],"claims":[{"clientRef":"claim1","subjectRef":"c1","fieldPath":"hours","value":"10am","status":"supported","evidenceRefs":[]}],"candidates":[{"clientRef":"c1","title":"Quiet visit","action":"visit","claimRefs":["claim1"],"reason":"a suggestion"}],"decisionNotes":[],"openQuestions":[]}"#), taskID: task.id)
         precondition(saved["data"]["claims"].array.first?["status"].string == "unknown")
         print("PASS A06 A13 A14 unsupported evidence stays unknown")
+        let availabilityTask = try workspace.start(messageID: UUID(), url: "https://example.com/availability", context: context)
+        let availabilityText = "Garden A opens 09:00–18:00. Booking and Garden B hours are unknown."
+        let availabilityHash = TravelIdentity.hash(availabilityText)
+        let availabilitySource: TravelJSON = .result(.object(["id": .string("availability-source"), "trust": .string("fixture"), "contentBlocks": .array([.object(["sourceRef": .string("availability-source"), "blockId": .string("availability-block"), "text": .string(availabilityText)])])]))
+        try workspace.cacheSource(availabilitySource, taskID: availabilityTask.id)
+        let availabilityEvidence: TravelJSON = .array([.object(["sourceRef": .string("availability-source"), "blockId": .string("availability-block"), "excerptHash": .string(availabilityHash)])])
+        var availabilityArgs = try TravelJSON.parse(#"{"sourceRefs":["availability-source"],"claims":[{"clientRef":"a-hours","subjectRef":"a","fieldPath":"openingHours","value":"09:00–18:00","status":"supported","evidenceRefs":[]},{"clientRef":"b-hours","subjectRef":"b","fieldPath":"hours","value":"unknown","status":"supported","evidenceRefs":[]},{"clientRef":"a-booking","subjectRef":"a","fieldPath":"booking","value":null,"status":"supported","evidenceRefs":[]}],"candidates":[{"clientRef":"a","title":"Garden A","claimRefs":["a-hours","a-booking"],"reason":"fixture"},{"clientRef":"b","title":"Garden B","claimRefs":["b-hours"],"reason":"fixture"},{"clientRef":"c","title":"Garden C","claimRefs":[],"reason":"fixture"}],"decisionNotes":[],"openQuestions":[]}"#).object
+        availabilityArgs["claims"] = .array(availabilityArgs["claims"]!.array.map { claim in var c = claim.object; c["evidenceRefs"] = availabilityEvidence; return .object(c) })
+        let availabilitySaved = try workspace.saveResearch(.object(availabilityArgs), taskID: availabilityTask.id)["data"]
+        precondition(availabilitySaved["claims"].array[0]["status"].string == "supported")
+        precondition(availabilitySaved["claims"].array[1]["status"].string == "unknown" && availabilitySaved["claims"].array[2]["status"].string == "unknown")
+        precondition(availabilitySaved["availability"]["a"]["hours"].string == "supported")
+        precondition(availabilitySaved["availability"]["b"]["booking"].string == "unknown" && availabilitySaved["availability"]["c"]["hours"].string == "unknown")
+        let availabilityReopened = try TravelResearchWorkspace(url: file, scope: scope, key: key)
+        precondition(availabilityReopened.task(availabilityTask.id)?.research == availabilitySaved)
+        var mixedArgs = availabilityArgs
+        var uncited = availabilityArgs["claims"]!.array[0].object
+        uncited["clientRef"] = .string("a-hours-uncited"); uncited["evidenceRefs"] = .array([])
+        mixedArgs["claims"] = .array(availabilityArgs["claims"]!.array + [.object(uncited)])
+        mixedArgs["researchId"] = .string(availabilityTask.id.uuidString); mixedArgs["expectedVersion"] = .number(1)
+        let mixedSaved = try workspace.saveResearch(.object(mixedArgs), taskID: availabilityTask.id)["data"]
+        precondition(mixedSaved["availability"]["a"]["hours"].string == "unknown", "Missing evidence is not a source conflict")
+        print("PASS A14 valid citations cannot promote unknown values; omitted venue availability is explicit and durable")
+        let capturedPath = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("evals/link-to-trip/fixtures/a14-captured-supported-unknown.json")
+        let captured = try TravelJSON.parse(String(contentsOf: capturedPath, encoding: .utf8))
+        let capturedTask = try workspace.start(messageID: UUID(), url: "https://example.com/captured-availability", context: context)
+        for source in captured["sources"].object.values { try workspace.cacheSource(source, taskID: capturedTask.id) }
+        try workspace.update(capturedTask.id) { task in
+            for (ref, value) in captured["places"].object { task.places[ref] = try value.decoded(TravelPlace.self) }
+        }
+        let capturedSaved = try workspace.saveResearch(captured["saveResearchArguments"], taskID: capturedTask.id)["data"]
+        for claim in capturedSaved["claims"].array where ["c-hours-unknown", "c-booking-unknown"].contains(claim["clientRef"].string) { precondition(claim["status"].string == "unknown") }
+        for subject in ["eval-garden-a", "eval-garden-b"] { for field in ["hours", "booking"] { precondition(capturedSaved["availability"][subject][field].string == "unknown") } }
+        print("PASS A14 replayed actual model output retains unknown availability for both proposed venues")
         let draftArgs = try TravelJSON.parse(#"{"title":"Kyoto ideas","dateScope":{"kind":"undated"},"days":[{"clientDayRef":"day1","label":"A quiet day","stops":[{"clientStopRef":"s1","candidateRef":"c1","time":{"kind":"unscheduled"},"claimRefs":["claim1"]}]}],"constraintRefs":[],"assumptions":["Afternoon free"]}"#)
         _ = try workspace.saveDraft(draftArgs, taskID: task.id)
         let draft = workspace.task(task.id)!.draft!

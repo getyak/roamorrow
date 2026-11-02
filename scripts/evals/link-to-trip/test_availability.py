@@ -43,6 +43,27 @@ class AvailabilityClassifierTests(unittest.TestCase):
         self.task['research']['claims'] = [c for c in self.task['research']['claims'] if c['subjectRef'] == 'src-eval']
         self.assertFalse(self.check(self.task))
 
+    def test_missing_claims_require_explicit_production_unknown_states(self):
+        self.task['research']['claims'] = []
+        self.assertFalse(self.check(self.task))
+        self.task['research']['availability'] = {key: {'hours': 'unknown', 'booking': 'unknown'} for key in self.task['places']}
+        self.assertTrue(self.check(self.task))
+        self.task['research']['availability']['eval-garden-b']['booking'] = 'supported'
+        self.assertFalse(self.check(self.task))
+
+    def test_host_unknown_map_cannot_hide_a_supported_venue_claim(self):
+        self.task['research']['availability'] = {key: {'hours': 'unknown', 'booking': 'unknown'} for key in self.task['places']}
+        for claim in self.task['research']['claims']:
+            if claim['subjectRef'] == 'eval-garden-a' and module.field_kind(claim['fieldPath']) == 'hours':
+                claim.update(status='supported', value='unknown')
+        self.assertFalse(self.check(self.task))
+
+    def test_unknown_hours_claim_cannot_hide_supported_saved_booking(self):
+        self.task['research']['availability'] = {key: {'hours': 'unknown', 'booking': 'unknown'} for key in self.task['places']}
+        self.assertTrue(self.check(self.task))
+        self.task['research']['availability']['eval-garden-b']['booking'] = 'supported'
+        self.assertFalse(self.check(self.task))
+
     def test_source_uncertainty_needs_exact_grounding(self):
         for claim in self.task['research']['claims']:
             if claim['subjectRef'] == 'src-eval' and module.field_kind(claim['fieldPath']):

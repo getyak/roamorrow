@@ -153,7 +153,15 @@ import MapKit
         if !task.research["candidates"].array.isEmpty {
             Section {
                 ForEach(Array(task.research["candidates"].array.enumerated()), id: \.offset) { _, item in
-                    VStack(alignment: .leading, spacing: 5) { Text(item["title"].string).font(.headline); Text(item["reason"].string).font(.subheadline).foregroundStyle(.secondary) }
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(item["title"].string).font(.headline)
+                        Text(item["reason"].string).font(.subheadline).foregroundStyle(.secondary)
+                        let subject = item["placeRef"].string.isEmpty ? item["clientRef"].string : item["placeRef"].string
+                        ForEach(["hours", "booking"], id: \.self) { field in
+                            let state = task.research["availability"][subject][field].string
+                            Text(travelFieldLabel(field) + " · " + travelStatusLabel(state.isEmpty ? "unknown" : state)).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                 }
             } header: { Text(travelText("travel.recommendations", "候选建议")) }
         }
@@ -161,7 +169,9 @@ import MapKit
             Section {
                 ForEach(Array(task.research["claims"].array.enumerated()), id: \.offset) { _, claim in
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(travelFieldLabel(claim["fieldPath"].string) + " · " + travelStatusLabel(claim["status"].string)).font(.subheadline.weight(.medium))
+                        // Older retained cards may predate save-time normalization.
+                        let unknown = task.sources[claim["subjectRef"].string] == nil && TravelResearchWorkspace.isUnknownAvailability(claim)
+                        Text(travelFieldLabel(claim["fieldPath"].string) + " · " + travelStatusLabel(unknown ? "unknown" : claim["status"].string)).font(.subheadline.weight(.medium))
                         Text(claim["value"].string.isEmpty ? ((try? claim["value"].encoded()) ?? "") : claim["value"].string).font(.footnote).textSelection(.enabled)
                     }
                 }

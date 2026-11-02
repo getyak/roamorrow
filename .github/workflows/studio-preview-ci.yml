@@ -39,7 +39,8 @@ concurrency:
 jobs:
   preview-build-and-test:
     name: Preview build, unit and UI tests
-    runs-on: macos-latest
+    # Standard Intel pool avoids the reported hosted arm64 capacity shortage.
+    runs-on: macos-26-intel
     timeout-minutes: 25
 
     steps:

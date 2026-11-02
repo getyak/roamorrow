@@ -113,6 +113,8 @@ jobs:
         run: |
           cd apps/ios
           xcodegen generate --spec project.yml
+          mkdir -p SoloCompass.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+          cp Package.resolved SoloCompass.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 
       - name: Build iOS App
         shell: bash
