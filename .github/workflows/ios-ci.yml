@@ -129,7 +129,9 @@ jobs:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
         run: |
           set -euo pipefail
+          python3 -m unittest discover -s scripts/qa -p test_ci_build_progress.py
           cd apps/ios
+          build_status=0
           xcodebuild build \
             -project SoloCompass.xcodeproj \
             -scheme SoloCompass \
@@ -137,7 +139,12 @@ jobs:
             -configuration Debug \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log | python3 ../../scripts/qa/ci-build-progress.py || build_status=$?
+
+          if [[ "$build_status" != 0 ]]; then
+            tail -n 200 build.log || true
+            exit "$build_status"
+          fi
 
           echo "✅ BUILD SUCCEEDED"
 
