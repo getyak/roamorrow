@@ -24,6 +24,29 @@ final class PhotoAttachmentUITests: XCTestCase {
         add(attachment)
     }
 
+    private func answerPhotosPermission(allow: Bool) {
+        let showRecent = app.buttons["companion.media.showRecent"].firstMatch
+        XCTAssertTrue(showRecent.waitForExistence(timeout: 5), "Start from undecided Photos access")
+        showRecent.tap()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let candidates = [springboard.alerts.firstMatch, app.alerts.firstMatch]
+        guard let alert = candidates.first(where: { $0.waitForExistence(timeout: 3) }) else {
+            XCTFail("Expected the Photos permission prompt"); return
+        }
+        let prompt = alert.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'photo' OR label CONTAINS '照片'")).firstMatch
+        XCTAssertTrue(prompt.exists, "Only handle the requested Photos permission")
+        let action: XCUIElement
+        if allow {
+            action = alert.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Full Access' OR label CONTAINS '完全访问' OR label CONTAINS '所有照片' OR label CONTAINS '全部照片'")).firstMatch
+        } else {
+            action = alert.buttons.matching(NSPredicate(format: "label IN %@", ["Don't Allow", "Don’t Allow", "不允许"])).firstMatch
+        }
+        XCTAssertTrue(action.exists)
+        if action.exists { action.tap() }
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !alert.exists }, object: alert)
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed)
+    }
+
     func testAuthorizedLibraryShowsRecentsOrEmptyState() throws {
         try configureApp()
         app.launch()
@@ -32,9 +55,15 @@ final class PhotoAttachmentUITests: XCTestCase {
         let draft = composer.value as? String
         app.buttons["companion.media.add"].tap()
         XCTAssertTrue(app.buttons["companion.media.allPhotos"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["companion.media.showRecent"].exists)
+        answerPhotosPermission(allow: true)
+        let showRecent = app.buttons["companion.media.showRecent"].firstMatch
+        let resolved = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !showRecent.exists }, object: showRecent)
+        XCTAssertEqual(XCTWaiter.wait(for: [resolved], timeout: 8), .completed)
         let first = app.buttons["companion.media.recent.0"].firstMatch
         if first.exists {
+            // PhotoKit may still be generating local thumbnails immediately
+            // after the system permission sheet closes. Capture its settled UI.
+            Thread.sleep(forTimeInterval: 1)
             capture("authorized-recent-row")
             let messages = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'companion.message.'")).count
             first.tap()
@@ -53,6 +82,7 @@ final class PhotoAttachmentUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["companion.media.add"].waitForExistence(timeout: 20))
         app.buttons["companion.media.add"].tap()
+        answerPhotosPermission(allow: false)
         XCTAssertTrue(app.staticTexts["仍可点击所有照片，选择要添加的图片。"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["companion.media.allPhotos"].isHittable)
         XCTAssertTrue(app.buttons["companion.media.camera"].exists)

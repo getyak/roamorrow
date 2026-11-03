@@ -228,6 +228,7 @@ struct CompanionHomeView: View {
         Menu {
             Button(companionText("companion.identity.edit", "我的旅伴"), systemImage: "pencil") { openIdentity() }
             Button(companionText("companion.keyboard.hide", "收起键盘"), systemImage: "keyboard.chevron.compact.down") { dismissKeyboard(reason: "menu-hide") }
+                .accessibilityIdentifier("companion.keyboard.menuDismiss")
             Button(companionText("companion.people.open", "选择这次的同行人"), systemImage: "person.2") { sheet = .people }
             if let active = routeSession.active {
                 Button(active.placeName, systemImage: "figure.walk") { selectTab(.nearby); routeSession.reveal() }
@@ -266,6 +267,7 @@ struct CompanionHomeView: View {
     private func dismissKeyboard(reason: String) {
         traceHomeInput("dismiss-keyboard-" + reason)
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        keyboardVisible = false
     }
 
     private func traceHomeInput(_ event: String) {

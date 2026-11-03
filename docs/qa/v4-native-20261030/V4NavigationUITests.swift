@@ -39,7 +39,7 @@ final class V4NavigationUITests: XCTestCase {
     private func tab(_ name: String) -> XCUIElement { app.buttons["companion.surface.\(name)"].firstMatch }
     private func dismissKeyboard() {
         let dismiss = app.buttons["companion.keyboard.dismiss"].firstMatch
-        if dismiss.exists { dismiss.tap() }
+        if dismiss.waitForExistence(timeout: 2) { dismiss.tap() }
     }
     private func capture(_ name: String) {
         let screenshot = XCTAttachment(screenshot: app.screenshot())
@@ -77,8 +77,14 @@ final class V4NavigationUITests: XCTestCase {
             XCTAssertGreaterThanOrEqual(tab(name).frame.height, 44)
             XCTAssertLessThanOrEqual(tab(name).frame.height, 50)
         }
-        let marker = "V4 unsent draft stays with the conversation"
-        try replaceDraft(marker)
+        // Continuity should preserve an existing draft without overwriting it
+        // merely to create a marker (and depending on a native Select All menu
+        // again during teardown). Empty fixtures still exercise text entry.
+        let marker = originalDraft.isEmpty ? "V4 unsent draft stays with the conversation" : originalDraft
+        if originalDraft.isEmpty { try replaceDraft(marker) }
+        else {
+            draft.tap()
+        }
         XCTAssertEqual(draft.value as? String, marker)
         dismissKeyboard()
         for name in ["nearby", "itinerary", "me", "nearby", "now"] {
@@ -242,6 +248,14 @@ final class V4NavigationUITests: XCTestCase {
         XCTAssertTrue(app.buttons["map.workspace.mode.saved"].isHittable)
         XCTAssertTrue(app.buttons["companion.nearby.locate"].isHittable)
         capture("polish-map-restored")
+        let filters = app.buttons["companion.panel.filters"].firstMatch
+        filters.tap()
+        let coffee = app.buttons["companion.nearby.filter.coffee"].firstMatch
+        XCTAssertTrue(coffee.waitForExistence(timeout: 5))
+        app.buttons["companion.panel.collapse"].tap()
+        filters.tap()
+        XCTAssertTrue(coffee.waitForExistence(timeout: 5), "Reopening collapsed filters must show the categories on the first tap")
+        XCTAssertTrue(coffee.isHittable)
     }
 
     func testAttachmentMenuKeepsDraftAndShowsPhotosWithActions() {

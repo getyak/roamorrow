@@ -35,7 +35,7 @@ final class CompanionPhotoLibrary {
 
     static func thumbnail(_ asset: PHAsset) async throws -> UIImage {
         let options = PHImageRequestOptions()
-        options.deliveryMode = .fastFormat
+        options.deliveryMode = .highQualityFormat
         options.resizeMode = .fast
         options.isNetworkAccessAllowed = false
         return try await CompanionPhotoRequest<UIImage>().value { finish in

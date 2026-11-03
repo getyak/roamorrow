@@ -260,7 +260,11 @@ private struct CompanionNearbyMap: View {
         .accessibilityIdentifier("companion.nearby.map")
         .onMapCameraChange(frequency: .continuous) { context in
             guard isActive else { return }
+            let changed = lastCamera != context.camera
             lastCamera = context.camera
+            // positionedByUser describes the last camera owner. A duplicate
+            // MapKit callback while opening controls is not a new gesture.
+            guard changed else { return }
             if model.cameraPosition.positionedByUser { searchTask?.cancel() }
             guard model.cameraPosition.positionedByUser, !voiceOver, !keyboardVisible,
                   !typeSize.isAccessibilitySize else { return }
@@ -384,7 +388,7 @@ private struct CompanionNearbyMap: View {
         CompanionGlassGroup {
             HStack(alignment: .center, spacing: 8) {
                 Button {
-                    filterOptions.toggle()
+                    filterOptions = level == .collapsed || page != .browse ? true : !filterOptions
                     page = .browse
                     expand()
                 } label: {
@@ -398,6 +402,7 @@ private struct CompanionNearbyMap: View {
                                     .padding(3).accessibilityHidden(true)
                             }
                         }
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(filterOptions ? .isSelected : [])
@@ -483,7 +488,7 @@ private struct CompanionNearbyMap: View {
         if typeSize.isAccessibilitySize || filterOptions {
             ScrollView(.horizontal, showsIndicators: false) {
                 CompanionMapFilters(selected: model.selectedCategory, isFavoriteFilter: model.isFavoriteFilter, onSelect: selectCategory)
-            }.padding(.vertical, 6)
+            }.frame(height: typeSize.isAccessibilitySize ? 72 : 44).padding(.vertical, 6)
         }
         switch page {
         case .place:
