@@ -5,4 +5,4 @@
 "NSSpeechRecognitionUsageDescription" = "Roamorrow uses speech recognition when you request dictation or transcription.";
 "NSMicrophoneUsageDescription" = "Roamorrow uses the microphone to record voice messages you choose to send or for voice input.";
 "NSCameraUsageDescription" = "Roamorrow uses the camera to take photos you choose to attach to a conversation or a place.";
-"NSPhotoLibraryUsageDescription" = "Roamorrow reads the photos you choose to attach to a conversation or a place.";
+"NSPhotoLibraryUsageDescription" = "Roamorrow shows recent photos when you enable access, so you can choose images to attach to a conversation or a place.";

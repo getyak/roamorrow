@@ -76,7 +76,8 @@ targets:
         NSSpeechRecognitionUsageDescription: "Roamorrow uses speech recognition when you request dictation or transcription."
         NSMicrophoneUsageDescription: "Roamorrow uses the microphone to record voice messages you choose to send or for voice input."
         NSCameraUsageDescription: "Roamorrow uses the camera to take photos you choose to attach to a conversation or a place."
-        NSPhotoLibraryUsageDescription: "Roamorrow reads the photos you choose to attach to a conversation or a place."
+        PHPhotoLibraryPreventAutomaticLimitedAccessAlert: true
+        NSPhotoLibraryUsageDescription: "Roamorrow shows recent photos when you enable access, so you can choose images to attach to a conversation or a place."
         LSApplicationQueriesSchemes:
           - comgooglemaps
           - iosamap
@@ -288,6 +289,7 @@ targets:
     sources:
       - path: ../../docs/qa/harness-ios-20261024/AccountOnboardingUITests.swift
       - path: ../../docs/qa/v4-native-20261030/V4NavigationUITests.swift
+      - path: ../../docs/qa/companion-polish-20261103/PhotoAttachmentUITests.swift
       - path: ../../docs/qa/chat-performance-20261030/ChatAndMeUITests.swift
       - path: ../../docs/qa/voice-composer-20261101/VoiceComposerUITests.swift
       - path: ../../docs/qa/companion-ios-20261023/round2/CompanionAcceptanceUITests.swift

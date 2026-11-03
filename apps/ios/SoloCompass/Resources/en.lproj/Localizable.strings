@@ -3303,7 +3303,7 @@
 
 // Companion identity
 "companion.identity.save" = "Save";
-"companion.identity.defaultName" = "Roam";
+"companion.identity.defaultName" = "RAM";
 "companion.identity.edit" = "Your companion";
 "companion.identity.name" = "Name";
 "companion.identity.nameHint" = "Keep it short. Up to 16 characters.";
@@ -3313,3 +3313,15 @@
 "companion.identity.style.moon" = "Moonlight";
 "companion.identity.style.landscape" = "Paper hills";
 "companion.keyboard.hide" = "Dismiss keyboard";
+
+// Recent photos in the attachment menu
+"companion.media.recent" = "Recent photos";
+"companion.media.allPhotos" = "All photos";
+"companion.media.recentEmpty" = "No photos to show here yet. You can choose from All photos.";
+"companion.media.recentPhoto" = "Recent photo %d";
+"companion.media.recentLimited" = "Only photos you allow are shown here.";
+"companion.media.showRecent" = "Show recent photos";
+"companion.media.recentDenied" = "You can still choose an image from All photos.";
+
+"map.workspace.results" = "Results";
+"map.workspace.results.clearHint" = "Show nearby places in this map area";

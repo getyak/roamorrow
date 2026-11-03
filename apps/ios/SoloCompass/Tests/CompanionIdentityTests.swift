@@ -20,7 +20,7 @@ final class CompanionIdentityTests: XCTestCase {
         XCTAssertEqual(CompanionIdentity.normalizedName(String(repeating: "👨‍👩‍👧‍👦", count: 20)).count, 16)
         XCTAssertEqual(CompanionIdentity.normalizedName("👨‍👩‍👧‍👦"), "👨‍👩‍👧‍👦")
         XCTAssertEqual(CompanionIdentity.normalizedName("می\u{200C}روم"), "می\u{200C}روم")
-        XCTAssertEqual(CompanionIdentity().displayName.count, 4)
+        XCTAssertEqual(CompanionIdentity().displayName, "RAM")
     }
 
     func testIdentitySurvivesPreferenceRestartWithoutChangingTravelerProfile() throws {

@@ -1826,6 +1826,20 @@ public final class MapViewModel {
         currentSpanLatitudeDelta = region.span.latitudeDelta
     }
 
+    /// A deliberate pan follows the visible local collection without changing
+    /// the trip city. Answer results and saved scopes retain their ownership.
+    public func settleWorkspaceViewport(_ region: MKCoordinateRegion, userInteraction: Bool) {
+        guard CLLocationCoordinate2DIsValid(region.center),
+              region.center.latitude.isFinite, region.center.longitude.isFinite,
+              region.span.latitudeDelta.isFinite, region.span.longitudeDelta.isFinite,
+              region.span.latitudeDelta > 0, region.span.longitudeDelta > 0 else { return }
+        noteWorkspaceViewport(region, userInteraction: userInteraction)
+        if userInteraction, mapBrowseMode == .nearby, messageResultIDs == nil {
+            workspaceUsesVisibleArea = true
+        }
+        refreshForLocation(region.center)
+    }
+
     /// Refreshes visible experiences while preserving the user's current map camera.
     public func refreshWorkspaceMapPreservingCamera() {
         loadNearbyExperiences(overrideRadiusKm: nil, fitCamera: false)

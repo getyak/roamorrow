@@ -10,7 +10,7 @@ final class V4NavigationUITests: XCTestCase {
 
     override func setUpWithError() throws {
         continueAfterFailure = false
-        app = XCUIApplication(bundleIdentifier: "com.solocompass.app")
+        app = XCUIApplication(bundleIdentifier: ProcessInfo.processInfo.environment["COMPANION_UI_APP_ID"] ?? "com.solocompass.app")
         app.launchArguments = ["-devSkipOnboarding", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launchEnvironment["FF_CONTINUOUS_COMPANION"] = "1"
         app.launch()
@@ -98,7 +98,7 @@ final class V4NavigationUITests: XCTestCase {
         guard originalDraft == "V4 fixture draft" else {
             throw XCTSkip("Identity editing requires the isolated CI UI fixture")
         }
-        let title = app.buttons["companion.keyboard.dismiss"].firstMatch
+        let title = app.buttons["companion.identity.open"].firstMatch
         let originalName = title.label
         app.buttons["companion.identity.open"].tap()
         let styles = ["moss", "pixel", "moon", "landscape"]
@@ -218,4 +218,48 @@ final class V4NavigationUITests: XCTestCase {
         XCTAssertTrue(source.isHittable, "A native relaunch must restore the persisted historical reading position")
         capture("v4-native-relaunch-restored")
     }
+
+    func testCompactIdentityAndMapControlsReturnAfterPanning() {
+        let identity = app.buttons["companion.identity.open"].firstMatch
+        XCTAssertTrue(identity.isHittable)
+        XCTAssertGreaterThanOrEqual(identity.frame.height, 44)
+        XCTAssertFalse(app.buttons["companion.nearby.city"].exists, "City selection belongs to the map")
+        capture("polish-combined-identity")
+        tab("nearby").tap()
+        let city = app.buttons["companion.nearby.city"].firstMatch
+        XCTAssertTrue(city.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.buttons.matching(identifier: "companion.nearby.city").count, 1)
+        XCTAssertFalse(app.buttons["map.workspace.searchArea"].exists)
+        let map = app.descendants(matching: .any)["companion.nearby.map"].firstMatch
+        XCTAssertTrue(map.waitForExistence(timeout: 5))
+        capture("polish-map-resting")
+        let from = map.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.50))
+        let to = map.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.50))
+        from.press(forDuration: 0.1, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.5)
+        let restored = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in city.exists && city.isHittable }, object: city)
+        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 6), .completed)
+        XCTAssertTrue(tab("itinerary").isHittable)
+        XCTAssertTrue(app.buttons["map.workspace.mode.saved"].isHittable)
+        XCTAssertTrue(app.buttons["companion.nearby.locate"].isHittable)
+        capture("polish-map-restored")
+    }
+
+    func testAttachmentMenuKeepsDraftAndShowsPhotosWithActions() {
+        let before = draft.value as? String
+        app.buttons["companion.media.add"].tap()
+        let recents = app.descendants(matching: .any)["companion.media.recentPhotos"].firstMatch
+        XCTAssertTrue(recents.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["companion.media.allPhotos"].isHittable)
+        for key in ["photos", "camera", "voice", "files", "place"] {
+            let action = app.buttons["companion.media." + key].firstMatch
+            XCTAssertTrue(action.exists)
+            XCTAssertGreaterThanOrEqual(action.frame.height, 44)
+        }
+        XCTAssertFalse(XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch.exists,
+                       "Opening + must not request library access")
+        capture("polish-recent-photos-and-actions")
+        app.buttons["取消"].firstMatch.tap()
+        XCTAssertEqual(draft.value as? String, before)
+    }
+
 }

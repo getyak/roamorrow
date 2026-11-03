@@ -181,36 +181,46 @@ struct CompanionHomeView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 0) {
+        ZStack {
+            HStack {
                 headerActions
-                Button { dismissKeyboard(reason: "header-title") } label: {
-                    Text(preferences.agentIdentity.displayName)
-                        .font(.subheadline.weight(.medium)).lineLimit(1)
-                        .frame(minHeight: 44).contentShape(Rectangle())
+                Spacer(minLength: 0)
+                if keyboardVisible {
+                    Button { dismissKeyboard(reason: "header-keyboard") } label: {
+                        Image(systemName: "keyboard.chevron.compact.down")
+                            .frame(width: 44, height: 44).contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(companionText("companion.keyboard.hide", "收起键盘"))
+                    .accessibilityIdentifier("companion.keyboard.dismiss")
+                } else {
+                    Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
                 }
-                .buttonStyle(.plain).accessibilityIdentifier("companion.keyboard.dismiss")
-            }.frame(maxWidth: .infinity, alignment: .leading)
-            Button { openIdentity() } label: {
-                CompanionPortrait(style: preferences.agentIdentity.portrait, size: 26)
-                    .frame(width: 36, height: 36).companionGlass(in: Circle())
-                    .frame(width: 44, height: 44).contentShape(Circle())
-            }.buttonStyle(.plain)
-                .accessibilityLabel(companionText("companion.identity.edit", "我的旅伴"))
-                .accessibilityValue(preferences.agentIdentity.displayName)
-                .accessibilityIdentifier("companion.identity.open")
-            Button {
-                dismissKeyboard(reason: "city-picker")
-                if let model = mapModel { sheet = .cities(model, onSelect: {}) }
-            } label: {
-                Text(mapModel?.currentDisplayCityName ?? companionText("companion.city.choose", "选择城市"))
-                    .font(.caption.weight(.medium)).lineLimit(1)
-                    .frame(minHeight: 44).padding(.horizontal, 4).contentShape(Rectangle())
-            }.buttonStyle(.plain).disabled(mapModel == nil)
-                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            Button(action: openIdentity) {
+                HStack(spacing: 8) {
+                    CompanionPortrait(style: preferences.agentIdentity.portrait, size: 30)
+                        .frame(width: 36, height: 36)
+                        .background(CompanionHomeStyle.ink.opacity(0.06), in: Circle())
+                    Text(preferences.agentIdentity.displayName)
+                        .font(.subheadline.weight(.semibold)).lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .padding(.leading, 5).padding(.trailing, 14)
+                .frame(minHeight: 44)
+                .companionGlass(in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: 210)
+            .padding(.horizontal, 52)
+            .accessibilityLabel(preferences.agentIdentity.displayName)
+            .accessibilityValue(preferences.agentIdentity.displayName)
+            .accessibilityHint(companionText("companion.identity.edit", "我的旅伴"))
+            .accessibilityIdentifier("companion.identity.open")
         }
         .foregroundStyle(CompanionHomeStyle.ink)
-        .padding(.horizontal, 12).padding(.vertical, 2)
+        .padding(.horizontal, 12).padding(.vertical, 6)
         .accessibilityElement(children: .contain).accessibilityIdentifier("companion.header")
     }
 
