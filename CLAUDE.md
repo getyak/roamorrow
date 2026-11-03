@@ -146,4 +146,4 @@ Skills available for common tasks:
 
 ## TestFlight publishing
 
-Use `.agents/skills/roamorrow-testflight-release/SKILL.md` for Roamorrow beta preparation, publication and exact-build recovery. Skill/source updates do not authorize an Apple upload.
+Use the [Roamorrow TestFlight release skill](.agents/skills/roamorrow-testflight-release/SKILL.md) for Roamorrow beta preparation, publication and exact-build recovery. Skill/source updates do not authorize an Apple upload. See the [publishing guide](docs/development/testflight-publishing.md) for installation and commands, and the [validation record](docs/development/release-skill-validation.md) for observed checks and the remaining archive/export limit.

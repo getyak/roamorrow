@@ -1,6 +1,8 @@
 # TestFlight publishing
 
-Use the `roamorrow-testflight-release` skill in `.agents/skills/roamorrow-testflight-release/SKILL.md` for intent/channel selection and recovery. The operational runbook is maintained in [Roamorrow's Notion documentation library](https://app.notion.com/p/40da444a6c008138bdc2cbc66afd9bca). It covers GitHub Actions and the managed Mac mini, credential locations, version coordination, and acceptance evidence.
+Use the [Roamorrow TestFlight release skill](../../.agents/skills/roamorrow-testflight-release/SKILL.md) for intent/channel selection and recovery. The operational runbook is maintained in [Roamorrow's Notion documentation library](https://app.notion.com/p/40da444a6c008138bdc2cbc66afd9bca). It covers GitHub Actions and the managed Mac mini, credential locations, version coordination, and acceptance evidence.
+
+Install or refresh the skill from the repository root with `python3 scripts/ios/install_release_skill.py`. The installer copies the package into `~/.local/share/roamorrow/skills/` and links it from `~/.codex/skills/` and `~/.agents/skills/`; it refuses to replace unmanaged installations.
 
 The managed Mac mini exposes these commands:
 
