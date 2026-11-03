@@ -1,13 +1,18 @@
-// Vercel overwrites X-Forwarded-For with the actual connecting client:
-// https://vercel.com/docs/headers/request-headers#x-forwarded-for
-// Cloudflare must authenticate this attribution instead of trusting raw XFF.
+// Each deployment trusts only its ingress's overwritten client-IP header.
+// Vercel: https://vercel.com/docs/headers/request-headers#x-forwarded-for
+// A dedicated Cloudflare Tunnel reaches only the Mac's loopback listener:
+// https://developers.cloudflare.com/fundamentals/reference/http-request-headers/#cf-connecting-ip
+// The deployment selects this mode; a request header cannot select it.
+import { trustedClientIp } from "./client-ip";
+
 export async function nomadsNetworkHeaders(
   incoming: Headers,
   secret: string | undefined,
   now = Date.now(),
+  ingress: string = "vercel",
 ): Promise<Headers> {
-  const ip = incoming.get("x-forwarded-for")?.split(",")[0]?.trim();
-  if (!secret || secret.length < 16 || !ip || !/^[0-9a-f:.]{3,64}$/i.test(ip)) {
+  const ip = trustedClientIp(incoming, ingress);
+  if (!secret || secret.length < 16 || !ip) {
     throw new Error("Nomads network attribution is unavailable");
   }
   const stamp = String(now);

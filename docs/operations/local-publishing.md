@@ -6,6 +6,11 @@ validates changes; the old hosted publisher remains a manually invoked recovery
 workflow. The normal publisher runs on this Mac, with Xcode 26+, the existing
 Apple team and project-specific App Store Connect credentials.
 
+The owner also selected moving Web to this Mac. The separate
+[Web runbook](local-web.md) owns its candidate listener, private configuration,
+Cloudflare domain migration and rollback. Native publication still uses the
+existing public API origin; moving the website does not replace that listener.
+
 Travel data lives in this Mac's dedicated persistent PostgreSQL container.
 Supabase is still the existing account identity provider, not this deployment's
 travel database. This does not migrate or create accounts. See the

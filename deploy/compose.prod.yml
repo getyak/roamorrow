@@ -1,14 +1,23 @@
+# Reference configuration. deploy/deploy.sh owns candidate checks, cutover,
+# exact-image rollback and private runtime snapshots; do not run up --build.
+name: roamorrow-web
 services:
   web:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile.web
+    image: "${WEB_IMAGE:?Set the verified immutable image ID}"
+    pull_policy: never
     restart: unless-stopped
-    env_file: ../.env
+    env_file:
+      - "${WEB_RUNTIME_ENV:?Set the private release runtime snapshot}"
     ports:
       - "127.0.0.1:14300:4300"
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4300/ >/dev/null"]
-      interval: 30s
-      timeout: 5s
-      retries: 5
+    mem_limit: 640m
+    memswap_limit: 640m
+    cpus: 1
+    pids_limit: 128
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

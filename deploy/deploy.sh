@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-docker compose -f deploy/compose.prod.yml --project-name solo-compass up -d --build --remove-orphans
-docker image prune -f
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# Intentionally no shared image prune, broad --remove-orphans or cloud upload.
+exec python3 "$ROOT/scripts/web/deploy.py" "$@"

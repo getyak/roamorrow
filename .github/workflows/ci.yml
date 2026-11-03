@@ -84,6 +84,12 @@ jobs:
           bash -n scripts/travel-backend/up.sh
           bash -n scripts/travel-backend/pause.sh
           bash -n scripts/release/native-archive.sh
+          bash -n deploy/deploy.sh
+
+      - name: Local Web deployment contracts (no containers or secrets)
+        run: |
+          python3 -m unittest discover -s scripts/web -p 'test_*.py' -v
+          pnpm exec tsx --test scripts/tests/web-ingress-contract.test.mjs
 
       - name: Public beta runtime configuration contracts
         run: python3 -m unittest discover -s scripts/travel-backend -p 'test_*.py'

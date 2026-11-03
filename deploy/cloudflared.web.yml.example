@@ -1,0 +1,8 @@
+# Dedicated named tunnel; replace these two values with this project's
+# tunnel identity and absolute mode0600 credentials path before use.
+tunnel: REPLACE_WITH_ROAMORROW_TUNNEL_UUID
+credentials-file: /absolute/path/to/roamorrow-tunnel.json
+ingress:
+  - hostname: roamorrow.com
+    service: http://127.0.0.1:14300
+  - service: http_status:404
