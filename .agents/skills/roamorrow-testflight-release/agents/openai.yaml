@@ -1,0 +1,4 @@
+interface:
+  display_name: "Roamorrow TestFlight 发布"
+  short_description: "检查、打包和恢复 Roamorrow 的 TestFlight 发布流程"
+  default_prompt: "使用 $roamorrow-testflight-release 检查 Roamorrow 的发布环境。"

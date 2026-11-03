@@ -143,3 +143,7 @@ Skills available for common tasks:
 | Visual audit, design polish                            | `design-review`                    |
 | Save / resume progress                                 | `context-save` / `context-restore` |
 | Code quality, health check                             | `health`                           |
+
+## TestFlight publishing
+
+Use `.agents/skills/roamorrow-testflight-release/SKILL.md` for Roamorrow beta preparation, publication and exact-build recovery. Skill/source updates do not authorize an Apple upload.

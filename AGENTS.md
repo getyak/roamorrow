@@ -107,6 +107,7 @@ cd scripts/ralph && ./ralph.sh --tool Codex 12
 - `.github/workflows/ci.yml` — dependency patch regression / audit, TS typecheck / test / build / format, portable simulator policy tests and shell syntax, Go test / vulnerability scan
 - `.github/workflows/testflight.yml` — TestFlight upload on qualifying `main` pushes or manual dispatch; ignores docs, Markdown, Ralph scripts and `.gitignore`, and owns release version/tag creation
 - `.github/workflows/update-changelog.yml` — auto changelog
+- Manual/Mac mini TestFlight: [publishing guide](docs/development/testflight-publishing.md). `check` and `build` do not upload; `publish` requires a release request.
 
 ## Testing
 
@@ -147,6 +148,7 @@ Skills available for common tasks:
 | Product ideas, brainstorming, "is this worth building" | `office-hours`                     |
 | Bugs, errors, "why is this broken"                     | `investigate`                      |
 | Ship, deploy, push, create PR                          | `ship`                             |
+| Roamorrow TestFlight publish, status, recovery         | `roamorrow-testflight-release`     |
 | QA, find bugs, test the site                           | `qa`                               |
 | Code review, check my diff                             | `review`                           |
 | Update docs after shipping                             | `document-release`                 |
