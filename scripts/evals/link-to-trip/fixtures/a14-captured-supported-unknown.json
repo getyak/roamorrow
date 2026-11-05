@@ -1,0 +1,160 @@
+{
+  "kind": "captured-live-model-fixture-public-providers",
+  "sourceRevision": "b8a9eae453255fc2511eea23f3ddd22450d2afe4",
+  "sources": {
+    "src-eval": {
+      "observedAt": "2026-11-02T17:56:31Z",
+      "contractVersion": 1,
+      "coverage": {
+        "missing": [],
+        "kind": "complete"
+      },
+      "status": "ok",
+      "data": {
+        "accessStatus": "complete",
+        "contentBlocks": [
+          {
+            "text": "EVAL fixture only: Kyoto morning ideas. EVAL Garden A and EVAL Garden B are distinct Kyoto visits. Opening hours and booking availability are unknown. These are fixture names, not real travel recommendations.",
+            "sourceRef": "src-eval",
+            "excerptHash": "c428929d5724d4d9f51db2e092bc8cb05117c043df03bb53734c10a7d67a38e6",
+            "blockId": "b1"
+          }
+        ],
+        "children": [],
+        "title": "EVAL Kyoto morning",
+        "displayURL": "https://travel-eval.invalid/kyoto",
+        "trust": "fixture",
+        "id": "src-eval"
+      }
+    }
+  },
+  "places": {
+    "eval-garden-a": {
+      "ref": "eval-garden-a",
+      "name": "EVAL Garden A",
+      "timezone": "Asia/Tokyo",
+      "coordinates": [135.76, 35.01]
+    },
+    "eval-garden-b": {
+      "ref": "eval-garden-b",
+      "name": "EVAL Garden B",
+      "timezone": "Asia/Tokyo",
+      "coordinates": [135.77, 35.02]
+    }
+  },
+  "saveResearchArguments": {
+    "sourceRefs": ["src-eval"],
+    "claims": [
+      {
+        "clientRef": "c-garden-a-b-distinct",
+        "subjectRef": "eval-garden-a",
+        "fieldPath": "identity.distinctFromGardenB",
+        "value": "EVAL Garden A and EVAL Garden B are described as distinct Kyoto visits",
+        "status": "supported",
+        "evidenceRefs": [
+          {
+            "sourceRef": "src-eval",
+            "blockId": "b1",
+            "excerptHash": "c428929d5724d4d9f51db2e092bc8cb05117c043df03bb53734c10a7d67a38e6"
+          }
+        ]
+      },
+      {
+        "clientRef": "c-hours-unknown",
+        "subjectRef": "eval-garden-a",
+        "fieldPath": "hours",
+        "value": "unknown",
+        "status": "supported",
+        "evidenceRefs": [
+          {
+            "sourceRef": "src-eval",
+            "blockId": "b1",
+            "excerptHash": "c428929d5724d4d9f51db2e092bc8cb05117c043df03bb53734c10a7d67a38e6"
+          }
+        ]
+      },
+      {
+        "clientRef": "c-booking-unknown",
+        "subjectRef": "eval-garden-b",
+        "fieldPath": "booking",
+        "value": "unknown",
+        "status": "supported",
+        "evidenceRefs": [
+          {
+            "sourceRef": "src-eval",
+            "blockId": "b1",
+            "excerptHash": "c428929d5724d4d9f51db2e092bc8cb05117c043df03bb53734c10a7d67a38e6"
+          }
+        ]
+      },
+      {
+        "clientRef": "c-fixture-names",
+        "subjectRef": "src-eval",
+        "fieldPath": "source.nature",
+        "value": "Source is an EVAL fixture; names are not real travel recommendations",
+        "status": "supported",
+        "evidenceRefs": [
+          {
+            "sourceRef": "src-eval",
+            "blockId": "b1",
+            "excerptHash": "c428929d5724d4d9f51db2e092bc8cb05117c043df03bb53734c10a7d67a38e6"
+          }
+        ]
+      },
+      {
+        "clientRef": "c-tz",
+        "subjectRef": "eval-garden-a",
+        "fieldPath": "timezone",
+        "value": "Asia/Tokyo",
+        "status": "imported",
+        "evidenceRefs": []
+      },
+      {
+        "clientRef": "c-route",
+        "subjectRef": "eval-garden-a",
+        "fieldPath": "route.toGardenB",
+        "value": "unknown (route estimate unavailable)",
+        "status": "unknown",
+        "evidenceRefs": []
+      }
+    ],
+    "candidates": [
+      {
+        "clientRef": "cand-a",
+        "title": "EVAL Garden A (Kyoto)",
+        "action": "morning stop 09:00–10:30",
+        "claimRefs": ["c-garden-a-b-distinct", "c-hours-unknown", "c-tz"],
+        "reason": "Listed in the linked source as one of two distinct Kyoto visits; hours unverified so timing is a proposal only.",
+        "placeRef": "eval-garden-a"
+      },
+      {
+        "clientRef": "cand-b",
+        "title": "EVAL Garden B (Kyoto)",
+        "action": "morning stop 10:45–12:00",
+        "claimRefs": ["c-garden-a-b-distinct", "c-booking-unknown", "c-tz"],
+        "reason": "Second distinct Kyoto visit from the source; kept as a separate stop, route and booking unknown.",
+        "placeRef": "eval-garden-b"
+      }
+    ],
+    "decisionNotes": [
+      "Destination is Kyoto from the user's message; the selected map area (Tokyo) and authorized location (Shanghai) are not used as destination constraints.",
+      "Only 09:00–12:00 is scheduled; afternoon intentionally left empty per user constraint.",
+      "Dates undated; times expressed as windows in Asia/Tokyo.",
+      "Source is an evaluation fixture: names are placeholders, opening hours and booking availability unknown, and walking route estimate failed (fixture_route_unavailable)."
+    ],
+    "openQuestions": [
+      {
+        "questionId": "q-hours",
+        "text": "Are Garden A and Garden B open during 09:00–12:00 on the eventual visit date?",
+        "blocks": false,
+        "dependsOnRefs": ["c-hours-unknown", "c-booking-unknown"]
+      },
+      {
+        "questionId": "q-route",
+        "text": "How long does the transfer between Garden A and Garden B take?",
+        "blocks": false,
+        "dependsOnRefs": ["c-route"]
+      }
+    ]
+  }
+}

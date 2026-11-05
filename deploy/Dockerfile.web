@@ -1,23 +1,18 @@
-FROM node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32 AS dependencies
-RUN corepack enable
+# scripts/web/deploy.py builds the standalone tree inside this same Linux image.
+# The Docker context contains ONLY that tree, static assets and public assets.
+FROM node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32
+ARG SOURCE_REVISION
+ARG PUBLIC_CONFIG_SHA256
+LABEL org.opencontainers.image.revision=$SOURCE_REVISION
+LABEL com.roamorrow.web.public-config-sha256=$PUBLIC_CONFIG_SHA256
 WORKDIR /app
-COPY . .
-RUN pnpm install --frozen-lockfile
-
-FROM dependencies AS build
-ENV NEXT_TELEMETRY_DISABLED=1
-RUN pnpm --filter @solo-compass/web build
-
-FROM node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32 AS runtime
-WORKDIR /app
-ENV NODE_ENV=production
-ENV NEXT_TELEMETRY_DISABLED=1
-ENV HOSTNAME=0.0.0.0
-ENV PORT=4300
-
-COPY --from=build --chown=node:node /app/apps/web/.next/standalone ./
-COPY --from=build --chown=node:node /app/apps/web/.next/static ./apps/web/.next/static
-
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=4300
+ENV ROAMORROW_WEB_REVISION=$SOURCE_REVISION
+ENV ROAMORROW_WEB_PUBLIC_CONFIG_SHA256=$PUBLIC_CONFIG_SHA256
+COPY --chown=node:node standalone/ ./
+COPY --chown=node:node static/ ./apps/web/.next/static/
+COPY --chown=node:node public/ ./apps/web/public/
 USER node
 EXPOSE 4300
+HEALTHCHECK --interval=10s --timeout=5s --retries=12 CMD node -e 'require("http").get("http://127.0.0.1:4300/api/health",r=>{let b="";r.on("data",c=>b+=c);r.on("end",()=>{try{const x=JSON.parse(b);process.exit(r.statusCode===200&&x.revision===process.env.ROAMORROW_WEB_REVISION&&x.publicConfigSha256===process.env.ROAMORROW_WEB_PUBLIC_CONFIG_SHA256?0:1)}catch{process.exit(1)}})}).on("error",()=>process.exit(1))'
 CMD ["node", "apps/web/server.js"]

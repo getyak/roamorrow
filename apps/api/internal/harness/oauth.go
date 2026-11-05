@@ -144,6 +144,9 @@ func (s *Server) handleGoogleCallback(c *gin.Context) {
 	if rec.WantCalendar {
 		allowed = append(allowed, ScopeCalendarReadonly)
 	}
+	if rec.WantCalendarWrite {
+		allowed = append(allowed, ScopeCalendarEventsOwned)
+	}
 	if rec.WantMail {
 		allowed = append(allowed, ScopeGmailReadonly)
 	}

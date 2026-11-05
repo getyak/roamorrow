@@ -8,3 +8,4 @@ export * from "./llm-context";
 export * from "./companion";
 export * from "./route";
 export * from "./friend";
+export * from "./travel-research";

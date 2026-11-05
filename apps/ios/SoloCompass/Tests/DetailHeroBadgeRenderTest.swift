@@ -9,16 +9,12 @@ import SwiftUI
 ///   • The hero section binds Experience → visible chrome without runtime crash.
 ///
 /// Companion to `TrustBadgeMappingTests` (mapping rule) and the device
-/// e2e (real POI end-to-end). Verifies the byte-size floor of the PNG so
-/// we catch "blank canvas" regressions without hand-rolled pixel diffing.
+/// e2e (real POI end-to-end). Checks rendered foreground pixels independently
+/// of language, glyph compression and PNG encoder behavior.
 @MainActor
 final class DetailHeroBadgeRenderTest: XCTestCase {
 
     private static let size = CGSize(width: 402, height: 900)
-    /// Empirically a solid-color 400×120 PNG is ~4-6 KB; adding a filled
-    /// capsule + text pushes over 8 KB. Lower than the 402×874 threshold
-    /// in ExploreModeOverlayRenderTest because the canvas is much smaller.
-    private static let minSensibleBytes = 8_000
 
     // MARK: - Fixture: mirrors what AmapPOIService + AIService produce
 
@@ -112,15 +108,41 @@ final class DetailHeroBadgeRenderTest: XCTestCase {
 
     // MARK: - Helpers
 
+    func testBlankCanvasIsRejected() {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 400, height: 120))
+        let blank = renderer.image { context in
+            UIColor(red: 0.99, green: 0.95, blue: 0.86, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 400, height: 120))
+        }
+        XCTAssertFalse(hasVisibleForeground(blank))
+    }
+
+    private func hasVisibleForeground(_ image: UIImage) -> Bool {
+        guard let cg = image.cgImage else { return false }
+        var pixels = [UInt8](repeating: 0, count: cg.width * cg.height * 4)
+        return pixels.withUnsafeMutableBufferPointer { buffer in
+            guard let context = CGContext(data: buffer.baseAddress, width: cg.width, height: cg.height,
+                                          bitsPerComponent: 8, bytesPerRow: cg.width * 4,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+            var foreground = 0
+            var background = 0
+            for i in stride(from: 0, to: buffer.count, by: 4) where buffer[i + 3] > 150 {
+                let brightness = 0.2126 * Double(buffer[i]) + 0.7152 * Double(buffer[i + 1]) + 0.0722 * Double(buffer[i + 2])
+                if brightness < 160 { foreground += 1 }
+                if brightness > 220 { background += 1 }
+            }
+            return foreground >= 40 && background >= 100
+        }
+    }
+
     private func assertNonTrivialPNG(_ image: UIImage, name: String) throws {
         guard let data = image.pngData() else {
             XCTFail("PNG encoding failed for \(name)"); return
         }
         try data.write(to: URL(fileURLWithPath: "/tmp/\(name).png"))
-        XCTAssertGreaterThanOrEqual(
-            data.count, Self.minSensibleBytes,
-            "PNG \(name) is only \(data.count) B — likely blank"
-        )
+        XCTAssertTrue(hasVisibleForeground(image), "PNG \(name) has no contrasting rendered foreground")
     }
 
     private func render<Content: View>(_ content: Content, size: CGSize) throws -> UIImage {

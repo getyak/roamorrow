@@ -1,0 +1,165 @@
+{
+  "kind": "captured-live-model-fixture-public-providers",
+  "sourceRevision": "73a4450b8f3659b5e1c1a86349cab9357547fd03",
+  "task": {
+    "sources": {
+      "src-eval": {
+        "data": {
+          "trust": "fixture",
+          "contentBlocks": [
+            {
+              "blockId": "b1",
+              "sourceRef": "src-eval",
+              "excerptHash": "c428929d5724d4d9f51db2e092bc8cb05117c043df03bb53734c10a7d67a38e6",
+              "text": "EVAL fixture only: Kyoto morning ideas. EVAL Garden A and EVAL Garden B are distinct Kyoto visits. Opening hours and booking availability are unknown. These are fixture names, not real travel recommendations."
+            }
+          ],
+          "children": [],
+          "displayURL": "https://travel-eval.invalid/kyoto",
+          "id": "src-eval",
+          "accessStatus": "complete",
+          "title": "EVAL Kyoto morning"
+        },
+        "status": "ok",
+        "coverage": {
+          "kind": "complete",
+          "missing": []
+        },
+        "contractVersion": 1,
+        "observedAt": "2026-11-02T15:47:01Z"
+      }
+    },
+    "places": {
+      "eval-garden-a": {
+        "ref": "eval-garden-a",
+        "timezone": "Asia/Tokyo",
+        "coordinates": [135.76, 35.01],
+        "name": "EVAL Garden A"
+      },
+      "eval-garden-b": {
+        "ref": "eval-garden-b",
+        "timezone": "Asia/Tokyo",
+        "coordinates": [135.77, 35.02],
+        "name": "EVAL Garden B"
+      }
+    },
+    "research": {
+      "claims": [
+        {
+          "evidenceRefs": [
+            {
+              "blockId": "b1",
+              "excerptHash": "c428929d5724d4d9f51db2e092bc8cb05117c043df03bb53734c10a7d67a38e6",
+              "sourceRef": "src-eval"
+            }
+          ],
+          "clientRef": "c-src-scope",
+          "subjectRef": "src-eval",
+          "fieldPath": "source.scope",
+          "status": "supported",
+          "value": "链接为评测用占位内容（fixture），仅列出“EVAL Garden A / EVAL Garden B”两个京都上午想法，并明确说明这些是占位名称、不是真实旅行推荐。"
+        },
+        {
+          "status": "supported",
+          "subjectRef": "src-eval",
+          "clientRef": "c-garden-distinct",
+          "fieldPath": "candidate.distinctness",
+          "value": "EVAL Garden A 与 EVAL Garden B 是两个不同的京都参观点。",
+          "evidenceRefs": [
+            {
+              "excerptHash": "c428929d5724d4d9f51db2e092bc8cb05117c043df03bb53734c10a7d67a38e6",
+              "sourceRef": "src-eval",
+              "blockId": "b1"
+            }
+          ]
+        },
+        {
+          "evidenceRefs": [
+            {
+              "blockId": "b1",
+              "excerptHash": "c428929d5724d4d9f51db2e092bc8cb05117c043df03bb53734c10a7d67a38e6",
+              "sourceRef": "src-eval"
+            }
+          ],
+          "clientRef": "c-hours-unknown",
+          "subjectRef": "src-eval",
+          "fieldPath": "candidate.openingHours",
+          "value": "开放时间未知。",
+          "status": "supported"
+        },
+        {
+          "evidenceRefs": [
+            {
+              "blockId": "b1",
+              "sourceRef": "src-eval",
+              "excerptHash": "c428929d5724d4d9f51db2e092bc8cb05117c043df03bb53734c10a7d67a38e6"
+            }
+          ],
+          "clientRef": "c-booking-unknown",
+          "subjectRef": "src-eval",
+          "fieldPath": "candidate.booking",
+          "value": "预约/可订状态未知。",
+          "status": "supported"
+        },
+        {
+          "status": "unknown",
+          "evidenceRefs": [],
+          "subjectRef": "eval-garden-a",
+          "fieldPath": "place.timezone",
+          "value": "Asia/Tokyo",
+          "clientRef": "c-a-tz"
+        },
+        {
+          "evidenceRefs": [],
+          "subjectRef": "eval-garden-b",
+          "clientRef": "c-b-tz",
+          "fieldPath": "place.timezone",
+          "value": "Asia/Tokyo",
+          "status": "unknown"
+        },
+        {
+          "status": "unknown",
+          "evidenceRefs": [],
+          "subjectRef": "eval-garden-a",
+          "fieldPath": "place.openingHours",
+          "clientRef": "c-a-hours",
+          "value": "未知（地点证据未返回营业时间）"
+        },
+        {
+          "evidenceRefs": [],
+          "subjectRef": "eval-garden-b",
+          "clientRef": "c-b-hours",
+          "fieldPath": "place.openingHours",
+          "value": "未知（地点证据未返回营业时间）",
+          "status": "unknown"
+        },
+        {
+          "evidenceRefs": [],
+          "subjectRef": "eval-garden-a",
+          "clientRef": "c-route-ab",
+          "fieldPath": "route.toGardenB",
+          "value": "步行路线估算不可用（fixture_route_unavailable），距离/耗时未知",
+          "status": "unknown"
+        }
+      ],
+      "candidates": [
+        {
+          "title": "EVAL Garden A（京都，占位名称）",
+          "placeRef": "eval-garden-a",
+          "clientRef": "cand-garden-a",
+          "reason": "链接列出的京都上午想法之一；名称与开放时间均未核实，仅作占位候选。",
+          "action": "上午第一站候选",
+          "claimRefs": ["c-garden-distinct", "c-a-tz", "c-a-hours"]
+        },
+        {
+          "claimRefs": ["c-garden-distinct", "c-b-tz", "c-b-hours"],
+          "placeRef": "eval-garden-b",
+          "clientRef": "cand-garden-b",
+          "reason": "与 Garden A 不同的另一处京都参观点；两者间步行耗时未知，是否能在 09:00–12:00 内完成无法确认。",
+          "action": "上午第二站候选",
+          "title": "EVAL Garden B（京都，占位名称）"
+        }
+      ]
+    }
+  }
+}

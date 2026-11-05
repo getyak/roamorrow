@@ -11,13 +11,18 @@ runtime contract that were implemented against it.
 ## Scope
 
 - Code: `apps/api/internal/harness/**`, wired into `apps/api/main.go`.
+- Travel research/action routes: `apps/api/internal/travel/**`, registered by
+  `apps/api/internal/harness/travel.go` in the same server.
 - Migrations: `apps/api/migrations/harness/**` (private `harness` schema,
   separate from `DATABASE_URL` / `reviews_extracted`).
 - Runtime: `deploy/compose.harness.yml`, `deploy/harness.runtime-env.example`
   (the real file `deploy/harness.runtime-env` is git-ignored and must never be committed),
   `scripts/harness/**`.
+- Persistent travel beta runtime and local publishing are separate from that
+  disposable stack; see the [backend runbook](../operations/travel-beta-backend.md)
+  and [local publisher](../operations/local-publishing.md).
 
-## Runtime contract
+## Disposable harness runtime contract
 
 Project `roamorrow-harness-local` (`deploy/compose.harness.yml`):
 
@@ -63,9 +68,17 @@ Resolution is process environment, then bundled `Secrets.plist`, then generated
 values from the repository-root private `.env`. Keep provider/model secrets on
 the server; the native account flow does not need a DeepSeek key.
 
-The current TestFlight workflow does not inject these three account settings.
-Its build/upload success alone does not verify that an installed release can
-use this flow. Configure and accept a release separately before claiming it.
+The earlier harness acceptance did not prove that these three account settings
+were present in an uploaded archive. The
+[GET-364 TestFlight beta](https://linear.app/getyak/issue/GET-364/build-travel-plans-from-shared-links-and-ship-the-beta)
+must verify the selected HTTPS backend, archive configuration and installed
+client separately. A successful build/upload alone does not establish them.
+The external beta deployment procedure and its separate public HTTPS listener
+are documented in [the travel beta runbook](../operations/travel-beta-backend.md).
+The normal backend/TestFlight publisher now runs on this Mac; see
+[local publishing](../operations/local-publishing.md). Read deployment and upload
+results separately; this configuration description alone is not evidence that
+an archive was uploaded or accepted by Apple.
 
 `scripts/ios/account-acceptance.sh <registered-artifact>` builds the focused
 `AccountAcceptance` scheme inside the shared iOS session, then executes the
@@ -73,9 +86,35 @@ account regression and onboarding UI tests. Reuse an existing matching
 `.xctestrun` with `xcodebuild test-without-building` inside `dev-ios-session`
 for follow-up runs; use a new result-bundle path in that registered directory.
 
+## Local beta release record (2026-11-03)
+
+The owner selected local deployment and made `getyak/roamorrow` private.
+Travel data uses this Mac's dedicated resident PostgreSQL container; Supabase
+remains the existing account identity provider. This choice does not migrate
+accounts or move the travel database into Supabase.
+
+The owner enabled the separate Funnel HTTPS listener on port `10000`, forwarding
+to the loopback API. Source-gateway reading was verified through that HTTPS
+origin from this Mac, and existing Serve handlers were preserved. This is local
+HTTPS/runtime evidence, not an outside-network or installed-iPhone acceptance
+result. Database ports and private runtime files remain outside the listener.
+
+Backend updates and TestFlight publishing are now implemented as local commands
+in `scripts/release`, documented in the [local publisher runbook](../operations/local-publishing.md).
+Main pushes no longer trigger the hosted TestFlight uploader; its manual recovery
+path remains available. No merge or TestFlight upload has been confirmed in this
+record. A public source read does not establish account-plan or calendar access.
+
+The default test account's two login attempts returned HTTP `400`. The public
+key's `anon` role and project reference matched the existing project, and the
+Auth settings request returned HTTP `200`; those configuration checks do not
+prove a successful login or authenticated profile/plan readback. The current
+full-native CI and Apple processing results must still be recorded separately in
+[the implementation/release record](../superpowers/specs/2026-11-02-link-to-trip-implementation.md).
+
 ## Wire contract (as implemented)
 
-All JSON snake_case. Protected routes require the project's Supabase bearer
+The onboarding routes below use snake_case JSON. Protected routes require the project's Supabase bearer
 token verified via `GET /auth/v1/user`; **anonymous and unverified-email
 identities are rejected**. The verified subject (`sub`) is the only owner key —
 no client-supplied id or metadata ever authorizes access (bodies containing
@@ -146,6 +185,46 @@ an invented empty success.
 Without `ai_context_consent`, `/chat` offers the model **no tools at all** and
 no account context reaches DeepSeek.
 
+## Travel research and confirmed-action routes
+
+`/v1/travel` is a separate domain contract. Its plan, source and operation fields
+use camelCase; capabilities and OAuth responses retain their explicitly named
+fields. These routes do not replace the onboarding `/chat` or `/mcp` catalog.
+
+| Route                                                                                  | Behavior                                                                                                                           |
+| -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /v1/travel/public-source`                                                        | Anonymous, bounded public-source reading only; no account reads/writes or source credential forwarding.                            |
+| `GET /v1/travel/capabilities`                                                          | Verified caller's `source_read`, `account_plans`, `calendar_read`, `calendar_write` booleans.                                      |
+| `POST /v1/travel/source`                                                               | Verified caller's public-source reader.                                                                                            |
+| `POST /v1/travel/tools/call`                                                           | Dispatches `read_source` only; confirm/apply names are rejected.                                                                   |
+| `GET /v1/travel/plans`, `GET /v1/travel/plans/:id`                                     | Read the verified owner's versioned formal plans.                                                                                  |
+| `POST /v1/travel/plans/preview`, `POST /v1/travel/plans/preview-user-edit`             | Create immutable plan-change previews; the latter is the native user's explicit edit/unlock path, not a model tool.                |
+| `POST /v1/travel/proposals/confirm`                                                    | Confirm the exact owned proposal/digest/version and atomically retain the plan and receipt.                                        |
+| `GET /v1/travel/proposals/:id/operation`                                               | Recover the original receipt when a confirmation response was lost.                                                                |
+| `GET /v1/travel/operations`, `GET /v1/travel/operations/:id`                           | Read owned pending/recoverable operation summaries or a known operation.                                                           |
+| `POST /v1/travel/operations/:id/reconcile`                                             | Check the original operation's provider result without blindly creating it again.                                                  |
+| `POST /v1/travel/google/start`                                                         | Requires explicit `{calendarWrite:true}`; separately requests `calendar.events.owned` through the existing one-use OAuth flow.     |
+| `POST /v1/travel/calendar/list`                                                        | Read authorized primary-calendar busy windows with bounded range and explicit partial coverage.                                    |
+| `POST /v1/travel/calendar/preview`, `POST /v1/travel/calendar/confirm`                 | Separately preview and confirm supported Google single-event changes, retaining per-item receipts.                                 |
+| `GET /v1/travel/calendar/bindings`, `POST /v1/travel/calendar/bindings/preview-delete` | Retain bindings after a draft is deleted and create a separate deletion preview; draft deletion does not delete an external event. |
+
+Only `public-source` is anonymous. The other routes derive owner from verified
+authentication and reject missing database/provider capabilities. Travel request
+bodies are strict JSON with a 256 KiB cap; responses use `Cache-Control: no-store`.
+`harness.travel_workspaces` retains owner-scoped plans, proposals, receipts and
+bindings with transaction/version checks and row-level security.
+
+The 14-tool research catalog belongs to the native foreground host: location
+lookup/routes use its read-only adapters and research/drafts use its encrypted
+workspace. Calendar model context also requires explicit consent. The host can
+automatically save independent research/drafts, but model tools cannot confirm
+formal-plan or calendar mutations. The old onboarding Google selection remains
+read-only and cannot acquire write access from historical grants.
+
+See the [tool contract](../superpowers/specs/2026-11-02-link-to-trip-tools.md),
+[implementation/release record](../superpowers/specs/2026-11-02-link-to-trip-implementation.md)
+and [layered eval runner](../../scripts/evals/link-to-trip/README.md).
+
 ## Security invariants
 
 - **Auth**: Supabase `GET /auth/v1/user`, redirects disabled, bounded body,
@@ -194,9 +273,10 @@ no account context reaches DeepSeek.
   `thinking:{type:"disabled"}`; ≤4 model rounds and ≤6 tool calls per `/chat`;
   tool output capped at 8 KB per call and treated strictly as untrusted
   evidence (never instructions); traces carry tool names/status only.
-- **No writes**: no send/booking/calendar-mutation/shell/arbitrary MCP tools;
-  Google scopes are read-only (`calendar.readonly`, `gmail.readonly`) plus
-  `openid email` for account display.
+- **Onboarding tools remain read-only**: no send/booking/calendar-mutation/shell/arbitrary
+  MCP tools; the original Google selection requests `calendar.readonly` and
+  `gmail.readonly` plus `openid email`. The separate travel write-selection and
+  confirmation routes above do not add mutation tools to that catalog.
 
 ## Tests (no secrets, no external network)
 
@@ -234,7 +314,8 @@ the server's private key environment. The latter makes bounded paid calls with
 synthetic identity/profile data. Neither adds an authentication bypass to the
 production executable. Never aim these fixtures at an existing user database.
 
-On 2026-10-24 the parent verified real private PostgreSQL migrations, owner
+The following is the historical 2026-10-24 harness acceptance, not the current
+GET-364 release result. On that date the parent verified real private PostgreSQL migrations, owner
 isolation, disconnect/reconnect and a deterministic concurrent revocation test;
 the actual Go DeepSeek tool loop also passed. Full evidence and boundaries are
 in [the acceptance record](../qa/harness-ios-20261024/README.md).

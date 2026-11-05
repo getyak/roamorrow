@@ -111,6 +111,13 @@ export const SCHEMA_INTERFACES = new Set([
   "RouteVerification",
   "FriendRequest",
   "Friendship",
+  "TravelDateScope",
+  "TravelStopTime",
+  "TravelPlace",
+  "TravelStop",
+  "TravelDay",
+  "TravelPlanInput",
+  "TravelDraft",
 ]);
 
 /**

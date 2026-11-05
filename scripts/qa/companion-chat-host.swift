@@ -53,6 +53,16 @@ import Observation
         }
     }
 
+    @MainActor final class ResearchAgent: CompanionHomeResponding {
+        var calls = 0
+        var onResponse: (() async -> Void)?
+        func respond(to entries: [CompanionHomeEntry]) async throws -> CompanionHomeAgentResult {
+            calls += 1
+            await onResponse?()
+            throw URLError(.notConnectedToInternet)
+        }
+    }
+
     @MainActor static func persistenceChecks(root: URL) async throws {
         let writer = CompanionSnapshotWriter()
         let old = writer.reserve()
@@ -405,9 +415,42 @@ import Observation
             "map return restores the actual source while keeping history intention")
         try voiceTranscriptChecks(root: root)
         try await persistenceChecks(root: root)
+        try await researchCardChecks(root: root)
         scrollChecks(entries: entries)
         print("Companion chat host: \(checks) checks, \(failures) failures")
         if failures > 0 { exit(1) }
+    }
+
+    @MainActor static func researchCardChecks(root: URL) async throws {
+        let url = root.appendingPathComponent("research-card.json")
+        let store = CompanionHomeStore(url: url)
+        let reference = TravelResearchReference(taskID: UUID(), scopeRef: "account-scope")
+        require(store.setNextTurnResearch(reference), "explicit research continuation is durable")
+        require(CompanionHomeStore(url: url).nextTurnResearchReference == reference, "research continuation restores with the composer")
+        let agent = ResearchAgent()
+        agent.onResponse = {
+            guard let input = store.entries.last(where: { $0.role == .user }), let admission = store.researchAdmission(for: input.id) else {
+                require(false, "research input must have an active admission"); return
+            }
+            require(input.researchReference == reference, "accepted input freezes its explicit research reference")
+            let retained = await store.retainResearchCard(reference, replyTo: input.id, admission: admission)
+            require(retained, "progress card persists before the final model response")
+            require(CompanionHomeStore(url: url).entries.contains { $0.role == .companion && $0.researchReference == reference }, "restart during research restores its retained card")
+        }
+        store.configure(agent: agent)
+        await store.send(text: "continue the retained research")
+        let restored = CompanionHomeStore(url: url)
+        require(restored.nextTurnResearchReference == nil, "continuation reference applies to one accepted input")
+        require(restored.entries.first?.researchReference == reference, "accepted continuation remains recoverable")
+        require(restored.entries.contains { $0.role == .companion && $0.researchReference == reference }, "failed final response preserves partial research")
+        let inputID = restored.entries.first!.id
+        require(agent.calls == 1, "original research input was admitted once")
+        await store.retry(id: inputID)
+        require(agent.calls == 2, "retry resumes research instead of treating its progress card as a final answer")
+        let rejected = await store.retainResearchCard(reference, replyTo: inputID, admission: UUID())
+        require(!rejected, "late progress cannot attach to a completed or replaced input")
+        require(store.clearLocalData(), "Forget Me clears research continuation")
+        require(CompanionHomeStore(url: url).entries.isEmpty, "old research cards do not return after Forget Me")
     }
 
     @MainActor static func voiceTranscriptChecks(root: URL) throws {

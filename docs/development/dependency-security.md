@@ -3,6 +3,22 @@
 The dependency gate remains `pnpm audit --audit-level=low`. Security updates
 must preserve the frozen lockfile and the workspace supply-chain settings.
 
+## TypeScript 7 compatibility boundary
+
+Ordinary workspace packages and the root compiler dependency use TypeScript 7.
+Next.js 15.5.28 requires the JavaScript compiler API, and the AI package's Edge Function tests
+use `transpileModule`, `ModuleKind` and `ScriptTarget`. Those two packages pin
+TypeScript 5.9.3 until their consumers support the native compiler. The shared
+configuration explicitly includes Node ambient types, which TypeScript 7 no
+longer discovers automatically; strictness is unchanged.
+
+`pnpm test` exercises Next.js's real TypeScript preflight in a disposable
+fixture, including rejection of an invalid assignment, without a production
+build. The AI Edge Function tests exercise the real transpiler API, and
+`pnpm typecheck` covers all packages with their selected compilers. Keep these
+checks, the frozen lockfile and the existing security gates when updating
+compiler versions; do not disable Next.js typechecking to accept an upgrade.
+
 ## 2026-10-31 remediation
 
 The audit newly reported two moderate advisories on the existing lockfile:

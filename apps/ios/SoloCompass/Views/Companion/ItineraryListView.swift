@@ -62,6 +62,11 @@ public struct ItineraryListView: View {
                 }
             }
             .animation(.easeInOut, value: itineraries.isEmpty)
+            .safeAreaInset(edge: .top) {
+                NavigationLink { TravelResearchLibrary() } label: {
+                    Label(travelText("travel.library", "研究与草稿"), systemImage: "text.book.closed").frame(maxWidth: .infinity, minHeight: 44)
+                }.padding(.horizontal).background(.background)
+            }
             .navigationTitle(NSLocalizedString("itinerary.list.title", comment: "My Itineraries nav title"))
             .navigationBarTitleDisplayMode(.large)
             .toolbar {

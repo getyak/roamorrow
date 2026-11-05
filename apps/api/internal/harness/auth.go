@@ -2,10 +2,12 @@ package harness
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -147,7 +149,28 @@ func (s *Server) AuthMiddleware(c *gin.Context) {
 		return
 	}
 	tok := strings.TrimSpace(h[len(prefix):])
-	ident, err := s.verifier.Verify(c.Request.Context(), tok)
+	if len(tok) > 8192 {
+		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	// Admission precedes the network verifier, including invalid-token traffic.
+	// Use the transport peer, not a caller-controlled forwarded header. Hashing
+	// into 256 fixed groups bounds anonymous map cardinality. This budget is
+	// separate from the verified user's paid-operation budget.
+	host, _, splitErr := net.SplitHostPort(c.Request.RemoteAddr)
+	if splitErr != nil {
+		host = c.Request.RemoteAddr
+	}
+	group := sha256.Sum256([]byte(host))
+	release, err := s.authLimiter.Acquire(fmt.Sprintf("auth:%02x", group[0]))
+	if err != nil {
+		c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "authentication temporarily limited"})
+		return
+	}
+	ident, err := func() (Identity, error) {
+		defer release()
+		return s.verifier.Verify(c.Request.Context(), tok)
+	}()
 	if err != nil {
 		if errors.Is(err, ErrAuthUnavailable) {
 			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "auth not configured"})

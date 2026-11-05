@@ -105,7 +105,8 @@ cd scripts/ralph && ./ralph.sh --tool Codex 12
 
 - `.github/workflows/ios-ci.yml` — schema parity → build → test on `macos-latest`; full fake-tool simulator policy suite with no skips in the SwiftLint job
 - `.github/workflows/ci.yml` — dependency patch regression / audit, TS typecheck / test / build / format, portable simulator policy tests and shell syntax, Go test / vulnerability scan
-- `.github/workflows/testflight.yml` — TestFlight upload on qualifying `main` pushes or manual dispatch; ignores docs, Markdown, Ralph scripts and `.gitignore`, and owns release version/tag creation
+- `scripts/release/publish.py` — normal local backend deployment, signed iOS archive, TestFlight upload and exact Apple processing readback; see `docs/operations/local-publishing.md`
+- `.github/workflows/testflight.yml` — manual recovery publisher only; main pushes never upload. `.github/workflows/local-release-credentials.yml` recovers only this project's recipient-encrypted Apple publisher configuration for local releases
 - `.github/workflows/update-changelog.yml` — auto changelog
 
 ## Testing
