@@ -1,10 +1,16 @@
+require 'json'
+require 'shellwords'
+require 'open3'
+require 'cfpropertylist'
+require_relative 'release_config'
+
 env_file = File.expand_path("../.env", __dir__)
 if File.exist?(env_file)
   File.foreach(env_file) do |line|
     line.strip!
     next if line.empty? || line.start_with?("#")
     key, value = line.split("=", 2)
-    ENV[key] = value if key && value
+    ENV[key] = value if key && value && !ENV.key?(key)
   end
 end
 
@@ -37,7 +43,7 @@ end
 # `sigh_<bundle-id>_appstore_profile-name`. Fall back to match's default naming
 # convention if the env var isn't set (e.g. a dry parse of the lane).
 def profile_name_for(app_id)
-  ENV["sigh_#{app_id}_appstore_profile-name"] || "match AppStore #{app_id}"
+  RoamorrowRelease::Config.new.profile_name(app_id)
 end
 
 # Pin each target to its own provisioning profile in the generated pbxproj.
@@ -52,7 +58,7 @@ def apply_manual_signing(team_id)
       use_automatic_signing: false,
       team_id:               team_id,
       targets:               [TARGET_FOR_IDENTIFIER.fetch(app_id)],
-      code_sign_identity:    "Apple Distribution",
+      code_sign_identity:    RoamorrowRelease::Config.new.certificate,
       profile_name:          profile_name_for(app_id)
     )
   end
@@ -69,22 +75,7 @@ end
 def api_key
   return nil unless ENV["APP_STORE_CONNECT_API_KEY_ID"]
 
-  key_path = "/tmp/asc_key.p8"
-  if File.exist?(key_path)
-    app_store_connect_api_key(
-      key_id:       ENV["APP_STORE_CONNECT_API_KEY_ID"],
-      issuer_id:    ENV["APP_STORE_CONNECT_ISSUER_ID"],
-      key_filepath: key_path,
-      in_house:     false
-    )
-  else
-    app_store_connect_api_key(
-      key_id:      ENV["APP_STORE_CONNECT_API_KEY_ID"],
-      issuer_id:   ENV["APP_STORE_CONNECT_ISSUER_ID"],
-      key_content: ENV["APP_STORE_CONNECT_API_KEY_CONTENT"],
-      in_house:    false
-    )
-  end
+  app_store_connect_api_key(**RoamorrowRelease::Config.new.api_key_options)
 end
 
 platform :ios do
@@ -104,121 +95,128 @@ platform :ios do
     )
   end
 
+  desc "Validate this machine's signing material and Apple app access (no upload)"
+  lane :release_check do
+    config = RoamorrowRelease::Config.new
+    validate_installed_signing(config) if config.installed?
+    UI.user_error!("Apple API key is required") unless api_key
+    attempts = 0
+    begin
+      app = Spaceship::ConnectAPI::App.get(app_id: "6766460734")
+    rescue StandardError
+      attempts += 1
+      raise if attempts >= 3
+      UI.message "Retrying the read-only Apple app check after a connection error"
+      sleep 2
+      retry
+    end
+    UI.user_error!("Apple app identity mismatch") unless app.bundle_id == APP_IDENTIFIER
+    UI.success "Release environment verified for #{APP_IDENTIFIER} (#{config.mode})"
+  end
+
+  desc "Read the exact Apple build status without upload or audience changes"
+  lane :release_status do
+    version, number = RoamorrowRelease.validate_version!(ENV.fetch("RELEASE_VERSION"), ENV.fetch("RELEASE_BUILD_NUMBER"))
+    UI.user_error!("Apple API key is required") unless api_key
+    attempts = 0
+    begin
+      builds = Spaceship::ConnectAPI::Build.all(app_id: "6766460734", build_number: number,
+        includes: "app,preReleaseVersion,buildBetaDetail", limit: 30)
+    rescue StandardError
+      attempts += 1
+      raise if attempts >= 3
+      sleep 2
+      retry
+    end
+    candidates = builds.map do |build|
+      {app_id: build.app&.id, bundle_id: build.app&.bundle_id,
+        version: build.pre_release_version&.version, build: build.version,
+        apple_build_id: build.id, processing_state: build.processing_state,
+        internal_build_state: build.build_beta_detail&.internal_build_state}
+    end
+    result = RoamorrowRelease.build_status(candidates, app_id: "6766460734", version: version, build: number)
+    File.write(ENV.fetch("ROAMORROW_STATUS_OUTPUT"), JSON.pretty_generate(result) + "\n")
+    UI.success "Exact Apple build status saved (found=#{result[:found]})"
+  end
+
+  desc "Create a signed TestFlight archive and IPA without uploading"
+  lane :archive_beta do
+    build_release_archive
+  end
+
+  desc "Upload the explicitly selected, verified IPA to TestFlight"
+  lane :upload_beta do
+    ipa = ENV.fetch("ROAMORROW_IPA_PATH")
+    UI.user_error!("IPA does not exist") unless File.file?(ipa)
+    upload_to_testflight(api_key: api_key, ipa: ipa, skip_waiting_for_build_processing: true)
+  end
+
   desc "Build and upload to TestFlight"
   lane :beta do
-    increment_build
-
-    create_keychain(
-      name:               "ci_keychain",
-      password:           ENV["MATCH_KEYCHAIN_PASSWORD"] || "ci_temp_password",
-      default_keychain:   true,
-      unlock:             true,
-      timeout:            3600,
-      add_to_search_list: true
-    )
-
-    match(
-      type:              "appstore",
-      readonly:          true,
-      git_url:           certs_git_url,
-      app_identifier:    SIGNED_IDENTIFIERS,
-      keychain_name:     "ci_keychain",
-      keychain_password: ENV["MATCH_KEYCHAIN_PASSWORD"] || "ci_temp_password"
-    )
-
-    team_id = ENV["DEVELOPMENT_TEAM"] || "6RG2F8YY59"
-    apply_manual_signing(team_id)
-    build_app(
-      scheme:           "SoloCompass",
-      project:          "apps/ios/SoloCompass.xcodeproj",
-      configuration:    "Release",
-      export_method:    "app-store",
-      clean:            true,
-      output_directory: "build",
-      output_name:      "SoloCompass.ipa",
-      xcargs:           "CODE_SIGN_STYLE=Manual CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM=#{team_id} ROAMORROW_SOURCE_REVISION=#{ENV['GITHUB_SHA'] || sh('git rev-parse HEAD').strip} OTHER_CODE_SIGN_FLAGS='--keychain /Users/runner/Library/Keychains/ci_keychain-db'",
-      export_options:   {
-        method:               "app-store",
-        signingStyle:         "manual",
-        teamID:               team_id,
-        provisioningProfiles: export_provisioning_profiles
-      }
-    )
-
-    # Check the built main executable before upload; generated Swift alone
-    # cannot prove the archive actually contains the beta account/API settings.
-    sh("python3", File.expand_path("../scripts/travel-backend/archive_receipt.py", __dir__))
-
-    # NOTE: passing `changelog` makes fastlane poll until the build appears in
-    # ASC's build list, which Apple can delay 30+ minutes, exhausting the 90-min
-    # job timeout. changelog is written asynchronously by update-changelog.yml
-    # once ASC finishes processing. See .github/workflows/update-changelog.yml.
-    upload_to_testflight(
-      api_key:                           api_key,
-      skip_waiting_for_build_processing: true
-    )
-
+    build_release_archive
+    upload_to_testflight(api_key: api_key, skip_waiting_for_build_processing: true)
     UI.success "TestFlight beta uploaded"
   end
 
   desc "Build and submit to App Store for review"
   lane :release do
-    increment_build
-
-    create_keychain(
-      name:               "ci_keychain",
-      password:           ENV["MATCH_KEYCHAIN_PASSWORD"] || "ci_temp_password",
-      default_keychain:   true,
-      unlock:             true,
-      timeout:            3600,
-      add_to_search_list: true
-    )
-
-    match(
-      type:              "appstore",
-      readonly:          true,
-      git_url:           certs_git_url,
-      app_identifier:    SIGNED_IDENTIFIERS,
-      keychain_name:     "ci_keychain",
-      keychain_password: ENV["MATCH_KEYCHAIN_PASSWORD"] || "ci_temp_password"
-    )
-
-    team_id = ENV["DEVELOPMENT_TEAM"] || "6RG2F8YY59"
-    apply_manual_signing(team_id)
-    build_app(
-      scheme:           "SoloCompass",
-      project:          "apps/ios/SoloCompass.xcodeproj",
-      configuration:    "Release",
-      export_method:    "app-store",
-      clean:            true,
-      output_directory: "build",
-      output_name:      "SoloCompass.ipa",
-      xcargs:           "CODE_SIGN_STYLE=Manual CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM=#{team_id} OTHER_CODE_SIGN_FLAGS='--keychain /Users/runner/Library/Keychains/ci_keychain-db'",
-      export_options:   {
-        method:               "app-store",
-        signingStyle:         "manual",
-        teamID:               team_id,
-        provisioningProfiles: export_provisioning_profiles
-      }
-    )
-
+    build_release_archive
     upload_to_app_store(
-      api_key:              api_key,
-      submit_for_review:    true,
-      automatic_release:    false,
-      force:                true,
-      skip_screenshots:     true,
-      skip_metadata:        false,
+      api_key: api_key, submit_for_review: true, automatic_release: false,
+      force: true, skip_screenshots: true, skip_metadata: false,
       precheck_include_in_app_purchases: false
     )
+  end
 
-    UI.success "App Store submission complete"
+  def validate_installed_signing(config)
+    output, status = Open3.capture2e("security", "find-identity", "-v", "-p", "codesigning", config.keychain_path)
+    UI.user_error!("Selected keychain has no matching signing identity") unless status.success? && output.include?(config.certificate)
+    %w[ROAMORROW_APP_PROFILE_PATH ROAMORROW_WIDGET_PROFILE_PATH].zip(SIGNED_IDENTIFIERS).each do |name, app_id|
+      path = ENV.fetch(name)
+      data, profile_status = Open3.capture2("security", "cms", "-D", "-i", path)
+      UI.user_error!("Cannot read signing profile") unless profile_status.success?
+      profile = CFPropertyList.native_types(CFPropertyList::List.new(data: data).value)
+      config.validate_profile!(profile, app_id, [config.certificate])
+      UI.user_error!("Profile name does not match configured target") unless profile["Name"] == config.profile_name(app_id)
+    end
+  end
+
+  private_lane :build_release_archive do
+    increment_build
+    config = RoamorrowRelease::Config.new
+    if config.installed?
+      validate_installed_signing(config)
+    else
+      create_keychain(
+        name: "ci_keychain", password: ENV["MATCH_KEYCHAIN_PASSWORD"] || "ci_temp_password",
+        default_keychain: false, unlock: true, timeout: 3600, add_to_search_list: true
+      )
+      match(
+        type: "appstore", readonly: true, git_url: certs_git_url,
+        app_identifier: SIGNED_IDENTIFIERS, keychain_name: "ci_keychain",
+        keychain_password: ENV["MATCH_KEYCHAIN_PASSWORD"] || "ci_temp_password"
+      )
+    end
+    apply_manual_signing(config.team)
+    options = {
+      scheme: "SoloCompass", project: XCODEPROJ_PATH, configuration: "Release",
+      export_method: "app-store", clean: true,
+      output_directory: ENV["ROAMORROW_OUTPUT_DIR"] || "build", output_name: "SoloCompass.ipa",
+      xcargs: "CODE_SIGN_STYLE=Manual CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM=#{config.team} OTHER_CODE_SIGN_FLAGS=#{Shellwords.escape("--keychain #{Shellwords.escape(config.keychain_path)}")}",
+      export_options: {
+        method: "app-store", signingStyle: "manual", teamID: config.team,
+        signingCertificate: config.certificate, provisioningProfiles: export_provisioning_profiles
+      }
+    }
+    options[:derived_data_path] = ENV["ROAMORROW_DERIVED_DATA"] if ENV["ROAMORROW_DERIVED_DATA"]
+    options[:archive_path] = ENV["ROAMORROW_ARCHIVE_PATH"] if ENV["ROAMORROW_ARCHIVE_PATH"]
+    build_app(**options)
   end
 
   # Directly sed pbxproj to avoid agvtool's bug with GENERATE_INFOPLIST_FILE = YES
   # (agvtool treats "YES" as a file path and silently fails to write the version).
   def set_pbxproj_version(key, value)
-    path = File.expand_path("../apps/ios/SoloCompass.xcodeproj/project.pbxproj", __dir__)
+    path = RoamorrowRelease.project_file
     content = File.read(path)
     pattern = /#{Regexp.escape(key)} = [^;]+;/
     replaced = content.gsub(pattern, "#{key} = #{value};")
@@ -246,7 +244,17 @@ platform :ios do
     # Build number = git commit count (monotonically increasing, no CI dependency).
     # On CI the workflow already patches pbxproj via sed before Fastlane runs;
     # this call acts as a fallback for local builds and keeps the value consistent.
-    build_number = sh("git rev-list --count HEAD").strip
+    build_number = ENV["RELEASE_BUILD_NUMBER"] || sh("git rev-list --count HEAD").strip
+    current_version = ENV["RELEASE_VERSION"].to_s.strip
+    unless current_version.match?(/\A\d+\.\d+\.\d+\z/)
+      current_version = File.read(RoamorrowRelease.project_file)[/MARKETING_VERSION = ([^;]+);/, 1].to_s.delete('"')
+    end
+    RoamorrowRelease.validate_version!(current_version, build_number)
+    %w[SoloCompass/Resources/Info.plist SoloCompassWidgets/Info.plist].each do |relative|
+      path = File.expand_path("../apps/ios/#{relative}", __dir__)
+      sh("/usr/libexec/PlistBuddy", "-c", "Set :CFBundleShortVersionString #{current_version}", path)
+      sh("/usr/libexec/PlistBuddy", "-c", "Set :CFBundleVersion #{build_number}", path)
+    end
     set_pbxproj_version("CURRENT_PROJECT_VERSION", build_number)
     UI.message "Build number set to #{build_number} (git commit count)"
   end

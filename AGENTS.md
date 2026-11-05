@@ -108,6 +108,7 @@ cd scripts/ralph && ./ralph.sh --tool Codex 12
 - `scripts/release/publish.py` — normal local backend deployment, signed iOS archive, TestFlight upload and exact Apple processing readback; see `docs/operations/local-publishing.md`
 - `.github/workflows/testflight.yml` — manual recovery publisher only; main pushes never upload. `.github/workflows/local-release-credentials.yml` recovers only this project's recipient-encrypted Apple publisher configuration for local releases
 - `.github/workflows/update-changelog.yml` — auto changelog
+- Manual/Mac mini TestFlight: [publishing guide](docs/development/testflight-publishing.md). `check` and `build` do not upload; `publish` requires a release request.
 
 ## Testing
 
@@ -148,6 +149,7 @@ Skills available for common tasks:
 | Product ideas, brainstorming, "is this worth building" | `office-hours`                     |
 | Bugs, errors, "why is this broken"                     | `investigate`                      |
 | Ship, deploy, push, create PR                          | `ship`                             |
+| Roamorrow TestFlight publish, status, recovery         | `roamorrow-testflight-release`     |
 | QA, find bugs, test the site                           | `qa`                               |
 | Code review, check my diff                             | `review`                           |
 | Update docs after shipping                             | `document-release`                 |
