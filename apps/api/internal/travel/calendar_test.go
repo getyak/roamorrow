@@ -383,7 +383,7 @@ func TestCalendarConcurrentCreatePreviewsClaimOnce(t *testing.T) {
 	}
 }
 func TestCalendarNoopReceiptRecovery(t *testing.T) {
-	for _, change := range []string{"none", "version", "fields"} {
+	for _, change := range []string{"none", "version", "fields", "deleted"} {
 		t.Run(change, func(t *testing.T) {
 			s, store, p := calendarService()
 			input := calendarFixture()
@@ -407,6 +407,9 @@ func TestCalendarNoopReceiptRecovery(t *testing.T) {
 				e.Title = "manual"
 			}
 			p.events[e.ID] = e
+			if change == "deleted" {
+				delete(p.events, e.ID)
+			}
 			op, err = s.Reconcile(context.Background(), "owner", op.ID)
 			expected := "succeeded"
 			if change != "none" {
@@ -523,5 +526,63 @@ func TestCalendarLegacyPreviewAndPendingReceiptKeepOriginalIdentity(t *testing.T
 	op, err = s.Reconcile(ctx, "owner", op.ID)
 	if err != nil || op.State != "succeeded" || p.creates != 1 || op.Items[0].EventRef != legacyID {
 		t.Fatalf("legacy reconcile: %+v %v", op, err)
+	}
+}
+
+func calendarBatchFixture() CalendarPreviewRequest {
+	input := calendarFixture()
+	second := input.Plan.Days[0].Stops[0]
+	second.ID = "stop_2"
+	second.Title = "Second stop"
+	input.Plan.Days[0].Stops = append(input.Plan.Days[0].Stops, second)
+	input.Changes = append(input.Changes, CalendarChange{StopID: "stop_2", Action: "create"})
+	return input
+}
+func TestCalendarCancelledBatchReconcilesUnsentItemsForNewPreview(t *testing.T) {
+	s, _, p := calendarService()
+	input := calendarBatchFixture()
+	proposal := previewTestCalendar(t, s, "owner", input, "batch")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	p.onCreate = func(CalendarEvent) error { cancel(); return nil }
+	op, err := s.ConfirmCalendar(ctx, "owner", ConfirmRequest{ProposalID: proposal.ID, Digest: proposal.Digest, IdempotencyKey: "batch"})
+	if err != nil || op.State != "uncertain" || p.creates != 1 {
+		t.Fatalf("cancelled batch: %+v %v", op, err)
+	}
+	op, err = s.Reconcile(context.Background(), "owner", op.ID)
+	if err != nil || op.State != "partial" || op.Items[1].State != "failed" || op.Items[1].ErrorCode != "not_dispatched" {
+		t.Fatalf("unsent item remains blocked: %+v %v", op, err)
+	}
+	p.onCreate = nil
+	input.Changes = input.Changes[1:]
+	confirmTestCalendar(t, s, "owner", previewTestCalendar(t, s, "owner", input, "remaining"), "remaining")
+	if p.creates != 2 {
+		t.Fatal("remaining item replayed earlier successful item")
+	}
+}
+func TestCalendarReconcileTerminatesPendingBeforeConcurrentConfirmDispatch(t *testing.T) {
+	s, _, p := calendarService()
+	input := calendarBatchFixture()
+	proposal := previewTestCalendar(t, s, "owner", input, "batch")
+	p.onCreate = func(CalendarEvent) error {
+		p.onCreate = nil
+		state, _ := s.store.Read(context.Background(), "owner")
+		var id string
+		for key := range state.Operations {
+			id = key
+		}
+		op, err := s.Reconcile(context.Background(), "owner", id)
+		if err != nil || op.Items[1].State != "failed" {
+			t.Errorf("pending not terminated: %+v %v", op, err)
+		}
+		return nil
+	}
+	op, err := s.ConfirmCalendar(context.Background(), "owner", ConfirmRequest{ProposalID: proposal.ID, Digest: proposal.Digest, IdempotencyKey: "batch"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := s.GetOperation(context.Background(), "owner", op.ID)
+	if err != nil || p.creates != 1 || stored.Items[0].State != "succeeded" || stored.Items[1].State != "failed" {
+		t.Fatalf("terminated item dispatched or state regressed: %+v %v creates=%d", stored, err, p.creates)
 	}
 }
