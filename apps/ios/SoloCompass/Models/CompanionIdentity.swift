@@ -18,7 +18,7 @@ struct CompanionIdentity: Codable, Equatable {
     var displayName: String {
         let value = Self.normalizedName(name)
         return value.isEmpty
-            ? NSLocalizedString("companion.identity.defaultName", value: "Roam", comment: "Short Agent name")
+            ? NSLocalizedString("companion.identity.defaultName", value: "RAM", comment: "Short Agent name")
             : value
     }
 

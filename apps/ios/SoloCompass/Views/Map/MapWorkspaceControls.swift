@@ -9,7 +9,6 @@ struct MapWorkspaceControls: View {
     var onReturnToConversation: (() -> Void)? = nil
     var onAskSelected: ((Experience) -> Void)? = nil
     var onOpenSavedList: (() -> Void)? = nil
-    var onSearchArea: (() -> Void)? = nil
 
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -83,18 +82,6 @@ struct MapWorkspaceControls: View {
     }
 
     @ViewBuilder private var actionControls: some View {
-        if let onSearchArea, viewModel.mapBrowseMode == .nearby {
-            Button(action: onSearchArea) {
-                Label(localized("map.workspace.searchArea"), systemImage: "arrow.clockwise")
-                    .font(.subheadline.weight(.medium))
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 44)
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .companionGlass(in: Capsule())
-            .accessibilityIdentifier("map.workspace.searchArea")
-        }
         if let onAskSelected, let selected = viewModel.selectedExperience {
             Button { onAskSelected(selected) } label: {
                 Label(localized("map.workspace.askSelected"), systemImage: "bubble.left")
@@ -111,8 +98,15 @@ struct MapWorkspaceControls: View {
 
     private func modeButton(_ mode: MapWorkspaceBrowseMode, key: String) -> some View {
         let selected = viewModel.mapBrowseMode == mode
-        return Button { viewModel.setMapBrowseMode(mode) } label: {
-            Text(localized(key))
+        let showsResults = mode == .nearby && selected && viewModel.messageResultIDs != nil
+        return Button {
+            viewModel.setMapBrowseMode(mode)
+            if showsResults { viewModel.searchThisArea() }
+        } label: {
+            HStack(spacing: 6) {
+                Text(localized(showsResults ? "map.workspace.results" : key))
+                if showsResults { Image(systemName: "xmark.circle").accessibilityHidden(true) }
+            }
                 .font(.subheadline.weight(selected ? .semibold : .regular))
                 .padding(.horizontal, 16)
                 .frame(minWidth: 64, minHeight: 44)
@@ -121,6 +115,7 @@ struct MapWorkspaceControls: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityHint(showsResults ? localized("map.workspace.results.clearHint") : "")
         .accessibilityIdentifier("map.workspace.mode.\(mode.rawValue)")
     }
 

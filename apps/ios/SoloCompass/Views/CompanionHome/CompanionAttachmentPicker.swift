@@ -10,6 +10,8 @@ struct CompanionAttachmentPicker: View {
     @Environment(ExperienceService.self) private var experiences
     @Environment(UserPreferences.self) private var preferences
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var library = CompanionPhotoLibrary()
     @State private var photo: PhotosPickerItem?
     @State private var showPhotos = false
     @State private var showFiles = false
@@ -20,6 +22,7 @@ struct CompanionAttachmentPicker: View {
     @State private var importing = false
     @State private var importTask: Task<Void, Never>?
     @State private var error: String?
+    @State private var importID = UUID()
 
     var body: some View {
         NavigationStack {
@@ -67,14 +70,21 @@ struct CompanionAttachmentPicker: View {
                 return try await CompanionMediaPreparation.image(bytes)
             }
         }
+        .onChange(of: showPhotos) { _, presented in if !presented { library.refresh() } }
+        .onAppear { library.refresh() }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { library.refresh() } }
         .onDisappear { importTask?.cancel() }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.height(470), .large])
         .presentationDragIndicator(.visible)
     }
 
     private var actions: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 20) {
+                CompanionRecentPhotos(library: library, importing: importing, onChoose: { asset in
+                    prepare { try await CompanionMediaPreparation.image(CompanionPhotoLibrary.original(asset)) }
+                }, onAllPhotos: { showPhotos = true })
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 88), spacing: 12)], spacing: 12) {
                 action("photo", "companion.media.photos", "照片") { showPhotos = true }
                 action("camera", "companion.media.camera", "拍照") {
                     Task {
@@ -93,15 +103,23 @@ struct CompanionAttachmentPicker: View {
                 }
                 action("doc", "companion.media.files", "文件或已有音频") { showFiles = true }
                 action("mappin.and.ellipse", "companion.media.place", "地点") { places = true }
+                }
                 Text(companionText("companion.media.localHint", "原件保存在本机。发送后仅提供可识别文字、转写或所选地点资料；未提取的画面和文件内容不会被读取。"))
-                    .font(.footnote).foregroundStyle(CompanionHomeStyle.secondaryInk).padding(.horizontal, 16).padding(.top, 14)
-            }.padding(.horizontal, 12).padding(.vertical, 8)
+                    .font(.footnote).foregroundStyle(CompanionHomeStyle.secondaryInk).padding(.top, 2)
+            }.padding(.horizontal, 20).padding(.bottom, 20)
         }.background(CompanionHomeStyle.paper)
     }
     private func action(_ icon: String, _ key: String, _ title: String, perform: @escaping () -> Void) -> some View {
         Button(action: perform) {
-            Label(companionText(key, title), systemImage: icon).font(.body)
-                .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading).padding(.horizontal, 16).contentShape(Rectangle())
+            VStack(spacing: 9) {
+                Image(systemName: icon).font(.system(size: 22, weight: .regular))
+                    .frame(width: 54, height: 48)
+                    .background(CompanionHomeStyle.incoming, in: RoundedRectangle(cornerRadius: 16))
+                Text(companionText(key, title)).font(.caption).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 82, alignment: .top)
+            .contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(importing).accessibilityIdentifier(key)
     }
     private var matchingPlaces: [Experience] {
@@ -129,8 +147,10 @@ struct CompanionAttachmentPicker: View {
     }
     private func prepare(_ operation: @escaping () async throws -> CompanionMediaAttachment) {
         importTask?.cancel(); importing = true; error = nil
+        let currentImport = UUID()
+        importID = currentImport
         importTask = Task {
-            defer { importing = false }
+            defer { if importID == currentImport { importing = false } }
             do {
                 let attachment = try await operation()
                 try Task.checkCancellation()

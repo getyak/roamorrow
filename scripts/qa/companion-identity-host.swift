@@ -17,7 +17,7 @@ struct CompanionIdentityHost {
         precondition(CompanionIdentity.normalizedName(String(repeating: "👨‍👩‍👧‍👦", count: 20)).count == 16)
         precondition(CompanionIdentity.normalizedName("👨‍👩‍👧‍👦") == "👨‍👩‍👧‍👦")
         precondition(CompanionIdentity.normalizedName("می\u{200C}روم") == "می\u{200C}روم")
-        precondition(CompanionIdentity().displayName.count == 4)
+        precondition(CompanionIdentity().displayName == "RAM")
         for style in CompanionPortraitStyle.allCases {
             let value = CompanionIdentity(name: "沿途小伴", portrait: style)
             let decoded = try decoder.decode(CompanionIdentity.self, from: JSONEncoder().encode(value))

@@ -53,6 +53,50 @@ final class MapWorkspaceBrowsingTests: XCTestCase {
         return (vm, preferences)
     }
 
+    func testUserPanFollowsVisibleAreaWithoutChangingTripCity() {
+        let (vm, _) = makeViewModel([fixture("home"), fixture("tokyo", city: "tokyo", coordinate: tokyo)])
+        vm.settleWorkspaceViewport(MKCoordinateRegion(center: tokyo,
+            span: MKCoordinateSpan(latitudeDelta: 0.02, longitudeDelta: 0.02)), userInteraction: true)
+        XCTAssertEqual(vm.selectedCity, "cmi")
+        XCTAssertEqual(vm.visibleExperiences.map(\.id), ["tokyo"])
+        XCTAssertNil(vm.messageResultIDs)
+    }
+
+    func testProgrammaticCameraSettlingRetainsSelectedCityScope() {
+        let (vm, _) = makeViewModel([fixture("home"), fixture("tokyo", city: "tokyo", coordinate: tokyo)])
+        vm.settleWorkspaceViewport(MKCoordinateRegion(center: tokyo,
+            span: MKCoordinateSpan(latitudeDelta: 0.02, longitudeDelta: 0.02)), userInteraction: false)
+        XCTAssertEqual(vm.selectedCity, "cmi")
+        XCTAssertFalse(vm.visibleExperiences.contains { $0.id == "tokyo" })
+    }
+
+    func testUserPanKeepsAnswerCandidatesUntilExplicitlyReleased() {
+        let (vm, _) = makeViewModel([fixture("answer"), fixture("tokyo", city: "tokyo", coordinate: tokyo)])
+        vm.openMessageResults(["answer"])
+        vm.settleWorkspaceViewport(MKCoordinateRegion(center: tokyo,
+            span: MKCoordinateSpan(latitudeDelta: 0.02, longitudeDelta: 0.02)), userInteraction: true)
+        XCTAssertEqual(vm.messageResultIDs, ["answer"])
+        XCTAssertEqual(vm.visibleExperiences.map(\.id), ["answer"])
+        vm.searchThisArea()
+        XCTAssertNil(vm.messageResultIDs)
+        XCTAssertEqual(vm.visibleExperiences.map(\.id), ["tokyo"])
+    }
+
+    func testUserPanKeepsSavedCollectionAndCurrentAreaScope() {
+        let (vm, preferences) = makeViewModel([fixture("home"), fixture("tokyo", city: "tokyo", coordinate: tokyo)])
+        preferences.toggleFavorite("home")
+        preferences.toggleFavorite("tokyo")
+        vm.setMapBrowseMode(.saved)
+        vm.settleWorkspaceViewport(MKCoordinateRegion(center: tokyo,
+            span: MKCoordinateSpan(latitudeDelta: 0.02, longitudeDelta: 0.02)), userInteraction: true)
+        XCTAssertEqual(vm.mapBrowseMode, .saved)
+        XCTAssertEqual(vm.mapFavoriteScope, .currentCity)
+        XCTAssertEqual(vm.selectedCity, "cmi")
+        XCTAssertEqual(vm.visibleExperiences.map(\.id), ["tokyo"])
+        vm.setMapFavoriteScope(.allSaved)
+        XCTAssertEqual(Set(vm.visibleExperiences.map(\.id)), ["home", "tokyo"])
+    }
+
     func testSmallViewportMoveUpdatesSearchOriginWithoutReplacingAnswerCandidates() {
         let (vm, _) = makeViewModel([fixture("answer"), fixture("other")])
         vm.openMessageResults(["answer"])
