@@ -97,3 +97,59 @@ func TestGoogleA33CreatedEventIsVerifiedThroughRealAdapterReadback(t *testing.T)
 		t.Fatalf("real HTTP adapter could not verify its own create: %+v %v", op, err)
 	}
 }
+
+func TestGoogleCancelledTombstoneWithoutETag(t *testing.T) {
+	p := googleFixture(t, func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"id":"gone","status":"cancelled"}`) })
+	_, err := p.Read(context.Background(), "verified-owner", "primary", "gone")
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("tombstone: %v", err)
+	}
+}
+func TestGoogleDeleteRecoversFromCancelledTombstone(t *testing.T) {
+	var saved googleEvent
+	deleted := false
+	p := googleFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost:
+			_ = json.NewDecoder(r.Body).Decode(&saved)
+			saved.ETag = "v1"
+		case http.MethodDelete:
+			deleted = true
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if deleted {
+			_ = json.NewEncoder(w).Encode(googleEvent{ID: saved.ID, Status: "cancelled"})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(saved)
+	})
+	s, store := testService()
+	s.calendar = p
+	input := calendarFixture()
+	confirmTestCalendar(t, s, "verified-owner", previewTestCalendar(t, s, "verified-owner", input, "create"), "create")
+	input.Changes[0].Action = "delete"
+	proposal := previewTestCalendar(t, s, "verified-owner", input, "delete")
+	// Lose the deletion response receipt, then recover through the HTTP tombstone.
+	original := p.client.Transport
+	p.client.Transport = roundTripCalendarFunc(func(r *http.Request) (*http.Response, error) {
+		resp, err := original.RoundTrip(r)
+		if r.Method == http.MethodDelete {
+			store.fail = true
+		}
+		return resp, err
+	})
+	op, err := s.ConfirmCalendar(context.Background(), "verified-owner", ConfirmRequest{ProposalID: proposal.ID, Digest: proposal.Digest, IdempotencyKey: "delete"})
+	if err != nil || op.State != "uncertain" {
+		t.Fatalf("receipt: %s %v", op.State, err)
+	}
+	store.fail = false
+	op, err = s.Reconcile(context.Background(), "verified-owner", op.ID)
+	if err != nil || op.State != "succeeded" {
+		t.Fatalf("delete recovery: %s %v", op.State, err)
+	}
+}
+
+type roundTripCalendarFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripCalendarFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

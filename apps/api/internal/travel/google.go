@@ -146,11 +146,12 @@ func googlePath(calendarRef, eventID string) string {
 }
 
 func fromGoogle(value googleEvent, fallbackZone string) (CalendarEvent, error) {
+	// Deleted events only guarantee an ID; they may omit the active-event ETag.
+	if value.ID != "" && value.Status == "cancelled" {
+		return CalendarEvent{}, ErrNotFound
+	}
 	if value.ID == "" || value.ETag == "" {
 		return CalendarEvent{}, ErrUnavailable
-	}
-	if value.Status == "cancelled" {
-		return CalendarEvent{}, ErrNotFound
 	}
 	start, end := value.Start.DateTime, value.End.DateTime
 	allDay := value.Start.Date != ""

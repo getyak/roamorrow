@@ -42,14 +42,15 @@ type CalendarChange struct {
 }
 
 type CalendarItem struct {
-	Change          CalendarChange `json:"change"`
-	Before          *CalendarEvent `json:"before,omitempty"`
-	After           *CalendarEvent `json:"after,omitempty"`
-	State           string         `json:"state"`
-	EventRef        string         `json:"eventRef,omitempty"`
-	ProviderVersion string         `json:"providerVersion,omitempty"`
-	ErrorCode       string         `json:"errorCode,omitempty"`
-	ReadbackStatus  string         `json:"readbackStatus"`
+	CreationGeneration uint64         `json:"creationGeneration,omitempty"`
+	Change             CalendarChange `json:"change"`
+	Before             *CalendarEvent `json:"before,omitempty"`
+	After              *CalendarEvent `json:"after,omitempty"`
+	State              string         `json:"state"`
+	EventRef           string         `json:"eventRef,omitempty"`
+	ProviderVersion    string         `json:"providerVersion,omitempty"`
+	ErrorCode          string         `json:"errorCode,omitempty"`
+	ReadbackStatus     string         `json:"readbackStatus"`
 }
 
 type CalendarPlan struct {
