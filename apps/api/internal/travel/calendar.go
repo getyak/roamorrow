@@ -436,6 +436,30 @@ func (s *Service) Reconcile(ctx context.Context, owner, operationID string) (Ope
 	if !ok || proposal.Calendar == nil {
 		return op, ErrUnsupported
 	}
+	// Close only items which are still undispatched under the same owner lock
+	// used by Confirm's pending -> started claim. A concurrent dispatcher that
+	// already claimed an item must retain its started/uncertain recovery path.
+	err = s.store.Update(ctx, owner, func(current *AccountState) error {
+		stored, exists := current.Operations[op.ID]
+		if !exists || stored.Digest != op.Digest {
+			return ErrNotFound
+		}
+		for i, item := range stored.Items {
+			if item.State == "pending" {
+				item.State = "failed"
+				item.ReadbackStatus = "unavailable"
+				item.ErrorCode = "not_dispatched"
+				stored.Items[i] = item
+			}
+		}
+		normalizeCalendarOperation(&stored)
+		current.Operations[stored.ID] = stored
+		op = stored
+		return nil
+	})
+	if err != nil {
+		return op, err
+	}
 	for index, item := range op.Items {
 		if item.State != "uncertain" && item.State != "started" {
 			continue
@@ -444,10 +468,10 @@ func (s *Service) Reconcile(ctx context.Context, owner, operationID string) (Ope
 		if item.Change.Action == "delete" && errors.Is(readErr, ErrNotFound) {
 			item.State = "succeeded"
 			item.ReadbackStatus = "verified"
-		} else if item.Change.Action == "noop" && readErr == nil && item.Before != nil && item.After != nil {
+		} else if item.Change.Action == "noop" && (readErr == nil || errors.Is(readErr, ErrNotFound)) && item.Before != nil && item.After != nil {
 			// Noop performs no provider write and therefore retains the previous
 			// operation marker. Its authority is the original preview snapshot.
-			if current.Version == item.Before.Version && sameCalendarFields(current, *item.After) {
+			if readErr == nil && current.Version == item.Before.Version && sameCalendarFields(current, *item.After) {
 				item.State = "succeeded"
 				item.ReadbackStatus = "verified"
 				item.ProviderVersion = current.Version
