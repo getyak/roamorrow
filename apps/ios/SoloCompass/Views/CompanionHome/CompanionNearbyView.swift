@@ -96,6 +96,10 @@ private struct CompanionNearbyMap: View {
         }
     }
 
+    private var showsMapChrome: Bool {
+        controlsVisible || voiceOver || typeSize.isAccessibilitySize || keyboardVisible
+    }
+
     var body: some View {
         Group {
         if hasActivatedMap || isActive {
@@ -104,6 +108,9 @@ private struct CompanionNearbyMap: View {
             .overlay { GeometryReader { proxy in
                 VStack(spacing: 8) {
                     workspaceHeader
+                        .opacity(showsMapChrome ? 1 : 0)
+                        .allowsHitTesting(showsMapChrome)
+                        .accessibilityHidden(!showsMapChrome)
                         .background { GeometryReader { geometry in
                             Color.clear.preference(key: CompanionMapHeaderHeight.self, value: geometry.size.height)
                         } }
@@ -113,9 +120,9 @@ private struct CompanionNearbyMap: View {
                         .background { GeometryReader { geometry in
                             Color.clear.preference(key: CompanionMapControlsHeight.self, value: geometry.size.height)
                         } }
-                        .opacity(controlsVisible || voiceOver ? 1 : 0)
-                        .allowsHitTesting(controlsVisible || voiceOver)
-                        .accessibilityHidden(!controlsVisible && !voiceOver)
+                        .opacity(showsMapChrome ? 1 : 0)
+                        .allowsHitTesting(showsMapChrome)
+                        .accessibilityHidden(!showsMapChrome)
                     CompanionMapPanel(level: $level, expandedHeight: panelHeight,
                                       availableHeight: max(86, proxy.size.height - workspaceHeaderHeight - mapControlsHeight - 24)) {
                         collapsedSummary
@@ -124,6 +131,9 @@ private struct CompanionNearbyMap: View {
                     } content: {
                         panelContent
                     }
+                    .opacity(showsMapChrome || page == .route ? 1 : 0)
+                    .allowsHitTesting(showsMapChrome || page == .route)
+                    .accessibilityHidden(!showsMapChrome && page != .route)
                     }
                 }
                 .onPreferenceChange(CompanionMapHeaderHeight.self) { workspaceHeaderHeight = $0 }
@@ -250,29 +260,38 @@ private struct CompanionNearbyMap: View {
         .accessibilityIdentifier("companion.nearby.map")
         .onMapCameraChange(frequency: .continuous) { context in
             guard isActive else { return }
+            let changed = lastCamera != context.camera
             lastCamera = context.camera
+            // positionedByUser describes the last camera owner. A duplicate
+            // MapKit callback while opening controls is not a new gesture.
+            guard changed else { return }
             if model.cameraPosition.positionedByUser { searchTask?.cancel() }
             guard model.cameraPosition.positionedByUser, !voiceOver, !keyboardVisible,
                   !typeSize.isAccessibilitySize else { return }
             restoreControls?.cancel()
             if controlsVisible {
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { controlsVisible = false }
-                collapse()
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
+                    controlsVisible = false
+                    if page != .route { level = .collapsed }
+                }
             }
         }
         .onMapCameraChange(frequency: .onEnd) { context in
             guard isActive else { return }
             restoreControls?.cancel()
             restoreControls = Task {
-                try? await Task.sleep(for: .milliseconds(350))
-                guard !Task.isCancelled else { return }
+                try? await Task.sleep(for: .milliseconds(1000))
+                guard !Task.isCancelled, isActive else { return }
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { controlsVisible = true }
             }
             mapCenter = context.region.center
             currentRegion = context.region
-            model.noteWorkspaceViewport(context.region, userInteraction: model.cameraPosition.positionedByUser)
-            guard viewport.consumeRefresh(for: context.region) else { return }
-            model.refreshForLocation(context.region.center)
+            let userInteraction = model.cameraPosition.positionedByUser
+            if userInteraction || viewport.consumeRefresh(for: context.region) {
+                model.settleWorkspaceViewport(context.region, userInteraction: userInteraction)
+            } else {
+                model.noteWorkspaceViewport(context.region, userInteraction: false)
+            }
         }
     }
 
@@ -302,11 +321,7 @@ private struct CompanionNearbyMap: View {
             if !keyboardVisible {
             MapWorkspaceControls(viewModel: model,
                 sourceLabel: store.mapSource == nil ? nil : companionText("companion.map.sourceKept", "原对话与草稿已保留"),
-                onReturnToConversation: store.mapSource == nil ? nil : onReturnToSource,
-                onSearchArea: {
-                    model.searchThisArea()
-                    if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { performSearch() }
-                })
+                onReturnToConversation: store.mapSource == nil ? nil : onReturnToSource)
             }
             if showsSearch {
                 HStack {
@@ -372,10 +387,26 @@ private struct CompanionNearbyMap: View {
     private var mapControls: some View {
         CompanionGlassGroup {
             HStack(alignment: .center, spacing: 8) {
-                if !typeSize.isAccessibilitySize {
-                    CompanionMapFilters(selected: model.selectedCategory, isFavoriteFilter: model.isFavoriteFilter,
-                        onSelect: selectCategory)
+                Button {
+                    filterOptions = level == .collapsed || page != .browse ? true : !filterOptions
+                    page = .browse
+                    expand()
+                } label: {
+                    Label(companionText("companion.panel.filters", "展开筛选"), systemImage: "line.3.horizontal.decrease")
+                        .labelStyle(.iconOnly)
+                        .frame(width: 44, height: 44)
+                        .companionGlass(in: Circle())
+                        .overlay(alignment: .topTrailing) {
+                            if model.selectedCategory != nil {
+                                Circle().fill(CompanionHomeStyle.accent).frame(width: 7, height: 7)
+                                    .padding(3).accessibilityHidden(true)
+                            }
+                        }
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(filterOptions ? .isSelected : [])
+                .accessibilityIdentifier("companion.panel.filters")
                 Spacer(minLength: 0)
                 Button {
                     locationRequested = true
@@ -397,19 +428,10 @@ private struct CompanionNearbyMap: View {
         .accessibilityElement(children: .contain)
     }
 
-    @ViewBuilder private var collapsedSummary: some View {
-        if typeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack { cityButton; Spacer(minLength: 0); expandControl }
-                summaryOpen
-            }
-        } else {
+    private var collapsedSummary: some View {
         HStack(spacing: 8) {
-            cityButton
-            Rectangle().fill(CompanionHomeStyle.line).frame(width: 1, height: 16)
             summaryOpen
             expandControl
-        }
         }
     }
 
@@ -466,7 +488,7 @@ private struct CompanionNearbyMap: View {
         if typeSize.isAccessibilitySize || filterOptions {
             ScrollView(.horizontal, showsIndicators: false) {
                 CompanionMapFilters(selected: model.selectedCategory, isFavoriteFilter: model.isFavoriteFilter, onSelect: selectCategory)
-            }.padding(.vertical, 6)
+            }.frame(height: typeSize.isAccessibilitySize ? 72 : 44).padding(.vertical, 6)
         }
         switch page {
         case .place:
@@ -491,30 +513,26 @@ private struct CompanionNearbyMap: View {
 
     private var panelHeader: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 4) { cityButton; Spacer(minLength: 0); panelActions }
-            VStack(alignment: .leading, spacing: 4) { cityButton; panelActions }
+            HStack(spacing: 4) { panelTitle; Spacer(minLength: 0); panelActions }
+            VStack(alignment: .leading, spacing: 4) { panelTitle; panelActions }
         }
     }
 
+    private var panelTitle: some View {
+        Text(companionText(model.mapBrowseMode == .saved ? "map.workspace.saved" : "map.workspace.nearby",
+                           model.mapBrowseMode == .saved ? "收藏" : "附近"))
+            .font(.headline).frame(minHeight: 44)
+    }
+
     private var panelActions: some View {
-        HStack(spacing: 2) {
-            Button {
-                model.setMapBrowseMode(model.mapBrowseMode == .saved ? .nearby : .saved)
-                selectedPlaceID = model.selectedExperience?.id
-                page = selectedPlaceID == nil ? .browse : .place
-            } label: { Image(systemName: model.isFavoriteFilter ? "heart.fill" : "heart").font(.system(size: 17)).frame(width: 44, height: 44).contentShape(Rectangle()) }
-                .buttonStyle(.plain).accessibilityLabel(companionText("companion.nearby.saved", "收藏"))
-                .accessibilityAddTraits(model.mapBrowseMode == .saved ? .isSelected : [])
-                .accessibilityIdentifier("companion.nearby.saved")
-            Button {
-                filterOptions.toggle(); page = .browse
-            } label: { Image(systemName: "slider.horizontal.3").font(.system(size: 17)).frame(width: 44, height: 44).contentShape(Rectangle()) }
-                .buttonStyle(.plain).accessibilityLabel(companionText("companion.panel.filters", "展开筛选"))
-                .accessibilityIdentifier("companion.panel.filters")
-            Button { collapse() } label: { Image(systemName: "chevron.down").font(.system(size: 17)).frame(width: 44, height: 44).contentShape(Rectangle()) }
-                .buttonStyle(.plain).accessibilityLabel(companionText("companion.panel.collapse", "收起面板"))
-                .accessibilityIdentifier("companion.panel.collapse")
-        }.font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
+        Button { collapse() } label: {
+            Image(systemName: "chevron.down").font(.system(size: 17))
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+        .accessibilityLabel(companionText("companion.panel.collapse", "收起面板"))
+        .accessibilityIdentifier("companion.panel.collapse")
     }
 
     private var browseContent: some View {
@@ -684,7 +702,13 @@ private struct CompanionNearbyMap: View {
         model.focusOnExperience(experience)
         selectedPlaceID = experience.id; page = .place; expand()
     }
-    private func expand() { withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.94)) { level = .expanded } }
+    private func expand() {
+        restoreControls?.cancel()
+        withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.94)) {
+            controlsVisible = true
+            level = .expanded
+        }
+    }
     #if DEBUG
     private func traceGlobalResign(_ reason: String, phase: String) {
         Self.inputLog.debug("event=nearby-global-resign reason=\(reason, privacy: .public) phase=\(phase, privacy: .public) active=\(isActive)")

@@ -3314,7 +3314,7 @@
 
 // Companion identity
 "companion.identity.save" = "保存";
-"companion.identity.defaultName" = "漫游搭子";
+"companion.identity.defaultName" = "RAM";
 "companion.identity.edit" = "我的旅伴";
 "companion.identity.name" = "名称";
 "companion.identity.nameHint" = "四个字就很好，最多 16 个字。";
@@ -3452,3 +3452,14 @@
 "travel.field.dates" = "日期";
 "travel.field.identity" = "地点信息";
 "travel.sourceObserved" = "读取时间";
+// Recent photos in the attachment menu
+"companion.media.recent" = "最近照片";
+"companion.media.allPhotos" = "所有照片";
+"companion.media.recentEmpty" = "这里还没有可显示的照片。可从所有照片中选择。";
+"companion.media.recentPhoto" = "最近照片 %d";
+"companion.media.recentLimited" = "这里只显示你允许访问的照片。";
+"companion.media.showRecent" = "显示最近照片";
+"companion.media.recentDenied" = "仍可点击所有照片，选择要添加的图片。";
+
+"map.workspace.results" = "本次地点";
+"map.workspace.results.clearHint" = "查看这片地图范围内的附近地点";
