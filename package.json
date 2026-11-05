@@ -18,7 +18,7 @@
     "dev": "turbo run dev",
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
-    "test": "turbo run test && node --experimental-strip-types --test scripts/tests/city-brief-contract.test.mjs",
+    "test": "turbo run test && node --experimental-strip-types --test scripts/tests/city-brief-contract.test.mjs scripts/tests/compiler-compatibility.test.cjs",
     "clean": "turbo run clean && rm -rf node_modules",
     "format": "prettier --write \"**/*.{ts,tsx,md,json}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx,md,json}\"",
@@ -39,6 +39,6 @@
     "ts-morph": "^28.0.0",
     "tsx": "^4.23.15",
     "turbo": "^2.11.10",
-    "typescript": "^5.6.2"
+    "typescript": "^7.0.2"
   }
 }
