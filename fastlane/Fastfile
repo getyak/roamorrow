@@ -186,7 +186,7 @@ platform :ios do
     config = RoamorrowRelease::Config.new
     source_revision = ENV["RELEASE_SOURCE_REVISION"] || ENV["GITHUB_SHA"] || sh("git rev-parse HEAD").strip
     UI.user_error!("Full source revision is required") unless source_revision.match?(/\A[0-9a-f]{40}\z/)
-    output_directory = ENV["ROAMORROW_OUTPUT_DIR"] || "build"
+    output_directory = File.expand_path(ENV["ROAMORROW_OUTPUT_DIR"] || "build", File.expand_path('..', __dir__))
     if config.installed?
       validate_installed_signing(config)
     else
