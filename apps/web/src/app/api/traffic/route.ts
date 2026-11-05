@@ -19,6 +19,7 @@ import { z } from "zod";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@solo-compass/data";
 import { getServerEnv } from "@/lib/env";
+import { trustedClientIp } from "@/lib/client-ip";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -59,10 +60,10 @@ export async function POST(request: Request): Promise<NextResponse<{ ok: true }>
   const { experienceId } = parsed.data;
 
   // Build a scoped, non-reversible fingerprint from IP + UA.
-  const ip =
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-    request.headers.get("x-real-ip") ??
-    "unknown";
+  const ip = trustedClientIp(request.headers, process.env.ROAMORROW_WEB_INGRESS);
+  // Without an ingress-authenticated address, acknowledge without recording
+  // a fabricated visitor or using a client-controlled forwarded header.
+  if (!ip) return ok;
   const userAgent = request.headers.get("user-agent") ?? "unknown";
 
   let anonId: string;

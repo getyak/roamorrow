@@ -57,6 +57,7 @@ struct CompanionMessageRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier(parts.count == 1 ? bodyIdentifier : "companion.message.part.\(entry.id).\(parts.count - 1)")
                 }
+                if !isUser, let reference = entry.researchReference { TravelResearchCard(reference: reference) }
                 ForEach(entry.mapPlaceIDs.prefix(3), id: \.self) { id in
                     if let experience = experiences.getExperience(id: id) {
                     Button { onPlace(id) } label: {

@@ -3688,6 +3688,7 @@ final class SoloCompassTests: XCTestCase {
         // tool_choice + parallel_tool_calls flow through
         XCTAssertEqual(capturedBody["tool_choice"] as? String, "auto")
         XCTAssertEqual(capturedBody["parallel_tool_calls"] as? Bool, true)
+        XCTAssertEqual(capturedBody["max_tokens"] as? Int, 512, "ordinary agent output budget remains unchanged")
 
         // tools array serialises as OpenAI function shape
         let toolsArray = try XCTUnwrap(capturedBody["tools"] as? [[String: Any]])
@@ -3711,6 +3712,29 @@ final class SoloCompassTests: XCTestCase {
         let toolRow = rows[3]
         XCTAssertEqual(toolRow["tool_call_id"] as? String, "call_x")
         XCTAssertEqual(toolRow["name"] as? String, "filter_by_category")
+    }
+
+    func testResearchAgentOutputBudgetAndToolSchemasReachProductionTransport() async throws {
+        nonisolated(unsafe) var capturedBody: [String: Any] = [:]
+        StubURLProtocol.handler = { request in
+            let body = StubURLProtocol.readBody(from: request.httpBodyStream) ?? request.httpBody ?? Data()
+            capturedBody = (try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:]
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, Data(#"{"choices":[{"message":{"role":"assistant","content":"retained"}}]}"#.utf8))
+        }
+        let ai = await makeAgentTestAIService()
+        let tools = await TravelResearchTools.all
+        let messages: [VoiceAgentSession.Message] = [.init(role: .user, content: "fixture itinerary draft")]
+        _ = try await ai.sendAgentMessage(messages: messages, tools: tools, maxOutputTokens: 4096)
+        XCTAssertEqual(capturedBody["max_tokens"] as? Int, 4096)
+        let functions = try XCTUnwrap(capturedBody["tools"] as? [[String: Any]])
+        XCTAssertEqual(functions.count, 14)
+        let draft = try XCTUnwrap(functions.compactMap { $0["function"] as? [String: Any] }.first { $0["name"] as? String == "save_itinerary_draft" })
+        XCTAssertNotNil(draft["parameters"] as? [String: Any])
+        for (requested, expected) in [(99, 256), (9000, 4096)] {
+            _ = try await ai.sendAgentMessage(messages: messages, tools: [], maxOutputTokens: requested)
+            XCTAssertEqual(capturedBody["max_tokens"] as? Int, expected)
+        }
     }
 
     func testSendAgentMessageParsesToolCallsResponse() async throws {
@@ -3795,9 +3819,16 @@ final class SoloCompassTests: XCTestCase {
         router: VoiceAgentToolRouter,
         vm: MapViewModel,
         prefs: UserPreferences,
-        seededIds: [String]
+        seededIds: [String],
+        defaults: UserDefaults
     ) {
-        let prefs = UserPreferences()
+        let suite = "router.fixture.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("Unable to create isolated router fixture preferences")
+        }
+        defaults.removePersistentDomain(forName: suite)
+        addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let prefs = UserPreferences(defaults: defaults)
         let vm = MapViewModel(
             locationService: LocationService(),
             experienceService: ExperienceService(),
@@ -3806,7 +3837,7 @@ final class SoloCompassTests: XCTestCase {
         )
         let seeded = vm.visibleExperiences.prefix(2).map(\.id)
         let router = VoiceAgentToolRouter(mapViewModel: vm, preferences: prefs)
-        return (router, vm, prefs, Array(seeded))
+        return (router, vm, prefs, Array(seeded), defaults)
     }
 
     func testToolRouterAllToolsAreWellFormedSchemas() {
@@ -3895,6 +3926,16 @@ final class SoloCompassTests: XCTestCase {
         XCTAssertTrue(result.contains(#""outcome":"retryable"#), "got: \(result)")
     }
 
+    func testToolRouterFixturesDoNotSharePersistedFavorites() {
+        let first = makeRouterTestRig()
+        let id = "router-fixture-\(UUID().uuidString)"
+        first.prefs.toggleFavorite(id)
+        defer { first.prefs.toggleFavorite(id) }
+        XCTAssertTrue(first.prefs.isFavorited(id))
+        let second = makeRouterTestRig()
+        XCTAssertFalse(second.prefs.isFavorited(id), "Independent router fixtures must not inherit another test's saved favorites")
+    }
+
     func testToolRouterSaveToFavoritesKeepsPersistenceOnRepeatedSave() async throws {
         let rig = makeRouterTestRig()
         guard let firstId = rig.seededIds.first else {
@@ -3917,6 +3958,8 @@ final class SoloCompassTests: XCTestCase {
         ))
         XCTAssertTrue(result2.contains(#""now_favorited":true"#))
         XCTAssertTrue(rig.prefs.isFavorited(firstId))
+        XCTAssertTrue(UserPreferences(defaults: rig.defaults).isFavorited(firstId),
+                      "Repeated saves must also survive a fresh preferences instance")
     }
 
     func testToolRouterDismissRemovesFromVisible() async throws {
@@ -4563,13 +4606,13 @@ final class LanguageServiceTests: XCTestCase {
     }
 
     func testDefaultsToSystemWhenNoOverride() {
-        let svc = LanguageService(defaults: defaults)
+        let svc = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "en_US"))
         XCTAssertEqual(svc.current, .system)
         XCTAssertNil(LanguageService.Option.system.locale)
     }
 
     func testSetEnglishPersistsAppleLanguages() {
-        let svc = LanguageService(defaults: defaults)
+        let svc = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "en_US"))
         let changed = svc.setLanguage(.english)
         XCTAssertTrue(changed)
         XCTAssertEqual(svc.current, .english)
@@ -4579,20 +4622,20 @@ final class LanguageServiceTests: XCTestCase {
     }
 
     func testSetZhHansPersistsAppleLanguages() {
-        let svc = LanguageService(defaults: defaults)
+        let svc = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "en_US"))
         XCTAssertTrue(svc.setLanguage(.simplifiedChinese))
         XCTAssertEqual(defaults.stringArray(forKey: LanguageService.appleLanguagesKey), ["zh-Hans"])
         XCTAssertEqual(svc.effectiveLocale.identifier, "zh-Hans")
     }
 
     func testSettingSameLanguageReturnsFalse() {
-        let svc = LanguageService(defaults: defaults)
+        let svc = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "en_US"))
         XCTAssertTrue(svc.setLanguage(.english))
         XCTAssertFalse(svc.setLanguage(.english))
     }
 
     func testSettingSystemClearsOverride() {
-        let svc = LanguageService(defaults: defaults)
+        let svc = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "en_US"))
         _ = svc.setLanguage(.simplifiedChinese)
         XCTAssertTrue(svc.setLanguage(.system))
         // override marker is what we own — once cleared, `Bundle` will fall
@@ -4605,8 +4648,22 @@ final class LanguageServiceTests: XCTestCase {
 
     func testInitRestoresPersistedOverride() {
         defaults.set("zh-Hans", forKey: LanguageService.overrideKey)
-        let svc = LanguageService(defaults: defaults)
+        let svc = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "en_US"))
         XCTAssertEqual(svc.current, .simplifiedChinese)
+    }
+
+    func testChineseSystemFirstLaunchSelectsChinese() {
+        let service = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "zh_CN"))
+        XCTAssertEqual(service.current, .simplifiedChinese)
+        XCTAssertEqual(defaults.string(forKey: LanguageService.overrideKey), "zh-Hans")
+        XCTAssertEqual(defaults.stringArray(forKey: LanguageService.appleLanguagesKey), ["zh-Hans"])
+    }
+
+    func testChineseSystemPreservesExplicitEnglishChoice() {
+        defaults.set("en", forKey: LanguageService.overrideKey)
+        let service = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "zh_CN"))
+        XCTAssertEqual(service.current, .english)
+        XCTAssertEqual(service.effectiveLocale.identifier, "en")
     }
 
     // MARK: - US-001 SkeletonView

@@ -50,13 +50,14 @@ type StoredTokens struct {
 // connection epoch at start time; ReplaceConnection requires it to still be
 // current when the callback lands.
 type StateRecord struct {
-	State        string
-	UserID       string
-	Generation   int64
-	VerifierEnc  []byte
-	WantCalendar bool
-	WantMail     bool
-	ExpiresAt    time.Time
+	State             string
+	UserID            string
+	Generation        int64
+	VerifierEnc       []byte
+	WantCalendar      bool
+	WantCalendarWrite bool
+	WantMail          bool
+	ExpiresAt         time.Time
 }
 
 // Store is the owner-scoped persistence interface. Every method is keyed by

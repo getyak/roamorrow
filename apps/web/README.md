@@ -31,7 +31,7 @@ The web app serves four scenarios the iOS app cannot:
 - **Styling**: Tailwind + shadcn/ui
 - **State**: URL-as-state, no Redux
 - **Auth**: Supabase magic-link email (optional, never gating content)
-- **Deploy**: Vercel
+- **Deploy**: moving from Vercel to this Mac; see the [local Web runbook](../../docs/operations/local-web.md). Domain cutover remains gated on runtime/public acceptance.
 
 ## Development
 
@@ -41,7 +41,7 @@ pnpm install
 pnpm --filter @solo-compass/web dev
 ```
 
-Open http://localhost:3000.
+Open http://localhost:4300.
 
 ## Mobile responsive, not separate
 
@@ -55,4 +55,4 @@ Nomads owns its directory trailing slashes, so `skipTrailingSlashRedirect` disab
 
 Deploy the compatible Worker before promoting a web deployment containing this rewrite. Verify the new entry and deep links before enabling legacy redirects. Local record transfer is user-triggered at `/nomads/local-data/`; backups never upload to the server. Roll back by disabling legacy redirects first, then restore the previous web deployment. No database restore is involved.
 
-The agent-only middleware authenticates original network attribution using the server-only `NOMADS_PROXY_SECRET`, shared with the Worker as a Secret. It signs Vercel's platform-provided client IP with a short-lived HMAC; it grants no session/operator permission and never forwards the key. Missing signing configuration fails closed for the agent API. Do not trust arbitrary forwarded headers on the publicly reachable Worker or replace this Secret with the agent operator key.
+The agent-only middleware authenticates original network attribution using the server-only `NOMADS_PROXY_SECRET`, shared with the Worker as a Secret. It signs the deployment ingress's client IP with a short-lived HMAC; it grants no session/operator permission and never forwards the key. Vercel uses its platform XFF, while the loopback-only local Cloudflare Tunnel deployment uses `CF-Connecting-IP`. Missing signing configuration or trusted IP fails closed for the agent API. Do not trust arbitrary forwarded headers on the publicly reachable Worker or replace this Secret with the agent operator key.

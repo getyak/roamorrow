@@ -6,7 +6,12 @@ import { nomadsNetworkHeaders } from "./lib/nomads-proxy";
 // https://nextjs.org/docs/15/app/api-reference/file-conventions/middleware#setting-headers
 export async function middleware(request: NextRequest) {
   try {
-    const headers = await nomadsNetworkHeaders(request.headers, process.env.NOMADS_PROXY_SECRET);
+    const headers = await nomadsNetworkHeaders(
+      request.headers,
+      process.env.NOMADS_PROXY_SECRET,
+      Date.now(),
+      process.env.ROAMORROW_WEB_INGRESS,
+    );
     return NextResponse.next({ request: { headers } });
   } catch {
     return NextResponse.json(

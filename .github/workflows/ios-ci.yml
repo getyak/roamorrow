@@ -42,11 +42,15 @@ jobs:
 
   build-and-test:
     name: Build iOS app (placeholder secrets)
-    runs-on: macos-latest
+    # Standard Intel pool: arm64 jobs repeatedly expired before acquisition
+    # during GitHub's reported capacity shortage. Keep every native gate.
+    runs-on: macos-26-intel
     # Baseline SDK build + 2015 unit tests + native UI startup exceeded 30m.
     # Keep all acceptance steps and their individual test timeouts enabled.
     # Retain existing full gates plus long-history and profile accessibility UI.
-    timeout-minutes: 55
+    # Allow the slower standard Intel image to initialize the simulator and
+    # finalize results; per-case timeouts and every UI gate remain enabled.
+    timeout-minutes: 75
     needs: [schema-parity]
 
     steps:
@@ -107,10 +111,17 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: brew install xcodegen
 
+      - name: Wait for selected simulator readiness
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: xcrun simctl bootstatus "$SIMULATOR_UDID" -b
+
       - name: Generate .xcodeproj
         run: |
           cd apps/ios
           xcodegen generate --spec project.yml
+          mkdir -p SoloCompass.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+          cp Package.resolved SoloCompass.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 
       - name: Build iOS App
         shell: bash
@@ -118,7 +129,9 @@ jobs:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
         run: |
           set -euo pipefail
+          python3 -m unittest discover -s scripts/qa -p test_ci_build_progress.py
           cd apps/ios
+          build_status=0
           xcodebuild build \
             -project SoloCompass.xcodeproj \
             -scheme SoloCompass \
@@ -126,7 +139,12 @@ jobs:
             -configuration Debug \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log | python3 ../../scripts/qa/ci-build-progress.py || build_status=$?
+
+          if [[ "$build_status" != 0 ]]; then
+            tail -n 200 build.log || true
+            exit "$build_status"
+          fi
 
           echo "✅ BUILD SUCCEEDED"
 
@@ -141,9 +159,11 @@ jobs:
             -project SoloCompass.xcodeproj \
             -scheme SoloCompass \
             -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
+            -parallel-testing-enabled NO \
+            -maximum-concurrent-test-simulator-destinations 1 \
             -test-timeouts-enabled YES \
             -default-test-execution-time-allowance 120 \
-            -maximum-test-execution-time-allowance 180 \
+            -maximum-test-execution-time-allowance 300 \
             -configuration Debug \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
@@ -166,8 +186,8 @@ jobs:
             -parallel-testing-enabled NO \
             -maximum-concurrent-test-simulator-destinations 1 \
             -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance 60 \
-            -maximum-test-execution-time-allowance 120 \
+            -default-test-execution-time-allowance 180 \
+            -maximum-test-execution-time-allowance 300 \
             -resultBundlePath "$RUNNER_TEMP/account-onboarding.xcresult" \
             -configuration Debug \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee account-onboarding.log
@@ -245,8 +265,8 @@ jobs:
             -parallel-testing-enabled NO \
             -maximum-concurrent-test-simulator-destinations 1 \
             -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance 90 \
-            -maximum-test-execution-time-allowance 180 \
+            -default-test-execution-time-allowance 180 \
+            -maximum-test-execution-time-allowance 300 \
             -resultBundlePath "$RUNNER_TEMP/v4-native/interactions.xcresult" \
             -configuration Debug \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee v4-navigation.log
@@ -317,7 +337,7 @@ jobs:
             -skip-testing:CompanionAcceptanceUITests/ChatAndMeUITests/testMeLongNameLargeTypeAndDarkAppearance \
             -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 180 \
-            -maximum-test-execution-time-allowance 240 \
+            -maximum-test-execution-time-allowance 300 \
             -resultBundlePath "$RUNNER_TEMP/chat-native/chat-and-me.xcresult" \
             -configuration Debug CODE_SIGNING_ALLOWED=NO 2>&1 | tee chat-and-me.log
 
@@ -353,7 +373,7 @@ jobs:
             -only-testing:CompanionAcceptanceUITests/ChatAndMeUITests/testMeLongNameLargeTypeAndDarkAppearance \
             -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 180 \
-            -maximum-test-execution-time-allowance 240 \
+            -maximum-test-execution-time-allowance 300 \
             -resultBundlePath "$RUNNER_TEMP/chat-native/me-accessibility.xcresult" \
             -configuration Debug CODE_SIGNING_ALLOWED=NO 2>&1 | tee me-accessibility.log
 
@@ -378,8 +398,8 @@ jobs:
             -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
             -only-testing:CompanionAcceptanceUITests/VoiceComposerUITests \
             -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 \
-            -test-timeouts-enabled YES -default-test-execution-time-allowance 75 \
-            -maximum-test-execution-time-allowance 90 \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 180 \
+            -maximum-test-execution-time-allowance 300 \
             -resultBundlePath "$RUNNER_TEMP/voice-composer/voice.xcresult" \
             -configuration Debug CODE_SIGNING_ALLOWED=NO \
             2>&1 | tee "$RUNNER_TEMP/voice-composer/test.log"
@@ -448,11 +468,20 @@ jobs:
 
   lint:
     name: SwiftLint
-    runs-on: macos-latest
+    runs-on: macos-26-intel
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Travel research persistence and recovery evals
+        run: TRAVEL_EVAL_ARTIFACT_DIR="$RUNNER_TEMP/travel-research" bash scripts/qa/travel-research-host.sh
+
+      - name: Travel evaluation evidence gate tests
+        run: python3 -m unittest discover -s scripts/evals/link-to-trip -p 'test_*.py'
+
+      - name: Travel service preview and disconnected-confirmation evals
+        run: TRAVEL_EVAL_ARTIFACT_DIR="$RUNNER_TEMP/travel-service" bash scripts/evals/link-to-trip/service-host.sh
 
       - name: Test shared Agent runtime on host
         run: bash scripts/qa/agent-runtime-host.sh

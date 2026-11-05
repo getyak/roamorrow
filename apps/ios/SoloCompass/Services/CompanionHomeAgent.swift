@@ -9,6 +9,7 @@ protocol CompanionHomeResponding {
 struct CompanionHomeAgentResult: Sendable {
     var text: String
     var sourceTitles: [String] = []
+    var researchReference: TravelResearchReference? = nil
     var placeID: String?
     var placeIDs: [String] = []
 }
@@ -25,6 +26,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
     private let turnTimeout: Duration
     private let aiService: AIService
     private let experienceService: ExperienceService
+    var researchResponder: (([CompanionHomeEntry], CompanionHomeSearchArea?) async throws -> TravelResearchReference?)?
     var toolRouter: VoiceAgentToolRouter?
     var activeCommitments: (() -> [CompanionHomeCommitment])?
     var searchArea: (() -> CompanionHomeSearchArea?)?
@@ -149,6 +151,9 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
     }
 
     func respond(to entries: [CompanionHomeEntry]) async throws -> CompanionHomeAgentResult {
+        if let researchResponder, let reference = try await researchResponder(entries, searchArea?()) {
+            return .init(text: NSLocalizedString("travel.chat.retained", value: "资料与研究进展已保留，可以在卡片中查看和修改行程草稿。", comment: "Scoped research summary"), researchReference: reference)
+        }
         let invocation = UUID()
         invocationID = invocation
         let timeout = turnTimeout

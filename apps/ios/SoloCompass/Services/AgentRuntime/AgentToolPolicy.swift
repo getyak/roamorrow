@@ -32,6 +32,18 @@ enum AgentToolPolicy {
         "get_city_kit": .retryRead,
         "find_local_events": .retryRead,
         "manage_follow_up": .neverReplayStarted,
+        "get_travel_context": .retryRead,
+        "read_source": .retryRead,
+        "get_place_evidence": .retryRead,
+        "estimate_route": .retryRead,
+        "save_research": .neverReplayStarted,
+        "get_research": .retryRead,
+        "get_itinerary": .retryRead,
+        "save_itinerary_draft": .neverReplayStarted,
+        "preview_itinerary_changes": .neverReplayStarted,
+        "list_calendar_events": .retryRead,
+        "preview_calendar_changes": .neverReplayStarted,
+        "get_operation": .retryRead,
     ]
 
     static func recovery(for name: String) -> AgentToolRecoveryPolicy {

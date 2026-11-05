@@ -90,7 +90,9 @@ final class VoiceButtonAutoStopTests: XCTestCase {
         let h = AutoStopHarness()
         for _ in 1...60 { h.simulateElapsedTick() }
 
-        XCTAssertEqual(h.autoStopMessage, "Maximum length reached")
+        let expected = Bundle.main.preferredLocalizations.first?.hasPrefix("zh") == true
+            ? "已达最大时长" : "Maximum length reached"
+        XCTAssertEqual(h.autoStopMessage, expected)
     }
 
     func testAutoStopFiresOnlyOnce() {

@@ -1,0 +1,15 @@
+# Copy into ~/.config/roamorrow/web/runtime.env and chmod 600.
+# Literal KEY=value lines only; replace placeholders using this project's
+# existing production configuration. Do not source a different project's env.
+SUPABASE_URL=https://EXISTING_PROJECT.supabase.co
+SUPABASE_ANON_KEY=EXISTING_PROJECT_PUBLIC_ANON_KEY
+SUPABASE_SERVICE_ROLE_KEY=EXISTING_PROJECT_SERVER_ONLY_SERVICE_ROLE_KEY
+NEXT_PUBLIC_MAPBOX_TOKEN=pk.EXISTING_SITE_PUBLIC_MAPBOX_TOKEN
+NOMADS_PROXY_SECRET=EXISTING_ROAMORROW_NOMADS_PROXY_SECRET
+# Optional, preserve the existing production settings when configured:
+# NEXT_PUBLIC_POSTHOG_KEY=EXISTING_PUBLIC_KEY
+# NEXT_PUBLIC_POSTHOG_HOST=https://us.i.posthog.com
+# NEXT_PUBLIC_APP_STORE_URL=https://apps.apple.com/app/roamorrow/id6766460734
+# NEXT_PUBLIC_TESTFLIGHT_URL=https://testflight.apple.com/join/ACTUAL_PUBLIC_CODE
+# VALHALLA_URL=https://EXISTING_ROUTER_HOST
+# No private model key: anonymous Web intent ranking keeps its existing fallback.

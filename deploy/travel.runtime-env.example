@@ -1,0 +1,12 @@
+# Real file is private and ignored: deploy/travel.runtime-env (mode 0600).
+POSTGRES_USER=travel
+POSTGRES_DB=travel
+POSTGRES_PASSWORD=replace-with-generated-url-safe-value
+HARNESS_DATABASE_URL=postgres://travel:replace-with-generated-url-safe-value@db:5432/travel?sslmode=disable
+SUPABASE_URL=https://your-approved-project.supabase.co
+SUPABASE_ANON_KEY=your-approved-project-public-anon-key
+# Public-beta configuration does not enable a paid model relay or Google OAuth.
+# Native model settings and existing Pro entitlement remain in force.
+HARNESS_RATE_LIMIT_PER_MIN=6
+HARNESS_MAX_CONCURRENT_PER_USER=2
+HARNESS_MAX_CONCURRENT_TOTAL=8

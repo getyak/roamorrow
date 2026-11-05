@@ -136,7 +136,7 @@ platform :ios do
       clean:            true,
       output_directory: "build",
       output_name:      "SoloCompass.ipa",
-      xcargs:           "CODE_SIGN_STYLE=Manual CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM=#{team_id} OTHER_CODE_SIGN_FLAGS='--keychain /Users/runner/Library/Keychains/ci_keychain-db'",
+      xcargs:           "CODE_SIGN_STYLE=Manual CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM=#{team_id} ROAMORROW_SOURCE_REVISION=#{ENV['GITHUB_SHA'] || sh('git rev-parse HEAD').strip} OTHER_CODE_SIGN_FLAGS='--keychain /Users/runner/Library/Keychains/ci_keychain-db'",
       export_options:   {
         method:               "app-store",
         signingStyle:         "manual",
@@ -144,6 +144,10 @@ platform :ios do
         provisioningProfiles: export_provisioning_profiles
       }
     )
+
+    # Check the built main executable before upload; generated Swift alone
+    # cannot prove the archive actually contains the beta account/API settings.
+    sh("python3", File.expand_path("../scripts/travel-backend/archive_receipt.py", __dir__))
 
     # NOTE: passing `changelog` makes fastlane poll until the build appears in
     # ASC's build list, which Apple can delay 30+ minutes, exhausting the 90-min
