@@ -6,6 +6,7 @@ import unittest
 import json
 import os
 import subprocess
+import sys
 import zipfile
 from unittest.mock import patch
 
@@ -15,6 +16,51 @@ spec.loader.exec_module(release)
 
 
 class ReleaseLauncherTests(unittest.TestCase):
+    def test_interrupted_status_write_preserves_the_original_recovery_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt = Path(tmp) / 'release.json'
+            initial = {'version': '0.1.333', 'build': '1789', 'archive_verified': True,
+                       'upload_attempted': True, 'uploaded': False,
+                       'apple_status_history': [{'found': False}]}
+            original = json.dumps(initial).encode()
+            receipt.write_bytes(original)
+            program = '''
+import importlib.util, resource, signal, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location('release_under_test', sys.argv[1])
+release = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(release)
+signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+resource.setrlimit(resource.RLIMIT_FSIZE, (1, 1))
+try:
+    release.apply_status(Path(sys.argv[2]), {
+        'app_id': '6766460734', 'bundle_id': release.IDENTIFIER,
+        'version': '0.1.333', 'build': '1789', 'found': True,
+        'apple_build_id': 'exact-build', 'processing_state': 'VALID'})
+except OSError:
+    sys.exit(0)
+sys.exit('Expected the constrained filesystem write to fail')
+'''
+            result = subprocess.run([sys.executable, '-c', program,
+                str(Path(release.__file__).resolve()), str(receipt)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(receipt.read_bytes(), original)
+            self.assertEqual(list(Path(tmp).iterdir()), [receipt])
+
+    def test_failed_status_replacement_preserves_the_original_recovery_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt = Path(tmp) / 'release.json'
+            original = json.dumps({'version': '0.1.333', 'build': '1789',
+                'archive_verified': True, 'upload_attempted': True, 'uploaded': False})
+            receipt.write_text(original)
+            with patch.object(release.os, 'replace', side_effect=OSError('replacement failed')):
+                with self.assertRaises(OSError):
+                    release.apply_status(receipt, {'app_id': '6766460734',
+                        'bundle_id': release.IDENTIFIER, 'version': '0.1.333',
+                        'build': '1789', 'found': True, 'apple_build_id': 'exact-build'})
+            self.assertEqual(receipt.read_text(), original)
+            self.assertEqual(list(Path(tmp).iterdir()), [receipt])
+
     def test_uploaded_release_can_finish_tag_after_network_failure_without_uploading_again(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

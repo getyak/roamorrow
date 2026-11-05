@@ -22,6 +22,21 @@ ROOT = Path(__file__).resolve().parents[2]
 IDENTIFIER = 'com.solocompass.app'
 
 
+def atomic_write(path, content):
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent,
+                prefix='.' + path.name + '.', delete=False) as output:
+            temporary = Path(output.name)
+            output.write(content)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def run(args, *, cwd=ROOT, env=None, capture=False):
     result = subprocess.run([str(x) for x in args], cwd=cwd, env=env, check=True,
                             stdout=subprocess.PIPE if capture else None, text=True)
@@ -126,7 +141,7 @@ def finalize_publication(receipt, env):
             run(['git', 'tag', '-a', tag, sha, '-m', 'Roamorrow ' + version], cwd=ROOT, env=env)
         run(['git', 'push', 'origin', 'refs/tags/' + tag], cwd=ROOT, env=env)
     record['release_tag'] = tag
-    receipt.write_text(json.dumps(record, indent=2) + '\n')
+    atomic_write(receipt, json.dumps(record, indent=2) + '\n')
     return tag
 
 
@@ -143,7 +158,7 @@ def apply_status(receipt, result):
     record.setdefault('apple_status_history', []).append(observation)
     if result.get('found') and record.get('upload_attempted') and record.get('archive_verified'):
         record['uploaded'] = True
-    receipt.write_text(json.dumps(record, indent=2) + '\n')
+    atomic_write(receipt, json.dumps(record, indent=2) + '\n')
     return observation
 
 
@@ -251,6 +266,7 @@ def main():
         shutil.copyfile(runtime, source / '.env')
         (source / '.env').chmod(0o600)
         env.update({'RELEASE_VERSION': version, 'RELEASE_BUILD_NUMBER': build,
+                    'RELEASE_SOURCE_REVISION': sha,
                     'ROAMORROW_OUTPUT_DIR': str(artifact / 'export'),
                     'ROAMORROW_DERIVED_DATA': str(artifact / 'DerivedData'),
                     'ROAMORROW_ARCHIVE_PATH': str(artifact / 'SoloCompass.xcarchive')})
@@ -258,22 +274,22 @@ def main():
                     'tooling_sha256': tooling, 'archive_verified': False, 'uploaded': False,
                     'created_at': datetime.datetime.now(datetime.timezone.utc).isoformat()}
         receipt = artifact / 'release.json'
-        receipt.write_text(json.dumps(manifest, indent=2) + '\n')
+        atomic_write(receipt, json.dumps(manifest, indent=2) + '\n')
         archive_under_session(source, env)
         ipa = artifact / 'export/SoloCompass.ipa'
         verify_archive(artifact / 'SoloCompass.xcarchive', ipa, version, build)
         manifest['archive_verified'] = True
         manifest['ipa_sha256'] = hashlib.sha256(ipa.read_bytes()).hexdigest()
-        receipt.write_text(json.dumps(manifest, indent=2) + '\n')
+        atomic_write(receipt, json.dumps(manifest, indent=2) + '\n')
         if args.action == 'publish':
             verify_ipa_hash(ipa, manifest['ipa_sha256'])
             manifest['upload_attempted'] = True
-            receipt.write_text(json.dumps(manifest, indent=2) + '\n')
-            pending.write_text(str(receipt.resolve()) + '\n')
+            atomic_write(receipt, json.dumps(manifest, indent=2) + '\n')
+            atomic_write(pending, str(receipt.resolve()) + '\n')
             env['ROAMORROW_IPA_PATH'] = str(ipa)
             run(['bundle', 'exec', 'fastlane', 'upload_beta'], cwd=source, env=env)
             manifest['uploaded'] = True
-            receipt.write_text(json.dumps(manifest, indent=2) + '\n')
+            atomic_write(receipt, json.dumps(manifest, indent=2) + '\n')
         if manifest['uploaded']:
             finalize_publication(receipt, env)
             pending.unlink()

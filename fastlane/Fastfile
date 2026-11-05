@@ -184,6 +184,9 @@ platform :ios do
   private_lane :build_release_archive do
     increment_build
     config = RoamorrowRelease::Config.new
+    source_revision = ENV["RELEASE_SOURCE_REVISION"] || ENV["GITHUB_SHA"] || sh("git rev-parse HEAD").strip
+    UI.user_error!("Full source revision is required") unless source_revision.match?(/\A[0-9a-f]{40}\z/)
+    output_directory = ENV["ROAMORROW_OUTPUT_DIR"] || "build"
     if config.installed?
       validate_installed_signing(config)
     else
@@ -201,8 +204,8 @@ platform :ios do
     options = {
       scheme: "SoloCompass", project: XCODEPROJ_PATH, configuration: "Release",
       export_method: "app-store", clean: true,
-      output_directory: ENV["ROAMORROW_OUTPUT_DIR"] || "build", output_name: "SoloCompass.ipa",
-      xcargs: "CODE_SIGN_STYLE=Manual CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM=#{config.team} OTHER_CODE_SIGN_FLAGS=#{Shellwords.escape("--keychain #{Shellwords.escape(config.keychain_path)}")}",
+      output_directory: output_directory, output_name: "SoloCompass.ipa",
+      xcargs: "CODE_SIGN_STYLE=Manual CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM=#{config.team} ROAMORROW_SOURCE_REVISION=#{source_revision} OTHER_CODE_SIGN_FLAGS=#{Shellwords.escape("--keychain #{Shellwords.escape(config.keychain_path)}")}",
       export_options: {
         method: "app-store", signingStyle: "manual", teamID: config.team,
         signingCertificate: config.certificate, provisioningProfiles: export_provisioning_profiles
@@ -211,6 +214,10 @@ platform :ios do
     options[:derived_data_path] = ENV["ROAMORROW_DERIVED_DATA"] if ENV["ROAMORROW_DERIVED_DATA"]
     options[:archive_path] = ENV["ROAMORROW_ARCHIVE_PATH"] if ENV["ROAMORROW_ARCHIVE_PATH"]
     build_app(**options)
+    sh("python3", File.expand_path("../scripts/travel-backend/archive_receipt.py", __dir__),
+      "--ipa", File.join(output_directory, "SoloCompass.ipa"),
+      "--receipt", File.join(output_directory, "testflight-archive-receipt.json"),
+      "--revision", source_revision)
   end
 
   # Directly sed pbxproj to avoid agvtool's bug with GENERATE_INFOPLIST_FILE = YES

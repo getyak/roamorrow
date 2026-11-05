@@ -6,6 +6,8 @@ import plistlib
 import zipfile
 import io
 import json
+import subprocess
+import sys
 
 
 def module(name):
@@ -75,6 +77,27 @@ class RuntimeConfigTests(unittest.TestCase):
         self.assertTrue(self.probe.run_probe('https://api.example.test','a'*40,Opener())['publicSourceContract'])
         with self.assertRaises(RuntimeError):self.probe.run_probe('https://api.example.test','b'*40,Opener())
         with self.assertRaises(RuntimeError):self.probe.run_probe('https://api.example.test','a'*40,Opener(blocked=True))
+
+    def test_archive_receipt_cli_verifies_the_selected_export_and_revision(self):
+        root=Path(self.temp.name)
+        ipa=root/'export'/'SoloCompass.ipa';ipa.parent.mkdir()
+        output=ipa.parent/'testflight-archive-receipt.json'
+        values={'SUPABASE_URL':'https://project.supabase.co','SUPABASE_ANON_KEY':'public-fixture-token','SOLO_HARNESS_BASE_URL':'https://api.example.test'}
+        self.path.write_text('\n'.join(k+'='+v for k,v in values.items())+'\n')
+        info={'CFBundleExecutable':'SoloCompass','CFBundleIdentifier':'com.solocompass.app','CFBundleShortVersionString':'1.0.1','CFBundleVersion':'1','RoamorrowSourceRevision':'a'*40}
+        with zipfile.ZipFile(ipa,'w') as archive:
+            archive.writestr('Payload/SoloCompass.app/Info.plist',plistlib.dumps(info))
+            archive.writestr('Payload/SoloCompass.app/SoloCompass',' '.join(values.values()))
+        command=[sys.executable,str(Path(__file__).with_name('archive_receipt.py')),
+                 '--ipa',str(ipa),'--receipt',str(output),'--env-file',str(self.path),'--revision','a'*40]
+        result=subprocess.run(command,text=True,capture_output=True)
+        self.assertEqual(result.returncode,0,result.stderr)
+        record=json.loads(output.read_text())
+        self.assertEqual(record['sourceRevision'],'a'*40)
+        self.assertNotIn(values['SUPABASE_ANON_KEY'],result.stdout)
+        result=subprocess.run(command[:-1]+['b'*40],text=True,capture_output=True)
+        self.assertNotEqual(result.returncode,0)
+        self.assertEqual(json.loads(output.read_text()),record)
 
 
 if __name__=='__main__':unittest.main()
