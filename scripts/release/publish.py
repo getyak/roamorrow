@@ -78,7 +78,14 @@ def main():
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     if (Path.home() / '.agent-pause').exists():
         raise RuntimeError('Host resource pause is active')
-    resource_report = command(['dev-storage-guard', 'resources'])
+    resources = subprocess.run(['dev-storage-guard', 'resources'], text=True, capture_output=True)
+    # The host helper uses exit 2 for diagnostic warnings. Preserve them in
+    # the receipt; the pause, disk and shared-session gates remain mandatory.
+    if resources.returncode not in (0, 2):
+        raise RuntimeError('Host resource inspection could not run')
+    resource_report = resources.stdout.strip()
+    if resources.stderr.strip():
+        resource_report += '\n' + resources.stderr.strip()
     audit = subprocess.run(['dev-storage-guard', 'audit'], text=True, capture_output=True)
     if audit.returncode not in (0, 2):
         raise RuntimeError('Host audit could not run')

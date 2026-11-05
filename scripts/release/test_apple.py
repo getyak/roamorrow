@@ -1,7 +1,12 @@
 import unittest
 import tempfile
 import subprocess
+import os
+import sys
+from types import SimpleNamespace
+from unittest.mock import patch
 from pathlib import Path
+import publish
 from apple import Apple
 from publish import next_version, prepare_env, matching_archive, check_source
 
@@ -50,3 +55,116 @@ class LocalPublisherTests(unittest.TestCase):
         api.request = lambda *args: {'data': [{'id': 'other-project'}]}
         with self.assertRaises(ValueError):
             api.app()
+
+
+class LocalPublisherResourceTests(unittest.TestCase):
+    def run_preflight(self, resource_exit=0, audit_exit=0, paused=False, free_gib=41):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            tools = home / 'bin'
+            tools.mkdir()
+            marker = home / 'source-validation-reached'
+            scripts = {
+                'dev-storage-guard': '''#!/bin/sh
+if [ "$1" = resources ]; then
+    printf 'Resources: synthetic fixture\\n'
+    if [ "$ROAMORROW_RESOURCE_FIXTURE_EXIT" = 2 ]; then
+        printf 'RESOURCE WARNING: synthetic diagnostic warning\\n'
+    fi
+    exit "$ROAMORROW_RESOURCE_FIXTURE_EXIT"
+fi
+if [ "$1" = audit ]; then exit "$ROAMORROW_AUDIT_FIXTURE_EXIT"; fi
+exit 19
+''',
+                'git': '''#!/bin/sh
+if [ "$1" = status ]; then exit 0; fi
+if [ "$1" = fetch ]; then
+    : > "$ROAMORROW_RESOURCE_FIXTURE_MARKER"
+    exit 17
+fi
+exit 18
+''',
+            }
+            for name, content in scripts.items():
+                path = tools / name
+                path.write_text(content)
+                path.chmod(0o700)
+            if paused:
+                (home / '.agent-pause').write_text('fixture pause')
+            fixture = {
+                'PATH': str(tools) + os.pathsep + os.environ.get('PATH', ''),
+                'ROAMORROW_RESOURCE_FIXTURE_EXIT': str(resource_exit),
+                'ROAMORROW_AUDIT_FIXTURE_EXIT': str(audit_exit),
+                'ROAMORROW_RESOURCE_FIXTURE_MARKER': str(marker),
+            }
+            opened = []
+            original_open = Path.open
+            def tracked_open(path, *args, **kwargs):
+                stream = original_open(path, *args, **kwargs)
+                opened.append(stream)
+                return stream
+            error = None
+            try:
+                with patch.object(Path, 'home', return_value=home), \
+                        patch.object(Path, 'open', tracked_open), \
+                        patch.object(publish.shutil, 'disk_usage', return_value=SimpleNamespace(free=free_gib * 1024**3)), \
+                        patch.dict(os.environ, fixture), \
+                        patch.object(sys, 'argv', ['publish.py', '--app-env', str(home / 'app.env'), '--go', '/fixture/go']), \
+                        patch.object(publish, 'Apple') as apple:
+                    try:
+                        publish.main()
+                    except Exception as caught:
+                        error = caught
+                    apple.assert_not_called()
+            finally:
+                for stream in opened:
+                    if not stream.closed:
+                        stream.close()
+            return error, marker.exists()
+
+    def test_healthy_resources_reach_source_validation(self):
+        error, reached = self.run_preflight()
+        self.assertIsInstance(error, subprocess.CalledProcessError)
+        self.assertEqual(error.returncode, 17)
+        self.assertTrue(reached)
+
+    def test_resource_diagnostic_exit_reaches_source_validation(self):
+        error, reached = self.run_preflight(resource_exit=2)
+        self.assertIsInstance(error, subprocess.CalledProcessError)
+        self.assertEqual(error.returncode, 17)
+        self.assertTrue(reached)
+
+    def test_resource_and_audit_diagnostics_reach_source_validation(self):
+        error, reached = self.run_preflight(resource_exit=2, audit_exit=2)
+        self.assertIsInstance(error, subprocess.CalledProcessError)
+        self.assertEqual(error.returncode, 17)
+        self.assertTrue(reached)
+
+    def test_resource_warning_at_disk_minimum_reaches_source_validation(self):
+        error, reached = self.run_preflight(resource_exit=2, free_gib=30)
+        self.assertIsInstance(error, subprocess.CalledProcessError)
+        self.assertEqual(error.returncode, 17)
+        self.assertTrue(reached)
+
+    def test_resource_inspection_failure_stops_before_source_validation(self):
+        for code in [1, 3, 127]:
+            with self.subTest(code=code):
+                error, reached = self.run_preflight(resource_exit=code)
+                self.assertIsInstance(error, (RuntimeError, subprocess.CalledProcessError))
+                self.assertFalse(reached)
+
+    def test_resource_warning_does_not_bypass_pause(self):
+        error, reached = self.run_preflight(resource_exit=2, paused=True)
+        self.assertIsInstance(error, RuntimeError)
+        self.assertIn('pause', str(error).lower())
+        self.assertFalse(reached)
+
+    def test_resource_warning_does_not_bypass_disk_minimum(self):
+        error, reached = self.run_preflight(resource_exit=2, free_gib=29)
+        self.assertIsInstance(error, (RuntimeError, subprocess.CalledProcessError))
+        self.assertFalse(reached)
+
+    def test_audit_failure_still_stops_before_source_validation(self):
+        error, reached = self.run_preflight(audit_exit=1)
+        self.assertIsInstance(error, RuntimeError)
+        self.assertFalse(reached)
