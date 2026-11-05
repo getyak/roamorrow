@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => ({
   auth: vi.fn(),
@@ -239,6 +239,9 @@ describe("anonymous check-in validation", () => {
 });
 
 describe("traffic input compatibility", () => {
+  beforeEach(() => vi.stubEnv("ROAMORROW_WEB_INGRESS", "vercel"));
+  afterEach(() => vi.unstubAllEnvs());
+
   it("keeps malformed input fail-open without a database client", async () => {
     expect(
       await (await traffic(request({ experienceId: "exp_fixture", lng: "bad", lat: 38 }))).json(),
@@ -246,11 +249,9 @@ describe("traffic input compatibility", () => {
     expect(m.client).not.toHaveBeenCalled();
   });
   it("keeps valid coordinate pings scoped and hashed", async () => {
-    expect(
-      await (
-        await traffic(request({ experienceId: "exp_fixture", lng: -9.14, lat: 38.71 }))
-      ).json(),
-    ).toEqual({ ok: true });
+    const ping = request({ experienceId: "exp_fixture", lng: -9.14, lat: 38.71 });
+    ping.headers.set("x-forwarded-for", "203.0.113.20");
+    expect(await (await traffic(ping)).json()).toEqual({ ok: true });
     expect(m.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
         experience_id: "exp_fixture",
