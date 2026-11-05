@@ -133,14 +133,19 @@ type IdempotencyRecord struct {
 // AccountState is a private aggregate. The PostgreSQL adapter takes the owner
 // row lock for every update, including receipt/confirmation consumption.
 type AccountState struct {
-	Plans      map[string]Plan              `json:"plans"`
-	Proposals  map[string]Proposal          `json:"proposals"`
-	Operations map[string]Operation         `json:"operations"`
-	Keys       map[string]IdempotencyRecord `json:"keys"`
-	Bindings   map[string]CalendarBinding   `json:"bindings"`
+	// Creation generations are retained after bindings are removed.
+	CalendarGenerations map[string]uint64            `json:"calendarGenerations,omitempty"`
+	Plans               map[string]Plan              `json:"plans"`
+	Proposals           map[string]Proposal          `json:"proposals"`
+	Operations          map[string]Operation         `json:"operations"`
+	Keys                map[string]IdempotencyRecord `json:"keys"`
+	Bindings            map[string]CalendarBinding   `json:"bindings"`
 }
 
 func (a *AccountState) initialize() {
+	if a.CalendarGenerations == nil {
+		a.CalendarGenerations = map[string]uint64{}
+	}
 	if a.Plans == nil {
 		a.Plans = map[string]Plan{}
 	}
@@ -155,6 +160,27 @@ func (a *AccountState) initialize() {
 	}
 	if a.Bindings == nil {
 		a.Bindings = map[string]CalendarBinding{}
+	}
+	// Old JSON has no generation counters. Retained creation claims reserve
+	// their legacy identity even after the binding was successfully deleted.
+	for _, op := range a.Operations {
+		proposal := a.Proposals[op.ProposalID]
+		if proposal.Calendar == nil {
+			continue
+		}
+		for _, item := range op.Items {
+			if item.Change.Action != "create" {
+				continue
+			}
+			generation := item.CreationGeneration
+			if generation == 0 {
+				generation = 1
+			}
+			key := calendarBindingKey(proposal.Calendar.StablePlanID, item.Change.StopID, proposal.Calendar.CalendarRef)
+			if a.CalendarGenerations[key] < generation {
+				a.CalendarGenerations[key] = generation
+			}
+		}
 	}
 }
 

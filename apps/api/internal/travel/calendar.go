@@ -3,6 +3,7 @@ package travel
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -74,7 +75,7 @@ func (s *Service) PreviewCalendar(ctx context.Context, owner string, request Cal
 				continue
 			}
 			for _, item := range operation.Items {
-				if item.Change.StopID == change.StopID && (item.State == "started" || item.State == "uncertain") {
+				if item.Change.StopID == change.StopID && (item.State == "pending" || item.State == "started" || item.State == "uncertain") {
 					return result, ErrUncertain
 				}
 			}
@@ -115,7 +116,11 @@ func (s *Service) PreviewCalendar(ctx context.Context, owner string, request Cal
 				after.ReminderMinutes = item.Before.ReminderMinutes
 				after.UseDefaultReminders = item.Before.UseDefaultReminders
 			} else {
-				after.ID = "rr" + hashText(owner + "\x00" + bindingKey)[:40]
+				item.CreationGeneration = state.CalendarGenerations[bindingKey] + 1
+				if item.CreationGeneration == 0 {
+					return result, ErrVersionConflict
+				}
+				after.ID = "rr" + hashText(owner + "\x00" + bindingKey + "\x00" + strconv.FormatUint(item.CreationGeneration, 10))[:40]
 			}
 			item.After = &after
 			item.EventRef = after.ID
@@ -148,9 +153,10 @@ func (s *Service) PreviewCalendar(ctx context.Context, owner string, request Cal
 		}
 		// The binding may have changed while provider evidence was being read.
 		for _, item := range items {
-			binding, ok := current.Bindings[calendarBindingKey(calendar.StablePlanID, item.Change.StopID, calendar.CalendarRef)]
-			old, wasBound := state.Bindings[calendarBindingKey(calendar.StablePlanID, item.Change.StopID, calendar.CalendarRef)]
-			if ok != wasBound || ok && binding != old {
+			bindingKey := calendarBindingKey(calendar.StablePlanID, item.Change.StopID, calendar.CalendarRef)
+			binding, ok := current.Bindings[bindingKey]
+			old, wasBound := state.Bindings[bindingKey]
+			if current.CalendarGenerations[bindingKey] != state.CalendarGenerations[bindingKey] || ok != wasBound || ok && binding != old {
 				return ErrVersionConflict
 			}
 		}
@@ -209,6 +215,43 @@ func (s *Service) ConfirmCalendar(ctx context.Context, owner string, request Con
 			plan, ok := state.Plans[calendar.SourceID]
 			if !ok || plan.Version != calendar.SourceVersion {
 				return ErrVersionConflict
+			}
+		}
+		// Claim all creation generations atomically with confirmation consumption.
+		// Competing previews must fail before either can dispatch the same stop.
+		for _, item := range calendar.Items {
+			bindingKey := calendarBindingKey(calendar.StablePlanID, item.Change.StopID, calendar.CalendarRef)
+			binding, bound := state.Bindings[bindingKey]
+			if item.Change.Action == "create" {
+				generation := state.CalendarGenerations[bindingKey]
+				if bound || generation == ^uint64(0) || (item.CreationGeneration == 0 && generation != 0) || (item.CreationGeneration != 0 && item.CreationGeneration != generation+1) {
+					return ErrVersionConflict
+				}
+			} else if !bound || item.Before == nil || binding.ProviderEventRef != item.Before.ID {
+				return ErrVersionConflict
+			}
+			// Also protect pre-generation operations restored from old owner JSON.
+			for _, previous := range state.Operations {
+				intent := state.Proposals[previous.ProposalID]
+				if intent.Calendar == nil || intent.Calendar.StablePlanID != calendar.StablePlanID || intent.Calendar.CalendarRef != calendar.CalendarRef {
+					continue
+				}
+				for _, claimed := range previous.Items {
+					if claimed.Change.StopID == item.Change.StopID && (claimed.State == "pending" || claimed.State == "started" || claimed.State == "uncertain") {
+						return ErrVersionConflict
+					}
+				}
+			}
+		}
+		for _, item := range calendar.Items {
+			if item.Change.Action == "create" {
+				key := calendarBindingKey(calendar.StablePlanID, item.Change.StopID, calendar.CalendarRef)
+				// Legacy previews keep their original provider ID, consuming generation 1.
+				generation := item.CreationGeneration
+				if generation == 0 {
+					generation = 1
+				}
+				state.CalendarGenerations[key] = generation
 			}
 		}
 		operation = Operation{ID: newID("operation_"), ProposalID: proposal.ID, Digest: proposal.Digest, State: "executing", ReadbackStatus: "pending", Items: append([]CalendarItem{}, calendar.Items...), AuthorizedTill: proposal.ExpiresAt}
@@ -401,6 +444,18 @@ func (s *Service) Reconcile(ctx context.Context, owner, operationID string) (Ope
 		if item.Change.Action == "delete" && errors.Is(readErr, ErrNotFound) {
 			item.State = "succeeded"
 			item.ReadbackStatus = "verified"
+		} else if item.Change.Action == "noop" && readErr == nil && item.Before != nil && item.After != nil {
+			// Noop performs no provider write and therefore retains the previous
+			// operation marker. Its authority is the original preview snapshot.
+			if current.Version == item.Before.Version && sameCalendarFields(current, *item.After) {
+				item.State = "succeeded"
+				item.ReadbackStatus = "verified"
+				item.ProviderVersion = current.Version
+			} else {
+				item.State = "failed"
+				item.ReadbackStatus = "unavailable"
+				item.ErrorCode = "version_conflict"
+			}
 		} else if readErr == nil && item.After != nil && sameCalendarFields(current, *item.After) && current.Private["roamorrow_operation"] == op.ID {
 			item.State = "succeeded"
 			item.ReadbackStatus = "verified"
