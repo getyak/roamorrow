@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify the actual beta executable contains the expected public configuration."""
 import hashlib
+import argparse
 import json
 import os
 from pathlib import Path
@@ -35,13 +36,19 @@ def verify_archive(ipa, values, revision):
 
 def main():
     root = Path(__file__).resolve().parents[2]
-    values = dict(line.split('=', 1) for line in (root / '.env').read_text().splitlines()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--ipa', type=Path, default=root / 'build/SoloCompass.ipa')
+    parser.add_argument('--receipt', type=Path, default=root / 'build/testflight-archive-receipt.json')
+    parser.add_argument('--env-file', type=Path, default=root / '.env')
+    parser.add_argument('--revision', default=os.environ.get('RELEASE_SOURCE_REVISION', os.environ.get('GITHUB_SHA', '')))
+    args = parser.parse_args()
+    values = dict(line.split('=', 1) for line in args.env_file.read_text().splitlines()
                   if '=' in line and not line.startswith('#'))
     try:
-        receipt = verify_archive(root / 'build/SoloCompass.ipa', values, os.environ.get('RELEASE_SOURCE_REVISION', os.environ.get('GITHUB_SHA', '')))
+        receipt = verify_archive(args.ipa, values, args.revision)
     except Exception as error:
         raise SystemExit('Beta archive verification failed: ' + type(error).__name__)
-    (root / 'build/testflight-archive-receipt.json').write_text(json.dumps(receipt, indent=2) + '\n')
+    args.receipt.write_text(json.dumps(receipt, indent=2) + '\n')
     print(json.dumps(receipt))
 
 
