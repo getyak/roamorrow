@@ -182,7 +182,7 @@ final class MessageActionsUITests: XCTestCase {
 
     func testExistingVoiceTranscriptIsInlineAndDoesNotStartRecognition() {
         app.terminate()
-        app.launchArguments += ["-voiceFixture", "-AppleInterfaceStyle", "Dark"]
+        app.launchArguments += ["-voiceFixture", "-fixtureDark"]
         app.launch()
         let transcript = element("companion.audio.transcript.41500000-0000-0000-0000-000000000011")
         XCTAssertTrue(transcript.waitForExistence(timeout: 5))
@@ -193,6 +193,7 @@ final class MessageActionsUITests: XCTestCase {
         let calls = element("fixture.voice.calls")
         expectation(for: NSPredicate(format: "label == '1'"), evaluatedWith: calls)
         waitForExpectations(timeout: 5)
+        XCTAssertEqual(element("fixture.appearance").label, "dark")
         capture("dark-inline-voice-transcript")
     }
 

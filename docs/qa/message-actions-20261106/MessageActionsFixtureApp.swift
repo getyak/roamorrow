@@ -12,6 +12,7 @@ struct MessageActionsFixtureApp: App {
                 if ProcessInfo.processInfo.arguments.contains("-voiceFixture") { VoiceMessageActionsFixture() }
                 else { MessageActionsFixture() }
             }.environment(ExperienceService()).environment(audio)
+                .preferredColorScheme(ProcessInfo.processInfo.arguments.contains("-fixtureDark") ? .dark : nil)
         }
     }
 }
@@ -94,6 +95,7 @@ private struct MessageActionsFixture: View {
 
 @MainActor
 private struct VoiceMessageActionsFixture: View {
+    @Environment(\.colorScheme) private var appearance
     private static let recordingID = UUID(uuidString: "41500000-0000-0000-0000-000000000010")!
     private static let transcriptID = UUID(uuidString: "41500000-0000-0000-0000-000000000011")!
     @State private var isActive = true
@@ -107,6 +109,7 @@ private struct VoiceMessageActionsFixture: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Sent voice lifecycle").font(.headline)
+                Text(appearance == .dark ? "dark" : "light").accessibilityIdentifier("fixture.appearance")
                 CompanionAudioMessage(attachment: attachment, isActive: isActive,
                     recognize: FixtureTranscriptionMetrics.failRecognition, onTranscript: { text in
                         attachment.extractedText = text
