@@ -3463,3 +3463,11 @@
 
 "map.workspace.results" = "本次地点";
 "map.workspace.results.clearHint" = "查看这片地图范围内的附近地点";
+
+// GET-415 message reactions and inline voice transcripts
+"companion.im.moreReactions" = "更多表情";
+"companion.im.addReaction" = "添加 %@ 表情";
+"companion.im.removeReaction" = "移除我添加的 %@ 表情";
+"companion.audio.converting" = "正在转文字…";
+"companion.audio.retryTranscript" = "重试转文字";
+"companion.audio.originalKept" = "暂时无法转文字，录音已保留。";

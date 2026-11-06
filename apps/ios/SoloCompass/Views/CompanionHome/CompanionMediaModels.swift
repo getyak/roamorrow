@@ -17,6 +17,7 @@ struct CompanionMediaAttachment: Identifiable, Codable, Equatable, Sendable {
     var data: Data?
     var duration: Double?
     var samples: [Float]?
+    var transcriptionFailed: Bool? = nil
     var extractedText: String?
     var place: Place?
 
@@ -57,4 +58,15 @@ struct CompanionQuotedMessage: Codable, Equatable, Sendable {
     var entryID: UUID
     var role: CompanionHomeEntry.Role
     var text: String
+    var partIndex: Int? = nil
+}
+
+/// Personal local reactions; never fabricated on behalf of the companion.
+enum CompanionReaction {
+    static let quick = ["❤️", "👍", "😂", "😮", "🙏", "🎉"]
+    static let all = quick + ["😊", "😍", "🥰", "😎", "🤔", "😢", "😭", "😅", "🙌", "👏", "🔥", "✨", "💯", "✅", "👀", "💪", "🤝", "🌱"]
+}
+struct CompanionBubbleReaction: Codable, Equatable, Sendable {
+    var partIndex: Int
+    var emoji: String
 }

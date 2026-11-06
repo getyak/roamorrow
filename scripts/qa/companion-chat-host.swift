@@ -45,9 +45,11 @@ import Observation
 
     @MainActor final class Agent: CompanionHomeResponding {
         var calls = 0
+        var heardAudio: String?
         var onResponse: (() -> Void)?
         func respond(to entries: [CompanionHomeEntry]) async throws -> CompanionHomeAgentResult {
             calls += 1
+            heardAudio = entries.last?.attachments?.first?.extractedText
             onResponse?()
             return .init(text: "A controlled reply")
         }
@@ -413,6 +415,7 @@ import Observation
         require(store.mapSource?.readingAnchorID == "message:\(sourceID)", "map source pins its own ID instead of a neighboring visible row")
         require(store.restoreMapSource() && store.readingState.anchorID == "message:\(sourceID)",
             "map return restores the actual source while keeping history intention")
+        try await messageActionChecks(root: root)
         try voiceTranscriptChecks(root: root)
         try await persistenceChecks(root: root)
         try await researchCardChecks(root: root)
@@ -479,4 +482,143 @@ import Observation
         require(!failed.useVoiceTranscript(id: voice.id, text: "Cannot save yet"), "failed conversion reports persistence failure")
         require(failed.composerDraft == "Keep this" && failed.draftAttachments == [voice], "failed conversion restores draft and original")
     }
+    @MainActor static func messageActionChecks(root: URL) async throws {
+        let url = root.appendingPathComponent("message-actions.json")
+        let parent = CompanionHomeEntry(role: .companion, text: "First bubble\n\nSecond bubble", status: .delivered, reaction: "heart")
+        try JSONEncoder().encode(Fixture(entries: [parent])).write(to: url)
+        let store = CompanionHomeStore(url: url)
+        store.toggleReaction(entryID: parent.id, partIndex: 1, emoji: "👍")
+        require(store.entries[0].reactions(forPart: 0) == ["❤️"], "legacy heart stays on its original bubble")
+        require(store.entries[0].reactions(forPart: 1) == ["👍"], "emoji belongs only to selected bubble")
+        let restored = CompanionHomeStore(url: url)
+        require(restored.entries[0].reactions(forPart: 1) == ["👍"], "per-bubble reaction survives restart")
+        store.toggleReaction(entryID: parent.id, partIndex: 1, emoji: "👍")
+        require(store.entries[0].reactions(forPart: 1).isEmpty, "second tap removes the reaction")
+        store.toggleReaction(entryID: parent.id, partIndex: -1, emoji: "👍")
+        store.toggleReaction(entryID: parent.id, partIndex: 1, emoji: "not emoji")
+        require(store.entries[0].reactions(forPart: 1).isEmpty, "invalid reaction cannot reach history")
+        store.setDraftQuote(.init(entryID: parent.id, role: .companion, text: "Second bubble", partIndex: 1))
+        require(CompanionHomeStore(url: url).draftQuote?.partIndex == 1, "quote preserves exact displayed bubble identity")
+        require(store.draftQuote?.text == "Second bubble", "quote contains only selected text")
+        let voice = CompanionMediaAttachment(kind: .audio, name: "Voice.m4a", mimeType: "audio/mp4", data: Data([1,2,3]), duration: 2)
+        require(store.stageAttachment(voice), "stage actual audio")
+        await store.send()
+        let input = store.entries.last(where: { $0.role == .user })!
+        store.composerDraft = "New draft must survive"
+        require(store.setMessageTranscript(entryID: input.id, attachmentID: voice.id, text: "  Coffee please  "), "save sent transcription")
+        let saved = CompanionHomeStore(url: url)
+        require(saved.entries.last?.attachments?.first?.data == voice.data, "sent transcript keeps original audio bytes")
+        require(saved.entries.last?.attachments?.first?.extractedText == "Coffee please", "sent transcript is visible after restart")
+        require(store.composerDraft == "New draft must survive", "sent transcript never edits a newer draft")
+        require(!store.setMessageTranscript(entryID: input.id, attachmentID: voice.id, text: "late overwrite"), "late duplicate cannot replace a saved transcript")
+        let failureFolder = root.appendingPathComponent("sent-voice-write-failure")
+        try FileManager.default.createDirectory(at: failureFolder, withIntermediateDirectories: true)
+        let failureURL = failureFolder.appendingPathComponent("v1.json")
+        try JSONEncoder().encode(Fixture(entries: [.init(role: .user, text: "", attachments: [voice])])).write(to: failureURL)
+        let failed = CompanionHomeStore(url: failureURL)
+        let failureID = failed.entries[0].id
+        try FileManager.default.moveItem(at: failureFolder, to: failureFolder.appendingPathExtension("preserved"))
+        try Data().write(to: failureFolder)
+        require(!failed.setMessageTranscript(entryID: failureID, attachmentID: voice.id, text: "unsaved"), "sent transcript reports disk failure")
+        require(failed.entries[0].attachments == [voice], "failed transcript write rolls back without losing original")
+        failed.toggleReaction(entryID: failureID, partIndex: 0, emoji: "👍")
+        require(failed.entries[0].reactions(forPart: 0).isEmpty, "failed emoji write rolls back")
+
+        let speaking = CompanionHomeStore(url: root.appendingPathComponent("heard-voice.json"))
+        let agent = Agent(); speaking.configure(agent: agent)
+        speaking.configureAudioTranscription { _ in "Real recognized words" }
+        require(speaking.stageAttachment(voice), "stage voice before automatic recognition")
+        await speaking.send()
+        require(agent.heardAudio == "Real recognized words", "AI receives recognized words before generating its reply")
+        require(speaking.entries[0].attachments?.first?.data == voice.data, "AI admission retains original audio")
+
+        let unavailable = CompanionHomeStore(url: root.appendingPathComponent("unavailable-voice.json"))
+        let fallbackAgent = Agent(); unavailable.configure(agent: fallbackAgent)
+        unavailable.configureAudioTranscription { _ in throw URLError(.notConnectedToInternet) }
+        require(unavailable.stageAttachment(voice), "stage unsupported voice")
+        await unavailable.send()
+        require(unavailable.entries[0].attachments?.first?.transcriptionFailed == true, "recognition failure persists a retry affordance")
+        require(unavailable.entries[0].attachments?.first?.data == voice.data && fallbackAgent.heardAudio == nil, "unsupported speech never invents words or drops audio")
+        require(fallbackAgent.calls == 0, "failed recognition never sends unreadable audio to the model")
+
+        let admissionGate = EncodingGate()
+        let admission = CompanionHomeStore(url: root.appendingPathComponent("voice-admission-cancel.json"), snapshotWriter: CompanionSnapshotWriter(beforeAsyncEncoding: { admissionGate.waitOnce() }))
+        let admissionAgent = Agent(); admission.configure(agent: admissionAgent)
+        var admissionSpeechCalls = 0
+        admission.configureAudioTranscription { _ in admissionSpeechCalls += 1; return "too late" }
+        require(admission.stageAttachment(voice), "stage voice admission cancellation")
+        let admitted = Task { await admission.send() }
+        let admissionStarted = await admissionGate.waitForStart()
+        require(admissionStarted, "voice admission reaches async save")
+        admission.cancelVoiceTranscription()
+        admissionGate.release.signal()
+        await admitted.value
+        require(admissionSpeechCalls == 0 && admissionAgent.calls == 0, "leaving during async admission prevents both speech and model")
+        require(admission.entries[0].attachments?.first?.data == voice.data, "admission cancellation keeps original audio")
+
+        let cancelling = CompanionHomeStore(url: root.appendingPathComponent("cancelled-voice.json"))
+        let cancellationAgent = Agent(); cancelling.configure(agent: cancellationAgent)
+        var entered = false
+        cancelling.configureAudioTranscription { _ in
+            entered = true
+            try await Task.sleep(for: .seconds(60))
+            return "must never arrive"
+        }
+        require(cancelling.stageAttachment(voice), "stage cancellation voice")
+        let sending = Task { await cancelling.send() }
+        for _ in 0..<100 where !entered { try await Task.sleep(for: .milliseconds(10)) }
+        require(entered && !cancelling.entries.isEmpty, "audio is visible and saved before recognition finishes")
+        cancelling.cancelVoiceTranscription()
+        await sending.value
+        require(cancellationAgent.calls == 0, "cancelled recognition never starts a model request")
+        require(cancelling.entries[0].attachments?.first?.data == voice.data, "cancelled recognition keeps audio")
+        require(cancelling.entries[0].attachments?.first?.transcriptionFailed == true, "cancelled voice waits for explicit retry")
+        let stale = CompanionHomeStore(url: root.appendingPathComponent("stale-speech.json"))
+        let staleAgent = Agent(); stale.configure(agent: staleAgent)
+        var speechContinuation: CheckedContinuation<String, Never>?
+        var speechCalls = 0
+        stale.configureAudioTranscription { _ in
+            speechCalls += 1
+            if speechCalls == 1 { return await withCheckedContinuation { speechContinuation = $0 } }
+            return "new attempt words"
+        }
+        require(stale.stageAttachment(voice), "stage uncooperative speech")
+        let oldSend = Task { await stale.send() }
+        for _ in 0..<100 where speechContinuation == nil { try await Task.sleep(for: .milliseconds(10)) }
+        require(speechContinuation != nil, "old recognition is suspended")
+        let staleID = stale.entries[0].id
+        stale.cancelVoiceTranscription()
+        await stale.retry(id: staleID)
+        speechContinuation?.resume(returning: "obsolete words"); speechContinuation = nil
+        await oldSend.value
+        require(staleAgent.calls == 1 && staleAgent.heardAudio == "new attempt words", "late old recognition cannot overwrite or answer a newer retry")
+        require(stale.entries[0].attachments?.first?.extractedText == "new attempt words", "only newest recognized words persist")
+
+        let deduped = CompanionHomeStore(url: root.appendingPathComponent("deduped-speech.json"))
+        let dedupedAgent = Agent(); deduped.configure(agent: dedupedAgent)
+        deduped.configureAudioTranscription { _ in await withCheckedContinuation { speechContinuation = $0 } }
+        require(deduped.stageAttachment(voice), "stage concurrent transcript case")
+        let dedupedSend = Task { await deduped.send() }
+        for _ in 0..<100 where speechContinuation == nil { try await Task.sleep(for: .milliseconds(10)) }
+        require(speechContinuation != nil, "recognition waits while another valid transcript is saved")
+        require(deduped.setMessageTranscript(entryID: deduped.entries[0].id, attachmentID: voice.id, text: "first saved words"), "first recognition result is durable")
+        speechContinuation?.resume(returning: "late alternative"); speechContinuation = nil
+        await dedupedSend.value
+        require(dedupedAgent.calls == 1 && dedupedAgent.heardAudio == "first saved words", "duplicate completion uses saved transcript without failing or answering twice")
+
+        let forgotten = CompanionHomeStore(url: root.appendingPathComponent("forgotten-speech.json"))
+        let forgottenAgent = Agent(); forgotten.configure(agent: forgottenAgent)
+        forgotten.configureAudioTranscription { _ in await withCheckedContinuation { speechContinuation = $0 } }
+        require(forgotten.stageAttachment(voice), "stage forgotten speech")
+        let forgettingSend = Task { await forgotten.send() }
+        for _ in 0..<100 where speechContinuation == nil { try await Task.sleep(for: .milliseconds(10)) }
+        require(speechContinuation != nil, "recognition starts before clear")
+        require(forgotten.clearLocalData(), "clear during actual pending speech")
+        speechContinuation?.resume(returning: "forgotten words"); speechContinuation = nil
+        await forgettingSend.value
+        require(forgotten.entries.isEmpty && forgottenAgent.calls == 0, "late uncooperative speech cannot revive forgotten records or call model")
+        require(store.clearLocalData(), "clear messages")
+        require(!store.setMessageTranscript(entryID: input.id, attachmentID: voice.id, text: "late"), "late speech cannot resurrect cleared history")
+    }
+
 }

@@ -24,6 +24,7 @@ struct CompanionHomeView: View {
     @State private var focusComposer = false
     @State private var keyboardVisible = false
     @State private var mediaAudio = CompanionAudioSession()
+    @State private var messageTranscriber = CompanionAudioTranscriber()
     @State private var recordAfterDismiss = false
     @State private var routeSession = CompanionRouteSession()
     @State private var returnNotice: String?
@@ -75,6 +76,9 @@ struct CompanionHomeView: View {
         .background(CompanionHomeStyle.paper.ignoresSafeArea(edges: .bottom))
         .tint(CompanionHomeStyle.accent)
         .environment(mediaAudio)
+        .onChange(of: sheet != nil) { _, presented in
+            if presented { store.cancelVoiceTranscription(); messageTranscriber.cancel() }
+        }
         .sheet(item: $sheet, onDismiss: {
             let shouldRecord = recordAfterDismiss
             recordAfterDismiss = false
@@ -118,6 +122,8 @@ struct CompanionHomeView: View {
             guard !didConfigure else { return }
             didConfigure = true
             store.configure(aiService: aiService, experienceService: experiences)
+            let transcriber = messageTranscriber
+            store.configureAudioTranscription { try await transcriber.transcribe($0) }
             configureResearchService()
             await refreshResearchIdentity()
         }
@@ -141,6 +147,7 @@ struct CompanionHomeView: View {
             if id != nil, let recording = mediaAudio.takeCompletedRecording() { _ = store.stageAttachment(recording) }
         }
         .onDisappear {
+            store.cancelVoiceTranscription(); messageTranscriber.cancel()
             _ = store.savePresentation()
             TravelResearchService.shared.setForeground(false)
             recordAfterDismiss = false
@@ -155,6 +162,9 @@ struct CompanionHomeView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             TravelResearchService.shared.setForeground(phase == .active)
+            // A Speech authorization alert temporarily makes the scene inactive.
+            // Revoke only on actual backgrounding, so consent can finish.
+            if phase == .background { store.cancelVoiceTranscription(); messageTranscriber.cancel() }
             if phase == .background { _ = store.savePresentation(); mediaAudio.stopPlayback() }
             if phase == .active { Task { await routeSession.refresh(experiences: experiences.allExperiences) } }
         }
@@ -182,7 +192,7 @@ struct CompanionHomeView: View {
             }
             // Keep long-history layout inside the space left by the header and composer.
             GeometryReader { viewport in
-                CompanionConversation(store: store, isActive: surface == .now, onSources: { sheet = .sources($0) },
+                CompanionConversation(store: store, isActive: surface == .now && sheet == nil && scenePhase != .background, onSources: { sheet = .sources($0) },
                     onPlace: showMessageOnMap, onCommitments: { sheet = .journey }, onMedia: openMedia)
                     .frame(width: viewport.size.width, height: viewport.size.height)
             }
@@ -196,7 +206,10 @@ struct CompanionHomeView: View {
                 }.padding(.leading, 16)
             }
             CompanionComposer(text: $store.composerDraft, isWorking: store.isWorking, isActive: surface == .now && sheet == nil,
-                onSend: { Task { await store.send() } }, onCancel: { store.cancel() }, store: store,
+                onSend: { Task {
+                    guard surface == .now, sheet == nil, scenePhase == .active else { return }
+                    await store.send()
+                } }, onCancel: { store.cancel() }, store: store,
                 onAddMedia: { sheet = .addMedia }, onOpenMedia: openMedia,
                 focusOnAppear: focusComposer, onFocusChange: { focused in if focused { focusComposer = false } })
                 .id(composerID)
@@ -267,6 +280,7 @@ struct CompanionHomeView: View {
     }
 
     private func selectTab(_ value: CompanionPrimaryTab) {
+        if value != .now { store.cancelVoiceTranscription(); messageTranscriber.cancel() }
         guard value != surface else { return }
         traceHomeInput("select-tab-begin")
         Task {
@@ -390,6 +404,8 @@ struct CompanionHomeView: View {
         mapModel = model
         if !didConfigure {
             store.configure(aiService: aiService, experienceService: experiences)
+            let transcriber = messageTranscriber
+            store.configureAudioTranscription { try await transcriber.transcribe($0) }
             configureResearchService()
             Task { await refreshResearchIdentity() }
             didConfigure = true

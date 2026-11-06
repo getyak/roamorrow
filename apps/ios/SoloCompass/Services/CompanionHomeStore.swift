@@ -26,6 +26,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     @ObservationIgnored private(set) var readingState = CompanionConversationReadingState()
     private(set) var mapSource: CompanionConversationMapSource?
     private(set) var presentationRestoreToken = 0
+    private(set) var transcribingAudioIDs: Set<UUID> = []
     private(set) var isWorking = false
     private(set) var activity: CompanionActivity = .idle
     private(set) var workingProgress: CompanionHomeAgent.Progress = .thinking
@@ -44,6 +45,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     private(set) var agentSession = AgentSessionDescriptor(id: UUID().uuidString, scope: "global")
     @ObservationIgnored private let memory: any AgentMemoryProviding
 
+    @ObservationIgnored private var transcribeAudio: (@MainActor (CompanionMediaAttachment) async throws -> String)?
     @ObservationIgnored private var agent: (any CompanionHomeResponding)?
     @ObservationIgnored private var forgetResearch: (() throws -> Void)?
     @ObservationIgnored private var productionAgent: CompanionHomeAgent?
@@ -389,11 +391,35 @@ final class CompanionHomeStore: AgentExecutionJournal {
         return true
     }
 
-    func toggleReaction(entryID: UUID) {
-        guard let index = entries.firstIndex(where: { $0.id == entryID }) else { return }
-        let previous = entries[index].reaction
-        entries[index].reaction = previous == "heart" ? nil : "heart"
-        if !persist() { entries[index].reaction = previous }
+    func configureAudioTranscription(_ transcribe: @escaping @MainActor (CompanionMediaAttachment) async throws -> String) {
+        transcribeAudio = transcribe
+    }
+
+    @discardableResult
+    func setMessageTranscript(entryID: UUID, attachmentID: UUID, text: String?) -> Bool {
+        guard let index = entries.firstIndex(where: { $0.id == entryID }),
+              let mediaIndex = entries[index].attachments?.firstIndex(where: { $0.id == attachmentID && $0.kind == .audio }),
+              let previous = entries[index].attachments?[mediaIndex], previous.extractedText?.isEmpty ?? true else { return false }
+        let cleaned = text.map { String($0.prefix(12_000)).trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard cleaned == nil || cleaned?.isEmpty == false else { return false }
+        entries[index].attachments?[mediaIndex].extractedText = cleaned
+        entries[index].attachments?[mediaIndex].transcriptionFailed = cleaned == nil
+        guard persist() else { entries[index].attachments?[mediaIndex] = previous; return false }
+        return true
+    }
+
+    func toggleReaction(entryID: UUID, partIndex: Int = 0, emoji: String = "❤️") {
+        guard (0..<3).contains(partIndex), CompanionReaction.all.contains(emoji),
+              let index = entries.firstIndex(where: { $0.id == entryID }) else { return }
+        let previous = entries[index]
+        let selected = previous.reactions(forPart: partIndex).contains(emoji)
+        var reactions = previous.bubbleReactions ?? []
+        reactions.removeAll { $0.partIndex == partIndex && $0.emoji == emoji }
+        // Preserve the old heart field for older snapshots/readers.
+        if partIndex == 0 && emoji == "❤️" { entries[index].reaction = selected ? nil : "heart" }
+        else if !selected { reactions.append(.init(partIndex: partIndex, emoji: emoji)) }
+        entries[index].bubbleReactions = reactions.isEmpty ? nil : reactions
+        if !persist() { entries[index] = previous }
     }
 
     func removeDraftAttachment(id: UUID) {
@@ -404,7 +430,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
 
     func setDraftQuote(_ quote: CompanionQuotedMessage?) {
         let previous = draftQuote
-        draftQuote = quote.map { .init(entryID: $0.entryID, role: $0.role, text: String($0.text.prefix(600))) }
+        draftQuote = quote.map { .init(entryID: $0.entryID, role: $0.role, text: String($0.text.prefix(600)), partIndex: $0.partIndex) }
         if !persist() { draftQuote = previous }
     }
 
@@ -478,7 +504,28 @@ final class CompanionHomeStore: AgentExecutionJournal {
         await run(id: id)
     }
 
+    private var pendingVoiceIDs: Set<UUID> {
+        guard transcribeAudio != nil else { return transcribingAudioIDs }
+        let input = activeID.flatMap { id in entries.first { $0.id == id } }
+            ?? (pendingAdmissionID != nil ? entries.last(where: { $0.role == .user && $0.status == .queued }) : nil)
+        let unread = (input?.attachments ?? []).filter { $0.kind == .audio && ($0.extractedText?.isEmpty ?? true) }
+        return transcribingAudioIDs.union(unread.map(\.id))
+    }
+
+    func cancelVoiceTranscription() {
+        if !pendingVoiceIDs.isEmpty { cancel() }
+    }
+
     func cancel() {
+        let voiceIDs = pendingVoiceIDs
+        for index in entries.indices where !voiceIDs.isEmpty {
+            for mediaIndex in entries[index].attachments?.indices ?? 0..<0 {
+                if let attachment = entries[index].attachments?[mediaIndex], voiceIDs.contains(attachment.id), attachment.extractedText?.isEmpty ?? true {
+                    entries[index].attachments?[mediaIndex].transcriptionFailed = true
+                }
+            }
+        }
+        transcribingAudioIDs.removeAll()
         if pendingAdmissionID != nil, let index = entries.lastIndex(where: { $0.role == .user && $0.status == .queued }) {
             entries[index].status = .failed
         }
@@ -916,8 +963,6 @@ final class CompanionHomeStore: AgentExecutionJournal {
             return
         }
         errorMessage = nil
-        // Retry a past input with the history that preceded it, never later user turns.
-        let context = Array(entries.prefix(index + 1))
         if let production = agent as? CompanionHomeAgent {
             // The agent snapshots this callback per attempt. A canceled older
             // request cannot publish progress into a retry or a different turn.
@@ -926,7 +971,43 @@ final class CompanionHomeStore: AgentExecutionJournal {
                 self.workingProgress = progress
             }
         }
-        let task = Task { try await agent.respond(to: context) }
+        let task = Task { [weak self] in
+            guard let self else { throw CancellationError() }
+            try Task.checkCancellation()
+            guard self.activeID == id, self.activeAttemptID == attemptID, self.agentSession == session,
+                  let input = self.entries.first(where: { $0.id == id }) else { throw CancellationError() }
+            // The audio is already durable and visible. Read genuine speech before
+            // the model sees this turn; never infer audio contents from metadata.
+            if let transcribe = self.transcribeAudio {
+                for attachment in input.attachments ?? [] where attachment.kind == .audio && (attachment.extractedText?.isEmpty ?? true) {
+                    if let current = self.entries.first(where: { $0.id == id })?.attachments?.first(where: { $0.id == attachment.id }),
+                       current.extractedText?.isEmpty == false { continue }
+                    self.transcribingAudioIDs.insert(attachment.id)
+                    defer { if self.activeAttemptID == attemptID { self.transcribingAudioIDs.remove(attachment.id) } }
+                    do {
+                        let text = try await transcribe(attachment)
+                        try Task.checkCancellation()
+                        guard self.activeID == id, self.activeAttemptID == attemptID, self.agentSession == session else { throw CancellationError() }
+                        let saved = self.setMessageTranscript(entryID: id, attachmentID: attachment.id, text: text)
+                        let alreadySaved = self.entries.first(where: { $0.id == id })?.attachments?.first(where: { $0.id == attachment.id })?.extractedText?.isEmpty == false
+                        guard saved || alreadySaved else { throw CocoaError(.fileWriteUnknown) }
+                    } catch {
+                        guard self.activeID == id, self.activeAttemptID == attemptID, self.agentSession == session else { throw CancellationError() }
+                        if Task.isCancelled || error is CancellationError {
+                            _ = self.setMessageTranscript(entryID: id, attachmentID: attachment.id, text: nil)
+                            throw CancellationError()
+                        }
+                        _ = self.setMessageTranscript(entryID: id, attachmentID: attachment.id, text: nil)
+                        throw error
+                    }
+                }
+            }
+            try Task.checkCancellation()
+            guard self.activeID == id, self.activeAttemptID == attemptID, self.agentSession == session else { throw CancellationError() }
+            // Retry a past input with only the history that preceded it.
+            let context = Array(self.entries.prefix(index + 1))
+            return try await agent.respond(to: context)
+        }
         activeTask = task
         var responded = false
         do {

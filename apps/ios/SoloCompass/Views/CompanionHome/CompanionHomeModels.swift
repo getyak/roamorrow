@@ -28,6 +28,7 @@ struct CompanionHomeEntry: Identifiable, Codable, Equatable, Sendable {
     var placeScope: CompanionHomePlaceScope? = nil
     var searchArea: CompanionHomeAreaScope? = nil
     var reaction: String? = nil
+    var bubbleReactions: [CompanionBubbleReaction]? = nil
     var attachments: [CompanionMediaAttachment]? = nil
     var quotedMessage: CompanionQuotedMessage? = nil
     /// Stable parent association allows a retry to replace its response, not append duplicates.
@@ -224,4 +225,14 @@ private func companionScopeJSON<T: Encodable>(_ value: T) -> String? {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
     return (try? encoder.encode(value)).flatMap { String(data: $0, encoding: .utf8) }
+}
+
+extension CompanionHomeEntry {
+    func reactions(forPart index: Int) -> [String] {
+        var result = index == 0 && reaction == "heart" ? ["❤️"] : []
+        for reaction in bubbleReactions ?? [] where reaction.partIndex == index {
+            if CompanionReaction.all.contains(reaction.emoji), !result.contains(reaction.emoji) { result.append(reaction.emoji) }
+        }
+        return result
+    }
 }
