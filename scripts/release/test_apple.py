@@ -58,7 +58,7 @@ class LocalPublisherTests(unittest.TestCase):
 
 
 class LocalPublisherResourceTests(unittest.TestCase):
-    def run_preflight(self, resource_exit=0, audit_exit=0, paused=False, free_gib=41):
+    def run_preflight(self, resource_exit=0, audit_exit=0, paused=False, free_gib=41, free_bytes=None):
         with tempfile.TemporaryDirectory() as folder:
             home = Path(folder)
             tools = home / 'bin'
@@ -107,7 +107,7 @@ exit 18
             try:
                 with patch.object(Path, 'home', return_value=home), \
                         patch.object(Path, 'open', tracked_open), \
-                        patch.object(publish.shutil, 'disk_usage', return_value=SimpleNamespace(free=free_gib * 1024**3)), \
+                        patch.object(publish.shutil, 'disk_usage', return_value=SimpleNamespace(free=free_gib * 1024**3 if free_bytes is None else free_bytes)), \
                         patch.dict(os.environ, fixture), \
                         patch.object(sys, 'argv', ['publish.py', '--app-env', str(home / 'app.env'), '--go', '/fixture/go']), \
                         patch.object(publish, 'Apple') as apple:
@@ -141,7 +141,7 @@ exit 18
         self.assertTrue(reached)
 
     def test_resource_warning_at_disk_minimum_reaches_source_validation(self):
-        error, reached = self.run_preflight(resource_exit=2, free_gib=30)
+        error, reached = self.run_preflight(resource_exit=2, free_gib=10)
         self.assertIsInstance(error, subprocess.CalledProcessError)
         self.assertEqual(error.returncode, 17)
         self.assertTrue(reached)
@@ -160,8 +160,13 @@ exit 18
         self.assertFalse(reached)
 
     def test_resource_warning_does_not_bypass_disk_minimum(self):
-        error, reached = self.run_preflight(resource_exit=2, free_gib=29)
+        error, reached = self.run_preflight(resource_exit=2, free_gib=9)
         self.assertIsInstance(error, (RuntimeError, subprocess.CalledProcessError))
+        self.assertFalse(reached)
+
+    def test_one_byte_below_disk_minimum_stops_before_source_validation(self):
+        error, reached = self.run_preflight(resource_exit=2, free_bytes=10 * 1024**3 - 1)
+        self.assertIsInstance(error, RuntimeError)
         self.assertFalse(reached)
 
     def test_audit_failure_still_stops_before_source_validation(self):
