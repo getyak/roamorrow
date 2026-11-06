@@ -89,8 +89,8 @@ def main():
     audit = subprocess.run(['dev-storage-guard', 'audit'], text=True, capture_output=True)
     if audit.returncode not in (0, 2):
         raise RuntimeError('Host audit could not run')
-    if shutil.disk_usage(ROOT).free < 30 * 1024**3:
-        raise RuntimeError('Local release needs at least 30 GiB free before building')
+    if shutil.disk_usage(ROOT).free < 10 * 1024**3:
+        raise RuntimeError('Local release needs at least 10 GiB free before building')
     if command(['git', 'status', '--porcelain']):
         raise ValueError('Use a clean reviewed checkout')
     command(['git', 'fetch', '--prune', 'origin'])

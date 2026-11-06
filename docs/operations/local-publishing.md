@@ -60,7 +60,7 @@ Apple team and App Store Connect key for automatic provisioning.
 The host resource inspector reports diagnostic warnings with exit code 2;
 those warnings are retained in the artifact's `host-resources.txt`. Other
 inspection failures still stop publication. An active host pause, less than
-30 GiB free, or an unavailable shared iOS session remains a blocking gate.
+10 GiB free, or an unavailable shared iOS session remains a blocking gate.
 
 The distributable configuration includes the existing project's public auth
 configuration and Amap SDK key. It excludes the private DeepSeek key. Model
