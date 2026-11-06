@@ -37,7 +37,8 @@
 
 ```bash
 QA_OUT="$(dev-storage-guard new-artifact get-415-message-actions)"
-xcodegen generate --spec docs/qa/message-actions-20261106/project.yml --project "$QA_OUT"
+export MESSAGE_ACTIONS_SOURCE_ROOT="$PWD"
+xcodegen generate --spec docs/qa/message-actions-20261106/project.yml --project "$QA_OUT" --project-root "$QA_OUT"
 export MESSAGE_ACTIONS_QA_OUT="$QA_OUT"
 dev-ios-session run --timeout 1800 -- bash -c 'xcodebuild test \
   -project "$MESSAGE_ACTIONS_QA_OUT/MessageActionsQA.xcodeproj" -scheme MessageActionsQA \
@@ -48,3 +49,5 @@ dev-ios-session run --timeout 1800 -- bash -c 'xcodebuild test \
 ```
 
 测试前按仓库要求检查 pause、resources 和 audit。保留 xcresult、截图和源码 revision 后，仅回收本任务无活动引用的可重建产物。
+
+原生快捷 palette 的单项宽度由 UIKit 固定（本轮约 39pt，纵向约 54pt）；SwiftUI frame 不会放大其原生点击布局。44pt 要求针对自定义引用/选中反应/原件按钮，完整表情面板使用 56pt 目标。保留系统原生菜单，不将静态 frame 声称为已验证的更大触区。

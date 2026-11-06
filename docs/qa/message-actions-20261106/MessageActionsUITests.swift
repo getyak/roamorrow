@@ -38,13 +38,17 @@ final class MessageActionsUITests: XCTestCase {
     private var quote: XCUIElement { element("fixture.quote") }
 
     func testSecondBubbleMenuQuotesOnlyTheSecondPart() {
+        func count(_ text: String) -> Int {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", text)).count
+        }
+        let firstBefore = count(first), secondBefore = count(second), thirdBefore = count(third)
         bubble(1).press(forDuration: 0.7)
         XCTAssertTrue(action("Reply").waitForExistence(timeout: 3))
-        // The native preview must represent one displayed bubble, not all three.
-        let preview = element("companion.preview.\(entryID).1")
-        XCTAssertTrue(preview.exists)
-        XCTAssertFalse(preview.staticTexts[first].exists)
-        XCTAssertFalse(preview.staticTexts[third].exists)
+        // UIKit flattens SwiftUI preview container IDs. Verify its actual
+        // additional accessible content rather than an unsupported identifier.
+        XCTAssertGreaterThan(count(second), secondBefore)
+        XCTAssertEqual(count(first), firstBefore)
+        XCTAssertEqual(count(third), thirdBefore)
         capture("second-bubble-native-menu")
         action("Reply").tap()
         XCTAssertTrue(quote.waitForExistence(timeout: 3))
@@ -64,6 +68,9 @@ final class MessageActionsUITests: XCTestCase {
         bubble(1).press(forDuration: 0.7)
         let quick = action("companion.reaction.quick.\(entryID).1.👍")
         XCTAssertTrue(quick.waitForExistence(timeout: 3))
+        // UIKit owns the horizontal palette's item width; custom chips and
+        // the full picker enforce 44pt/56pt targets below.
+        XCTAssertGreaterThanOrEqual(quick.frame.height, 44)
         quick.tap()
         let selected = action("companion.reaction.selected.\(entryID).1.👍")
         XCTAssertTrue(selected.waitForExistence(timeout: 3))
@@ -259,6 +266,9 @@ final class MessageActionsUITests: XCTestCase {
         XCTAssertTrue(emoji.waitForExistence(timeout: 3))
         XCTAssertGreaterThanOrEqual(emoji.frame.height, 44)
         emoji.tap()
-        XCTAssertTrue(action("companion.reaction.selected.\(entryID).1.😊").exists)
+        let selected = action("companion.reaction.selected.\(entryID).1.😊")
+        scrollTo(selected)
+        XCTAssertTrue(selected.waitForExistence(timeout: 3))
+        XCTAssertTrue(selected.isHittable)
     }
 }

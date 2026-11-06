@@ -29,6 +29,7 @@ struct CompanionMessageActionsView<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             ZStack(alignment: .trailing) {
+                if isActive && offset < -20 {
                 Button(action: quote) {
                     Image(systemName: "arrowshape.turn.up.left.fill")
                         .font(.body.weight(.semibold))
@@ -42,6 +43,7 @@ struct CompanionMessageActionsView<Content: View>: View {
                 .opacity(offset < -20 ? 1 : 0)
                 .allowsHitTesting(offset <= -44)
                 .accessibilityHidden(offset > -44)
+                }
 
                 surface
                     .offset(x: offset)
@@ -76,6 +78,7 @@ struct CompanionMessageActionsView<Content: View>: View {
     private var surface: some View {
         content()
             .padding(.horizontal, 14).padding(.vertical, 11)
+            .frame(minHeight: 44)
             .background(isOutgoing ? CompanionHomeStyle.outgoing : CompanionHomeStyle.incoming,
                         in: RoundedRectangle(cornerRadius: 21, style: .continuous))
             .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 21, style: .continuous))
@@ -95,8 +98,9 @@ struct CompanionMessageActionsView<Content: View>: View {
                         }
                         .accessibilityLabel(reactionLabel(emoji, selected: reactions.contains(emoji)))
                         .accessibilityIdentifier("companion.reaction.quick.\(identity).\(emoji)")
+                        .menuActionDismissBehavior(.enabled)
                     }
-                }.controlGroupStyle(.palette)
+                }.controlGroupStyle(.palette).menuActionDismissBehavior(.enabled)
                 Button(companionText("companion.im.moreReactions", "更多表情"), systemImage: "face.smiling") { showsPicker = true }
                 Button(quoteLabel, systemImage: "arrowshape.turn.up.left", action: quote)
                 if !text.isEmpty {

@@ -63,8 +63,8 @@ struct CompanionQuotedMessage: Codable, Equatable, Sendable {
 
 /// Personal local reactions; never fabricated on behalf of the companion.
 enum CompanionReaction {
-    static let quick = ["❤️", "👍", "😂", "😮", "🙏", "🎉"]
-    static let all = quick + ["😊", "😍", "🥰", "😎", "🤔", "😢", "😭", "😅", "🙌", "👏", "🔥", "✨", "💯", "✅", "👀", "💪", "🤝", "🌱"]
+    static let quick = ["❤️", "👍", "😂", "🙏", "🎉"]
+    static let all = quick + ["😮", "😊", "😍", "🥰", "😎", "🤔", "😢", "😭", "😅", "🙌", "👏", "🔥", "✨", "💯", "✅", "👀", "💪", "🤝", "🌱"]
 }
 struct CompanionBubbleReaction: Codable, Equatable, Sendable {
     var partIndex: Int

@@ -19,25 +19,28 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.solocompass.message-actions-fixture
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
     sources:
-      - path: MessageActionsFixtureApp.swift
-      - path: MessageActionsFixtureBoundaries.swift
-      - path: ../../../apps/ios/SoloCompass/Views/CompanionHome/CompanionHomeModels.swift
-      - path: ../../../apps/ios/SoloCompass/Views/CompanionHome/CompanionMediaModels.swift
-      - path: ../../../apps/ios/SoloCompass/Views/CompanionHome/CompanionHomeStyle.swift
-      - path: ../../../apps/ios/SoloCompass/Views/CompanionHome/CompanionReplyLayout.swift
-      - path: ../../../apps/ios/SoloCompass/Views/CompanionHome/CompanionMessageRow.swift
-      - path: ../../../apps/ios/SoloCompass/Views/CompanionHome/CompanionMessageActionsView.swift
-      - path: ../../../apps/ios/SoloCompass/Views/CompanionHome/CompanionAudioMessage.swift
-      - path: ../../../apps/ios/SoloCompass/Views/CompanionHome/CompanionMediaViews.swift
-      - path: ../../../apps/ios/SoloCompass/Services/CompanionMediaService.swift
-    resources:
-      - path: ../../../apps/ios/SoloCompass/Resources/en.lproj
-      - path: ../../../apps/ios/SoloCompass/Resources/zh-Hans.lproj
+      - path: ${MESSAGE_ACTIONS_SOURCE_ROOT}/docs/qa/message-actions-20261106/MessageActionsFixtureApp.swift
+      - path: ${MESSAGE_ACTIONS_SOURCE_ROOT}/docs/qa/message-actions-20261106/MessageActionsFixtureBoundaries.swift
+      - path: ${MESSAGE_ACTIONS_SOURCE_ROOT}/apps/ios/SoloCompass/Views/CompanionHome/CompanionHomeModels.swift
+      - path: ${MESSAGE_ACTIONS_SOURCE_ROOT}/apps/ios/SoloCompass/Views/CompanionHome/CompanionMediaModels.swift
+      - path: ${MESSAGE_ACTIONS_SOURCE_ROOT}/apps/ios/SoloCompass/Views/CompanionHome/CompanionHomeStyle.swift
+      - path: ${MESSAGE_ACTIONS_SOURCE_ROOT}/apps/ios/SoloCompass/Views/CompanionHome/CompanionReplyLayout.swift
+      - path: ${MESSAGE_ACTIONS_SOURCE_ROOT}/apps/ios/SoloCompass/Views/CompanionHome/CompanionMessageRow.swift
+      - path: ${MESSAGE_ACTIONS_SOURCE_ROOT}/apps/ios/SoloCompass/Views/CompanionHome/CompanionMessageActionsView.swift
+      - path: ${MESSAGE_ACTIONS_SOURCE_ROOT}/apps/ios/SoloCompass/Views/CompanionHome/CompanionAudioMessage.swift
+      - path: ${MESSAGE_ACTIONS_SOURCE_ROOT}/apps/ios/SoloCompass/Views/CompanionHome/CompanionMediaViews.swift
+      - path: ${MESSAGE_ACTIONS_SOURCE_ROOT}/apps/ios/SoloCompass/Services/CompanionMediaService.swift
+      - path: ${MESSAGE_ACTIONS_SOURCE_ROOT}/apps/ios/SoloCompass/Resources/en.lproj
+        type: folder
+        buildPhase: resources
+      - path: ${MESSAGE_ACTIONS_SOURCE_ROOT}/apps/ios/SoloCompass/Resources/zh-Hans.lproj
+        type: folder
+        buildPhase: resources
   MessageActionsUITests:
     type: bundle.ui-testing
     platform: iOS
     sources:
-      - path: MessageActionsUITests.swift
+      - path: ${MESSAGE_ACTIONS_SOURCE_ROOT}/docs/qa/message-actions-20261106/MessageActionsUITests.swift
     dependencies:
       - target: MessageActionsQA
 schemes:
