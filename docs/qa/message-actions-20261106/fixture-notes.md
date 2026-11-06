@@ -18,7 +18,7 @@
 8. 纵向滚动与真实文件按钮保留交互。
 9. 引用草稿可取消，原消息仍保留。
 10. 语音首次自动尝试一次；显式重试一次；失活恢复不自动增加次数。
-11. 既有语音转写直接内联，不启动该条的识别，保存深色截图。
+11. 既有语音转写直接内联，不启动该条的识别，通过 fixture 的 preferredColorScheme(.dark) 和环境断言保存实际深色截图。
 12. 真实照片与地图按钮保留动作。
 13. 真实播放按钮动作到达 AudioSession。
 14. 气泡展开后失活再恢复，引用按钮复位。
@@ -27,7 +27,7 @@
 
 关键状态通过 `XCTAttachment(.keepAlways)` 保存：单段长按原生菜单、扩展表情面板、左滑引用按钮、深色内联转写。所有测试也保留结束截图。
 
-已完成的静态验证：iOS 17 arm64 Simulator 目标的 `swiftc -typecheck` 通过；Swift 源 parse 与 `git diff --check` 通过。AttributedString.link 的 Swift 6 Sendable 诊断来自原格式化代码；完整原生构建、XCUITest 结果由主任务统一记录。类型检查不能替代 Simulator 手势、VoiceOver 或真机验收。
+已完成的静态验证：iOS 17 arm64 Simulator 目标的 `swiftc -typecheck` 通过；Swift 源 parse 与 `git diff --check` 通过。AttributedString.link 的 Swift 6 Sendable 诊断来自原格式化代码；最终全 App 原生构建及 16/16 XCUITest 已通过，详见 README.md 与 verification.json。类型检查不能替代 Simulator 手势、VoiceOver 或真机验收。
 
 仍需人工/设备检查：VoiceOver 实际朗读与自定义操作、Reduce Motion 的系统设置、iOS 17 运行时菜单布局、真实录音/Speech 权限及识别成功、真机播放与停止。
 

@@ -1,21 +1,41 @@
-# GET-415 verification record
+# GET-415 验收记录
 
-Status: implementation published for review; native runtime acceptance pending. This record will be updated after the queued tests finish.
+本机代码与交互验收通过；PR 尚未合并，GitHub Actions 被账户预算阻止启动。
 
-Changes: automatic inline voice transcription with original playback and original-file access; per-visible-bubble native context menu/preview, copy and exact quote; local emoji toggle/persistence; left swipe reveals quote, full swipe quotes, short/right swipe cancels. English/Chinese and accessibility actions included.
+## 已实现
 
-Passed on the Mac host:
+- 语音原件先保存到聊天，再自动转写并内联显示。新语音识别成功后 AI 才回应；失败保留录音和重试入口，原件预览/分享入口保留。
+- 每个可见气泡独立长按、复制、引用和表情回应；不再将同一轮的全部气泡一起浮起。
+- 原生菜单含快捷表情和完整表情选择，选中表情可再次撤销；按气泡持久化。
+- 左滑露出引用按钮，滑足距离直接引用；短滑、右滑和失活复位，播放/图片/文件/地图按钮保留操作。
 
-- Production Store/runtime/timeline/persistence host: 175 checks, 0 failures, including async admission cancellation, non-cooperative stale speech after retry/clear, duplicate results, legacy hearts, per-part reactions, quote round-trip and write rollback.
-- Production audio controller with inert framework boundary: 25 checks, 0 failures.
-- iOS 17 arm64 Simulator target typecheck: production message/media views/services and isolated fixture; no claim of iOS 17 runtime execution.
-- Localization keys, hardcoded English audit, Chinese punctuation audit, both .strings plists, Swift parse and diff whitespace checks.
-- Independent review: found and fixed admission cancellation, model invocation after failed recognition, repeated automatic retry, row/store retry race, and removed original-audio entry. No unresolved P0/P1 in the reviewed code.
+## 最终验证
 
-Pending: full application build-for-testing and 16 production-view XCUITests, serialized on the allowlisted Primary iPhone. Other projects' active lock/session is protected. Project definition and reproduction instructions are in [fixture-notes.md](fixture-notes.md).
+| 范围 | 结果 |
+| --- | --- |
+| 全 App build-for-testing，Debug / 占位配置 | 通过，未安装或发布正式 App |
+| Primary iPhone：iPhone 17 Pro / iOS Simulator 26.5 | **16/16 XCUITest 通过，0 失败、0 跳过** |
+| 生产 Store/runtime/timeline/持久化宿主 | **175 项通过** |
+| 生产音频控制器 + 惰性框架边界 | **25 项通过** |
+| iOS 17 arm64 Simulator 目标类型检查 | 通过；不代表 iOS 17 运行时验收 |
+| 本地化、硬编码英文、中文标点、strings 格式、Swift parse、diff | 通过 |
+| 独立审查 | 已修复确认的取消/晚到结果/重试竞争、菜单关闭、原件入口及短气泡布局问题；无待处理 P0/P1 |
 
-Hosted CI currently cannot start: GitHub reports an account Actions budget restriction. This is not a source/test failure, and does not satisfy merge gates. PRs must remain unmerged until applicable latest-commit checks pass.
+原生 UI 使用独立 bundle，不登录、不读真实聊天。语音成功文字为预置样本，失败/取消由注入的识别边界验证；静音 WAV 只验证真实音频按钮到 AudioSession 的路径。不能据此宣称真实麦克风/Speech 成功。
 
-Not claimed: real microphone/Speech recognition, paired physical-device behavior, actual VoiceOver or Reduce Motion settings, iOS 17 runtime layout, TestFlight/production release, or real-account service acceptance. Injected ASR and synthetic WAV tests are bounded UI/lifecycle evidence only.
+生产源码对应 `4fc7f6e9`；验收 fixture 对应 `00bebeb7`。后续仅更新文档与截图，11 个生产输入文件的 SHA-256 已核对一致，见 [verification.json](verification.json)。完整 xcresult、构建日志、宿主记录与源码指纹已保存到 `/Users/cubxxw/.local/share/roamorrow/verification/get-415-20261106-TVLzns`。
 
-Local artifact while tests run: /private/tmp/ai-test-roamorrow-get-414-415.TVLzns. Formal receipts/screenshots will be preserved before rebuildable artifact cleanup.
+## 截图
+
+- [仅第二条气泡浮起的原生菜单](screenshots/single-message-menu.png)
+- [更多表情](screenshots/emoji-picker.png)
+- [左滑引用](screenshots/swipe-reply.png)
+- [实际深色外观下的语音文字](screenshots/voice-dark.png)
+
+复现工程和边界说明见 [fixture-notes.md](fixture-notes.md)；本地分支排查见 [local-branch-audit.md](local-branch-audit.md)。原生 palette 单项尺寸由系统控制；自定义按钮为 44pt，完整表情面板为 56pt。
+
+## 仍未验收
+
+真实录音与 Speech 权限/识别成功、实体设备、VoiceOver 实际朗读、系统 Reduce Motion、iOS 17 运行时布局，以及 TestFlight/生产发布均未在本轮证明。
+
+当前 PR704 / PR705 的 GitHub 作业均因 Actions 预算没有启动。恢复预算并重跑最新提交的适用 CI 后才能合并；GET-414、GET-415 保持 In Progress / need human，没有提前关闭。

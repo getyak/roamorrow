@@ -1,0 +1,32 @@
+{
+  "created_at": "2026-11-06T11:11:21.176314+08:00",
+  "repository": "getyak/roamorrow",
+  "tested_source_commit": "4fc7f6e9ad71de964995d557b88d23b4cab4ca00",
+  "base_commit": "340ae53898c4640f32a611b28cf7f2a8bd99eb6e",
+  "source_files": {
+    "apps/ios/SoloCompass.xcodeproj/project.pbxproj": "d2f363bbf41216f841cb4b3af66c0bd3382ebc7bf40e67ccd54b85bce63c35f7",
+    "apps/ios/SoloCompass/Resources/en.lproj/Localizable.strings": "a6214b6048c74d881c00eb89f029d005f1374e5ee8e6d858f1fb26768f25ae7f",
+    "apps/ios/SoloCompass/Resources/zh-Hans.lproj/Localizable.strings": "8c4df265b815f700994118bbe7c9b6bd578983321f9bc6d984beda3a03c1003f",
+    "apps/ios/SoloCompass/Services/CompanionHomeStore.swift": "8efea49f331e85f8384e1247957c5e083584cdefba19c5f7dd001b175787acb4",
+    "apps/ios/SoloCompass/Views/CompanionHome/CompanionAudioMessage.swift": "446455a197a85fb70a6018573a1a672bad679b3fa3e3d3633d97b3273fe4c4a1",
+    "apps/ios/SoloCompass/Views/CompanionHome/CompanionConversation.swift": "ba4b79c13237f048016f836c4d47471fca149c97119b3e1537962a4a216c7a05",
+    "apps/ios/SoloCompass/Views/CompanionHome/CompanionHomeModels.swift": "258f3287dcda368dc6f49fb675d6e8f440acfbdb6d612c192e7e6bd7523eeb93",
+    "apps/ios/SoloCompass/Views/CompanionHome/CompanionHomeView.swift": "fc4eb3e3e6d78305d4cc57fac332a022e7468525b2b4740320d3d9e99e6f0452",
+    "apps/ios/SoloCompass/Views/CompanionHome/CompanionMediaModels.swift": "674216aa97bd7e6803bf6b063eee666eed984c2baeadd6169cc30a4451e8c8db",
+    "apps/ios/SoloCompass/Views/CompanionHome/CompanionMessageActionsView.swift": "31e252245bab1cef7541c064071f018b5244207b8c2099b098eddab02c9663f5",
+    "apps/ios/SoloCompass/Views/CompanionHome/CompanionMessageRow.swift": "5e41e68cd4e2cf251ba2385600bf6aa50f7e10bbbcedeaa8f7292ebb59a568f5"
+  },
+  "native_runtime_status": "passed",
+  "host_checks": 175,
+  "audio_lifecycle_checks": 25,
+  "speech_boundary": "injected failure for UI lifecycle; actual microphone/Speech success not claimed",
+  "verified_repository_commit": "00bebeb7f37b96e5f0ed36249c0153ca6e599e2c",
+  "ui_tests": {
+    "passed": 16,
+    "failed": 0,
+    "skipped": 0,
+    "device": "iPhone 17 Pro",
+    "runtime": "iOS Simulator 26.5"
+  },
+  "hosted_ci": "blocked by Actions account budget; no merge"
+}
