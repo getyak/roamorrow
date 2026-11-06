@@ -1,5 +1,14 @@
 # Solo Compass — Deep UX & Code Evaluation Report
 
+> **⚠️ Historical record (retired 2026-10-08).** This evaluation is frozen
+> as-is and is **no longer a design authority**. The CompareCanvas HTML bundle
+> it cites is legacy provenance only — it is not a design source. The current
+> source policy (verified TestFlight AS-IS reconstruction kept separate from
+> approved Figma TO-BE frames) lives in
+> [`docs/design/README.md`](design/README.md); the 2026-10-08 cleanup audit is
+> [`docs/design/2026-10-08-ui-cleanup-audit.md`](design/2026-10-08-ui-cleanup-audit.md).
+> The findings below are preserved verbatim as historical facts.
+
 | 字段        | 值                                                                                                          |
 | ----------- | ----------------------------------------------------------------------------------------------------------- |
 | 日期        | 2026-05-28                                                                                                  |
@@ -159,7 +168,7 @@
 ## 5. 测评方法学
 
 1. **多 agent 并行**：5 个 reviewer subagent 同时跑（code-explorer / a11y-architect / performance-optimizer / silent-failure-hunter / code-reviewer），各自独立审查避免互相 bias。
-2. **设计稿 ground truth**：从 claude.ai/design fetch 的 bundle 提取 `CompareCanvas.html` + `route.jsx` + `styles.css` + 2 段 chat transcript，作为设计意图的权威来源。
+2. **设计稿参考（历史做法）**：当时从 claude.ai/design fetch 的 bundle 提取 `CompareCanvas.html` + `route.jsx` + `styles.css` + 2 段 chat transcript，作为设计意图参考。该 HTML 已不再是权威来源；经版本核验的 TestFlight 实屏为 AS-IS 基线，SwiftUI + `CT`/`DesignTokens` 用于解释对应实现，来源政策见 [`docs/design/README.md`](design/README.md)。
 3. **真机模拟**：iPhone 17 Pro Simulator 已 booted，e2e-runner agent 在后台跑 7 个用户旅程；build 验证已通过（BUILD SUCCEEDED）。
 4. **置信度过滤**：code-reviewer 设了 ≥80% confidence 阈值，silent-failure-hunter 按 P0/P1/P2 分级，a11y-architect 按 WCAG 2.2 维度组织——避免低质量噪声。
 5. **可验证证据**：每条 finding 都有 `file_path:line_number` 锚点，可直接跳读。
