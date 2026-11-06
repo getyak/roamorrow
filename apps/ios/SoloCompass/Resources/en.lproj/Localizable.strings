@@ -3452,3 +3452,11 @@
 
 "map.workspace.results" = "Results";
 "map.workspace.results.clearHint" = "Show nearby places in this map area";
+
+// GET-415 message reactions and inline voice transcripts
+"companion.im.moreReactions" = "More reactions";
+"companion.im.addReaction" = "Add %@ reaction";
+"companion.im.removeReaction" = "Remove my %@ reaction";
+"companion.audio.converting" = "Transcribing…";
+"companion.audio.retryTranscript" = "Retry transcription";
+"companion.audio.originalKept" = "Transcription is unavailable. Your recording is saved.";

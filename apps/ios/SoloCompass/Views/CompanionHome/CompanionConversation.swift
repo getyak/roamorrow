@@ -61,12 +61,15 @@ struct CompanionConversation: View {
                                             .frame(maxWidth: .infinity).padding(.top, 14).padding(.bottom, 6)
                                     }
                                     CompanionMessageRow(entry: entry,
-                                        replyContext: projection.replyContexts[entry.id],
+                                        replyContext: projection.replyContexts[entry.id], isActive: isActive,
                                         onRetry: { Task { await store.retry(id: entry.id) } },
                                         onSources: { onSources(entry) },
                                         onPlace: { id in onPlace(entry, id) },
                                         onMedia: onMedia, onQuote: { store.setDraftQuote($0) },
-                                        onReaction: { store.toggleReaction(entryID: entry.id) })
+                                        onReaction: { part, emoji in store.toggleReaction(entryID: entry.id, partIndex: part, emoji: emoji) },
+                                        onTranscript: { attachmentID, text in
+                                            store.setMessageTranscript(entryID: entry.id, attachmentID: attachmentID, text: text)
+                                        })
                                 case .invite(let invite):
                                     CompanionInviteCard(invite: invite)
                                 }

@@ -4,12 +4,14 @@ import SwiftUI
 struct CompanionMessageRow: View {
     let entry: CompanionHomeEntry
     var replyContext: String? = nil
+    var isActive = true
     let onRetry: () -> Void
     let onSources: () -> Void
     let onPlace: (String) -> Void
     let onMedia: (CompanionMediaAttachment) -> Void
     let onQuote: (CompanionQuotedMessage) -> Void
-    let onReaction: () -> Void
+    let onReaction: (Int, String) -> Void
+    let onTranscript: (UUID, String?) -> Bool
     @Environment(ExperienceService.self) private var experiences
     @Environment(\.dynamicTypeSize) private var typeSize
     private var isUser: Bool { entry.role == .user }
@@ -19,106 +21,126 @@ struct CompanionMessageRow: View {
               replyContext == nil, entry.placeID == nil else { return response.isEmpty ? [] : [response] }
         return CompanionReplyLayout.parts(response)
     }
-    private var quotation: CompanionQuotedMessage {
-        .init(entryID: entry.id, role: entry.role,
-              text: String((entry.text.isEmpty ? (entry.attachments?.first?.name ?? "") : entry.text).prefix(600)))
-    }
+    private var hasSources: Bool { !entry.sourceTitles.isEmpty || !entry.mapPlaceIDs.isEmpty }
 
     var body: some View {
-        let parts = self.parts
+        let parts = self.parts.isEmpty ? [""] : self.parts
         return HStack(alignment: .top, spacing: 8) {
             if isUser { Spacer(minLength: typeSize.isAccessibilitySize ? 8 : 30) }
             VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(parts.dropLast().enumerated()), id: \.offset) { index, part in
-                formatted(part).font(.body).lineSpacing(4).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier(index == 0 ? bodyIdentifier : "companion.message.part.\(entry.id).\(index)")
-                    .padding(.horizontal, 14).padding(.vertical, 11)
-                    .background(CompanionHomeStyle.incoming, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                if let quote = entry.quotedMessage {
-                    quoteBlock(quote.text)
-                } else if let replyContext { quoteBlock(replyContext) }
-                ForEach(entry.attachments ?? []) { attachment in
-                    CompanionMediaTile(attachment: attachment) { onMedia(attachment) }
-                    if let text = attachment.extractedText, !text.isEmpty {
-                        DisclosureGroup {
-                            Text(text).font(.subheadline).textSelection(.enabled).padding(.top, 8)
-                                .fixedSize(horizontal: false, vertical: true)
-                        } label: {
-                            Text(companionText("companion.media.extracted", "查看识别文字 · 请核对"))
-                                .frame(minHeight: 44).contentShape(Rectangle())
-                        }.font(.footnote).tint(CompanionHomeStyle.ink)
+                ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
+                    let isLast = index == parts.count - 1
+                    let selectedText = actionText(part, isLast: isLast)
+                    CompanionMessageActionsView(entryID: entry.id, partIndex: index, text: selectedText,
+                        previewQuote: isLast ? (entry.quotedMessage?.text ?? replyContext) : nil,
+                        attachmentNames: isLast ? (entry.attachments ?? []).map(\.name) : [],
+                        isOutgoing: isUser, isActive: isActive,
+                        reactions: entry.reactions(forPart: index), hasSources: hasSources,
+                        onQuote: { onQuote(quotation(partIndex: index, text: selectedText)) },
+                        onReaction: { onReaction(index, $0) }, onSources: onSources) {
+                        bubbleContent(part: part, index: index, isLast: isLast)
                     }
                 }
-                if let last = parts.last {
-                    formatted(last).font(.body).lineSpacing(4).textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier(parts.count == 1 ? bodyIdentifier : "companion.message.part.\(entry.id).\(parts.count - 1)")
-                }
-                if !isUser, let reference = entry.researchReference { TravelResearchCard(reference: reference) }
-                ForEach(entry.mapPlaceIDs.prefix(3), id: \.self) { id in
-                    if let experience = experiences.getExperience(id: id) {
-                    Button { onPlace(id) } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "mappin.and.ellipse").accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(experience.shortName).font(.body.weight(.medium))
-                                Text(companionText("companion.map.showResult", "在地图上看"))
-                                    .font(.footnote).foregroundStyle(CompanionHomeStyle.secondaryInk)
-                            }
-                            Spacer(minLength: 0)
-                            Image(systemName: "chevron.right").font(.footnote).accessibilityHidden(true)
-                        }.frame(minHeight: 44).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                        .accessibilityIdentifier("companion.message.map.\(entry.id).\(id)")
-                    }
-                }
-                if !entry.mapPlaceIDs.isEmpty || entry.sourceTitles.contains(where: { $0.hasPrefix("本轮网页检索") || $0.hasPrefix("工具返回资料") }) {
-                    Button(action: onSources) {
-                        Label(companionText("companion.sources.open", "查看依据"), systemImage: "text.quote")
-                            .font(.footnote).frame(minHeight: 44).contentShape(Rectangle())
-                    }.buttonStyle(.plain).foregroundStyle(CompanionHomeStyle.secondaryInk)
-                        .accessibilityIdentifier("companion.sources.\(entry.id)")
-                }
-                if isUser && (entry.status == .failed || entry.status == .queued) {
-                    Button(action: onRetry) {
-                        Label(companionText("companion.im.retry", "尚未完成 · 重试"), systemImage: "arrow.clockwise")
-                            .font(.subheadline.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityIdentifier("companion.retry.\(entry.id)")
-                }
-                if entry.reaction == "heart" {
-                    Button(action: onReaction) {
-                        Image(systemName: "heart.fill").font(.subheadline).frame(minWidth: 44, minHeight: 44)
-                    }.buttonStyle(.plain).accessibilityLabel(companionText("companion.im.removeHeart", "移除我标记的喜欢"))
-                }
             }
-            .padding(.horizontal, 14).padding(.vertical, 11)
-            .background(isUser ? CompanionHomeStyle.outgoing : CompanionHomeStyle.incoming,
-                        in: RoundedRectangle(cornerRadius: 21, style: .continuous))
-            }
-            .contextMenu {
-                if !entry.sourceTitles.isEmpty {
-                    Button(companionText("companion.sources.open", "查看依据"), systemImage: "text.quote", action: onSources)
-                }
-                Button(companionText("companion.im.heart", "标记喜欢"), systemImage: "heart") { onReaction() }
-                Button(companionText("companion.im.reply", "引用回复"), systemImage: "arrowshape.turn.up.left") { onQuote(quotation) }
-                if !entry.text.isEmpty {
-                    Button(companionText("companion.im.copy", "复制文字"), systemImage: "doc.on.doc") { UIPasteboard.general.string = entry.text }
-                }
-            }
-            .accessibilityActions {
-                if !entry.sourceTitles.isEmpty { Button(companionText("companion.sources.open", "查看依据"), action: onSources) }
-            }
-            .accessibilityAction(named: Text(companionText("companion.im.heart", "标记喜欢"))) { onReaction() }
-            .accessibilityAction(named: Text(companionText("companion.im.reply", "引用回复"))) { onQuote(quotation) }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("companion.message.\(entry.id)")
             if !isUser { Spacer(minLength: typeSize.isAccessibilitySize ? 8 : 30) }
         }
         .foregroundStyle(CompanionHomeStyle.ink)
         .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
+    }
+
+    @ViewBuilder
+    private func bubbleContent(part: String, index: Int, isLast: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if isLast {
+                if let quote = entry.quotedMessage { quoteBlock(quote.text) }
+                else if let replyContext { quoteBlock(replyContext) }
+                ForEach(entry.attachments ?? []) { attachment in
+                    if attachment.kind == .audio {
+                        CompanionAudioMessage(attachment: attachment, isActive: isActive,
+                            isPreparingReply: isUser && (entry.status == .queued || entry.status == .working),
+                            onTranscript: { onTranscript(attachment.id, $0) },
+                            onOpen: { onMedia(attachment) })
+                    } else {
+                        CompanionMediaTile(attachment: attachment) { onMedia(attachment) }
+                            .companionMessageControl()
+                        if let text = attachment.extractedText, !text.isEmpty {
+                            DisclosureGroup {
+                                Text(text).font(.subheadline).padding(.top, 8)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } label: {
+                                Text(companionText("companion.media.extracted", "查看识别文字 · 请核对"))
+                                    .frame(minHeight: 44).contentShape(Rectangle())
+                            }
+                            .font(.footnote).tint(CompanionHomeStyle.ink)
+                            .companionMessageControl()
+                        }
+                    }
+                }
+            }
+            if !part.isEmpty {
+                // Long press has one owner: the bubble's native action menu.
+                formatted(part).font(.body).lineSpacing(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier(index == 0 ? bodyIdentifier : "companion.message.part.\(entry.id).\(index)")
+            }
+            if isLast { trailingContent }
+        }
+    }
+
+    @ViewBuilder
+    private var trailingContent: some View {
+        if !isUser, let reference = entry.researchReference {
+            TravelResearchCard(reference: reference).companionMessageControl()
+        }
+        ForEach(entry.mapPlaceIDs.prefix(3), id: \.self) { id in
+            if let experience = experiences.getExperience(id: id) {
+                Button { onPlace(id) } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "mappin.and.ellipse").accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(experience.shortName).font(.body.weight(.medium))
+                            Text(companionText("companion.map.showResult", "在地图上看"))
+                                .font(.footnote).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.footnote).accessibilityHidden(true)
+                    }.frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("companion.message.map.\(entry.id).\(id)")
+                .companionMessageControl()
+            }
+        }
+        if !entry.mapPlaceIDs.isEmpty || entry.sourceTitles.contains(where: { $0.hasPrefix("本轮网页检索") || $0.hasPrefix("工具返回资料") }) {
+            Button(action: onSources) {
+                Label(companionText("companion.sources.open", "查看依据"), systemImage: "text.quote")
+                    .font(.footnote).frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).foregroundStyle(CompanionHomeStyle.secondaryInk)
+            .accessibilityIdentifier("companion.sources.\(entry.id)")
+            .companionMessageControl()
+        }
+        if isUser && (entry.status == .failed || entry.status == .queued) {
+            Button(action: onRetry) {
+                Label(companionText("companion.im.retry", "尚未完成 · 重试"), systemImage: "arrow.clockwise")
+                    .font(.subheadline.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).accessibilityIdentifier("companion.retry.\(entry.id)")
+            .companionMessageControl()
+        }
+    }
+
+    private func actionText(_ part: String, isLast: Bool) -> String {
+        guard isLast else { return part }
+        let spoken = (entry.attachments ?? []).filter { $0.kind == .audio }.compactMap(\.extractedText)
+            .filter { !$0.isEmpty && $0 != part }
+        return ([part] + spoken).filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+    private func quotation(partIndex: Int, text: String) -> CompanionQuotedMessage {
+        .init(entryID: entry.id, role: entry.role,
+              text: String((text.isEmpty ? (entry.attachments?.first?.name ?? "") : text).prefix(600)), partIndex: partIndex)
     }
     private func quoteBlock(_ text: String) -> some View {
         Text(text).font(.subheadline).lineLimit(3).foregroundStyle(CompanionHomeStyle.secondaryInk)
