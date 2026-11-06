@@ -29,6 +29,7 @@ xcodebuild archive \
   -allowProvisioningUpdates -authenticationKeyPath "$APPLE_KEY_PATH" \
   -authenticationKeyID "$APPLE_KEY_ID" -authenticationKeyIssuerID "$APPLE_ISSUER" \
   CODE_SIGN_STYLE=Automatic "DEVELOPMENT_TEAM=$APPLE_TEAM" \
+  CODE_SIGN_IDENTITY="Apple Development" \
   "MARKETING_VERSION=$RELEASE_VERSION" "CURRENT_PROJECT_VERSION=$RELEASE_BUILD" \
   "ROAMORROW_SOURCE_REVISION=$SOURCE_REVISION"
 xcodebuild -exportArchive -archivePath "$ARTIFACT_ROOT/SoloCompass.xcarchive" \
