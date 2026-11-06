@@ -56,6 +56,10 @@ to the local API and verifies public HTTPS before archiving. Native archive and
 export use `dev-ios-session`, two compiler jobs and a dedicated build worktree;
 other apps, simulators and keychains are not reset. Xcode uses the existing
 Apple team and App Store Connect key for automatic provisioning.
+The archive uses an Apple Development identity with automatic signing; the
+App Store Connect export then applies the distribution signature to the app and
+widget. The project's manual Distribution default must not leak into that
+automatic archive step.
 
 The host resource inspector reports diagnostic warnings with exit code 2;
 those warnings are retained in the artifact's `host-resources.txt`. Other
