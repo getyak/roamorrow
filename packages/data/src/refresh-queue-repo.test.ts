@@ -110,6 +110,24 @@ describe("regional refresh queue persistence", () => {
     });
   });
 
+  it("keeps a refresh on the requested side of the worker's clipped dateline", async () => {
+    const { queue, rows } = isolatedQueue();
+    const east = await queue.enqueue(coverage([179.9999, 10], 100));
+    const west = await queue.enqueue(coverage([-179.9999, 10], 100));
+    expect(rows.size).toBe(2);
+    expect(east.id).not.toBe(west.id);
+    expect(east.query).toEqual({
+      center: [180, 10],
+      radiusMeters: 100,
+      experienceAnchors: [],
+    });
+    expect(west.query).toEqual({
+      center: [-180, 10],
+      radiusMeters: 100,
+      experienceAnchors: [],
+    });
+  });
+
   it("keeps existing place-scoped refresh identity and query semantics", async () => {
     const { queue, rows } = isolatedQueue();
     const request: EnqueueRefreshInput = {

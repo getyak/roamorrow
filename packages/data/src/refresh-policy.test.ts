@@ -132,9 +132,9 @@ describe("regional coverage refresh identity", () => {
     expect(keys.size).toBe(1);
   });
 
-  it("uses one identity for signed zero and the two dateline representations", () => {
+  it("normalizes signed zero but keeps the worker's clipped dateline sides distinct", () => {
     expect(key([-0, 0])).toBe(key([0, -0]));
-    expect(key([180, 10])).toBe(key([-180, 10]));
+    expect(key([180, 10])).not.toBe(key([-180, 10]));
   });
 
   it("deduplicates within a six-hour window and permits a new window", () => {

@@ -141,9 +141,10 @@ export function normalizeCoverageRefreshRegion(value: unknown): CoverageRefreshR
     throw new Error("coverage region must have bounded geographic coordinates and radiusMeters");
   }
   const quantise = (coordinate: number) => Math.round(coordinate * 2000) / 2000 || 0;
-  const longitude = quantise(center[0]);
+  // The worker clips provider bounds at the dateline rather than wrapping them.
+  // Keep east/west identities distinct so normalization cannot move a query across it.
   return {
-    center: [longitude === 180 ? -180 : longitude, quantise(center[1])],
+    center: [quantise(center[0]), quantise(center[1])],
     radiusMeters: Math.round(radiusMeters),
   };
 }
