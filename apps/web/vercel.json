@@ -1,6 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
+  "git": {
+    "deploymentEnabled": {
+      "codex/get-254-region-refresh-dedupe": false
+    }
+  },
   "regions": ["sin1"],
   "functions": {
     "src/app/api/experiences/nearby/route.ts": {

@@ -4,6 +4,7 @@ import type { FeatureKey, JsonValue } from "./evidence";
 import {
   calculateRefreshPriority,
   makeRefreshIdempotencyKey,
+  normalizeCoverageRefreshRegion,
   type RefreshPriorityInput,
   type RefreshReason,
 } from "./refresh-policy";
@@ -27,8 +28,18 @@ export class RefreshQueueRepo {
 
   async enqueue(input: EnqueueRefreshInput): Promise<RefreshJobRow> {
     const now = input.now ?? new Date().toISOString();
+    const region =
+      input.placeId == null && input.reason === "coverage_gap"
+        ? normalizeCoverageRefreshRegion(input.query)
+        : undefined;
+    // The worker must execute the canonical region identified by the unique key,
+    // not whichever sub-cell pan happened to enqueue it first.
+    const query = region
+      ? { ...(input.query as Record<string, JsonValue>), ...region }
+      : input.query;
     const idempotencyKey = makeRefreshIdempotencyKey({
       placeId: input.placeId,
+      region,
       featureKeys: input.featureKeys,
       reason: input.reason,
       bucketSeconds: input.bucketSeconds,
@@ -38,7 +49,7 @@ export class RefreshQueueRepo {
     const row: Database["public"]["Tables"]["refresh_jobs"]["Insert"] = {
       place_id: input.placeId ?? null,
       feature_keys: [...new Set(input.featureKeys)].sort(),
-      query: input.query ?? null,
+      query: query ?? null,
       reason: input.reason,
       urgency: input.urgency,
       priority,
