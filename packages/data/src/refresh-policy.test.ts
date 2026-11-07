@@ -99,3 +99,68 @@ describe("refresh policy", () => {
     expect(first).toBe(second);
   });
 });
+
+describe("regional coverage refresh identity", () => {
+  function key(
+    center: readonly [number, number],
+    radiusMeters = 1500,
+    now = "2026-11-07T01:00:00.000Z",
+  ) {
+    return makeRefreshIdempotencyKey({
+      featureKeys: [],
+      reason: "coverage_gap",
+      bucketSeconds: 6 * 60 * 60,
+      region: { center, radiusMeters },
+      now,
+    });
+  }
+
+  it("does not let a Chiang Mai job suppress Vientiane in the same time bucket", () => {
+    expect(key([98.9853, 18.7883])).not.toBe(key([102.6093, 17.9633]));
+  });
+
+  it("does not let a small-radius job suppress a wider request", () => {
+    expect(key([98.9853, 18.7883], 1500)).not.toBe(key([98.9853, 18.7883], 10000));
+  });
+
+  it("deduplicates sub-cell coordinate and sub-meter radius noise", () => {
+    const keys = new Set(
+      Array.from({ length: 101 }, (_, i) =>
+        key([98.9853 + (i - 50) * 0.0000001, 18.7883], 1500 + i * 0.000001),
+      ),
+    );
+    expect(keys.size).toBe(1);
+  });
+
+  it("normalizes signed zero but keeps the worker's clipped dateline sides distinct", () => {
+    expect(key([-0, 0])).toBe(key([0, -0]));
+    expect(key([180, 10])).not.toBe(key([-180, 10]));
+  });
+
+  it("deduplicates within a six-hour window and permits a new window", () => {
+    const center = [98.9853, 18.7883] as const;
+    expect(key(center, 1500, "2026-11-07T05:59:59.999Z")).toBe(key(center));
+    expect(key(center, 1500, "2026-11-07T06:00:00.000Z")).not.toBe(key(center));
+  });
+
+  it.each([
+    undefined,
+    { center: [98, 18] },
+    { center: ["98", 18], radiusMeters: 1500 },
+    { center: [98, 18, 0], radiusMeters: 1500 },
+    { center: [Number.NaN, 18], radiusMeters: 1500 },
+    { center: [181, 18], radiusMeters: 1500 },
+    { center: [98, 91], radiusMeters: 1500 },
+    { center: [98, 18], radiusMeters: Number.POSITIVE_INFINITY },
+    { center: [98, 18], radiusMeters: 99 },
+    { center: [98, 18], radiusMeters: 10001 },
+  ])("rejects an invalid region instead of creating a global coverage key: %j", (region) => {
+    expect(() =>
+      makeRefreshIdempotencyKey({
+        featureKeys: [],
+        reason: "coverage_gap",
+        region: region as never,
+      }),
+    ).toThrow(/region/i);
+  });
+});

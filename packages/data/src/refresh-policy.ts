@@ -28,6 +28,11 @@ export interface FeatureRefreshDecision {
   readonly explanation: string;
 }
 
+export interface CoverageRefreshRegion {
+  readonly center: readonly [longitude: number, latitude: number];
+  readonly radiusMeters: number;
+}
+
 export function calculateRefreshPriority(input: RefreshPriorityInput): number {
   const demand = probability(input.demandScore, "demandScore");
   const impact = probability(input.decisionImpact, "decisionImpact");
@@ -90,6 +95,7 @@ function hardGapDecision(
 
 export function makeRefreshIdempotencyKey(input: {
   readonly placeId?: string;
+  readonly region?: CoverageRefreshRegion;
   readonly featureKeys: readonly FeatureKey[];
   readonly reason: RefreshReason;
   readonly bucketSeconds?: number;
@@ -104,7 +110,43 @@ export function makeRefreshIdempotencyKey(input: {
   const bucketMs = bucketSeconds * 1000;
   const bucket = new Date(Math.floor(nowMs / bucketMs) * bucketMs).toISOString();
   const features = [...new Set(input.featureKeys)].sort().join(",");
-  return [input.placeId ?? "region", features || "coverage", input.reason, bucket].join(":");
+  let scope = input.placeId ?? "region";
+  if (input.placeId == null && input.reason === "coverage_gap") {
+    const region = normalizeCoverageRefreshRegion(input.region);
+    scope = `region-v2:${region.center[0]}:${region.center[1]}:${region.radiusMeters}`;
+  }
+  return [scope, features || "coverage", input.reason, bucket].join(":");
+}
+
+/** Match the map's ~55m cache cells; store this same region in the queued query. */
+export function normalizeCoverageRefreshRegion(value: unknown): CoverageRefreshRegion {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("coverage region requires a center and radiusMeters");
+  }
+  const { center, radiusMeters } = value as Record<string, unknown>;
+  if (
+    !Array.isArray(center) ||
+    center.length !== 2 ||
+    typeof center[0] !== "number" ||
+    typeof center[1] !== "number" ||
+    !Number.isFinite(center[0]) ||
+    !Number.isFinite(center[1]) ||
+    Math.abs(center[0]) > 180 ||
+    Math.abs(center[1]) > 90 ||
+    typeof radiusMeters !== "number" ||
+    !Number.isFinite(radiusMeters) ||
+    radiusMeters < 100 ||
+    radiusMeters > 10000
+  ) {
+    throw new Error("coverage region must have bounded geographic coordinates and radiusMeters");
+  }
+  const quantise = (coordinate: number) => Math.round(coordinate * 2000) / 2000 || 0;
+  // The worker clips provider bounds at the dateline rather than wrapping them.
+  // Keep east/west identities distinct so normalization cannot move a query across it.
+  return {
+    center: [quantise(center[0]), quantise(center[1])],
+    radiusMeters: Math.round(radiusMeters),
+  };
 }
 
 function probability(value: number, label: string): number {
