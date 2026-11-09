@@ -2,12 +2,11 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "outDir": "./dist",
-    "declaration": true
+    "declaration": true,
+    "rootDir": "../.."
   },
-  // `rootDir` is intentionally omitted: city-brief-core.test.ts imports the
-  // shared pure core from ../../infra/supabase/functions/_shared (single source
-  // of truth lives there, deployed to Deno), which sits outside src/. This
-  // package is consumed as source (main → src/index.ts) and never emitted to
-  // dist, so relaxing rootDir has no build-output impact.
+  // Tests import the shared Deno core outside this package. Make their common
+  // repository root explicit for TypeScript 7. The package is consumed from
+  // src/index.ts and checked with --noEmit, so this does not move build output.
   "include": ["src/**/*"]
 }

@@ -1,0 +1,19 @@
+{
+  "name": "@solo-compass/web-lint",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Web lint tooling with the supported TypeScript 6 compiler API",
+  "exports": {
+    "./config": "./eslint.config.mjs"
+  },
+  "scripts": {
+    "test": "node --test test.mjs"
+  },
+  "dependencies": {
+    "eslint": "9.39.4",
+    "eslint-config-next": "16.4.5",
+    "next": "16.4.5",
+    "typescript": "npm:@typescript/typescript6@6.0.2"
+  }
+}

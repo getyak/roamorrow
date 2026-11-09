@@ -13,6 +13,8 @@ if (
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  // TypeScript 7 exposes its supported compiler through the CLI.
+  experimental: { useTypeScriptCli: true },
   output: "standalone",
   outputFileTracingRoot: path.join(process.cwd(), "../.."),
   ...(releaseRevision ? { generateBuildId: async () => releaseRevision } : {}),

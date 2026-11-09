@@ -33,6 +33,10 @@ test("the web compiler passes Next.js preflight and still rejects type errors", 
           throw new Error("The web production config must enforce type errors");
         }
         const useTypeScriptCli = Boolean(config.experimental.useTypeScriptCli);
+        const expectedVersion = require(${JSON.stringify(web.resolve("typescript/package.json"))}).version;
+        if (!useTypeScriptCli || expectedVersion !== "7.0.2") {
+          throw new Error("The web production config must use the actual TypeScript 7.0.2 CLI");
+        }
         process.chdir(${JSON.stringify(fixture)});
         const { result, version, typeCheckMode } = await verifyAndRunTypeScript({
           dir: process.cwd(), distDir: ".next", cacheDir: process.cwd() + "/.next/cache",
@@ -43,7 +47,7 @@ test("the web compiler passes Next.js preflight and still rejects type errors", 
           hasAppDir: true, hasPagesDir: false, useTypeScriptCli,
         });
         const expectedMode = useTypeScriptCli ? "typescript-cli" : "typescript-api";
-        if (!result || !version || typeCheckMode !== expectedMode ||
+        if (!result || version !== expectedVersion || typeCheckMode !== expectedMode ||
             (!useTypeScriptCli && !(result.inputFilesCount > 0))) {
           throw new Error("Next did not run the selected TypeScript checker");
         }
@@ -61,7 +65,7 @@ test("the web compiler passes Next.js preflight and still rejects type errors", 
     const valid = check();
     assert.ifError(valid.error);
     assert.equal(valid.status, 0, `${valid.stdout}\n${valid.stderr}`);
-    assert.match(valid.stdout, /NEXT_TYPECHECK_OK:typescript-(api|cli)/);
+    assert.match(valid.stdout, /NEXT_TYPECHECK_OK:typescript-cli/);
 
     writeFileSync(join(fixture, "sample.ts"), "export const label: string = 42;\n");
     const invalid = check();
