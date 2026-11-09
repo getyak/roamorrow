@@ -44,6 +44,9 @@ jobs:
       - name: browser security regressions
         run: pnpm --filter @solo-compass/web security:browser
 
+      - name: web ESLint
+        run: pnpm --filter @solo-compass/web lint
+
       - name: typecheck
         run: pnpm typecheck
 
