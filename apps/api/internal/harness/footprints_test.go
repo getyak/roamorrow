@@ -1,0 +1,145 @@
+package harness
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"image"
+	"image/jpeg"
+	"net/http/httptest"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+)
+
+func TestFootprintsLiveChain(t *testing.T) {
+	dsn := os.Getenv("FOOTPRINTS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("requires a dedicated PostgreSQL database with footprint migrations")
+	}
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal("cannot open test database")
+	}
+	defer db.Close()
+	gin.SetMode(gin.TestMode)
+	const owner = "c52f1cf1-c17e-455c-a88e-b91220140294"
+	const other = "01e77b6b-1b47-4fad-a7e0-ceaf676ec967"
+	const entry = "d8209ac2-336a-46c2-a741-06c1dee02322"
+	const photo = "c4222f44-4960-4b74-8c84-5a09551a8f6a"
+	const segment = "0a9873c2-cc3a-4604-874a-7eccd2ab47c5"
+	t.Cleanup(func() {
+		for _, table := range []string{"harness.footprint_grants", "harness.footprints"} {
+			cleanup, err := sql.Open("postgres", dsn)
+			if err == nil {
+				_, _ = cleanup.Exec("DELETE FROM "+table+" WHERE user_id IN ($1,$2)", owner, other)
+				_ = cleanup.Close()
+			}
+		}
+	})
+	s := NewServer(Config{}, NewPostgresStore(db))
+	s.verifier = &fakeVerifier{tokens: map[string]Identity{"owner": {ID: owner}, "other": {ID: other}}}
+	r := gin.New()
+	s.Register(r)
+	post := func(method, path, auth string, body any, status int) map[string]any {
+		t.Helper()
+		input, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(method, path, bytes.NewReader(input))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("Authorization", "Bearer "+auth)
+		out := httptest.NewRecorder()
+		r.ServeHTTP(out, req)
+		if out.Code != status {
+			t.Fatalf("%s %s returned %d, expected %d", method, path, out.Code, status)
+		}
+		var decoded map[string]any
+		if err := json.Unmarshal(out.Body.Bytes(), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		return decoded
+	}
+	grant := func(auth string, raw bool) string {
+		return post("POST", "/v1/footprints/grant", auth, gin.H{"raw_tracks": raw, "photo_previews": raw}, 200)["token"].(string)
+	}
+	rpc := func(auth, tool string, args any) map[string]any {
+		return post("POST", "/mcp/footprints", auth, gin.H{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": gin.H{"name": tool, "arguments": args}}, 200)["result"].(map[string]any)
+	}
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	millis := now.Add(-time.Minute).UnixMilli()
+	lat, lon := 18.79, 98.99
+	point := footprint{ID: entry, Kind: "point", At: millis, Latitude: &lat, Longitude: &lon, Segment: segment, Version: 1}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 8, 8)), nil); err != nil {
+		t.Fatal(err)
+	}
+	p := footprint{ID: photo, Kind: "photo", At: millis, Preview: buf.Bytes(), Version: 1}
+	batch := gin.H{"records": []footprint{point, p}}
+	post("POST", "/v1/footprints/sync", "owner", batch, 200)
+	post("POST", "/v1/footprints/sync", "owner", batch, 200)
+	read := gin.H{"from": now.Add(-time.Hour), "to": now.Add(time.Hour)}
+	first := grant("owner", false)
+	firstFeed := rpc(first, "list_footprint_changes", gin.H{"cursor": "0"})["structuredContent"].(map[string]any)
+	firstRecords := firstFeed["records"].([]any)
+	if len(firstRecords) != 1 || firstRecords[0].(map[string]any)["id"] != photo || firstRecords[0].(map[string]any)["preview"] != nil {
+		t.Fatal("default feed crossed its grant scope or included thumbnail bytes")
+	}
+	if rpc(first, "list_track_points", read)["isError"] != true {
+		t.Fatal("default grant exposed exact track points")
+	}
+	if rpc(first, "get_photo_preview", gin.H{"id": photo})["isError"] != true {
+		t.Fatal("default grant exposed image")
+	}
+	second := grant("owner", true)
+	digest := sha256.Sum256([]byte(second))
+	var persistent bool
+	if err := db.QueryRow(`SELECT expires_at IS NULL FROM harness.footprint_grants WHERE digest=$1`, digest[:]).Scan(&persistent); err != nil || !persistent {
+		t.Fatal("grant must survive calendar expiry and process restart")
+	}
+	page := rpc(second, "list_footprint_changes", gin.H{"cursor": "0", "limit": 1})["structuredContent"].(map[string]any)
+	if len(page["records"].([]any)) != 1 || page["has_more"] != true {
+		t.Fatal("feed must page without losing later changes")
+	}
+	snapshot := rpc(second, "list_footprint_changes", gin.H{})["structuredContent"].(map[string]any)
+	if len(snapshot["records"].([]any)) != 0 {
+		t.Fatal("a new live reader must start at the current cursor")
+	}
+	rows := rpc(second, "list_track_points", read)["structuredContent"].(map[string]any)["records"].([]any)
+	if len(rows) != 1 || rows[0].(map[string]any)["id"] != entry {
+		t.Fatal("track sync or replay failed")
+	}
+	content := rpc(second, "get_photo_preview", gin.H{"id": photo})["content"].([]any)
+	if len(content) != 2 || content[1].(map[string]any)["data"] != base64.StdEncoding.EncodeToString(buf.Bytes()) {
+		t.Fatal("photo preview did not round-trip")
+	}
+	otherGrant := grant("other", true)
+	otherFeed := rpc(otherGrant, "list_footprint_changes", gin.H{"cursor": "0"})["structuredContent"].(map[string]any)
+	if len(otherFeed["records"].([]any)) != 0 {
+		t.Fatal("feed crossed owner boundary")
+	}
+	if rpc(otherGrant, "get_photo_preview", gin.H{"id": photo})["isError"] != true {
+		t.Fatal("photo crossed owner boundary")
+	}
+	p.Deleted, p.Version, p.Preview = true, 2, nil
+	post("POST", "/v1/footprints/sync", "owner", gin.H{"records": []footprint{p}}, 200)
+	post("POST", "/v1/footprints/sync", "owner", batch, 200)
+	updates := rpc(second, "list_footprint_changes", gin.H{"cursor": snapshot["next_cursor"]})["structuredContent"].(map[string]any)
+	changes := updates["records"].([]any)
+	if len(changes) != 1 || changes[0].(map[string]any)["deleted"] != true || changes[0].(map[string]any)["id"] != photo {
+		t.Fatal("resuming from cursor missed the photo removal or emitted a replay")
+	}
+	if rpc(second, "get_photo_preview", gin.H{"id": photo})["isError"] != true {
+		t.Fatal("old upload resurrected the photo")
+	}
+	post("POST", "/mcp/footprints", first, gin.H{"jsonrpc": "2.0", "id": 1, "method": "ping"}, 401)
+	post("DELETE", "/v1/footprints/grant", "owner", nil, 200)
+	post("POST", "/mcp/footprints", second, gin.H{"jsonrpc": "2.0", "id": 1, "method": "ping"}, 401)
+}

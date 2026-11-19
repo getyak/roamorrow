@@ -66,6 +66,7 @@ private struct CompanionNearbyMap: View {
     @State private var searchQuery = ""
     @State private var showsSearch = false
     @State private var searchTask: Task<Void, Never>?
+    @State private var showFootprints = false
     @State private var workspaceHeaderHeight: CGFloat = 160
     @State private var mapControlsHeight: CGFloat = 44
     @State private var selectedPlaceID: String?
@@ -183,6 +184,7 @@ private struct CompanionNearbyMap: View {
                 guard locationRequested else { return }
                 if phase == .active && isActive { location.startUpdating() } else { location.stopUpdating() }
             }
+            .sheet(isPresented: $showFootprints) { FootprintJournalView() }
             .onDisappear { searchTask?.cancel(); restoreControls?.cancel(); if locationRequested { location.stopUpdating() } }
             .onChange(of: location.currentLocation) { _, value in
                 guard isActive, scenePhase == .active, locationRequested, let value else { return }
@@ -300,6 +302,16 @@ private struct CompanionNearbyMap: View {
             HStack {
                 cityButton.padding(.horizontal, 14).companionGlass(in: Capsule())
                 Spacer(minLength: 8)
+                Button {
+                    showFootprints = true
+                } label: {
+                    Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
+                        .font(.system(size: 19))
+                        .frame(width: 44, height: 44).companionGlass(in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(FootprintText.text("title"))
+                .accessibilityIdentifier("companion.map.footprints")
                 Button {
                     showsSearch.toggle()
                     if !showsSearch {
