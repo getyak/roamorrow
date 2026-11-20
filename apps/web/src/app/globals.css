@@ -1,3 +1,5 @@
+@import url("https://fonts.googleapis.com/css2?family=Karla:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Literata:ital,wght@0,400;0,500;0,600;1,400;1,500&display=swap");
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -11,8 +13,6 @@
    Cream/paper surfaces retain CT ancestry. Marketing and /app share
    the teal interaction accent; native CT is outside this Web change.
    ============================================================ */
-
-@import url("https://fonts.googleapis.com/css2?family=Karla:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Literata:ital,wght@0,400;0,500;0,600;1,400;1,500&display=swap");
 
 :root {
   /* ---------- Warm-amber base (CT.bg* / CT.surface*) ---------- */
