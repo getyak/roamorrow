@@ -20,7 +20,10 @@ if [[ -n "${TRAVEL_GO_BIN:-}" ]]; then
   [[ "$TRAVEL_GO_BIN" == /* && -x "$TRAVEL_GO_BIN" ]] || { echo 'An absolute Go executable is required' >&2; exit 64; }
   REQUIRED_GO="$(awk '$1 == "go" {print $2}' "$BUILD_ROOT/apps/api/go.mod")"
   [[ "$(GOTOOLCHAIN=local "$TRAVEL_GO_BIN" env GOVERSION)" == "go$REQUIRED_GO" ]] || { echo 'Host Go version differs from go.mod' >&2; exit 65; }
-  RUNTIME_BASE='alpine@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b'
+  PREBUILT_DOCKERFILE="$BUILD_ROOT/apps/api/Dockerfile.prebuilt"
+  git -C "$ROOT" show "$SOURCE_REVISION:deploy/Dockerfile.travel-prebuilt" > "$PREBUILT_DOCKERFILE"
+  RUNTIME_BASE="$(awk 'toupper($1) == "FROM" { print (NF == 2 ? $2 : $0) }' "$PREBUILT_DOCKERFILE")"
+  [[ "$RUNTIME_BASE" =~ ^alpine@sha256:[0-9a-f]{64}$ ]] || { echo 'Prebuilt Dockerfile must name one digest-pinned Alpine base' >&2; exit 65; }
   docker image inspect "$RUNTIME_BASE" >/dev/null
   docker run --rm --network none "$RUNTIME_BASE" test -s /etc/ssl/cert.pem
   TARGET_ARCH="$(docker info --format '{{.Architecture}}')"
@@ -28,8 +31,7 @@ if [[ -n "${TRAVEL_GO_BIN:-}" ]]; then
   (cd "$BUILD_ROOT/apps/api" && GOWORK=off GOENV=off GOFLAGS= GOTOOLCHAIN=local "$TRAVEL_GO_BIN" mod verify)
   (cd "$BUILD_ROOT/apps/api" && GOWORK=off GOENV=off GOFLAGS= GOTOOLCHAIN=local GOMAXPROCS=2 CGO_ENABLED=0 GOOS=linux GOARCH="$TARGET_ARCH" \
     "$TRAVEL_GO_BIN" build -mod=readonly -p 2 -trimpath -ldflags "-X main.buildRevision=$SOURCE_REVISION" -o api-server .)
-  git -C "$ROOT" show "$SOURCE_REVISION:deploy/Dockerfile.travel-prebuilt" > "$BUILD_ROOT/apps/api/Dockerfile.prebuilt"
-  docker build --pull=false --network=none -f "$BUILD_ROOT/apps/api/Dockerfile.prebuilt" \
+  docker build --pull=false --network=none -f "$PREBUILT_DOCKERFILE" \
     -t "roamorrow-travel-api:$SOURCE_REVISION" "$BUILD_ROOT/apps/api"
 else
   docker build --build-arg "SOURCE_REVISION=$SOURCE_REVISION" -t "roamorrow-travel-api:$SOURCE_REVISION" "$BUILD_ROOT/apps/api"
