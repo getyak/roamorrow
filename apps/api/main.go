@@ -47,14 +47,15 @@ func main() {
 	if cfg.DatabaseDSN != "" {
 		hdb, err := harness.OpenHarnessDB(cfg.DatabaseDSN)
 		if err != nil {
-			log.Printf("warn: harness database unavailable (%v) — harness endpoints will return 503", err)
-		} else {
-			if err := migrate.Run(hdb, cfg.MigrationsDir); err != nil {
-				log.Fatalf("harness migrations failed: %v", err)
-			}
-			store = harness.NewPostgresStore(hdb)
-			privateDB = hdb
+			// The supervisor retries startup if PostgreSQL is still coming up.
+			// Staying alive here would leave the API permanently without its store.
+			log.Fatal("configured harness database is not reachable")
 		}
+		if err := migrate.Run(hdb, cfg.MigrationsDir); err != nil {
+			log.Fatalf("harness migrations failed: %v", err)
+		}
+		store = harness.NewPostgresStore(hdb)
+		privateDB = hdb
 	}
 
 	srv := harness.NewServer(cfg, store)
