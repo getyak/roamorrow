@@ -418,6 +418,7 @@ extension LocationService: CLLocationManagerDelegate {
         }
     }
 
+    /// Records fresh samples under the manager's current permission and precision.
     public func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         Task { @MainActor in
             let status = self.manager.authorizationStatus
