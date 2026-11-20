@@ -23,6 +23,7 @@ struct CompanionHomeView: View {
     @State private var composerID = UUID()
     @State private var focusComposer = false
     @State private var keyboardVisible = false
+    @State private var composerFocused = false
     @State private var mediaAudio = CompanionAudioSession()
     @State private var messageTranscriber = CompanionAudioTranscriber()
     @State private var recordAfterDismiss = false
@@ -183,6 +184,8 @@ struct CompanionHomeView: View {
         @Bindable var store = store
         return VStack(spacing: 0) {
             header
+                .contentShape(Rectangle())
+                .simultaneousGesture(dismissKeyboardOnConversationTap)
             if let returnNotice {
                 HStack {
                     Text(returnNotice).font(.footnote)
@@ -197,6 +200,8 @@ struct CompanionHomeView: View {
                     .frame(width: viewport.size.width, height: viewport.size.height)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .simultaneousGesture(dismissKeyboardOnConversationTap)
             if store.nextTurnResearchReference != nil {
                 HStack {
                     Label(travelText("travel.composerScope", "下一条消息用于这份旅行研究"), systemImage: "text.book.closed").font(.footnote)
@@ -211,10 +216,20 @@ struct CompanionHomeView: View {
                     await store.send()
                 } }, onCancel: { store.cancel() }, store: store,
                 onAddMedia: { sheet = .addMedia }, onOpenMedia: openMedia,
-                focusOnAppear: focusComposer, onFocusChange: { focused in if focused { focusComposer = false } })
+                focusOnAppear: focusComposer, onFocusChange: { focused in
+                    composerFocused = focused
+                    if focused { focusComposer = false }
+                })
                 .id(composerID)
         }
         .background(CompanionHomeStyle.paper.ignoresSafeArea(edges: .top))
+    }
+
+    private var dismissKeyboardOnConversationTap: some Gesture {
+        TapGesture().onEnded {
+            guard keyboardVisible || composerFocused else { return }
+            dismissKeyboard(reason: "conversation-tap")
+        }
     }
 
     private var header: some View {
@@ -304,8 +319,10 @@ struct CompanionHomeView: View {
 
     private func dismissKeyboard(reason: String) {
         traceHomeInput("dismiss-keyboard-" + reason)
+        focusComposer = false
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         keyboardVisible = false
+        composerFocused = false
     }
 
     private func traceHomeInput(_ event: String) {
