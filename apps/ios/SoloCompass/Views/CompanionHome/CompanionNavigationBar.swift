@@ -29,7 +29,7 @@ struct CompanionNavigationBar: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 2) {
             ForEach(CompanionPrimaryTab.allCases) { tab in
                 let selected = selection == tab
                 Button {
@@ -38,10 +38,12 @@ struct CompanionNavigationBar: View {
                     onSelect(tab)
                 } label: {
                     Image(systemName: tab.symbol)
-                    .font(.system(size: 19, weight: selected ? .semibold : .regular))
+                    .font(.system(size: 18, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? CompanionHomeStyle.ink : CompanionHomeStyle.secondaryInk)
-                    .frame(maxWidth: .infinity, minHeight: typeSize.isAccessibilitySize ? 48 : 44)
-                    .background(CompanionHomeStyle.accent.opacity(selected ? 0.12 : 0), in: Capsule())
+                    .frame(maxWidth: .infinity)
+                    .frame(height: typeSize.isAccessibilitySize ? 44 : 38)
+                    .background(CompanionHomeStyle.accent.opacity(selected ? 0.14 : 0), in: Capsule())
+                    .frame(minWidth: 44, minHeight: typeSize.isAccessibilitySize ? 48 : 44)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -51,12 +53,13 @@ struct CompanionNavigationBar: View {
                 .accessibilityIdentifier("companion.surface.\(tab.rawValue)")
             }
         }
-        .padding(3)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 1)
         .companionGlass(in: Capsule())
         .overlay(Capsule().strokeBorder(CompanionHomeStyle.line, lineWidth: 0.5))
-        .frame(maxWidth: 320)
-        .padding(.horizontal, 20)
-        .padding(.top, 2).padding(.bottom, 4)
+        .frame(maxWidth: typeSize.isAccessibilitySize ? 260 : 226)
+        .padding(.horizontal, 12)
+        .padding(.top, 4).padding(.bottom, 4)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("companion.navigation")
     }

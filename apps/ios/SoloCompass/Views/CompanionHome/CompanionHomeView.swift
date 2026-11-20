@@ -23,54 +23,59 @@ struct CompanionHomeView: View {
     @State private var composerID = UUID()
     @State private var focusComposer = false
     @State private var keyboardVisible = false
+    @State private var composerFocused = false
     @State private var mediaAudio = CompanionAudioSession()
     @State private var messageTranscriber = CompanionAudioTranscriber()
     @State private var recordAfterDismiss = false
     @State private var routeSession = CompanionRouteSession()
     @State private var returnNotice: String?
 
+    private var isEditingConversation: Bool {
+        surface == .now && (keyboardVisible || composerFocused)
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            // Hidden tabs keep their state, but must not determine the host's
-            // ideal height through a long lazy conversation during tab changes.
-            GeometryReader { viewport in
-                ZStack {
-                    CompanionHomeStyle.paper.ignoresSafeArea()
-                    // The same view/model stay mounted through every tab switch.
-                    CompanionNearbyView(sheet: $sheet, store: store, routeSession: routeSession,
-                        isActive: surface == .nearby, onModelReady: configureTools,
-                        onConversation: { selectTab(.now) }, onReturnToSource: returnToSource,
-                        onAskPlace: askAboutPlace, onAskArea: askAboutArea, messageRevealToken: mapRevealToken)
-                        .opacity(surface == .nearby ? 1 : 0)
-                        .allowsHitTesting(surface == .nearby)
-                        .accessibilityHidden(surface != .nearby)
-                    conversationSurface
-                        .opacity(surface == .now ? 1 : 0)
-                        .allowsHitTesting(surface == .now)
-                        .accessibilityHidden(surface != .now)
-                    if visitedTabs.contains(.itinerary) {
-                        ItineraryListView(sourceCityCode: mapModel?.selectedCity)
-                            .toolbar {
-                                ToolbarItem(placement: .topBarLeading) {
-                                    Button(companionText("companion.journey.open", "行程与约定")) { sheet = .journey }
-                                }
+        // Hidden tabs keep their state, but must not determine the host's
+        // ideal height through a long lazy conversation during tab changes.
+        GeometryReader { viewport in
+            ZStack {
+                CompanionHomeStyle.paper.ignoresSafeArea()
+                // The same view/model stay mounted through every tab switch.
+                CompanionNearbyView(sheet: $sheet, store: store, routeSession: routeSession,
+                    isActive: surface == .nearby, onModelReady: configureTools,
+                    onConversation: { selectTab(.now) }, onReturnToSource: returnToSource,
+                    onAskPlace: askAboutPlace, onAskArea: askAboutArea, messageRevealToken: mapRevealToken)
+                    .opacity(surface == .nearby ? 1 : 0)
+                    .allowsHitTesting(surface == .nearby)
+                    .accessibilityHidden(surface != .nearby)
+                conversationSurface
+                    .opacity(surface == .now ? 1 : 0)
+                    .allowsHitTesting(surface == .now)
+                    .accessibilityHidden(surface != .now)
+                if visitedTabs.contains(.itinerary) {
+                    ItineraryListView(sourceCityCode: mapModel?.selectedCity)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button(companionText("companion.journey.open", "行程与约定")) { sheet = .journey }
                             }
-                            .opacity(surface == .itinerary ? 1 : 0)
-                            .allowsHitTesting(surface == .itinerary)
-                            .accessibilityHidden(surface != .itinerary)
-                    }
-                    if visitedTabs.contains(.me) {
-                        MeSheet(embedded: true, onOpenSettings: { sheet = .settings }, onExplore: { selectTab(.nearby) })
-                            .opacity(surface == .me ? 1 : 0)
-                            .allowsHitTesting(surface == .me)
-                            .accessibilityHidden(surface != .me)
-                    }
+                        }
+                        .opacity(surface == .itinerary ? 1 : 0)
+                        .allowsHitTesting(surface == .itinerary)
+                        .accessibilityHidden(surface != .itinerary)
                 }
-                .frame(width: viewport.size.width, height: viewport.size.height)
+                if visitedTabs.contains(.me) {
+                    MeSheet(embedded: true, onOpenSettings: { sheet = .settings }, onExplore: { selectTab(.nearby) })
+                        .opacity(surface == .me ? 1 : 0)
+                        .allowsHitTesting(surface == .me)
+                        .accessibilityHidden(surface != .me)
+                }
             }
-            if !keyboardVisible {
+            .frame(width: viewport.size.width, height: viewport.size.height)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !keyboardVisible && !isEditingConversation {
                 CompanionNavigationBar(selection: surface, onSelect: selectTab)
-                    .background(surface == .nearby ? Color.clear : CompanionHomeStyle.paper)
+                    .background(surface == .me || surface == .itinerary ? CompanionHomeStyle.paper : Color.clear)
             }
         }
         .background(CompanionHomeStyle.paper.ignoresSafeArea(edges: .bottom))
@@ -183,6 +188,8 @@ struct CompanionHomeView: View {
         @Bindable var store = store
         return VStack(spacing: 0) {
             header
+                .contentShape(Rectangle())
+                .simultaneousGesture(dismissKeyboardOnConversationTap)
             if let returnNotice {
                 HStack {
                     Text(returnNotice).font(.footnote)
@@ -193,10 +200,16 @@ struct CompanionHomeView: View {
             // Keep long-history layout inside the space left by the header and composer.
             GeometryReader { viewport in
                 CompanionConversation(store: store, isActive: surface == .now && sheet == nil && scenePhase != .background, onSources: { sheet = .sources($0) },
-                    onPlace: showMessageOnMap, onCommitments: { sheet = .journey }, onMedia: openMedia)
+                    onPlace: showMessageOnMap, onCommitments: { sheet = .journey }, onMedia: openMedia,
+                    onQuote: { quote in
+                        store.setDraftQuote(quote)
+                        focusComposer = true
+                    })
                     .frame(width: viewport.size.width, height: viewport.size.height)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .simultaneousGesture(dismissKeyboardOnConversationTap)
             if store.nextTurnResearchReference != nil {
                 HStack {
                     Label(travelText("travel.composerScope", "下一条消息用于这份旅行研究"), systemImage: "text.book.closed").font(.footnote)
@@ -209,12 +222,22 @@ struct CompanionHomeView: View {
                 onSend: { Task {
                     guard surface == .now, sheet == nil, scenePhase == .active else { return }
                     await store.send()
-                } }, onCancel: { store.cancel() }, store: store,
+                } }, onCancel: { store.cancel() }, store: store, companionName: preferences.agentIdentity.displayName,
                 onAddMedia: { sheet = .addMedia }, onOpenMedia: openMedia,
-                focusOnAppear: focusComposer, onFocusChange: { focused in if focused { focusComposer = false } })
+                focusOnAppear: focusComposer, onFocusChange: { focused in
+                    composerFocused = focused
+                    if focused { focusComposer = false }
+                })
                 .id(composerID)
         }
         .background(CompanionHomeStyle.paper.ignoresSafeArea(edges: .top))
+    }
+
+    private var dismissKeyboardOnConversationTap: some Gesture {
+        TapGesture().onEnded {
+            guard keyboardVisible || composerFocused else { return }
+            dismissKeyboard(reason: "conversation-tap")
+        }
     }
 
     private var header: some View {
@@ -222,7 +245,7 @@ struct CompanionHomeView: View {
             HStack {
                 headerActions
                 Spacer(minLength: 0)
-                if keyboardVisible {
+                if isEditingConversation {
                     Button { dismissKeyboard(reason: "header-keyboard") } label: {
                         Image(systemName: "keyboard.chevron.compact.down")
                             .frame(width: 44, height: 44).contentShape(Circle())
@@ -304,8 +327,10 @@ struct CompanionHomeView: View {
 
     private func dismissKeyboard(reason: String) {
         traceHomeInput("dismiss-keyboard-" + reason)
+        focusComposer = false
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         keyboardVisible = false
+        composerFocused = false
     }
 
     private func traceHomeInput(_ event: String) {

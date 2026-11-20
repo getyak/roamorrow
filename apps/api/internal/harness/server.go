@@ -83,6 +83,7 @@ func (s *Server) Register(r *gin.Engine) {
 	// Travel research has its own versioned wire contract and trusted UI
 	// commands. The frozen read-only onboarding MCP catalog is unchanged.
 	s.registerTravel(r)
+	s.registerFootprints(r)
 }
 
 // checkOrigin validates browser Origin headers on /mcp against the configured

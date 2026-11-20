@@ -33,12 +33,12 @@ final class CompanionPhotoLibrary {
         refresh()
     }
 
-    static func thumbnail(_ asset: PHAsset) async throws -> UIImage {
-        let options = PHImageRequestOptions()
-        options.deliveryMode = .highQualityFormat
-        options.resizeMode = .fast
-        options.isNetworkAccessAllowed = false
+    nonisolated static func thumbnail(_ asset: PHAsset) async throws -> UIImage {
         return try await CompanionPhotoRequest<UIImage>().value { finish in
+            let options = PHImageRequestOptions()
+            options.deliveryMode = .highQualityFormat
+            options.resizeMode = .fast
+            options.isNetworkAccessAllowed = false
             let manager = PHImageManager.default()
             let id = manager.requestImage(for: asset, targetSize: CGSize(width: 224, height: 224),
                 contentMode: .aspectFill, options: options) { image, info in
@@ -50,11 +50,11 @@ final class CompanionPhotoLibrary {
     }
 
     static func original(_ asset: PHAsset) async throws -> Data {
-        let options = PHImageRequestOptions()
-        options.deliveryMode = .highQualityFormat
-        options.version = .current
-        options.isNetworkAccessAllowed = true
         return try await CompanionPhotoRequest<Data>().value { finish in
+            let options = PHImageRequestOptions()
+            options.deliveryMode = .highQualityFormat
+            options.version = .current
+            options.isNetworkAccessAllowed = true
             let manager = PHImageManager.default()
             let id = manager.requestImageDataAndOrientation(for: asset, options: options) { data, _, _, info in
                 if let data {
