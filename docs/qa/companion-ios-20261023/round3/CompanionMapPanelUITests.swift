@@ -547,3 +547,45 @@ final class CompanionMapPanelUITests: XCTestCase {
         capture("33-maximum-conversation-text-tail")
     }
 }
+
+@MainActor
+final class FootprintMapCameraUITests: XCTestCase {
+    func testLocationCentersAndFootprintPinchKeepsMapInteractive() {
+        let app = XCUIApplication(bundleIdentifier: "com.solocompass.app")
+        app.launchArguments = [
+            "-devSkipOnboarding", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+            "-uiTestBypassLocationPrompt", "-startCity", "cmi",
+        ]
+        app.launchEnvironment = ["FF_CONTINUOUS_COMPANION": "1"]
+        app.launch()
+        func item(_ id: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(identifier: id).firstMatch
+        }
+        let nearby = item("companion.surface.nearby")
+        XCTAssertTrue(nearby.waitForExistence(timeout: 20))
+        nearby.tap()
+        let map = item("companion.nearby.map")
+        let dot = item("companion.map.currentPosition")
+        XCTAssertTrue(map.waitForExistence(timeout: 10))
+        XCTAssertTrue(dot.waitForExistence(timeout: 10))
+        let onCenter = NSPredicate { _, _ in
+            abs(map.frame.midX - dot.frame.midX) < 24 && abs(map.frame.midY - dot.frame.midY) < 35
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: onCenter, object: nil)], timeout: 8), .completed)
+
+        let footprints = item("companion.map.footprints")
+        XCTAssertTrue(footprints.waitForExistence(timeout: 8))
+        footprints.tap()
+        let trailMap = item("companion.map.footprintLayer")
+        XCTAssertTrue(trailMap.waitForExistence(timeout: 8))
+        trailMap.pinch(withScale: 1.8, velocity: 1)
+        XCTAssertTrue(trailMap.exists)
+        trailMap.pinch(withScale: 0.6, velocity: -1)
+        XCTAssertTrue(trailMap.exists)
+        let locate = item("companion.map.footprints.locate")
+        XCTAssertTrue(locate.waitForExistence(timeout: 8))
+        locate.tap()
+        XCTAssertTrue(item("companion.map.currentPosition").waitForExistence(timeout: 8))
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+}

@@ -14,6 +14,9 @@ public struct ItineraryListView: View {
     @State private var itineraries: [Itinerary] = []
     @State private var showingCreateForm = false
     @State private var showingMuse = false
+    @State private var plannerScenario: TripAgentScenario?
+    @State private var pendingSavedTripID: String?
+    @State private var openedTripID: String?
     @State private var tripStore: TripWorkspace?
     @State private var sampleFailed = false
     @State private var tripToDelete: TripRecord?
@@ -41,8 +44,11 @@ public struct ItineraryListView: View {
         NavigationStack {
             Group {
                 if itineraries.isEmpty && trips.isEmpty {
-                    EmptyItineraryView(onCreate: { if workspace != nil { showingMuse = true } else { showingCreateForm = true } })
-                        .transition(.scale(scale: 0.85).combined(with: .opacity))
+                    EmptyItineraryView(
+                        canPlan: workspace != nil,
+                        onPlan: startPlanning,
+                        onManual: { showingCreateForm = true }
+                    )
                 } else {
                     List {
                         if let workspace {
@@ -81,6 +87,11 @@ public struct ItineraryListView: View {
                                 .disabled(lastDeleted != nil)
                             }
                         }
+                        NavigationLink { TravelResearchLibrary() } label: { researchLibraryLabel }
+                        NavigationLink { TripDetailView(preview: TripExamples.preview) } label: {
+                            Label(tripText("example.open", "Explore a sample itinerary"), systemImage: "map")
+                        }
+                        .accessibilityIdentifier("trip.example.open")
                     }
                     .listStyle(.plain)
                     .animation(.easeInOut, value: itineraries.count)
@@ -88,11 +99,6 @@ public struct ItineraryListView: View {
                 }
             }
             .animation(.easeInOut, value: itineraries.isEmpty)
-            .safeAreaInset(edge: .top) {
-                NavigationLink { TravelResearchLibrary() } label: {
-                    Label(travelText("travel.library", "研究与草稿"), systemImage: "text.book.closed").frame(maxWidth: .infinity, minHeight: 44)
-                }.padding(.horizontal).background(.background)
-            }
             .navigationTitle(NSLocalizedString("itinerary.list.title", comment: "My Itineraries nav title"))
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
@@ -104,16 +110,22 @@ public struct ItineraryListView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button {
-                            showingMuse = true
+                            startPlanning(.nearby)
                         } label: {
-                            Label(tripText("muse.title", "Plan with Muse"), systemImage: "sparkles")
+                            Label(tripText("agent.open", "Plan with Roamorrow"), systemImage: "sparkles")
                         }
                         .disabled(workspace == nil)
                         Button {
                             showingCreateForm = true
                         } label: {
-                            Label(tripText("create.manual", "New single-city itinerary"), systemImage: "square.and.pencil")
+                            Label(tripText("agent.manual", "Create manually"), systemImage: "square.and.pencil")
                         }
+                        Button {
+                            showingMuse = true
+                        } label: {
+                            Label(tripText("muse.title", "Plan with Muse"), systemImage: "arrow.up.right")
+                        }
+                        .disabled(workspace == nil)
                         #if DEBUG
                         Button {
                             seedTrips()
@@ -132,8 +144,16 @@ public struct ItineraryListView: View {
             .sheet(isPresented: $showingCreateForm, onDismiss: loadItineraries) {
                 ItineraryFormView(store: store, sourceCityCode: sourceCityCode)
             }
-            .sheet(isPresented: $showingMuse) {
-                if let workspace { TripMuseHandoffView(workspace: workspace) { _ in } }
+            .sheet(item: $plannerScenario, onDismiss: showSavedTrip) { scenario in
+                if let workspace {
+                    TripAgentPlannerView(workspace: workspace, sourceCity: sourceCityCode, scenario: scenario, onSaved: noteSavedTrip)
+                }
+            }
+            .sheet(isPresented: $showingMuse, onDismiss: showSavedTrip) {
+                if let workspace { TripMuseHandoffView(workspace: workspace, onSaved: noteSavedTrip) }
+            }
+            .navigationDestination(item: $openedTripID) { id in
+                if let workspace { TripDetailView(workspace: workspace, id: id) }
             }
         }
         .task(id: travel.currentScope) {
@@ -147,6 +167,9 @@ public struct ItineraryListView: View {
         }
         .onChange(of: travel.currentScope) { _, _ in
             showingMuse = false
+            plannerScenario = nil
+            pendingSavedTripID = nil
+            openedTripID = nil
             tripToDelete = nil
         }
         .onAppear(perform: loadItineraries)
@@ -201,6 +224,21 @@ public struct ItineraryListView: View {
     }
 
     private var trips: [TripRecord] { workspace?.trips ?? [] }
+
+    private func startPlanning(_ scenario: TripAgentScenario) {
+        guard workspace != nil else { return }
+        Haptics.selection()
+        plannerScenario = scenario
+    }
+
+    private func noteSavedTrip(_ record: TripRecord) {
+        pendingSavedTripID = record.id
+    }
+
+    private func showSavedTrip() {
+        openedTripID = pendingSavedTripID
+        pendingSavedTripID = nil
+    }
 
     #if DEBUG
     private func seedTrips() {
@@ -490,25 +528,142 @@ private struct ItineraryRow: View {
 
 // MARK: - Empty state
 
+private var researchLibraryLabel: some View {
+    Label(travelText("travel.library", "研究与草稿"), systemImage: "text.book.closed")
+}
+
 private struct EmptyItineraryView: View {
-    var onCreate: (() -> Void)? = nil
+    let canPlan: Bool
+    let onPlan: (TripAgentScenario) -> Void
+    let onManual: () -> Void
 
     var body: some View {
-        SoloEmptyState(
-            systemImage: "map.fill",
-            title: NSLocalizedString("itinerary.empty.title", comment: "No itineraries yet"),
-            message: NSLocalizedString("itinerary.empty.hint", comment: "Tap + to plan your first trip"),
-            actionTitle: onCreate == nil
-                ? nil
-                : NSLocalizedString("itinerary.empty.cta", comment: "Plan a trip button in empty itinerary state"),
-            action: onCreate.map { create in
-                {
-                    Haptics.selection()
-                    create()
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                Button {
+                    onPlan(.nearby)
+                } label: {
+                    HStack(spacing: 16) {
+                        VStack(alignment: .leading, spacing: 7) {
+                            Label(tripText("agent.open", "Plan with Roamorrow"), systemImage: "sparkles")
+                                .font(.system(.title3, design: .serif, weight: .semibold))
+                            Text(tripText("agent.emptyHint", "Sketch a day out with places from our catalog."))
+                                .font(.subheadline)
+                                .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "arrow.right")
+                            .font(.subheadline.weight(.semibold))
+                            .accessibilityHidden(true)
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, minHeight: 96, alignment: .leading)
+                    .background(CompanionHomeStyle.outgoing, in: .rect(cornerRadius: 19))
+                    .contentShape(.rect(cornerRadius: 19))
                 }
+                .buttonStyle(.plain)
+                .disabled(!canPlan)
+                .accessibilityIdentifier("trip.agent.open")
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(tripText("agent.scenarios", "Ideas to start with"))
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(TripAgentScenario.allCases) { scenario in
+                        Button {
+                            onPlan(scenario)
+                        } label: {
+                            scenarioRow(scenario)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!canPlan)
+                        .accessibilityIdentifier("trip.scenario.\(scenario.id)")
+                    }
+                }
+
+                NavigationLink {
+                    TripDetailView(preview: TripExamples.preview)
+                } label: {
+                    HStack(spacing: 13) {
+                        if let image = TripDetailView.kyotoCover {
+                            Image(uiImage: image)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 54, height: 57)
+                                .clipped()
+                                .clipShape(.rect(cornerRadius: 9))
+                                .accessibilityHidden(true)
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(tripText("example.open", "Explore a sample itinerary")).font(.subheadline.weight(.semibold))
+                            Text(tripText("example.route", "Osaka, Kyoto and Kobe"))
+                                .font(.caption)
+                                .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).accessibilityHidden(true)
+                    }
+                    .padding(10)
+                    .frame(minHeight: 63)
+                    .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 15))
+                    .contentShape(.rect(cornerRadius: 15))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("trip.example.open")
+
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 16) { manualLink; researchLink }
+                    VStack(alignment: .leading, spacing: 3) { manualLink; researchLink }
+                }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(CompanionHomeStyle.accent)
             }
-        )
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: 580, alignment: .leading)
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
+            .frame(maxWidth: .infinity)
+        }
+        .foregroundStyle(CompanionHomeStyle.ink)
+        .background(CompanionHomeStyle.paper.ignoresSafeArea())
+    }
+
+    private func scenarioRow(_ scenario: TripAgentScenario) -> some View {
+        HStack(spacing: 11) {
+            Image(systemName: scenario.symbol)
+                .font(.system(size: 16, weight: .medium))
+                .frame(width: 34, height: 38)
+                .foregroundStyle(CompanionHomeStyle.accent)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(scenario.title).font(.subheadline.weight(.semibold))
+                Text(scenario.subtitle).font(.caption).foregroundStyle(CompanionHomeStyle.secondaryInk)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .frame(minHeight: 55)
+        .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 12))
+        .contentShape(.rect(cornerRadius: 12))
+        .accessibilityElement(children: .combine)
+    }
+
+    private var manualLink: some View {
+        Button(action: onManual) {
+            Label(tripText("agent.manual", "Create manually"), systemImage: "square.and.pencil")
+                .frame(minHeight: 44)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var researchLink: some View {
+        NavigationLink { TravelResearchLibrary() } label: { researchLibraryLabel.frame(minHeight: 44) }
+            .buttonStyle(.plain)
     }
 }
 
@@ -559,9 +714,11 @@ private func iso8601Date(_ string: String) -> Date? {
 }
 
 #Preview("Empty state") {
-    EmptyItineraryView(onCreate: { })
+    NavigationStack {
+        EmptyItineraryView(canPlan: true, onPlan: { _ in }, onManual: { })
+    }
 }
 
 #Preview("Empty state — no CTA") {
-    EmptyItineraryView()
+    EmptyItineraryView(canPlan: false, onPlan: { _ in }, onManual: { })
 }

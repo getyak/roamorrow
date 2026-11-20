@@ -3567,6 +3567,63 @@
 "footprints.filterTrackRecorded" = "Track recorded";
 
 // Multi-city trips
+"trip.agent.open" = "Plan with Roamorrow";
+"trip.agent.name" = "Roamorrow Agent";
+"trip.agent.emptyHint" = "Sketch a day out with places from our catalog.";
+"trip.agent.scenarios" = "Ideas to start with";
+"trip.agent.nearby" = "A few hours nearby";
+"trip.agent.nearby.hint" = "A short outing in one area";
+"trip.agent.weekend" = "A weekend in town";
+"trip.agent.weekend.hint" = "Two days with room to wander";
+"trip.agent.indoor" = "An indoor afternoon";
+"trip.agent.indoor.hint" = "Museums, galleries and café breaks";
+"trip.agent.manual" = "Create manually";
+"trip.agent.intro" = "Choose a city and dates. Roamorrow will draft a schedule from experiences in its catalog.";
+"trip.agent.scenario" = "Trip style";
+"trip.agent.city" = "City";
+"trip.agent.chooseCity" = "Choose a city";
+"trip.agent.start" = "Start date";
+"trip.agent.length" = "Number of days";
+"trip.agent.firstLength" = "Days in first city";
+"trip.agent.addSecondCity" = "Add a second city";
+"trip.agent.secondCity" = "Second city";
+"trip.agent.secondLength" = "Days in second city";
+"trip.agent.transferDraft" = "Time before 3 PM on arrival day is left open for travel between cities.";
+"trip.agent.interest" = "Focus";
+"trip.agent.anyInterest" = "Any";
+"trip.agent.generate" = "Draft my trip";
+"trip.agent.drafting" = "Drafting your trip…";
+"trip.agent.preview" = "Review your draft";
+"trip.agent.draftTitle" = "%1$@ · %2$@";
+"trip.agent.catalogDraft" = "Drafted from the Roamorrow catalog on this device. Times are suggestions. Check hours and travel between stops.";
+"trip.agent.groundedDraft" = "Roamorrow Agent chose from our experience catalog. Times are suggestions. Check hours and travel between stops.";
+"trip.agent.noExperiences" = "No matching catalog experiences in %@. Try another city or trip style.";
+"trip.agent.noTimes" = "No catalog experiences fit this time window. Try a different date or trip style.";
+"trip.agent.noTimeZone" = "Couldn’t find the local time zone. Try again online or choose another city.";
+"trip.agent.failed" = "Couldn’t prepare the draft. Try again.";
+"trip.example.open" = "Explore a sample itinerary";
+"trip.example.route" = "Osaka, Kyoto and Kobe";
+"trip.example.readOnly" = "Sample itinerary · view only";
+"trip.example.japan" = "December in Japan";
+"trip.example.osaka" = "Osaka";
+"trip.example.kyoto" = "Kyoto";
+"trip.example.kobe" = "Kobe";
+"trip.example.arrive" = "Arrive at Kansai Airport";
+"trip.example.nakanoshima" = "A walk around Nakanoshima";
+"trip.example.east" = "A walk through Higashiyama";
+"trip.example.river" = "Walk along the Kamo River";
+"trip.example.dinner" = "Dinner in Gion";
+"trip.example.dinner.note" = "Sample reservation for a family dinner";
+"trip.example.market" = "Lunch at Nishiki Market";
+"trip.example.port" = "A walk by Kobe Port";
+"trip.example.tea" = "Tea break in Gion";
+"trip.example.tea.note" = "Sample idea for a quiet break";
+"trip.example.museum" = "Kyoto International Manga Museum";
+"trip.example.museum.note" = "Indoor option. Check hours before visiting.";
+"trip.example.coffee" = "Coffee in Kitahama";
+"trip.example.coffee.note" = "Leave some time to sit and unwind";
+"trip.example.maritime" = "Kobe Maritime Museum";
+"trip.example.maritime.note" = "Indoor option near the harbor";
 "trip.back" = "Back";
 "trip.close" = "Close";
 "trip.confirm" = "Apply changes";
@@ -3585,7 +3642,7 @@
 "trip.examples.error" = "Couldn’t load sample trips";
 "trip.guide.add" = "Add to this day · %@";
 "trip.guide.added" = "Added %@";
-"trip.guide.empty" = "No saved places for this city yet. Ask Muse to add a few.";
+"trip.guide.empty" = "No saved places for this city yet.";
 "trip.guide.noSlot" = "There isn’t enough free time on this day. Choose another date.";
 "trip.guide.scheduled" = "On the schedule";
 "trip.handbook" = "Handbook";
@@ -3640,3 +3697,9 @@
 "trip.delete" = "Delete trip";
 "trip.delete.confirm" = "Delete this trip?";
 "trip.delete.failed" = "Couldn’t delete the trip";
+
+"footprints.loadingPhotos" = "Loading photos…";
+
+"footprints.recentTrail" = "Most recent trail";
+
+"companion.nearby.currentPosition" = "Current location";

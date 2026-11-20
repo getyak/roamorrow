@@ -55,6 +55,12 @@ extension FootprintStyle {
 struct FootprintMapDay: Sendable {
     let entries: [FootprintEntry]
     let rows: [FootprintEntry]
+    let stops: [FootprintEntry]
+    let photos: [FootprintEntry]
+    static let photoMarkerLimit = 96
+    static let routeLimit = 72
+    static let routePointLimit = 128
+    private let routeBounds: [MKMapRect]
     let routes: [[CLLocationCoordinate2D]]
     let isolatedPoints: [CLLocationCoordinate2D]
     let routeEndpoint: CLLocationCoordinate2D?
@@ -62,6 +68,8 @@ struct FootprintMapDay: Sendable {
     init(entries: [FootprintEntry] = [], breakBefore: Set<UUID> = [], allowedEntryIDs: Set<UUID>? = nil) {
         self.entries = allowedEntryIDs.map { ids in entries.filter { ids.contains($0.id) } } ?? entries
         rows = self.entries.filter { $0.kind != .point }
+        stops = rows.filter { $0.kind == .visit }
+        photos = rows.filter { $0.kind == .photo && $0.coordinate != nil }
         var segments: [[CLLocationCoordinate2D]] = []
         var previous: FootprintEntry?
         for entry in entries where entry.kind == .point {
@@ -82,17 +90,124 @@ struct FootprintMapDay: Sendable {
             previous = entry
         }
         routes = segments.filter { $0.count > 1 }
+        routeBounds = routes.map { segment in
+            segment.reduce(MKMapRect.null) { bounds, coordinate in
+                let point = MKMapPoint(coordinate)
+                return bounds.union(MKMapRect(x: point.x, y: point.y, width: 1, height: 1))
+            }
+        }
         isolatedPoints = segments.compactMap { $0.count == 1 ? $0.first : nil }
         routeEndpoint = segments.last.flatMap { $0.count > 1 ? $0.last : nil }
     }
 
-    var hasMap: Bool { !routes.isEmpty || !isolatedPoints.isEmpty || rows.contains { $0.coordinate != nil } }
+    /// Keep a single representative per part of the visible map. Zooming or
+    /// panning recalculates these cells against the full photo catalogue.
+    func photoMarkers(in bounds: MKMapRect) -> [FootprintEntry] {
+        let columns = 8
+        let rows = Self.photoMarkerLimit / columns
+        let world = MKMapRect.world.width
+        let width = min(bounds.width, world)
+        guard width > 0, bounds.height > 0, bounds.minX.isFinite, bounds.minY.isFinite else { return [] }
+        var visible: [FootprintEntry] = []
+        var cells = Set<Int>()
+        for photo in photos.reversed() {
+            if Task.isCancelled { return [] }
+            guard let coordinate = photo.coordinate, CLLocationCoordinate2DIsValid(coordinate) else { continue }
+            let point = MKMapPoint(coordinate)
+            let wrapped = (point.x - bounds.minX).truncatingRemainder(dividingBy: world)
+            let x = wrapped < 0 ? wrapped + world : wrapped
+            let y = point.y - bounds.minY
+            guard x < width, y >= 0, y < bounds.height else { continue }
+            let column = min(columns - 1, Int(x / width * Double(columns)))
+            let row = min(rows - 1, Int(y / bounds.height * Double(rows)))
+            if cells.insert(row * columns + column).inserted {
+                visible.append(photo)
+                if visible.count == Self.photoMarkerLimit { break }
+            }
+        }
+        return visible
+    }
+
+    struct Drawing: Sendable {
+        struct Trail: Identifiable, Sendable {
+            let id: Int
+            let coordinates: [CLLocationCoordinate2D]
+            let isLatest: Bool
+        }
+
+        let trails: [Trail]
+        let isolatedPoints: [CLLocationCoordinate2D]
+        let stops: [FootprintEntry]
+        let photos: [FootprintEntry]
+        let endpoint: CLLocationCoordinate2D?
+
+        static let empty = Self(trails: [], isolatedPoints: [], stops: [], photos: [], endpoint: nil)
+    }
+
+    func drawing(in bounds: MKMapRect) -> Drawing {
+        let world = MKMapRect.world.width
+        let viewportCopies = [bounds, bounds.offsetBy(dx: -world, dy: 0), bounds.offsetBy(dx: world, dy: 0)]
+        func isVisible(_ point: CLLocationCoordinate2D) -> Bool {
+            let nativePoint = MKMapPoint(point)
+            return viewportCopies.contains { $0.contains(nativePoint) }
+        }
+        let maximum = Self.routePointLimit
+        let trails = routes.indices.reversed().lazy.filter { index in
+            viewportCopies.contains { $0.intersects(routeBounds[index]) }
+        }.prefix(Self.routeLimit).map { index in
+            let route = routes[index]
+            let points = route.count <= maximum ? route : (0..<maximum).map {
+                route[$0 * (route.count - 1) / (maximum - 1)]
+            }
+            return Drawing.Trail(id: index, coordinates: points, isLatest: index == routes.indices.last)
+        }
+        let dots = Array(isolatedPoints.reversed().lazy.filter(isVisible).prefix(96))
+        let visits = Array(stops.reversed().lazy.filter { $0.coordinate.map(isVisible) ?? false }.prefix(96))
+        let endpoint = routeEndpoint.flatMap { isVisible($0) ? $0 : nil }
+        return Drawing(trails: Array(trails.reversed()), isolatedPoints: dots, stops: visits,
+                       photos: photoMarkers(in: bounds), endpoint: endpoint)
+    }
+
+    func liveRegion(centeredOn position: CLLocationCoordinate2D) -> MKCoordinateRegion {
+        let here = CLLocation(latitude: position.latitude, longitude: position.longitude)
+        let nearby = routes.last?.suffix(Self.routePointLimit).reduce(CLLocationDistance.zero) { furthest, point in
+            let distance = here.distance(from: CLLocation(latitude: point.latitude, longitude: point.longitude))
+            return distance <= 2_000 ? max(distance, furthest) : furthest
+        } ?? 0
+        let span = max(1_200, min(4_800, nearby * 2.7))
+        return MKCoordinateRegion(center: position, latitudinalMeters: span, longitudinalMeters: span)
+    }
+
+    var latestTrailFrame: CameraFrame? {
+        guard let latest = routes.last else { return nil }
+        return Self.frame(latest, focus: nil)
+    }
+
+    var hasMap: Bool {
+        !routes.isEmpty || !isolatedPoints.isEmpty || !photos.isEmpty || stops.contains { $0.coordinate != nil }
+    }
 
     var cameraPosition: MapCameraPosition? {
         cameraPosition(focusRecent: false)
     }
 
     func cameraPosition(focusRecent: Bool) -> MapCameraPosition? {
+        cameraFrame(focusRecent: focusRecent)?.position
+    }
+
+    enum CameraFrame: Sendable {
+        case rect(MKMapRect)
+        case region(MKCoordinateRegion)
+
+        var position: MapCameraPosition {
+            switch self {
+            case .rect(let rect): .rect(rect)
+            case .region(let region): .region(region)
+            }
+        }
+    }
+
+    func cameraFrame(focusRecent: Bool) -> CameraFrame? {
         let coordinates = routes.flatMap { $0 } + rows.compactMap(\.coordinate) + isolatedPoints
         guard !coordinates.isEmpty else { return nil }
         let focus = focusRecent
@@ -101,7 +216,7 @@ struct FootprintMapDay: Sendable {
         return Self.frame(coordinates, focus: focus)
     }
 
-    private static func frame(_ coordinates: [CLLocationCoordinate2D], focus: CLLocationCoordinate2D?) -> MapCameraPosition {
+    private static func frame(_ coordinates: [CLLocationCoordinate2D], focus: CLLocationCoordinate2D?) -> CameraFrame {
         let points = coordinates.map(MKMapPoint.init)
         let world = MKMapRect.world.width
         let minX = points.map(\.x).min() ?? 0
@@ -149,18 +264,20 @@ struct FootprintMapContent: MapContent {
     let selectedID: UUID?
     let title: (FootprintEntry) -> String
     let selectionHint: String
+    var drawing: FootprintMapDay.Drawing? = nil
     let select: (UUID) -> Void
 
     var body: some MapContent {
-        ForEach(Array(day.routes.enumerated()), id: \.offset) { _, segment in
-            MapPolyline(coordinates: segment)
+        let drawing = drawing ?? day.drawing(in: .world)
+        ForEach(drawing.trails) { trail in
+            MapPolyline(coordinates: trail.coordinates)
                 .stroke(Color(uiColor: .systemBackground).opacity(0.9),
                         style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
-            MapPolyline(coordinates: segment)
-                .stroke(FootprintStyle.accent,
-                        style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+            MapPolyline(coordinates: trail.coordinates)
+                .stroke(FootprintStyle.accent.opacity(trail.isLatest ? 1 : 0.58),
+                        style: StrokeStyle(lineWidth: trail.isLatest ? 4 : 2.5, lineCap: .round, lineJoin: .round))
         }
-        ForEach(Array(day.isolatedPoints.enumerated()), id: \.offset) { _, coordinate in
+        ForEach(Array(drawing.isolatedPoints.enumerated()), id: \.offset) { _, coordinate in
             Annotation("", coordinate: coordinate, anchor: .center) {
                 Circle().fill(FootprintStyle.accent.opacity(0.58))
                     .overlay(Circle().strokeBorder(Color(uiColor: .systemBackground), lineWidth: 1))
@@ -168,7 +285,7 @@ struct FootprintMapContent: MapContent {
                     .accessibilityHidden(true)
             }
         }
-        if let routeEndpoint = day.routeEndpoint {
+        if let routeEndpoint = drawing.endpoint {
             Annotation("", coordinate: routeEndpoint, anchor: .center) {
                 Circle().fill(FootprintStyle.accent)
                     .overlay(Circle().strokeBorder(Color(uiColor: .systemBackground), lineWidth: 1.5))
@@ -176,7 +293,7 @@ struct FootprintMapContent: MapContent {
                     .accessibilityHidden(true)
             }
         }
-        ForEach(day.rows) { entry in
+        ForEach(drawing.stops + drawing.photos) { entry in
             if let coordinate = entry.coordinate {
                 Annotation("", coordinate: coordinate, anchor: .center) {
                     Button { select(entry.id) } label: {
@@ -263,12 +380,14 @@ struct FootprintSession: ViewModifier {
 @MainActor
 struct FootprintJournalView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(ExperienceService.self) private var experiences
     @State private var recorder = FootprintRecorder.shared
     @State private var date: Date
     @State private var day = FootprintMapDay()
+    @State private var loadingDay = true
     @State private var camera: MapCameraPosition = .automatic
     @State private var framedDay = false
     @State private var selectedID: UUID?
@@ -340,19 +459,28 @@ struct FootprintJournalView: View {
             .sheet(isPresented: $showingCalendar) { FootprintCalendar(date: $date) }
             .sheet(isPresented: $showingSettings) { FootprintSettingsView() }
             .sheet(item: $selectedPhoto) { photo in
-                if let data = photo.preview, let image = UIImage(data: data) {
-                    photoPreview(photo, image: image)
-                }
+                photoPreview(photo)
             }
         }
         .tint(FootprintStyle.accent)
-        .onChange(of: recorder.revision, initial: true) { _, _ in refreshEntries() }
+        .task(id: scenePhase == .active ? JournalQuery(date: date, scope: recorder.historyScope) : nil) {
+            if scenePhase == .active { await refreshEntries() }
+        }
         .onChange(of: date) { old, new in
             guard !Calendar.current.isDate(old, inSameDayAs: new) else { return }
+            day = FootprintMapDay()
+            loadingDay = true
             selectedID = nil
             framedDay = false
             camera = .automatic
-            refreshEntries()
+        }
+        .onChange(of: recorder.historyScope) { _, _ in
+            day = FootprintMapDay()
+            selectedPhoto = nil
+            selectedID = nil
+            namingStop = nil
+            framedDay = false
+            camera = .automatic
         }
     }
 
@@ -368,7 +496,9 @@ struct FootprintJournalView: View {
             }
             .id(Target.map)
         }
-        if day.entries.isEmpty {
+        if day.entries.isEmpty && loadingDay {
+            ProgressView().frame(maxWidth: .infinity).padding(.vertical, 14)
+        } else if day.entries.isEmpty {
             ContentUnavailableView(t("empty"), systemImage: "point.topleft.down.to.point.bottomright.curvepath",
                                    description: Text(t(isToday ? "emptyDetail" : "emptyPast")))
                 .padding(.vertical, 14)
@@ -564,9 +694,8 @@ struct FootprintJournalView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    if entry.kind == .photo, let data = entry.preview, let image = UIImage(data: data) {
-                        Image(uiImage: image)
-                            .resizable().scaledToFill()
+                    if entry.kind == .photo {
+                        FootprintPhotoImage(entry: entry, isThumbnail: true)
                             .frame(width: 64, height: 53)
                             .clipShape(.rect(cornerRadius: 8))
                             .accessibilityHidden(true)
@@ -577,7 +706,7 @@ struct FootprintJournalView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(entry.kind == .photo ? entry.preview == nil : entry.coordinate == nil)
+            .disabled(entry.kind != .photo && entry.coordinate == nil)
             .accessibilityHint(t(entry.kind == .photo ? "openPhoto" : "locate"))
             .accessibilityIdentifier("footprints.entry.\(entry.id.uuidString)")
 
@@ -606,10 +735,10 @@ struct FootprintJournalView: View {
         .clipShape(.rect(cornerRadius: 17))
     }
 
-    private func photoPreview(_ entry: FootprintEntry, image: UIImage) -> some View {
+    private func photoPreview(_ entry: FootprintEntry) -> some View {
         NavigationStack {
             VStack(spacing: 14) {
-                Image(uiImage: image).resizable().scaledToFit()
+                FootprintPhotoImage(entry: entry, isThumbnail: false)
                     .accessibilityLabel(t("photo"))
                 Text(entry.date.formatted(date: .abbreviated, time: .shortened))
                     .font(.footnote).foregroundStyle(.secondary)
@@ -689,10 +818,37 @@ struct FootprintJournalView: View {
         }
     }
 
-    private func refreshEntries() {
-        let entries = recorder.entries(on: date)
-        day = FootprintMapDay(entries: entries, allowedEntryIDs: allowedEntryIDs)
-        if !framedDay { frameDay() }
+    private struct JournalQuery: Equatable {
+        let date: Date
+        let scope: String
+    }
+
+    private func refreshEntries() async {
+        let query = JournalQuery(date: date, scope: recorder.historyScope)
+        if !framedDay { day = FootprintMapDay() }
+        loadingDay = true
+        var loadedRevision: Int?
+        while !Task.isCancelled {
+            let revision = recorder.revision
+            if loadedRevision != revision {
+                if loadedRevision == nil && day.entries.isEmpty {
+                    if let movement = try? await recorder.journalDay(on: query.date, allowedEntryIDs: allowedEntryIDs, includePhotos: false),
+                       !Task.isCancelled, query == JournalQuery(date: date, scope: recorder.historyScope) {
+                        day = movement
+                        if !framedDay { frameDay() }
+                    }
+                }
+                let completed = try? await recorder.journalDay(on: query.date, allowedEntryIDs: allowedEntryIDs, includePhotos: true)
+                guard !Task.isCancelled, query == JournalQuery(date: date, scope: recorder.historyScope) else { return }
+                if let completed {
+                    day = completed
+                    if !framedDay { frameDay() }
+                }
+                loadingDay = false
+                loadedRevision = revision
+            }
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+        }
     }
 
     private func frameDay() {
@@ -702,6 +858,36 @@ struct FootprintJournalView: View {
         }
     }
 
+}
+
+private struct FootprintPhotoImage: View {
+    let entry: FootprintEntry
+    let isThumbnail: Bool
+    @State private var image: UIImage?
+    @State private var finished = false
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable()
+                    .aspectRatio(contentMode: isThumbnail ? .fill : .fit)
+            } else if !finished && !isThumbnail {
+                ProgressView()
+            } else {
+                Image(systemName: "photo").foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(FootprintStyle.accent.opacity(0.08))
+            }
+        }
+        .task(id: entry.version) {
+            image = nil
+            finished = false
+            let data = await FootprintRecorder.shared.photoPreview(for: entry)
+            guard !Task.isCancelled else { return }
+            image = data.flatMap { UIImage(data: $0) }
+            finished = true
+        }
+    }
 }
 
 @MainActor

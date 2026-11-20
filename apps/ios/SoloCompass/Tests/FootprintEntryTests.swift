@@ -1,4 +1,5 @@
 import CoreLocation
+import MapKit
 import XCTest
 @testable import SoloCompass
 
@@ -80,4 +81,96 @@ final class FootprintEntryTests: XCTestCase {
         XCTAssertTrue(map.routes.isEmpty)
         XCTAssertEqual(map.isolatedPoints.count, 2)
     }
+    @MainActor
+    func testLargePhotoArchiveCanReadRoutesBeforeIndexingPhotos() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let disk = try FootprintDisk(scope: "test", directory: folder)
+        let point = FootprintEntry(kind: .point, at: 0, latitude: 18.79, longitude: 98.99)
+        try disk.save(point)
+        let preview = Data(repeating: 23, count: 4_096)
+        let photos = (1...10_000).map { index in
+            FootprintEntry(kind: .photo, at: Int64(index), latitude: 18.79, longitude: 98.99, preview: preview, version: 10)
+        }
+        try disk.savePhotos(photos)
+        var removed = try XCTUnwrap(photos.last)
+        removed.removePhoto()
+        try disk.savePhotos([removed])
+
+        let clock = ContinuousClock()
+        let movementStart = clock.now
+        XCTAssertEqual(try FootprintDisk.history(at: disk.url, includePhotos: false), [point])
+        let movementTime = movementStart.duration(to: clock.now)
+        let metadataStart = clock.now
+        let metadata = try FootprintDisk.history(at: disk.url, includePhotos: true)
+        let metadataTime = metadataStart.duration(to: clock.now)
+        print("10k-photo SQLite fixture: movement=\(movementTime), combined metadata=\(metadataTime)")
+        XCTAssertEqual(metadata.count, photos.count)
+        XCTAssertTrue(metadata.allSatisfy { $0.preview == nil })
+        let photo = photos[0]
+        XCTAssertEqual(try FootprintDisk.photoPreview(at: disk.url, id: photo.id, version: photo.version), preview)
+        XCTAssertNil(try FootprintDisk.photoPreview(at: disk.url, id: removed.id, version: removed.version))
+        XCTAssertEqual(try FootprintDisk.history(at: disk.url, includePhotos: true, range: 0..<4).count, 4)
+    }
+
+    func testPhotoMapUsesBoundedVisibleMarkersAndPreservesOlderPhotos() throws {
+        let old = FootprintEntry(kind: .photo, at: 0, latitude: 35, longitude: 135)
+        let newest = (1...10_000).map { index in
+            FootprintEntry(kind: .photo, at: Int64(index),
+                           latitude: 18.7 + Double(index % 100) / 1000,
+                           longitude: 98.9 + Double(index / 100) / 1000)
+        }
+        let day = FootprintMapDay(entries: [old] + newest)
+        XCTAssertEqual(day.rows.count, 10_001)
+        XCTAssertLessThanOrEqual(day.photoMarkers(in: .world).count, FootprintMapDay.photoMarkerLimit)
+        let point = MKMapPoint(try XCTUnwrap(old.coordinate))
+        let focus = MKMapRect(x: point.x - 100, y: point.y - 100, width: 200, height: 200)
+        XCTAssertEqual(day.photoMarkers(in: focus).map(\.id), [old.id])
+        let edgePhoto = FootprintEntry(kind: .photo, at: 1, latitude: 0, longitude: -179.99)
+        let edgeDay = FootprintMapDay(entries: [edgePhoto])
+        let y = MKMapPoint(try XCTUnwrap(edgePhoto.coordinate)).y
+        let seam = MKMapRect(x: MKMapRect.world.width - 30_000, y: y - 100, width: 60_000, height: 200)
+        XCTAssertEqual(edgeDay.photoMarkers(in: seam).map(\.id), [edgePhoto.id])
+    }
+
+    func testFavoriteIdentityRemainsCompatibleWithEarlierImports() {
+        XCTAssertEqual(FootprintRecorder.favoriteID(scope: "device", localIdentifier: "example").uuidString.lowercased(),
+                       "a9681d49-8193-8b37-e914-be4015e177e4")
+    }
+
+    func testLongHistoryCapsDrawnTrailsWhileRetainingFullHistory() throws {
+        let first = UUID()
+        let longRoute = (0..<600).map { index in
+            FootprintEntry(kind: .point, at: Int64(index) * 10_000,
+                           latitude: 18.78, longitude: 98.98 + Double(index) / 100_000, segment: first)
+        }
+        let moreRoutes: [FootprintEntry] = (1...100).flatMap { index in
+            let segment = UUID()
+            let at = 6_000_000 + Int64(index) * 20_000
+            return [
+                FootprintEntry(kind: .point, at: at, latitude: 18.78, longitude: 98.98, segment: segment),
+                FootprintEntry(kind: .point, at: at + 10_000, latitude: 18.781, longitude: 98.98, segment: segment)
+            ]
+        }
+        let isolated = FootprintMapDay(entries: longRoute)
+        let line = try XCTUnwrap(isolated.drawing(in: .world).trails.first)
+        XCTAssertEqual(line.coordinates.count, FootprintMapDay.routePointLimit)
+        XCTAssertEqual(line.coordinates.first?.longitude, longRoute.first?.longitude)
+        XCTAssertEqual(line.coordinates.last?.longitude, longRoute.last?.longitude)
+        let day = FootprintMapDay(entries: longRoute + moreRoutes)
+        let drawing = day.drawing(in: .world)
+        XCTAssertEqual(day.routes.count, 101)
+        XCTAssertEqual(drawing.trails.count, FootprintMapDay.routeLimit)
+        XCTAssertEqual(drawing.trails.filter(\.isLatest).count, 1)
+        XCTAssertNotNil(day.latestTrailFrame)
+    }
+
+    func testLiveFrameKeepsUserAtCenterAndRejectsBrokenCoordinates() {
+        let here = CLLocationCoordinate2D(latitude: 18.78, longitude: 98.98)
+        let region = FootprintMapDay().liveRegion(centeredOn: here)
+        XCTAssertEqual(region.center.latitude, here.latitude, accuracy: 0.00001)
+        XCTAssertEqual(region.center.longitude, here.longitude, accuracy: 0.00001)
+        XCTAssertNil(FootprintEntry(kind: .point, at: 0, latitude: -91, longitude: 98).coordinate)
+    }
+
 }

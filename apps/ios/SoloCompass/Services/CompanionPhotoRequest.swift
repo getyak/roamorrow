@@ -8,8 +8,7 @@ final class CompanionPhotoRequest<Value: Sendable>: @unchecked Sendable {
     private var result: Result<Value, Error>?
     private var cancellation: (@Sendable () -> Void)?
 
-    @MainActor
-    func value(start: (@escaping @Sendable (Result<Value, Error>) -> Void) -> (@Sendable () -> Void)) async throws -> Value {
+    func value(start: @Sendable (@escaping @Sendable (Result<Value, Error>) -> Void) -> (@Sendable () -> Void)) async throws -> Value {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 guard begin(continuation) else { return }
