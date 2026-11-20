@@ -3507,6 +3507,7 @@
 "footprints.connectionError" = "The footprint service is unavailable. Check your account and try again.";
 "footprints.paused" = "Recording paused";
 "footprints.nameStop" = "Name this stop";
+"footprints.suggestedPlaces" = "Possible places";
 "footprints.placeName" = "Place name";
 "footprints.save" = "Save";
 "footprints.cancel" = "Cancel";
@@ -3703,3 +3704,8 @@
 "footprints.recentTrail" = "Most recent trail";
 
 "companion.nearby.currentPosition" = "Current location";
+
+"companion.location.finding" = "Finding your location…";
+"companion.location.approximate" = "Approximate location";
+"companion.location.unavailable" = "Your current location is unavailable. Try again.";
+"footprints.mapUnavailable" = "Map positions unavailable. You can still view the list.";

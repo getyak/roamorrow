@@ -3518,6 +3518,7 @@
 "footprints.connectionError" = "暂时连不上足迹服务，请检查账号后重试。";
 "footprints.paused" = "记录已暂停";
 "footprints.nameStop" = "给停留地点命名";
+"footprints.suggestedPlaces" = "可能的地点";
 "footprints.placeName" = "地点名称";
 "footprints.save" = "保存";
 "footprints.cancel" = "取消";
@@ -3714,3 +3715,8 @@
 "footprints.recentTrail" = "最近一段路径";
 
 "companion.nearby.currentPosition" = "当前位置";
+
+"companion.location.finding" = "正在定位…";
+"companion.location.approximate" = "大致位置";
+"companion.location.unavailable" = "暂时无法获取当前位置，请重试。";
+"footprints.mapUnavailable" = "地图位置暂时无法核实，仍可查看足迹列表。";

@@ -6,7 +6,8 @@ import UIKit
 
 enum FootprintText {
     static func text(_ key: String) -> String {
-        NSLocalizedString("footprints." + key, comment: "")
+        let qualifiedKey = "footprints." + key
+        return NSLocalizedString(qualifiedKey, comment: "")
     }
 }
 
@@ -20,14 +21,9 @@ enum FootprintStyle {
 
 
 extension FootprintText {
-    @MainActor
-    static func title(_ entry: FootprintEntry, experiences: ExperienceService) -> String {
+    static func title(_ entry: FootprintEntry) -> String {
         if entry.kind == .photo { return text("photo") }
-        if let label = entry.label { return label }
-        if let accuracy = entry.accuracy, accuracy <= 60, let coordinate = entry.coordinate,
-           let name = experiences.getExperiences(near: coordinate, radiusKm: 0.06).first?.title {
-            return name
-        }
+        if let label = entry.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty { return label }
         return text("visit")
     }
 
@@ -64,6 +60,7 @@ struct FootprintMapDay: Sendable {
     let routes: [[CLLocationCoordinate2D]]
     let isolatedPoints: [CLLocationCoordinate2D]
     let routeEndpoint: CLLocationCoordinate2D?
+    let calibrationCoordinates: [CLLocationCoordinate2D]
 
     init(entries: [FootprintEntry] = [], breakBefore: Set<UUID> = [], allowedEntryIDs: Set<UUID>? = nil) {
         self.entries = allowedEntryIDs.map { ids in entries.filter { ids.contains($0.id) } } ?? entries
@@ -98,6 +95,11 @@ struct FootprintMapDay: Sendable {
         }
         isolatedPoints = segments.compactMap { $0.count == 1 ? $0.first : nil }
         routeEndpoint = segments.last.flatMap { $0.count > 1 ? $0.last : nil }
+        var cells: Set<String> = []
+        calibrationCoordinates = entries.compactMap(\.coordinate).filter { coordinate in
+            let cell = "\(Int(floor(coordinate.latitude * 10)))|\(Int(floor(coordinate.longitude * 10)))"
+            return cells.insert(cell).inserted
+        }
     }
 
     /// Keep a single representative per part of the visible map. Zooming or
@@ -259,16 +261,66 @@ struct FootprintMapDay: Sendable {
     }
 }
 
+struct ProjectedFootprintDrawing: Sendable {
+    struct Marker: Identifiable, Sendable {
+        let entry: FootprintEntry
+        let coordinate: CLLocationCoordinate2D
+        var id: UUID { entry.id }
+    }
+
+    let trails: [FootprintMapDay.Drawing.Trail]
+    let isolatedPoints: [CLLocationCoordinate2D]
+    let markers: [Marker]
+    let endpoint: CLLocationCoordinate2D?
+
+    static let empty = Self(trails: [], isolatedPoints: [], markers: [], endpoint: nil)
+
+    init(_ drawing: FootprintMapDay.Drawing, projection: MapKitCoordinateSpace.RenderProjection) {
+        var renderedTrails: [FootprintMapDay.Drawing.Trail] = []
+        for trail in drawing.trails {
+            if Task.isCancelled { break }
+            var run: [CLLocationCoordinate2D] = []
+            var part = 0
+            func finishRun() {
+                if run.count > 1 {
+                    let id = trail.id * FootprintMapDay.routePointLimit + part
+                    renderedTrails.append(.init(id: id, coordinates: run, isLatest: trail.isLatest))
+                }
+                part += 1
+                run.removeAll(keepingCapacity: true)
+            }
+            for point in trail.coordinates {
+                if let coordinate = projection.coordinate(for: point) { run.append(coordinate) }
+                else { finishRun() }
+            }
+            finishRun()
+        }
+        trails = renderedTrails
+        isolatedPoints = drawing.isolatedPoints.compactMap(projection.coordinate)
+        markers = (drawing.stops + drawing.photos).compactMap { entry in
+            guard let coordinate = entry.coordinate.flatMap(projection.coordinate) else { return nil }
+            return Marker(entry: entry, coordinate: coordinate)
+        }
+        endpoint = drawing.endpoint.flatMap(projection.coordinate)
+    }
+
+    private init(trails: [FootprintMapDay.Drawing.Trail], isolatedPoints: [CLLocationCoordinate2D],
+                 markers: [Marker], endpoint: CLLocationCoordinate2D?) {
+        self.trails = trails
+        self.isolatedPoints = isolatedPoints
+        self.markers = markers
+        self.endpoint = endpoint
+    }
+}
+
 struct FootprintMapContent: MapContent {
-    let day: FootprintMapDay
+    let drawing: ProjectedFootprintDrawing
     let selectedID: UUID?
     let title: (FootprintEntry) -> String
     let selectionHint: String
-    var drawing: FootprintMapDay.Drawing? = nil
     let select: (UUID) -> Void
 
     var body: some MapContent {
-        let drawing = drawing ?? day.drawing(in: .world)
         ForEach(drawing.trails) { trail in
             MapPolyline(coordinates: trail.coordinates)
                 .stroke(Color(uiColor: .systemBackground).opacity(0.9),
@@ -280,7 +332,7 @@ struct FootprintMapContent: MapContent {
         ForEach(Array(drawing.isolatedPoints.enumerated()), id: \.offset) { _, coordinate in
             Annotation("", coordinate: coordinate, anchor: .center) {
                 Circle().fill(FootprintStyle.accent.opacity(0.58))
-                    .overlay(Circle().strokeBorder(Color(uiColor: .systemBackground), lineWidth: 1))
+                    .overlay(Circle().strokeBorder(Color(uiColor: .systemBackground).opacity(0.9), lineWidth: 1))
                     .frame(width: 6, height: 6)
                     .accessibilityHidden(true)
             }
@@ -288,30 +340,29 @@ struct FootprintMapContent: MapContent {
         if let routeEndpoint = drawing.endpoint {
             Annotation("", coordinate: routeEndpoint, anchor: .center) {
                 Circle().fill(FootprintStyle.accent)
-                    .overlay(Circle().strokeBorder(Color(uiColor: .systemBackground), lineWidth: 1.5))
+                    .overlay(Circle().strokeBorder(Color(uiColor: .systemBackground).opacity(0.9), lineWidth: 1.5))
                     .frame(width: 9, height: 9)
                     .accessibilityHidden(true)
             }
         }
-        ForEach(drawing.stops + drawing.photos) { entry in
-            if let coordinate = entry.coordinate {
-                Annotation("", coordinate: coordinate, anchor: .center) {
-                    Button { select(entry.id) } label: {
-                        Image(systemName: entry.kind == .photo ? "heart.fill" : "mappin")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(selectedID == entry.id ? Color(uiColor: .systemBackground) : FootprintStyle.entryTint(entry))
-                            .frame(width: 24, height: 24)
-                            .background(selectedID == entry.id ? FootprintStyle.entryTint(entry) : Color(uiColor: .systemBackground), in: Circle())
-                            .overlay(Circle().strokeBorder(FootprintStyle.entryTint(entry).opacity(0.38), lineWidth: 1))
-                            .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(title(entry))
-                    .accessibilityHint(FootprintText.text(selectionHint))
-                    .accessibilityIdentifier("footprints.marker.\(entry.id.uuidString)")
+        ForEach(drawing.markers) { marker in
+            let entry = marker.entry
+            Annotation("", coordinate: marker.coordinate, anchor: .center) {
+                Button { select(entry.id) } label: {
+                    Image(systemName: entry.kind == .photo ? "heart.fill" : "mappin")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(selectedID == entry.id ? Color(uiColor: .systemBackground) : FootprintStyle.entryTint(entry))
+                        .frame(width: 24, height: 24)
+                        .background(selectedID == entry.id ? FootprintStyle.entryTint(entry) : FootprintStyle.entryTint(entry), in: Circle())
+                        .overlay(Circle().strokeBorder(Color(uiColor: .systemBackground).opacity(0.38), lineWidth: 1))
+                        .shadow(color: .black.opacity(0.12), radius: 2, x: 1)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(title(entry))
+                .accessibilityHint(FootprintText.text(selectionHint))
+                .accessibilityIdentifier("footprints.marker.\(entry.id.uuidString)")
             }
         }
     }
@@ -383,12 +434,15 @@ struct FootprintJournalView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(ExperienceService.self) private var experiences
     @State private var recorder = FootprintRecorder.shared
     @State private var date: Date
     @State private var day = FootprintMapDay()
+    @State private var drawingRevision = 0
+    @State private var renderedDrawing = ProjectedFootprintDrawing.empty
     @State private var loadingDay = true
     @State private var camera: MapCameraPosition = .automatic
+    @State private var cameraPresentation = MapCoordinatePresentation()
+    @State private var coordinateSpace = MapKitCoordinateSpace.shared
     @State private var framedDay = false
     @State private var selectedID: UUID?
     @State private var favorites = true
@@ -397,7 +451,6 @@ struct FootprintJournalView: View {
     @State private var showingSettings = false
     @State private var selectedPhoto: FootprintEntry?
     @State private var namingStop: FootprintEntry?
-    @State private var stopName = ""
     private let fixedDay: Bool
     private let allowedEntryIDs: Set<UUID>?
 
@@ -448,13 +501,8 @@ struct FootprintJournalView: View {
                     }
                 }
             }
-            .alert(t("nameStop"), isPresented: .init(get: { namingStop != nil }, set: { if !$0 { namingStop = nil } })) {
-                TextField(t("placeName"), text: $stopName)
-                Button(t("save")) {
-                    if let namingStop { recorder.nameStop(namingStop, name: stopName) }
-                    namingStop = nil
-                }
-                Button(t("cancel"), role: .cancel) { namingStop = nil }
+            .sheet(item: $namingStop) { entry in
+                FootprintStopEditor(entry: entry)
             }
             .sheet(isPresented: $showingCalendar) { FootprintCalendar(date: $date) }
             .sheet(isPresented: $showingSettings) { FootprintSettingsView() }
@@ -463,19 +511,34 @@ struct FootprintJournalView: View {
             }
         }
         .tint(FootprintStyle.accent)
+        .onChange(of: camera, initial: true) { _, position in
+            guard let anchor = position.coordinateCenter else {
+                cameraPresentation.position = .automatic
+                return
+            }
+            cameraPresentation.request(position, fallback: anchor, space: coordinateSpace)
+        }
+        .onChange(of: coordinateSpace.revision) { _, _ in
+            guard let anchor = camera.coordinateCenter else { return }
+            _ = cameraPresentation.recover(camera, fallback: anchor, space: coordinateSpace)
+        }
+        .task(id: calibrationTargets) {
+            await MapCalibrationTarget.refresh(calibrationTargets, using: coordinateSpace)
+        }
+        .task(id: drawingKey) { await projectDrawing() }
         .task(id: scenePhase == .active ? JournalQuery(date: date, scope: recorder.historyScope) : nil) {
             if scenePhase == .active { await refreshEntries() }
         }
         .onChange(of: date) { old, new in
             guard !Calendar.current.isDate(old, inSameDayAs: new) else { return }
-            day = FootprintMapDay()
+            showDay(FootprintMapDay())
             loadingDay = true
             selectedID = nil
             framedDay = false
             camera = .automatic
         }
         .onChange(of: recorder.historyScope) { _, _ in
-            day = FootprintMapDay()
+            showDay(FootprintMapDay())
             selectedPhoto = nil
             selectedID = nil
             namingStop = nil
@@ -633,13 +696,26 @@ struct FootprintJournalView: View {
         .accessibilityLabel(t(label))
     }
 
+    private var calibrationTargets: [MapCalibrationTarget] {
+        guard scenePhase == .active else { return [] }
+        return MapCalibrationTarget.targets(for: day.calibrationCoordinates)
+    }
+
     private func routeMap(select: @escaping (UUID) -> Void) -> some View {
-        Map(position: $camera) {
-            FootprintMapContent(day: day, selectedID: selectedID, title: title,
+        Map(position: Binding(get: { cameraPresentation.position }, set: { position in
+            _ = cameraPresentation.receive(position, space: coordinateSpace)
+        })) {
+            FootprintMapContent(drawing: renderedDrawing, selectedID: selectedID, title: title,
                                 selectionHint: "showInJournal", select: select)
         }
         .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
         .frame(height: 307)
+        .overlay(alignment: .bottom) {
+            if let anchor = camera.coordinateCenter, coordinateSpace.mapCoordinate(anchor) == nil {
+                Text(t("mapUnavailable")).font(.caption)
+                    .padding(8).background(.regularMaterial, in: Capsule()).padding(12)
+            }
+        }
         .overlay(alignment: .topTrailing) {
             Button {
                 selectedID = nil
@@ -660,7 +736,7 @@ struct FootprintJournalView: View {
     }
 
     private func title(_ entry: FootprintEntry) -> String {
-        FootprintText.title(entry, experiences: experiences)
+        FootprintText.title(entry)
     }
 
     private func journalRow(_ entry: FootprintEntry, focus: @escaping () -> Void) -> some View {
@@ -714,10 +790,7 @@ struct FootprintJournalView: View {
                 Menu {
                     if entry.coordinate != nil { Button(t("locate"), systemImage: "location", action: focus) }
                     if entry.kind == .visit {
-                        Button(t("nameStop"), systemImage: "pencil") {
-                            stopName = entry.label ?? ""
-                            namingStop = entry
-                        }
+                        Button(t("nameStop"), systemImage: "pencil") { namingStop = entry }
                     }
                 } label: {
                     Image(systemName: "ellipsis")
@@ -825,7 +898,7 @@ struct FootprintJournalView: View {
 
     private func refreshEntries() async {
         let query = JournalQuery(date: date, scope: recorder.historyScope)
-        if !framedDay { day = FootprintMapDay() }
+        if !framedDay { showDay(FootprintMapDay()) }
         loadingDay = true
         var loadedRevision: Int?
         while !Task.isCancelled {
@@ -834,14 +907,14 @@ struct FootprintJournalView: View {
                 if loadedRevision == nil && day.entries.isEmpty {
                     if let movement = try? await recorder.journalDay(on: query.date, allowedEntryIDs: allowedEntryIDs, includePhotos: false),
                        !Task.isCancelled, query == JournalQuery(date: date, scope: recorder.historyScope) {
-                        day = movement
+                        showDay(movement)
                         if !framedDay { frameDay() }
                     }
                 }
                 let completed = try? await recorder.journalDay(on: query.date, allowedEntryIDs: allowedEntryIDs, includePhotos: true)
                 guard !Task.isCancelled, query == JournalQuery(date: date, scope: recorder.historyScope) else { return }
                 if let completed {
-                    day = completed
+                    showDay(completed)
                     if !framedDay { frameDay() }
                 }
                 loadingDay = false
@@ -851,6 +924,32 @@ struct FootprintJournalView: View {
         }
     }
 
+    private struct DrawingKey: Equatable {
+        let day: Int
+        let calibration: UInt
+    }
+
+    private var drawingKey: DrawingKey { .init(day: drawingRevision, calibration: coordinateSpace.revision) }
+
+    private func showDay(_ value: FootprintMapDay) {
+        day = value
+        if !value.hasMap { renderedDrawing = .empty }
+        drawingRevision &+= 1
+    }
+
+    private func projectDrawing() async {
+        let key = drawingKey
+        let day = day
+        let projection = coordinateSpace.renderProjection()
+        if !day.hasMap { return }
+        let task = Task.detached(priority: .userInitiated) {
+            ProjectedFootprintDrawing(day.drawing(in: .world), projection: projection)
+        }
+        let drawing = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        guard !Task.isCancelled, key == drawingKey else { return }
+        renderedDrawing = drawing
+    }
+
     private func frameDay() {
         if let position = day.cameraPosition {
             camera = position
@@ -858,6 +957,95 @@ struct FootprintJournalView: View {
         }
     }
 
+}
+
+@MainActor
+struct FootprintStopEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(ExperienceService.self) private var experiences
+    @State private var recorder = FootprintRecorder.shared
+    @State private var scope = FootprintRecorder.shared.historyScope
+    @State private var name: String
+    @State private var selectedID: String?
+    @State private var previouslyNamed: [FootprintEntry] = []
+    @State private var saveFailed = false
+    let entry: FootprintEntry
+
+    init(entry: FootprintEntry) {
+        self.entry = entry
+        _name = State(initialValue: entry.label ?? "")
+    }
+
+    private var candidates: [FootprintPlaceCandidate] {
+        guard let radius = entry.placeSearchRadius, let coordinate = entry.coordinate else { return [] }
+        return entry.placeCandidates(from: experiences.getExperiences(near: coordinate, radiusKm: radius / 1000),
+                                     previouslyNamed: previouslyNamed)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                let suggestions = candidates
+                if !suggestions.isEmpty {
+                    Section(FootprintText.text("suggestedPlaces")) {
+                        ForEach(suggestions) { candidate in
+                            Button {
+                                name = candidate.name
+                                selectedID = candidate.id
+                                saveFailed = false
+                            } label: {
+                                HStack(alignment: .firstTextBaseline) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(candidate.name).foregroundStyle(.primary)
+                                        let distance = Measurement(value: candidate.distance.rounded(), unit: UnitLength.meters)
+                                        let detail = [candidate.address, distance.formatted(.measurement(width: .abbreviated))]
+                                            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                                        Text(detail).font(.footnote).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    if selectedID == candidate.id { Image(systemName: "checkmark").accessibilityHidden(true) }
+                                }
+                            }
+                            .accessibilityAddTraits(selectedID == candidate.id ? .isSelected : [])
+                        }
+                    }
+                }
+
+                Section {
+                    TextField(FootprintText.text("placeName"), text: Binding(get: { name }, set: { value in
+                        name = value
+                        selectedID = nil
+                        saveFailed = false
+                    }))
+                    .accessibilityIdentifier("footprints.stopName")
+                    .submitLabel(.done)
+                    .onSubmit(save)
+                    if saveFailed {
+                        Text(FootprintText.text("storageError")).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .navigationTitle(FootprintText.text("nameStop"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(FootprintText.text("cancel")) { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(FootprintText.text("save"), action: save).accessibilityIdentifier("footprints.saveStop")
+                }
+            }
+        }
+        .task {
+            if entry.placeSearchRadius != nil { previouslyNamed = await recorder.namedVisits(before: entry) }
+        }
+        .onChange(of: recorder.historyScope) { _, current in if current != scope { dismiss() } }
+    }
+
+    private func save() {
+        if recorder.nameStop(entry, name: name, scope: scope) { dismiss() }
+        else { saveFailed = true }
+    }
 }
 
 private struct FootprintPhotoImage: View {

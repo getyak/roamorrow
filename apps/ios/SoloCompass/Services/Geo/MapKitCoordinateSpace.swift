@@ -10,7 +10,24 @@ final class MapKitCoordinateSpace {
     enum Datum: String, Sendable { case wgs84, gcj02, unknown }
     enum Region: String, Sendable { case mainland, hongKong, macau }
     enum Style: String, CaseIterable, Sendable { case standard, imagery, hybrid }
-    enum Area: Equatable { case calibrated(Region), wgs84, unresolved }
+    enum Area: Equatable, Sendable { case calibrated(Region), wgs84, unresolved }
+
+    struct RenderProjection: Sendable {
+        fileprivate let datums: [Region: Datum]
+        fileprivate let hints: [String: Area]
+
+        func coordinate(for point: CLLocationCoordinate2D) -> CLLocationCoordinate2D? {
+            let geographical = MapKitCoordinateSpace.area(for: point)
+            let area = geographical == .unresolved ? hints[MapKitCoordinateSpace.key(point)] ?? .unresolved : geographical
+            let datum: Datum
+            switch area {
+            case .calibrated(let region): datum = datums[region] ?? .unknown
+            case .wgs84: datum = .wgs84
+            case .unresolved: datum = .unknown
+            }
+            return MapKitCoordinateSpace.convert(point, datum: datum, inverse: false)
+        }
+    }
 
     struct Anchor: Sendable {
         let id: String
@@ -76,7 +93,7 @@ final class MapKitCoordinateSpace {
         }
     }
 
-    static func area(for c: CLLocationCoordinate2D, countryCode: String? = nil) -> Area {
+    nonisolated static func area(for c: CLLocationCoordinate2D, countryCode: String? = nil) -> Area {
         guard valid(c) else { return .unresolved }
         switch MainlandChinaBoundary.specialRegion(c) {
         case "HKG": return .calibrated(.hongKong)
@@ -99,17 +116,17 @@ final class MapKitCoordinateSpace {
         if (72...137).contains(c.longitude), (17...55).contains(c.latitude) { return .unresolved }
         return .wgs84
     }
-    static func region(for c: CLLocationCoordinate2D) -> Region? {
+    nonisolated static func region(for c: CLLocationCoordinate2D) -> Region? {
         if case .calibrated(let region) = area(for: c) { return region }
         return nil
     }
-    static func valid(_ c: CLLocationCoordinate2D) -> Bool {
+    nonisolated static func valid(_ c: CLLocationCoordinate2D) -> Bool {
         c.latitude.isFinite && c.longitude.isFinite && CLLocationCoordinate2DIsValid(c)
     }
-    private func key(_ c: CLLocationCoordinate2D) -> String { "\(c.latitude),\(c.longitude)" }
+    private nonisolated static func key(_ c: CLLocationCoordinate2D) -> String { "\(c.latitude),\(c.longitude)" }
     private func area(for c: CLLocationCoordinate2D, countryCode: String? = nil) -> Area {
         let geographical = Self.area(for: c, countryCode: countryCode)
-        if geographical == .unresolved { return routingHints[key(c)] ?? .unresolved }
+        if geographical == .unresolved { return routingHints[Self.key(c)] ?? .unresolved }
         return geographical
     }
     func profile(for c: CLLocationCoordinate2D, countryCode: String? = nil) -> Profile {
@@ -135,10 +152,10 @@ final class MapKitCoordinateSpace {
             target = Self.area(for: c, countryCode: code)
             guard target != .unresolved else { throw CalibrationError.unavailable }
             if routingHints.count > 256 { routingHints.removeAll() }
-            routingHints[key(c)] = target
+            routingHints[Self.key(c)] = target
             revision &+= 1
         } else if countryCode != nil {
-            routingHints[key(c)] = target
+            routingHints[Self.key(c)] = target
         }
         guard case .calibrated(let region) = target else { return }
         if profile(for: c, countryCode: countryCode).searchOutput != .unknown { return }
@@ -167,7 +184,13 @@ final class MapKitCoordinateSpace {
                 } catch {
                     if self.generation == epoch {
                         self.inFlight[region] = nil
-                        if !(error is CancellationError) { self.retryAfter[region] = now().addingTimeInterval(30) }
+                        if !(error is CancellationError) {
+                            self.retryAfter[region] = now().addingTimeInterval(30)
+                            if let profile = self.profiles[region], now().timeIntervalSince(profile.verifiedAt) >= Self.lifetime {
+                                self.profiles[region] = nil
+                                self.revision &+= 1
+                            }
+                        }
                     }
                     throw error
                 }
@@ -202,8 +225,8 @@ final class MapKitCoordinateSpace {
     func registerMainlandProviderCoordinate(_ canonical: CLLocationCoordinate2D) {
         guard Self.area(for: canonical) == .unresolved else { return }
         let target = Area.calibrated(.mainland)
-        if routingHints[key(canonical)] != target {
-            routingHints[key(canonical)] = target
+        if routingHints[Self.key(canonical)] != target {
+            routingHints[Self.key(canonical)] = target
             revision &+= 1
         }
     }
@@ -212,29 +235,44 @@ final class MapKitCoordinateSpace {
         return true
     }
     func canonicalSearchCoordinate(_ raw: CLLocationCoordinate2D, countryCode: String? = nil) -> CLLocationCoordinate2D? {
-        guard let c = convert(raw, datum: profile(for: raw, countryCode: countryCode).searchOutput, inverse: true) else { return nil }
-        if let countryCode { routingHints[key(c)] = Self.area(for: c, countryCode: countryCode) }
+        guard let c = Self.convert(raw, datum: profile(for: raw, countryCode: countryCode).searchOutput, inverse: true) else { return nil }
+        if let countryCode, Self.area(for: c) == .unresolved {
+            routingHints[Self.key(c)] = Self.area(for: c, countryCode: countryCode)
+        }
         return c
     }
     func searchCoordinate(_ canonical: CLLocationCoordinate2D) -> CLLocationCoordinate2D? {
-        convert(canonical, datum: profile(for: canonical).searchOutput, inverse: false)
+        Self.convert(canonical, datum: profile(for: canonical).searchOutput, inverse: false)
+    }
+
+    func renderProjection(style: Style = .standard) -> RenderProjection {
+        let time = now()
+        let datums = renderStyles.contains(style) ? profiles.compactMapValues {
+            (0..<Self.lifetime).contains(time.timeIntervalSince($0.verifiedAt)) ? $0.renderInput : nil
+        } : [:]
+        return RenderProjection(datums: datums, hints: routingHints)
     }
     func mapCoordinate(_ c: CLLocationCoordinate2D, style: Style = .standard) -> CLLocationCoordinate2D? {
         let datum = profile(for: c).renderInput
         if case .calibrated = area(for: c), !renderStyles.contains(style) { return nil }
-        guard let raw = convert(c, datum: datum, inverse: false) else { return nil }
+        guard let raw = Self.convert(c, datum: datum, inverse: false) else { return nil }
         // Exact paired coordinates only: a transformed coast point must remain
         // invertible, without applying a city-wide hint across a land border.
-        routingHints[key(raw)] = area(for: c)
+        if datum == .gcj02, Self.area(for: raw) == .unresolved {
+            routingHints[Self.key(raw)] = area(for: c)
+        }
         return raw
     }
     func canonicalMapCoordinate(_ raw: CLLocationCoordinate2D, style: Style = .standard) -> CLLocationCoordinate2D? {
         if case .calibrated = area(for: raw), !renderStyles.contains(style) { return nil }
-        guard let canonical = convert(raw, datum: profile(for: raw).renderInput, inverse: true) else { return nil }
-        routingHints[key(canonical)] = area(for: raw)
+        let datum = profile(for: raw).renderInput
+        guard let canonical = Self.convert(raw, datum: datum, inverse: true) else { return nil }
+        if datum == .gcj02, Self.area(for: canonical) == .unresolved {
+            routingHints[Self.key(canonical)] = area(for: raw)
+        }
         return canonical
     }
-    private func convert(_ c: CLLocationCoordinate2D, datum: Datum, inverse: Bool) -> CLLocationCoordinate2D? {
+    private nonisolated static func convert(_ c: CLLocationCoordinate2D, datum: Datum, inverse: Bool) -> CLLocationCoordinate2D? {
         guard Self.valid(c) else { return nil }
         switch datum {
         case .wgs84: return c

@@ -146,6 +146,95 @@ final class LocationServiceTests: XCTestCase {
         )
     }
 
+    func testForegroundFixKeepsRawSampleWhenLegacyMarkerSuppressesDrift() throws {
+        let service = LocationService()
+        service.updateAuthorization(.authorizedWhenInUse, accuracy: .fullAccuracy, now: ref.addingTimeInterval(-10))
+        let initial = fix(accuracy: 10, ageSeconds: 2)
+        let newer = fix(metresNorth: 3, accuracy: 10)
+        service.recordLocationSamples([initial, newer], now: ref)
+
+        let foreground = try XCTUnwrap(service.foregroundFix(now: ref))
+        XCTAssertEqual(foreground.location.timestamp, newer.timestamp)
+        XCTAssertEqual(foreground.quality, .reliable)
+        XCTAssertEqual(foreground.expiresAt, ref.addingTimeInterval(15))
+        XCTAssertEqual(service.currentLocation?.timestamp, initial.timestamp)
+    }
+
+    func testForegroundFixPrefersFreshReliableObservationBeforeUsingApproximate() {
+        let service = LocationService()
+        service.updateAuthorization(.authorizedWhenInUse, accuracy: .fullAccuracy, now: ref.addingTimeInterval(-10))
+        let precise = fix(accuracy: 25, ageSeconds: 8)
+        let approximate = fix(metresNorth: 60, accuracy: 800)
+        service.recordLocationSamples([approximate, precise], now: ref)
+
+        XCTAssertEqual(service.foregroundFix(now: ref)?.location.timestamp, precise.timestamp)
+        XCTAssertEqual(service.foregroundFix(now: ref)?.quality, .reliable)
+        let later = ref.addingTimeInterval(7)
+        XCTAssertEqual(service.foregroundFix(now: later)?.location.timestamp, approximate.timestamp)
+        XCTAssertEqual(service.foregroundFix(now: later)?.quality, .approximate)
+        XCTAssertNil(service.foregroundFix(now: ref.addingTimeInterval(15)))
+    }
+
+    func testForegroundFixDiscardsSamplesAcrossPermissionChanges() {
+        let service = LocationService()
+        service.updateAuthorization(.authorizedWhenInUse, accuracy: .fullAccuracy, now: ref.addingTimeInterval(-10))
+        service.recordLocationSamples([fix(accuracy: 20, ageSeconds: 1)], now: ref)
+        XCTAssertEqual(service.foregroundFix(now: ref)?.quality, .reliable)
+
+        service.updateAuthorization(.authorizedWhenInUse, accuracy: .reducedAccuracy, now: ref)
+        XCTAssertNil(service.foregroundFix(now: ref))
+        service.recordLocationSamples([fix(accuracy: 20, ageSeconds: 1)], now: ref)
+        XCTAssertNil(service.foregroundFix(now: ref))
+        service.recordLocationSamples([fix(accuracy: 20)], now: ref)
+        XCTAssertEqual(service.foregroundFix(now: ref)?.quality, .approximate)
+
+        service.updateAuthorization(.denied, accuracy: .reducedAccuracy, now: ref)
+        service.recordLocationSamples([fix(accuracy: 10)], now: ref)
+        XCTAssertNil(service.latestForegroundSample)
+        XCTAssertNil(service.foregroundFix(now: ref))
+
+        service.updateAuthorization(.authorizedWhenInUse, accuracy: .fullAccuracy, now: ref.addingTimeInterval(-10))
+        XCTAssertNil(service.foregroundFix(now: ref))
+    }
+
+    func testForegroundFixKeepsReducedAccuracyObservationAtCityScale() throws {
+        let service = LocationService()
+        service.updateAuthorization(.authorizedWhenInUse, accuracy: .reducedAccuracy, now: ref.addingTimeInterval(-1_000))
+        service.recordLocationSamples([fix(accuracy: 20_000, ageSeconds: 600), fix(accuracy: 25_001)], now: ref)
+
+        let regional = try XCTUnwrap(service.foregroundFix(now: ref))
+        XCTAssertEqual(regional.quality, .approximate)
+        XCTAssertEqual(regional.location.horizontalAccuracy, 20_000)
+        XCTAssertEqual(regional.expiresAt, ref.addingTimeInterval(300))
+        XCTAssertNil(service.foregroundFix(now: regional.expiresAt))
+        XCTAssertNil(service.currentLocation)
+    }
+
+    func testForegroundFixRejectsBadTimestampsCoordinatesAndAccuracy() {
+        let service = LocationService()
+        service.updateAuthorization(.authorizedWhenInUse, accuracy: .fullAccuracy, now: ref.addingTimeInterval(-10))
+        let valid = fix(accuracy: 40, ageSeconds: 2)
+        let invalidCoordinate = CLLocation(
+            coordinate: .init(latitude: 95, longitude: 139),
+            altitude: 0,
+            horizontalAccuracy: 30,
+            verticalAccuracy: 1,
+            timestamp: ref
+        )
+        service.recordLocationSamples([
+            fix(accuracy: 30, ageSeconds: 20),
+            fix(accuracy: .infinity),
+            fix(accuracy: 5_001),
+            fix(accuracy: 30, ageSeconds: -1),
+            invalidCoordinate,
+            valid
+        ], now: ref)
+        service.recordLocationSamples([fix(accuracy: 5, ageSeconds: 3)], now: ref)
+
+        XCTAssertEqual(service.foregroundFix(now: ref)?.location.timestamp, valid.timestamp)
+        XCTAssertEqual(service.currentLocation?.timestamp, valid.timestamp)
+    }
+
     func test_shouldPublish_firstFix_isAccepted() {
         XCTAssertTrue(LocationService.shouldPublish(
             candidate: fix(accuracy: 10), over: nil, now: ref

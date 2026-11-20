@@ -70,6 +70,19 @@ final class MapWorkspaceBrowsingTests: XCTestCase {
         XCTAssertFalse(vm.visibleExperiences.contains { $0.id == "tokyo" })
     }
 
+    func testUnverifiedPanCannotSearchPreviousTrustedViewport() {
+        let (vm, _) = makeViewModel([fixture("home")])
+        let span = MKCoordinateSpan(latitudeDelta: 0.02, longitudeDelta: 0.02)
+        vm.settleWorkspaceViewport(.init(center: tokyo, span: span), userInteraction: true)
+        XCTAssertEqual(vm.agentSearchOrigin?.source, "map_viewport")
+        vm.invalidateWorkspaceViewport()
+        XCTAssertNil(vm.agentSearchOrigin)
+        vm.searchThisArea()
+        XCTAssertNil(vm.agentSearchOrigin)
+        vm.settleWorkspaceViewport(.init(center: tokyo, span: span), userInteraction: true)
+        XCTAssertEqual(vm.agentSearchOrigin?.source, "map_viewport")
+    }
+
     func testUserPanKeepsAnswerCandidatesUntilExplicitlyReleased() {
         let (vm, _) = makeViewModel([fixture("answer"), fixture("tokyo", city: "tokyo", coordinate: tokyo)])
         vm.openMessageResults(["answer"])

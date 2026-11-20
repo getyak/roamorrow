@@ -59,9 +59,15 @@ private struct CompanionNearbyMap: View {
     @State private var hasActivatedMap = false
     @State private var consumedMessageRevealToken = 0
     @State private var viewport = MapInteractionCoordinator()
+    @State private var coordinateSpace = MapKitCoordinateSpace.shared
+    @State private var nearbyPresentation = MapCoordinatePresentation()
+    @State private var footprintPresentation = MapCoordinatePresentation()
     @State private var locationRequested = false
     @State private var hasOpenedNearby = false
     @State private var pendingLocationCenter: LocationCenter?
+    @State private var locationClock = Date.distantPast
+    @State private var explicitLocationRequest = false
+    @State private var locationTimedOut = false
     @State private var areaLabels: [AreaCell: String] = [:]
     private enum LocationCenter { case nearby, footprints }
     @State private var mapCenter: CLLocationCoordinate2D?
@@ -84,7 +90,7 @@ private struct CompanionNearbyMap: View {
     @State private var footprintDay = FootprintMapDay()
     @State private var footprintCamera: MapCameraPosition = .automatic
     @State private var footprintDrawingBounds = MKMapRect.world
-    @State private var footprintDrawing = FootprintMapDay.Drawing.empty
+    @State private var footprintDrawing = ProjectedFootprintDrawing.empty
     @State private var footprintFitFrame: FootprintMapDay.CameraFrame?
     @State private var footprintRecentFrame: FootprintMapDay.CameraFrame?
     @State private var footprintDrawingRevision = 0
@@ -132,17 +138,41 @@ private struct CompanionNearbyMap: View {
 
     var body: some View {
         mapLifecycle
-            .onChange(of: location.currentLocation) { _, _ in centerOnPendingLocation() }
-            .onChange(of: location.authorizationStatus) { _, _ in
+            .onChange(of: location.latestForegroundSample) { _, _ in centerOnPendingLocation() }
+            .onChange(of: location.accuracyAuthorization) { _, _ in centerOnPendingLocation() }
+            .onChange(of: location.authorizationStatus) { _, status in
+                if status == .denied || status == .restricted {
+                    locationTimedOut = explicitLocationRequest && pendingLocationCenter != nil
+                    pendingLocationCenter = nil
+                    return
+                }
                 if isActive && scenePhase == .active && locationRequested && locationAuthorized {
                     location.startUpdating()
                     centerOnPendingLocation()
+                }
+            }
+            .task(id: foregroundFix?.expiresAt) {
+                guard let deadline = foregroundFix?.expiresAt else { return }
+                do { try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow))) }
+                catch { return }
+                locationClock = deadline
+            }
+            .task(id: scenePhase == .active && locationAuthorized ? pendingLocationCenter : nil) {
+                guard let target = pendingLocationCenter, locationAuthorized, scenePhase == .active else { return }
+                do { try await Task.sleep(for: .seconds(8)) }
+                catch { return }
+                guard pendingLocationCenter == target else { return }
+                centerOnPendingLocation(allowApproximate: explicitLocationRequest)
+                if pendingLocationCenter == target {
+                    locationTimedOut = explicitLocationRequest
+                    pendingLocationCenter = nil
                 }
             }
             .onChange(of: model.selectedCity) { _, _ in
                 // GPS may adopt a catalog city. This event does not revoke the map's location session.
                 searchTask?.cancel()
                 mapCenter = model.cameraPosition.region?.center
+                currentRegion = model.cameraPosition.region
                 selectedPlaceID = nil
                 page = .browse
             }
@@ -197,8 +227,9 @@ private struct CompanionNearbyMap: View {
             .ignoresSafeArea(edges: [.top, .bottom])
             .overlay { GeometryReader { proxy in
                 VStack(spacing: 8) {
-                    Group {
+                    VStack(spacing: 8) {
                         if footprintsActive { footprintToolbar } else { workspaceHeader }
+                        locationStatus
                     }
                         .opacity(showsMapChrome ? 1 : 0)
                         .allowsHitTesting(showsMapChrome)
@@ -259,9 +290,7 @@ private struct CompanionNearbyMap: View {
             }
             .onChange(of: isActive) { _, active in
                 if !active {
-                    if model.cameraPosition.positionedByUser, let lastCamera {
-                        model.cameraPosition = .camera(lastCamera)
-                    }
+                    pendingLocationCenter = nil
                     #if DEBUG
                     traceGlobalResign("inactive", phase: "before")
                     #endif
@@ -281,7 +310,20 @@ private struct CompanionNearbyMap: View {
             }
             .onChange(of: scenePhase) { _, phase in
                 guard locationRequested else { return }
-                if phase == .active && isActive { activateLocationIfNeeded() } else { location.stopUpdating() }
+                if phase == .active && isActive { activateLocationIfNeeded() } else {
+                    if phase == .background { pendingLocationCenter = nil }
+                    location.stopUpdating()
+                }
+            }
+            .onChange(of: model.cameraPosition, initial: true) { _, position in
+                nearbyPresentation.request(position, fallback: model.exploreAnchorCoordinate, space: coordinateSpace)
+            }
+            .onChange(of: footprintCamera) { _, position in
+                footprintPresentation.request(position, fallback: model.exploreAnchorCoordinate, space: coordinateSpace)
+            }
+            .onChange(of: coordinateSpace.revision) { _, _ in recoverPresentedMaps() }
+            .task(id: calibrationTargets) {
+                await MapCalibrationTarget.refresh(calibrationTargets, using: coordinateSpace)
             }
             .task(id: viewportAreaCell) {
                 if let cell = viewportAreaCell { await readAreaLabel(cell) }
@@ -301,9 +343,14 @@ private struct CompanionNearbyMap: View {
     }
 
     private var map: some View {
-        Map(position: $model.cameraPosition) {
+        Map(position: Binding(get: { nearbyPresentation.position }, set: { position in
+            if let canonical = nearbyPresentation.receive(position, space: coordinateSpace),
+               position.positionedByUser, canonical.coordinateCenter != nil {
+                model.cameraPosition = canonical
+            }
+        })) {
             ForEach(Array(model.clusteredMapItems.prefix(50))) { item in
-                if let coordinate = item.coordinate {
+                if let coordinate = item.coordinate.flatMap({ coordinateSpace.mapCoordinate($0) }) {
                     Annotation(annotationTitle(item), coordinate: coordinate) {
                         Button { select(item) } label: {
                             marker(item).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
@@ -314,9 +361,7 @@ private struct CompanionNearbyMap: View {
                     }
                 }
             }
-            if let coordinate = mapUserCoordinate {
-                Annotation("", coordinate: coordinate, anchor: .center) { currentLocationDot }
-            }
+            mapUserLocation
         }
         .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
         .accessibilityIdentifier("companion.nearby.map")
@@ -327,7 +372,7 @@ private struct CompanionNearbyMap: View {
             // positionedByUser describes the last camera owner. A duplicate
             // MapKit callback while opening controls is not a new gesture.
             guard changed else { return }
-            if model.cameraPosition.positionedByUser {
+            if nearbyPresentation.isGestureCamera {
                 pendingLocationCenter = nil
                 searchTask?.cancel()
                 hideMapChrome()
@@ -336,14 +381,49 @@ private struct CompanionNearbyMap: View {
         .onMapCameraChange(frequency: .onEnd) { context in
             guard isActive, !footprintsActive else { return }
             revealMapChrome()
-            mapCenter = context.region.center
-            currentRegion = context.region
-            let userInteraction = model.cameraPosition.positionedByUser
-            if userInteraction || viewport.consumeRefresh(for: context.region) {
-                model.settleWorkspaceViewport(context.region, userInteraction: userInteraction)
-            } else {
-                model.noteWorkspaceViewport(context.region, userInteraction: false)
+            freezeNativeLocationCamera(nearbyPresentation, at: context.camera)
+            let userInteraction = nearbyPresentation.isGestureCamera
+            guard let canonical = nearbyPresentation.finish(context.region, space: coordinateSpace) else {
+                if userInteraction {
+                    mapCenter = nil
+                    currentRegion = nil
+                    model.invalidateWorkspaceViewport()
+                    searchTask?.cancel()
+                }
+                return
             }
+            settleNearby(canonical, userInteraction: userInteraction)
+        }
+    }
+
+    private func settleNearby(_ region: MKCoordinateRegion, userInteraction: Bool) {
+        mapCenter = region.center
+        currentRegion = region
+        if userInteraction || viewport.consumeRefresh(for: region) {
+            model.settleWorkspaceViewport(region, userInteraction: userInteraction)
+        } else {
+            model.noteWorkspaceViewport(region, userInteraction: false)
+        }
+    }
+
+    private var calibrationTargets: [MapCalibrationTarget] {
+        guard isActive, scenePhase == .active else { return [] }
+        let target = footprintsActive ? footprintPresentation.target : nearbyPresentation.target
+        let footprintRegions = footprintsActive ? footprintDay.calibrationCoordinates : []
+        return MapCalibrationTarget.targets(for: [target, foregroundFix?.location.coordinate].compactMap { $0 } + footprintRegions)
+    }
+
+    private func recoverPresentedMaps() {
+        if footprintsActive {
+            if let region = footprintPresentation.recover(footprintCamera, fallback: model.exploreAnchorCoordinate, space: coordinateSpace) {
+                footprintDrawingBounds = region.mapRectForDrawing
+            }
+        } else if let region = nearbyPresentation.recover(model.cameraPosition, fallback: model.exploreAnchorCoordinate, space: coordinateSpace) {
+            if let position = nearbyPresentation.receive(nearbyPresentation.position, space: coordinateSpace),
+               position.coordinateCenter != nil {
+                model.cameraPosition = position
+            }
+            settleNearby(region, userInteraction: true)
         }
     }
 
@@ -400,22 +480,21 @@ private struct CompanionNearbyMap: View {
     }
 
     private var footprintMap: some View {
-        Map(position: $footprintCamera) {
-            FootprintMapContent(day: footprintDay, selectedID: footprintSelection,
-                                title: { FootprintText.title($0, experiences: experiences) },
-                                selectionHint: "showOnMap", drawing: footprintDrawing) { id in
+        Map(position: Binding(get: { footprintPresentation.position }, set: { position in
+            _ = footprintPresentation.receive(position, space: coordinateSpace)
+        })) {
+            FootprintMapContent(drawing: footprintDrawing, selectedID: footprintSelection,
+                                title: FootprintText.title, selectionHint: "showOnMap") { id in
                 footprintSelection = footprintSelection == id ? nil : id
             }
-            if let coordinate = mapUserCoordinate {
-                Annotation("", coordinate: coordinate, anchor: .center) { currentLocationDot }
-            }
+            mapUserLocation
         }
         .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
         .accessibilityIdentifier("companion.map.footprintLayer")
         .onMapCameraChange(frequency: .continuous) { context in
             guard isActive, footprintsActive, lastFootprintCamera != context.camera else { return }
             lastFootprintCamera = context.camera
-            if footprintCamera.positionedByUser {
+            if footprintPresentation.isGestureCamera {
                 pendingLocationCenter = nil
                 footprintNeedsRecenter = footprintDay.hasMap
                 hideMapChrome()
@@ -423,7 +502,11 @@ private struct CompanionNearbyMap: View {
         }
         .onMapCameraChange(frequency: .onEnd) { context in
             guard isActive && footprintsActive else { return }
-            footprintDrawingBounds = context.rect
+            freezeNativeLocationCamera(footprintPresentation, at: context.camera)
+            if footprintPresentation.finish(context.region, space: coordinateSpace) != nil,
+               let bounds = coordinateSpace.canonicalRect(context.rect) {
+                footprintDrawingBounds = bounds
+            }
             revealMapChrome()
         }
     }
@@ -606,7 +689,7 @@ private struct CompanionNearbyMap: View {
     @ViewBuilder private var footprintSummary: some View {
         if let footprintSelection,
            let selection = footprintDay.rows.first(where: { $0.id == footprintSelection }) {
-            Text(FootprintText.title(selection, experiences: experiences))
+            Text(FootprintText.title(selection))
                 .font(.subheadline.weight(.semibold))
             let time = FootprintText.timeLabel(selection)
             let duration = selection.displayedMinutes.map(FootprintText.durationLabel)
@@ -647,7 +730,7 @@ private struct CompanionNearbyMap: View {
 
     private func openFootprintsOnMap() {
         guard !footprintsActive else { return }
-        if model.cameraPosition.positionedByUser, let lastCamera { model.cameraPosition = .camera(lastCamera) }
+        pendingLocationCenter = nil
         searchTask?.cancel()
         revealMapChrome()
         lastFootprintCamera = nil
@@ -767,9 +850,9 @@ private struct CompanionNearbyMap: View {
         }
         if reframe {
             footprintNeedsRecenter = false
-            if !query.filter.isActive, !footprintCamera.positionedByUser, let coordinate = mapUserCoordinate {
+            if !query.filter.isActive, !footprintPresentation.isGestureCamera, let coordinate = reliableLocationCoordinate {
                 footprintCamera = .region(selection.map.liveRegion(centeredOn: coordinate))
-            } else if !footprintCamera.positionedByUser || query.filter.isActive {
+            } else if !footprintPresentation.isGestureCamera || query.filter.isActive {
                 footprintCamera = camera?.position ?? model.cameraPosition
             }
         }
@@ -777,22 +860,26 @@ private struct CompanionNearbyMap: View {
 
     private struct FootprintDrawingQuery: Equatable, Sendable {
         let revision: Int
+        let calibration: UInt
         let bounds: MKMapRect
 
         static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.revision == rhs.revision && lhs.bounds.minX == rhs.bounds.minX && lhs.bounds.minY == rhs.bounds.minY &&
+            lhs.revision == rhs.revision && lhs.calibration == rhs.calibration && lhs.bounds.minX == rhs.bounds.minX && lhs.bounds.minY == rhs.bounds.minY &&
                 lhs.bounds.width == rhs.bounds.width && lhs.bounds.height == rhs.bounds.height
         }
     }
 
     private var footprintDrawingQuery: FootprintDrawingQuery? {
         guard footprintsActive, isActive, scenePhase == .active else { return nil }
-        return FootprintDrawingQuery(revision: footprintDrawingRevision, bounds: footprintDrawingBounds)
+        return FootprintDrawingQuery(revision: footprintDrawingRevision, calibration: coordinateSpace.revision, bounds: footprintDrawingBounds)
     }
 
     private func projectFootprintDrawing(_ query: FootprintDrawingQuery) async {
         let day = footprintDay
-        let task = Task.detached(priority: .userInitiated) { day.drawing(in: query.bounds) }
+        let projection = coordinateSpace.renderProjection()
+        let task = Task.detached(priority: .userInitiated) {
+            ProjectedFootprintDrawing(day.drawing(in: query.bounds), projection: projection)
+        }
         let drawing = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         guard !Task.isCancelled, footprintDrawingQuery == query else { return }
         footprintDrawing = drawing
@@ -1255,6 +1342,7 @@ private struct CompanionNearbyMap: View {
 
     private var viewportAreaCell: AreaCell? {
         guard isActive, scenePhase == .active, !footprintsActive,
+              !model.workspaceViewportUnverified,
               let region = currentRegion ?? model.cameraPosition.region, region.span.latitudeDelta < 1.5,
               CLLocationCoordinate2DIsValid(region.center) else { return nil }
         return AreaCell(region.center)
@@ -1297,26 +1385,67 @@ private struct CompanionNearbyMap: View {
         location.authorizationStatus == .authorizedWhenInUse || location.authorizationStatus == .authorizedAlways
     }
 
-    private var mapUserCoordinate: CLLocationCoordinate2D? {
-        guard locationRequested, locationAuthorized, isActive, let fix = location.currentLocation,
-              fix.horizontalAccuracy >= 0, abs(fix.timestamp.timeIntervalSinceNow) < 60,
-              CLLocationCoordinate2DIsValid(fix.coordinate) else { return nil }
-        return fix.coordinate
+    private var foregroundFix: LocationService.ForegroundFix? {
+        guard locationRequested, isActive, scenePhase == .active else { return nil }
+        return location.foregroundFix(now: max(Date(), locationClock))
     }
 
-    private var hasFreshGPS: Bool { mapUserCoordinate != nil }
+    private var reliableLocationCoordinate: CLLocationCoordinate2D? {
+        guard let fix = foregroundFix, fix.quality == .reliable else { return nil }
+        return fix.location.coordinate
+    }
+
+    private var hasFreshGPS: Bool { reliableLocationCoordinate != nil }
+
+    @MapContentBuilder private var mapUserLocation: some MapContent {
+        if locationRequested, locationAuthorized, isActive, scenePhase == .active {
+            if let fix = foregroundFix, let coordinate = coordinateSpace.mapCoordinate(fix.location.coordinate) {
+                MapCircle(center: coordinate, radius: fix.location.horizontalAccuracy)
+                    .foregroundStyle(Color.blue.opacity(0.12))
+                    .stroke(Color.blue.opacity(0.35), lineWidth: 1)
+                if fix.quality == .reliable {
+                    Annotation("", coordinate: coordinate, anchor: .center) { currentLocationDot }
+                }
+            } else if !ProcessInfo.processInfo.arguments.contains("-uiTestBypassLocationPrompt") {
+                UserAnnotation()
+            }
+        }
+    }
 
     private var currentLocationDot: some View {
-        Circle().fill(Color.accentColor.opacity(0.18)).frame(width: 38, height: 38)
-            .overlay {
-                Circle().fill(.blue)
-                    .overlay { Circle().strokeBorder(.white, lineWidth: 2.5) }
-                    .frame(width: 16, height: 16)
-            }
+        Circle().fill(.blue)
+            .overlay { Circle().strokeBorder(.white, lineWidth: 2.5) }
+            .frame(width: 16, height: 16)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(companionText("companion.nearby.currentPosition", "当前位置"))
             .accessibilityIdentifier("companion.map.currentPosition")
             .allowsHitTesting(false)
+    }
+
+    @ViewBuilder private var locationStatus: some View {
+        if showsMapChrome {
+            if explicitLocationRequest, pendingLocationCenter != nil {
+                locationStatusLabel("companion.location.finding")
+            } else if foregroundFix?.quality == .approximate {
+                locationStatusLabel("companion.location.approximate")
+            } else if locationTimedOut, foregroundFix == nil {
+                locationStatusLabel(locationAuthorized ? "companion.location.unavailable" : "companion.nearby.locationDenied")
+            } else if model.workspaceViewportUnverified && !footprintsActive {
+                locationStatusLabel("map.coordinates.unavailable")
+            } else if let target = footprintsActive ? footprintPresentation.target : nearbyPresentation.target,
+                      coordinateSpace.mapCoordinate(target) == nil {
+                locationStatusLabel("map.coordinates.unavailable")
+            }
+        }
+    }
+
+    private func locationStatusLabel(_ key: String) -> some View {
+        Text(NSLocalizedString(key, comment: "Status of the location shown on the map"))
+            .font(.caption)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .companionGlass(in: Capsule(), interactive: false)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("companion.map.locationStatus")
     }
 
     private func activateLocationIfNeeded() {
@@ -1337,36 +1466,71 @@ private struct CompanionNearbyMap: View {
 
     private func requestLocationCenter(_ target: LocationCenter) {
         locationRequested = true
+        explicitLocationRequest = true
+        locationTimedOut = false
         pendingLocationCenter = target
         if location.authorizationStatus == .notDetermined {
             location.requestPermission()
         } else if locationAuthorized {
             location.startUpdating()
+            if !hasFreshGPS { location.refreshForegroundFix() }
+        } else {
+            pendingLocationCenter = nil
+            locationTimedOut = true
         }
         if target == .nearby { collapse() }
         centerOnPendingLocation()
     }
 
-    private func centerOnPendingLocation() {
+    private func centerOnPendingLocation(allowApproximate: Bool = false) {
         guard let target = pendingLocationCenter, scenePhase == .active,
-              let coordinate = mapUserCoordinate else { return }
+              let fix = foregroundFix else { return }
+        let precise = fix.quality == .reliable
+        guard precise || (explicitLocationRequest && (allowApproximate || location.accuracyAuthorization == .reducedAccuracy)) else { return }
+        let coordinate = fix.location.coordinate
+        let broadSpan = max(1_000, fix.location.horizontalAccuracy * 3)
+        let broadRegion = MKCoordinateRegion(center: coordinate, latitudinalMeters: broadSpan, longitudinalMeters: broadSpan)
         pendingLocationCenter = nil
         revealMapChrome()
         switch target {
         case .nearby:
             guard !footprintsActive else { return }
-            model.recenterOnUser()
-            mapCenter = coordinate
-            currentRegion = model.cameraPosition.region
+            if precise {
+                model.followUserLocation(coordinate)
+                mapCenter = coordinate
+                currentRegion = model.cameraPosition.region
+            } else {
+                model.cameraPosition = .region(broadRegion)
+            }
+            nearbyPresentation.request(model.cameraPosition, fallback: coordinate, space: coordinateSpace)
+            useNativeLocationCameraIfNeeded(nearbyPresentation, coordinate: coordinate)
         case .footprints:
             guard footprintsActive else { return }
             footprintSelection = nil
             footprintNeedsRecenter = footprintDay.hasMap
-            footprintCamera = .region(footprintDay.liveRegion(centeredOn: coordinate))
+            footprintCamera = .region(precise ? footprintDay.liveRegion(centeredOn: coordinate) : broadRegion)
+            footprintPresentation.request(footprintCamera, fallback: coordinate, space: coordinateSpace)
+            useNativeLocationCameraIfNeeded(footprintPresentation, coordinate: coordinate)
         }
     }
+
+    private func useNativeLocationCameraIfNeeded(_ presentation: MapCoordinatePresentation, coordinate: CLLocationCoordinate2D) {
+        guard coordinateSpace.mapCoordinate(coordinate) == nil else { return }
+        let position = presentation.position
+        presentation.position = .userLocation(followsHeading: false, fallback: position.fallbackPosition ?? position)
+    }
+
+    private func freezeNativeLocationCamera(_ presentation: MapCoordinatePresentation, at camera: MapCamera) {
+        guard presentation.position.fallbackPosition != nil, let fix = foregroundFix,
+              CLLocation(latitude: camera.centerCoordinate.latitude, longitude: camera.centerCoordinate.longitude)
+                .distance(from: fix.location) <= fix.location.horizontalAccuracy + 1_500 else { return }
+        presentation.position = .camera(camera)
+    }
+
     private var distanceOrigin: CLLocationCoordinate2D? {
-        hasFreshGPS ? location.currentLocation?.coordinate : (mapCenter ?? model.cameraPosition.region?.center)
+        if let coordinate = reliableLocationCoordinate { return coordinate }
+        if model.workspaceViewportUnverified { return nil }
+        return mapCenter ?? model.cameraPosition.coordinateCenter
     }
     private func annotationTitle(_ item: MapItem) -> String {
         switch item { case .single(let value): return value.shortName; case .cluster(let cluster): return "\(cluster.count)" }

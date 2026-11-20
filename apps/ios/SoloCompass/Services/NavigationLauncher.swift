@@ -59,6 +59,42 @@ public enum NavigationLauncher {
         return apps.count == 1 ? apps.first : nil
     }
 
+    static func isValidDestination(_ coordinate: CLLocationCoordinate2D) -> Bool {
+        coordinate.latitude.isFinite && coordinate.longitude.isFinite && CLLocationCoordinate2DIsValid(coordinate)
+    }
+
+    /// Select a provider using the destination, so planning in another region
+    /// does not depend on the device's current position or language.
+    static func preferredWalkingApp(
+        for coordinate: CLLocationCoordinate2D,
+        canOpen: (URL) -> Bool = { UIApplication.shared.canOpenURL($0) }
+    ) -> NavigationApp? {
+        guard isValidDestination(coordinate) else { return nil }
+        if CoordinateConverter.isInsideChinaMainland(coordinate),
+           let probe = NavigationApp.amap.probeURL, canOpen(probe) {
+            return .amap
+        }
+        return .appleMaps
+    }
+
+    /// Let the receiving app resolve a fresh origin. Amap gets the canonical
+    /// destination and applies its own datum conversion through the URI.
+    static func openWalkingDirections(
+        to coordinate: CLLocationCoordinate2D,
+        name: String?,
+        canOpen: (URL) -> Bool = { UIApplication.shared.canOpenURL($0) },
+        openURL: @MainActor (URL) async -> Bool = { await UIApplication.shared.open($0, options: [:]) },
+        openAppleMaps: (CLLocationCoordinate2D, String?) -> Void = {
+            NavigationLauncher.open(app: .appleMaps, coordinate: $0, name: $1)
+        }
+    ) async {
+        guard let app = preferredWalkingApp(for: coordinate, canOpen: canOpen) else { return }
+        if app == .amap, let url = url(for: app, coordinate: coordinate, name: name), await openURL(url) {
+            return
+        }
+        openAppleMaps(coordinate, name)
+    }
+
     /// Deep-link URL for the given app. Returns nil for Apple Maps (use `open(app:...)` instead,
     /// which dispatches to `MKMapItem.openInMaps`).
     public static func url(
@@ -66,6 +102,7 @@ public enum NavigationLauncher {
         coordinate: CLLocationCoordinate2D,
         name: String?
     ) -> URL? {
+        guard isValidDestination(coordinate) else { return nil }
         let lat = coordinate.latitude
         let lon = coordinate.longitude
 
@@ -99,6 +136,7 @@ public enum NavigationLauncher {
         coordinate: CLLocationCoordinate2D,
         name: String?
     ) {
+        guard isValidDestination(coordinate) else { return }
         if app == .appleMaps {
             let placemark = MKPlacemark(coordinate: coordinate)
             let item = MKMapItem(placemark: placemark)

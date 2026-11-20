@@ -1,4 +1,4 @@
-import MapKit
+import CoreLocation
 import SwiftUI
 
 @MainActor
@@ -22,6 +22,7 @@ struct CompanionPlaceSheet: View {
   @State private var localPeople: [CompanionHomePerson] = []
   @State private var showingCloseOptions = false
   @State private var invitationExpanded = false
+  @State private var launchingDirections = false
   @State private var sourcesExpanded = false
   @State private var originalExpanded = false
 
@@ -92,7 +93,8 @@ struct CompanionPlaceSheet: View {
               .frame(maxWidth: .infinity, minHeight: 44)
             }
             .buttonStyle(CompanionPlaceNavigationButtonStyle(isPrimary: !invitationExpanded))
-            .disabled(experience.coordinate == nil)
+            .disabled(navigationCoordinate == nil || launchingDirections)
+            .accessibilityIdentifier("companion.place.directions")
           }
           DisclosureGroup(isExpanded: $invitationExpanded) {
             VStack(alignment: .leading, spacing: 18) {
@@ -379,13 +381,19 @@ struct CompanionPlaceSheet: View {
     }
   }
 
+  private var navigationCoordinate: CLLocationCoordinate2D? {
+    guard let coordinate = experience.coordinate, NavigationLauncher.isValidDestination(coordinate) else { return nil }
+    return coordinate
+  }
+
   private func openDirections() {
-    guard let coordinate = experience.coordinate else { return }
-    let item = MKMapItem(placemark: MKPlacemark(coordinate: coordinate))
-    item.name = experience.shortName
-    item.openInMaps(launchOptions: [
-      MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking
-    ])
+    guard !launchingDirections, let coordinate = navigationCoordinate else { return }
+    let name = experience.location.placeNameLocal.flatMap { $0.isEmpty ? nil : $0 } ?? experience.shortName
+    launchingDirections = true
+    Task {
+      defer { launchingDirections = false }
+      await NavigationLauncher.openWalkingDirections(to: coordinate, name: name)
+    }
   }
 
   private func restoreDraft() {

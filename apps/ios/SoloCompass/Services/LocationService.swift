@@ -8,8 +8,20 @@ import Observation
 public final class LocationService: NSObject {
     public static let shared = LocationService()
 
+    struct ForegroundFix {
+        enum Quality: Equatable { case reliable, approximate }
+
+        let location: CLLocation
+        let quality: Quality
+        let expiresAt: Date
+    }
+
     public private(set) var currentLocation: CLLocation?
     public private(set) var authorizationStatus: CLAuthorizationStatus
+    private(set) var accuracyAuthorization: CLAccuracyAuthorization
+    private(set) var latestForegroundSample: CLLocation?
+    private var latestReliableForegroundSample: CLLocation?
+    private var minimumForegroundSampleTime = Date.distantPast
     public private(set) var lastError: Error?
     public private(set) var heading: CLHeading?
 
@@ -29,6 +41,7 @@ public final class LocationService: NSObject {
     public var onRegionExit: ((String) -> Void)?
 
     private let manager: CLLocationManager
+    private let bypassesLocationManager: Bool
     /// Identifiers we've actively asked to monitor — so we can stop a previous
     /// set without touching regions other code may have registered.
     private var monitoredIdentifiers: Set<String> = []
@@ -44,8 +57,10 @@ public final class LocationService: NSObject {
         // read attaches the process to CoreLocation and SpringBoard eagerly
         // shows the auth dialog before requestPermission() is even called.
         let args = ProcessInfo.processInfo.arguments
-        if args.contains("-uiTestBypassLocationPrompt") {
+        self.bypassesLocationManager = args.contains("-uiTestBypassLocationPrompt")
+        if bypassesLocationManager {
             self.authorizationStatus = .authorizedWhenInUse
+            self.accuracyAuthorization = .fullAccuracy
             // Also inject a stub currentLocation matched to -startCity so
             // the "Can't find your location — showing a default area"
             // banner doesn't cover the seeded Nearby cards.
@@ -64,21 +79,27 @@ public final class LocationService: NSObject {
                 default: stub = nil
                 }
                 if let s = stub {
-                    self.currentLocation = CLLocation(latitude: s.0, longitude: s.1)
+                    let stub = Self.simulatedForegroundSample(at: .init(latitude: s.0, longitude: s.1))
+                    self.currentLocation = stub
+                    self.latestForegroundSample = stub
+                    self.latestReliableForegroundSample = stub
                 }
             }
         } else {
             self.authorizationStatus = manager.authorizationStatus
+            self.accuracyAuthorization = manager.accuracyAuthorization
         }
         #else
+        self.bypassesLocationManager = false
         self.authorizationStatus = manager.authorizationStatus
+        self.accuracyAuthorization = manager.accuracyAuthorization
         #endif
         super.init()
         #if DEBUG
         // On iOS 26, setting CLLocationManager.delegate alone triggers the
         // system authorization dialog. When bypassing the prompt for UI
         // testing / screenshots, skip the entire CLLocationManager setup.
-        if args.contains("-uiTestBypassLocationPrompt") { return }
+        if bypassesLocationManager { return }
         #endif
         self.manager.delegate = self
         // Tighter accuracy so we don't burn battery chasing sub-10m fixes the
@@ -102,7 +123,7 @@ public final class LocationService: NSObject {
         // the CoreLocation modal — `simctl privacy grant location` no-ops for
         // CL prompts. This flag skips the system dialog and synthesises an
         // authorised state so screenshots capture the app, not the alert.
-        if ProcessInfo.processInfo.arguments.contains("-uiTestBypassLocationPrompt") {
+        if bypassesLocationManager {
             self.authorizationStatus = .authorizedWhenInUse
             startUpdating()
             return
@@ -126,13 +147,34 @@ public final class LocationService: NSObject {
     /// Begin tracking the traveler's location and compass heading to power
     /// the map and the directional "walk this way" arrow.
     public func startUpdating() {
-        guard authorizationStatus == .authorizedWhenInUse || authorizationStatus == .authorizedAlways else {
+        guard Self.canUseLocation(authorizationStatus) else { return }
+        #if DEBUG
+        if bypassesLocationManager {
+            if foregroundFix() == nil { refreshForegroundFix() }
             return
         }
+        #endif
         manager.startUpdatingLocation()
         if CLLocationManager.headingAvailable() {
             manager.startUpdatingHeading()
         }
+    }
+
+    /// Restart standard delivery for an explicit locate action. Calling
+    /// startUpdatingLocation again while it is running does not deliver a new
+    /// initial sample, even if the previous sample has expired.
+    func refreshForegroundFix() {
+        guard Self.canUseLocation(authorizationStatus) else { return }
+        #if DEBUG
+        if bypassesLocationManager {
+            if let coordinate = currentLocation?.coordinate {
+                recordLocationSamples([Self.simulatedForegroundSample(at: coordinate)])
+            }
+            return
+        }
+        #endif
+        manager.stopUpdatingLocation()
+        manager.startUpdatingLocation()
     }
 
     private func enableBackgroundUpdates() {
@@ -143,6 +185,7 @@ public final class LocationService: NSObject {
     /// Stop tracking location and heading, e.g. to conserve battery when
     /// the map is not in use.
     public func stopUpdating() {
+        guard !bypassesLocationManager else { return }
         manager.stopUpdatingLocation()
         if CLLocationManager.headingAvailable() {
             manager.stopUpdatingHeading()
@@ -269,6 +312,12 @@ public final class LocationService: NSObject {
         self.currentLocation = location
     }
 
+    #if DEBUG
+    private static func simulatedForegroundSample(at coordinate: CLLocationCoordinate2D) -> CLLocation {
+        CLLocation(coordinate: coordinate, altitude: 0, horizontalAccuracy: 10, verticalAccuracy: -1, timestamp: Date())
+    }
+    #endif
+
     /// Test-only: inject a simulated heading.
     public func simulate(heading: CLHeading) {
         self.heading = heading
@@ -282,13 +331,80 @@ public final class LocationService: NSObject {
     }
 }
 
+extension LocationService {
+    private static let maxApproximateAccuracy: CLLocationDistance = 5_000
+    private static let maxReducedAccuracy: CLLocationDistance = 25_000
+    private static let maxReducedFixAge: TimeInterval = 15 * 60
+
+    // Reduced-accuracy authorization may deliver a city-scale observation
+    // only a few times per hour. It is never a street-level fix.
+    private var foregroundMaxAge: TimeInterval {
+        accuracyAuthorization == .reducedAccuracy ? Self.maxReducedFixAge : Self.maxFixAge
+    }
+
+    private static func canUseLocation(_ status: CLAuthorizationStatus) -> Bool {
+        status == .authorizedWhenInUse || status == .authorizedAlways
+    }
+
+    /// Precision and freshness are independent. Keep using a reliable fix
+    /// while it is fresh, then fall back to the newest approximate fix.
+    func foregroundFix(now: Date = Date()) -> ForegroundFix? {
+        guard Self.canUseLocation(authorizationStatus) else { return nil }
+        if accuracyAuthorization == .fullAccuracy,
+           let sample = latestReliableForegroundSample, Self.isFresh(sample, now: now) {
+            return .init(location: sample, quality: .reliable, expiresAt: sample.timestamp.addingTimeInterval(Self.maxFixAge))
+        }
+        let maxAge = foregroundMaxAge
+        guard let sample = latestForegroundSample, Self.isFresh(sample, now: now, maxAge: maxAge) else { return nil }
+        return .init(location: sample, quality: .approximate, expiresAt: sample.timestamp.addingTimeInterval(maxAge))
+    }
+
+    func updateAuthorization(_ status: CLAuthorizationStatus, accuracy: CLAccuracyAuthorization, now: Date = Date()) {
+        guard status != authorizationStatus || accuracy != accuracyAuthorization else { return }
+        if Self.canUseLocation(status) != Self.canUseLocation(authorizationStatus) || accuracy != accuracyAuthorization {
+            minimumForegroundSampleTime = now
+            latestForegroundSample = nil
+            latestReliableForegroundSample = nil
+            currentLocation = nil
+        }
+        authorizationStatus = status
+        accuracyAuthorization = accuracy
+    }
+
+    func recordLocationSamples(_ locations: [CLLocation], now: Date = Date()) {
+        guard Self.canUseLocation(authorizationStatus) else { return }
+        let maxAccuracy = accuracyAuthorization == .reducedAccuracy ? Self.maxReducedAccuracy : Self.maxApproximateAccuracy
+        let maxAge = foregroundMaxAge
+        for sample in locations.sorted(by: { $0.timestamp < $1.timestamp }) {
+            guard Self.isFresh(sample, now: now, maxAge: maxAge),
+                  sample.timestamp >= minimumForegroundSampleTime,
+                  sample.timestamp > (latestForegroundSample?.timestamp ?? .distantPast),
+                  sample.coordinate.latitude.isFinite, sample.coordinate.longitude.isFinite,
+                  CLLocationCoordinate2DIsValid(sample.coordinate),
+                  sample.horizontalAccuracy > 0, sample.horizontalAccuracy <= maxAccuracy else { continue }
+            latestForegroundSample = sample
+            if accuracyAuthorization == .fullAccuracy, sample.horizontalAccuracy <= Self.maxAcceptableAccuracy {
+                latestReliableForegroundSample = sample
+                if Self.shouldPublish(candidate: sample, over: currentLocation, now: now) {
+                    currentLocation = sample
+                }
+            }
+        }
+    }
+
+    private static func isFresh(_ sample: CLLocation, now: Date, maxAge: TimeInterval = maxFixAge) -> Bool {
+        (0..<maxAge).contains(now.timeIntervalSince(sample.timestamp))
+    }
+}
+
 extension LocationService: CLLocationManagerDelegate {
     /// Reacts when the user grants or revokes location access, starting
     /// tracking (and background updates) once permission allows.
     public func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        let status = manager.authorizationStatus
         Task { @MainActor in
-            self.authorizationStatus = status
+            let status = self.manager.authorizationStatus
+            let changed = status != self.authorizationStatus || self.manager.accuracyAuthorization != self.accuracyAuthorization
+            self.updateAuthorization(status, accuracy: self.manager.accuracyAuthorization)
             switch status {
             case .authorizedAlways:
                 self.startUpdating()
@@ -298,28 +414,26 @@ extension LocationService: CLLocationManagerDelegate {
             default:
                 break
             }
+            if changed { self.refreshForegroundFix() }
         }
     }
 
-    /// Receives a fresh GPS fix and publishes it as the traveler's current
-    /// location for the map and distance calculations — but only when
-    /// `shouldPublish` decides the fix is a valid, non-jittery reading. Every
-    /// suppressed fix leaves `currentLocation` untouched, so the SwiftUI map
-    /// marker (and the `onChange(of: currentLocation)` observers) never fire
-    /// for GPS noise, which is what keeps the "you are here" pin planted
-    /// instead of blinking and hopping around.
     public func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let last = locations.last else { return }
         Task { @MainActor in
-            guard Self.shouldPublish(candidate: last, over: self.currentLocation) else { return }
-            self.currentLocation = last
+            let status = self.manager.authorizationStatus
+            let accuracy = self.manager.accuracyAuthorization
+            if status != self.authorizationStatus || accuracy != self.accuracyAuthorization {
+                self.updateAuthorization(status, accuracy: accuracy)
+                self.refreshForegroundFix()
+                return
+            }
+            self.recordLocationSamples(locations)
         }
     }
 
     // MARK: - Jitter rejection
 
-    /// Fixes coarser than this (metres) are discarded — typically a stale cell
-    /// tower fix while GPS is still warming up.
+    /// The maximum uncertainty for a reliable or legacy precise fix, in metres.
     static let maxAcceptableAccuracy: CLLocationDistance = 100
     /// Fixes older than this (seconds) are discarded as cached / replayed
     /// samples from Core Location's ring buffer, not a real "now" position.
@@ -369,7 +483,7 @@ extension LocationService: CLLocationManagerDelegate {
     ) -> Bool {
         guard candidate.horizontalAccuracy > 0 else { return false }
         guard candidate.horizontalAccuracy <= maxAcceptableAccuracy else { return false }
-        guard abs(candidate.timestamp.timeIntervalSince(now)) < maxFixAge else { return false }
+        guard isFresh(candidate, now: now), CLLocationCoordinate2DIsValid(candidate.coordinate) else { return false }
 
         guard let current else { return true }
 
