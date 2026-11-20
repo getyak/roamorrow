@@ -16,7 +16,11 @@ enum CompanionPlacePresentation {
 
   static func cityName(code: String, fallback: String) -> String {
     let normalized = code.lowercased()
-    let aliases = ["san-francisco": "sf", "sfo": "sf", "cn-深圳市": "szx"]
+    let aliases = [
+      "san-francisco": "sf", "sfo": "sf", "cn-深圳市": "szx",
+      "chiang-mai": "cmi", "vientiane": "vte", "shenzhen": "szx",
+      "new-york": "nyc", "tokyo": "tyo", "ho-chi-minh": "sgn", "lisbon": "lis",
+    ]
     let key = "city.\(aliases[normalized] ?? normalized)"
     return NSLocalizedString(key, value: fallback, comment: "Known city name")
   }

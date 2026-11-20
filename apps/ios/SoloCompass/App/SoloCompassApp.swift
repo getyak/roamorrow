@@ -9,6 +9,16 @@ import UserNotifications
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(
         _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        if launchOptions?[.location] != nil, TermsConsentSheet.hasAccepted {
+            FootprintRecorder.shared.refresh(foreground: false)
+        }
+        return true
+    }
+
+    func application(
+        _ application: UIApplication,
         didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
     ) {
         Task { @MainActor in await PushTokenService.shared.handle(deviceToken: deviceToken) }
@@ -173,6 +183,7 @@ struct SoloCompassApp: App {
                 else if FeatureFlags.lifeStudio { StudioHomeView() }
                 else { TodayContainer() }
             }
+                .modifier(FootprintSession(ready: firstLaunchCover == nil && TermsConsentSheet.hasAccepted && preferences.hasCompletedOnboarding))
                 .environment(locationService)
                 .environment(experienceService)
                 .environment(travelerNoteStore)
