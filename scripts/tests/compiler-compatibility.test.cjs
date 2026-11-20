@@ -24,11 +24,12 @@ test("the web compiler passes Next.js preflight and still rejects type errors", 
       }),
     );
     const script = `
-      const { verifyTypeScriptSetup } = require(${JSON.stringify(web.resolve("next/dist/lib/verify-typescript-setup"))});
-      verifyTypeScriptSetup({
+      const { verifyAndRunTypeScript } = require(${JSON.stringify(web.resolve("next/dist/lib/verify-typescript-setup"))});
+      verifyAndRunTypeScript({
         dir: process.cwd(), distDir: ".next", cacheDir: process.cwd() + "/.next/cache",
-        intentDirs: [process.cwd()],
-        tsconfigPath: "tsconfig.json", typeCheckPreflight: true,
+        appDir: process.cwd(),
+        tsconfigPath: "tsconfig.json", shouldRunTypeCheck: true,
+        strictRouteTypes: false, typedRoutes: false,
         disableStaticImages: false, hasAppDir: true, hasPagesDir: false,
       }).then(({ result }) => {
         if (!result || result.inputFilesCount === 0) process.exitCode = 2;
