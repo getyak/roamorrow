@@ -14,4 +14,4 @@ Alternatives considered: whole-response context menu (causes current grouping bu
 
 Hosted CI currently cannot start because of Actions budget. Local/native evidence and blocked hosted gates must be reported separately; no merge or issue completion before the required gates pass.
 
-References: [Slack reactions](https://slack.com/help/articles/202931348-Use-emoji-and-reactions), [Apple context-menu previews](https://developer.apple.com/documentation/swiftui/view/contextmenu(menuitems:preview:)). Product behavior follows the current user request; the references inform native interaction details.
+References: [Slack reactions](https://slack.com/help/articles/202931348-Use-emoji-and-reactions), [Apple context-menu previews](<https://developer.apple.com/documentation/swiftui/view/contextmenu(menuitems:preview:)>). Product behavior follows the current user request; the references inform native interaction details.
