@@ -3578,6 +3578,63 @@
 "footprints.filterTrackRecorded" = "已记录轨迹";
 
 // Multi-city trips
+"trip.agent.open" = "用 Roamorrow 规划";
+"trip.agent.name" = "Roamorrow Agent";
+"trip.agent.emptyHint" = "从体验库里挑几个去处，排一排接下来的行程。";
+"trip.agent.scenarios" = "可以从这里开始";
+"trip.agent.nearby" = "在附近逛几个小时";
+"trip.agent.nearby.hint" = "不用跑远，就在一个街区走走";
+"trip.agent.weekend" = "在城里过个周末";
+"trip.agent.weekend.hint" = "用两天慢慢逛，给偶遇留点时间";
+"trip.agent.indoor" = "找个地方待一下午";
+"trip.agent.indoor.hint" = "逛博物馆、看展，或坐下来喝杯咖啡";
+"trip.agent.manual" = "手动创建";
+"trip.agent.intro" = "选个城市和日期。Roamorrow 会按体验库里的去处拟一份草稿。";
+"trip.agent.scenario" = "行程风格";
+"trip.agent.city" = "城市";
+"trip.agent.chooseCity" = "选择城市";
+"trip.agent.start" = "开始日期";
+"trip.agent.length" = "天数";
+"trip.agent.firstLength" = "第一座城市的天数";
+"trip.agent.addSecondCity" = "再加一座城市";
+"trip.agent.secondCity" = "第二座城市";
+"trip.agent.secondLength" = "第二座城市的天数";
+"trip.agent.transferDraft" = "抵达第二座城市当天，下午 3 点前留作移动时间。";
+"trip.agent.interest" = "想多安排";
+"trip.agent.anyInterest" = "不限";
+"trip.agent.generate" = "生成行程草稿";
+"trip.agent.drafting" = "正在拟行程…";
+"trip.agent.preview" = "预览行程草稿";
+"trip.agent.draftTitle" = "%1$@ · %2$@";
+"trip.agent.catalogDraft" = "这份草稿由本机根据 Roamorrow 体验库生成。时间是建议，出发前可以再核对营业时间和路程。";
+"trip.agent.groundedDraft" = "Roamorrow Agent 从体验库里挑选了这些去处。时间是建议，出发前可以再核对营业时间和路程。";
+"trip.agent.noExperiences" = "%@的体验库里暂时没有合适的去处。可以换个城市或行程风格。";
+"trip.agent.noTimes" = "体验库里暂时没有适合这段时间的去处。可以换个日期或行程风格。";
+"trip.agent.noTimeZone" = "暂时查不到当地时区。可以联网重试，或选另一座城市。";
+"trip.agent.failed" = "这次没能生成草稿，可以再试一次。";
+"trip.example.open" = "看看示例行程";
+"trip.example.route" = "大阪、京都、神户";
+"trip.example.readOnly" = "示例行程 · 仅供预览";
+"trip.example.japan" = "12 月日本旅行";
+"trip.example.osaka" = "大阪";
+"trip.example.kyoto" = "京都";
+"trip.example.kobe" = "神户";
+"trip.example.arrive" = "抵达关西机场";
+"trip.example.nakanoshima" = "中之岛散步";
+"trip.example.east" = "东山散步";
+"trip.example.river" = "鸭川散步";
+"trip.example.dinner" = "祇园晚餐";
+"trip.example.dinner.note" = "模拟订位 · 和家人吃饭";
+"trip.example.market" = "锦市场午餐";
+"trip.example.port" = "神户港散步";
+"trip.example.tea" = "祇园喝茶";
+"trip.example.tea.note" = "示例备选 · 找个地方坐一会儿";
+"trip.example.museum" = "京都国际漫画博物馆";
+"trip.example.museum.note" = "室内备选 · 营业时间待核对";
+"trip.example.coffee" = "北滨喝咖啡";
+"trip.example.coffee.note" = "留一个坐下来的下午";
+"trip.example.maritime" = "神户海洋博物馆";
+"trip.example.maritime.note" = "港口附近的室内备选";
 "trip.back" = "返回";
 "trip.close" = "关闭";
 "trip.confirm" = "确认调整";
@@ -3596,7 +3653,7 @@
 "trip.examples.error" = "暂时无法载入示例";
 "trip.guide.add" = "加入当天 · %@";
 "trip.guide.added" = "已加入%@";
-"trip.guide.empty" = "这个城市还没有手册地点，可以请 Muse 帮你找几个。";
+"trip.guide.empty" = "这座城市还没有收藏的地点。";
 "trip.guide.noSlot" = "这一天空档不足，可以换一天。";
 "trip.guide.scheduled" = "已在行程中";
 "trip.handbook" = "手册";
@@ -3651,3 +3708,9 @@
 "trip.delete" = "删除行程";
 "trip.delete.confirm" = "删除这趟行程？";
 "trip.delete.failed" = "暂时无法删除行程";
+
+"footprints.loadingPhotos" = "正在加载照片…";
+
+"footprints.recentTrail" = "最近一段路径";
+
+"companion.nearby.currentPosition" = "当前位置";

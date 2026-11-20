@@ -1,33 +1,36 @@
-#if DEBUG
 import Foundation
 
 enum TripExamples {
-    private static let osaka = TripCity(code: "osaka", name: "大阪", timezone: "Asia/Tokyo")
-    private static let kyoto = TripCity(code: "kyoto", name: "京都", timezone: "Asia/Tokyo")
-    private static let kobe = TripCity(code: "kobe", name: "神户", timezone: "Asia/Tokyo")
+    private static let osaka = TripCity(code: "osaka", name: tripText("example.osaka", "Osaka"), timezone: "Asia/Tokyo")
+    private static let kyoto = TripCity(code: "kyoto", name: tripText("example.kyoto", "Kyoto"), timezone: "Asia/Tokyo")
+    private static let kobe = TripCity(code: "kobe", name: tripText("example.kobe", "Kobe"), timezone: "Asia/Tokyo")
+
+    static let preview = record("example-japan", tripText("example.japan", "December in Japan"), [
+            day("2026-12-12", osaka, [stop("jp-arrive", "13:20", tripText("example.arrive", "Arrive at Kansai Airport"), 90, .transit, 34.4359, 135.2440, locked: true)]),
+            day("2026-12-13", osaka, [stop("jp-nakanoshima", "10:30", tripText("example.nakanoshima", "A walk around Nakanoshima"), 60, .outdoor, 34.6924, 135.5079)]),
+            day("2026-12-14", kyoto, [
+                stop("jp-east", "10:30", tripText("example.east", "A walk through Higashiyama"), 50, .outdoor, 34.9979, 135.7806),
+                stop("jp-river", "14:10", tripText("example.river", "Walk along the Kamo River"), 50, .outdoor, 35.0044, 135.7714),
+                stop("jp-dinner", "18:00", tripText("example.dinner", "Dinner in Gion"), 80, .indoor, 35.0031, 135.7742, locked: true,
+                     note: tripText("example.dinner.note", "Sample reservation for a family dinner"))
+            ]),
+            day("2026-12-15", kyoto, [stop("jp-market", "12:40", tripText("example.market", "Lunch at Nishiki Market"), 70, .indoor, 35.0051, 135.7648)]),
+            day("2026-12-16", kobe, [stop("jp-kobe", "11:00", tripText("example.port", "A walk by Kobe Port"), 80, .outdoor, 34.6820, 135.1888)]),
+        ], [
+            guide("jp-tea", kyoto, tripText("example.tea", "Tea break in Gion"), 60, .indoor, 35.0036, 135.7735, tripText("example.tea.note", "Sample idea for a quiet break")),
+            guide("jp-book", kyoto, tripText("example.museum", "Kyoto International Manga Museum"), 75, .indoor, 35.0117, 135.7589, tripText("example.museum.note", "Indoor option. Check hours before visiting.")),
+            guide("jp-coffee", osaka, tripText("example.coffee", "Coffee in Kitahama"), 60, .indoor, 34.6917, 135.5069, tripText("example.coffee.note", "Leave some time to sit and unwind")),
+            guide("jp-kobe-museum", kobe, tripText("example.maritime", "Kobe Maritime Museum"), 70, .indoor, 34.6826, 135.1883, tripText("example.maritime.note", "Indoor option near the harbor")),
+        ])
+
+    #if DEBUG
     private static let bangkok = TripCity(code: "bkk", name: "曼谷", timezone: "Asia/Bangkok")
     private static let chiangMai = TripCity(code: "cmi", name: "清迈", timezone: "Asia/Bangkok")
     private static let kualaLumpur = TripCity(code: "kul", name: "吉隆坡", timezone: "Asia/Kuala_Lumpur")
     private static let penang = TripCity(code: "pen", name: "槟城", timezone: "Asia/Kuala_Lumpur")
 
     static let records: [TripRecord] = [
-        record("example-japan", "12 月日本旅行", [
-            day("2026-12-12", osaka, [stop("jp-arrive", "13:20", "抵达关西机场", 90, .transit, 34.4359, 135.2440, locked: true)]),
-            day("2026-12-13", osaka, [stop("jp-nakanoshima", "10:30", "中之岛散步", 60, .outdoor, 34.6924, 135.5079)]),
-            day("2026-12-14", kyoto, [
-                stop("jp-east", "10:30", "东山散步", 50, .outdoor, 34.9979, 135.7806),
-                stop("jp-river", "14:10", "鸭川散步", 50, .outdoor, 35.0044, 135.7714),
-                stop("jp-dinner", "18:00", "祇园晚餐", 80, .indoor, 35.0031, 135.7742, locked: true,
-                     note: "模拟订位 · 和家人吃饭")
-            ]),
-            day("2026-12-15", kyoto, [stop("jp-market", "12:40", "锦市场午餐", 70, .indoor, 35.0051, 135.7648)]),
-            day("2026-12-16", kobe, [stop("jp-kobe", "11:00", "神户港散步", 80, .outdoor, 34.6820, 135.1888)]),
-        ], [
-            guide("jp-tea", kyoto, "祇园茶屋", 60, .indoor, 35.0036, 135.7735, "示例地点 · 上次收藏的休息备选，预约待确认"),
-            guide("jp-book", kyoto, "京都国际漫画博物馆", 75, .indoor, 35.0117, 135.7589, "室内备选 · 营业时间待核对"),
-            guide("jp-coffee", osaka, "北滨咖啡", 60, .indoor, 34.6917, 135.5069, "留一个坐下来的下午"),
-            guide("jp-kobe-museum", kobe, "神户海洋博物馆", 70, .indoor, 34.6826, 135.1883, "港口附近的室内备选"),
-        ]),
+        preview,
         record("example-thailand", "1 月泰国旅行", [
             day("2027-01-16", bangkok, [stop("th-river", "16:20", "昭披耶河边走走", 45, .outdoor, 13.7444, 100.4892)]),
             day("2027-01-17", bangkok, [stop("th-market", "10:00", "曼谷旧城", 85, .outdoor, 13.7526, 100.4942)]),
@@ -47,6 +50,7 @@ enum TripExamples {
             guide("my-coffee", penang, "乔治市咖啡休息", 55, .indoor, 5.4171, 100.3365, "示例备选 · 街巷行程中间休息"),
         ]),
     ]
+    #endif
 
     private static func record(_ id: String, _ title: String, _ days: [TripDay], _ handbook: [TripGuidePlace]) -> TripRecord {
         TripRecord(id: id, version: 1, plan: TripPlan(title: title, days: days, handbook: handbook),
@@ -69,4 +73,3 @@ enum TripExamples {
                        place: TripPlace(name: title, latitude: latitude, longitude: longitude), note: note, sourceURL: nil)
     }
 }
-#endif

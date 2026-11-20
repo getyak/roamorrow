@@ -41,8 +41,9 @@ struct TripListRow: View {
 }
 
 struct TripDetailView: View {
-    let workspace: TripWorkspace
+    let workspace: TripWorkspace?
     let id: String
+    private let previewRecord: TripRecord?
     private let service = TravelResearchService.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selection: String?
@@ -50,6 +51,18 @@ struct TripDetailView: View {
     @State private var sheet: Sheet?
     @State private var error: String?
     @State private var didUndo = false
+
+    init(workspace: TripWorkspace, id: String) {
+        self.workspace = workspace
+        self.id = id
+        self.previewRecord = nil
+    }
+
+    init(preview record: TripRecord) {
+        self.workspace = nil
+        self.id = record.id
+        self.previewRecord = record
+    }
 
     private enum Sheet: Identifiable {
         case place(TripPlaceTarget), proposal(TripProposal), muse, credit
@@ -65,7 +78,8 @@ struct TripDetailView: View {
     }
 
     private var record: TripRecord? {
-        guard workspace.scope == service.currentScope else { return nil }
+        if let previewRecord { return previewRecord }
+        guard let workspace, workspace.scope == service.currentScope else { return nil }
         return workspace.trip(id)
     }
 
@@ -84,9 +98,15 @@ struct TripDetailView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 17) {
                         cover(record)
+                        if previewRecord != nil {
+                            Label(tripText("example.readOnly", "Sample itinerary · view only"), systemImage: "eye")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                                .accessibilityIdentifier("trip.example.readOnly")
+                        }
                         controls
                         dateRail(record, day: day)
-                        if let summary = record.latestSummary, record.undo != nil {
+                        if let workspace, let summary = record.latestSummary, record.undo != nil {
                             HStack(alignment: .top, spacing: 12) {
                                 Label(summary, systemImage: "checkmark.circle")
                                     .font(.footnote)
@@ -115,24 +135,32 @@ struct TripDetailView: View {
                     if self.record != nil {
                         switch destination {
                         case .place(let target):
-                            TripPlaceSheet(target: target, record: record, onAdd: { place, time in
-                                add(place, at: time, on: target.day, in: record)
-                            }, onProposal: { proposal in
-                                sheet = .proposal(proposal)
-                            })
+                            if previewRecord != nil {
+                                previewPlace(target)
+                            } else {
+                                TripPlaceSheet(target: target, record: record, onAdd: { place, time in
+                                    add(place, at: time, on: target.day, in: record)
+                                }, onProposal: { proposal in
+                                    sheet = .proposal(proposal)
+                                })
+                            }
                         case .proposal(let proposal):
-                            NavigationStack {
-                                TripProposalReview(proposal: proposal, prior: record.plan,
-                                                   title: tripText("review", "Review changes")) {
-                                    mutate {
-                                        try workspace.applyTrip(proposal)
-                                        didUndo = false
-                                        sheet = nil
+                            if let workspace {
+                                NavigationStack {
+                                    TripProposalReview(proposal: proposal, prior: record.plan,
+                                                       title: tripText("review", "Review changes")) {
+                                        mutate {
+                                            try workspace.applyTrip(proposal)
+                                            didUndo = false
+                                            sheet = nil
+                                        }
                                     }
                                 }
                             }
                         case .muse:
-                            TripMuseHandoffView(workspace: workspace, record: record) { _ in didUndo = false }
+                            if let workspace {
+                                TripMuseHandoffView(workspace: workspace, record: record) { _ in didUndo = false }
+                            }
                         case .credit:
                             NavigationStack {
                                 List {
@@ -153,10 +181,15 @@ struct TripDetailView: View {
         .background(CompanionHomeStyle.paper.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let record {
+            if let record, workspace != nil || record.id == "example-japan" {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        Button { sheet = .muse } label: { Label(tripText("muse.adjust", "Plan with Muse"), systemImage: "sparkles") }
+                        if workspace != nil {
+                            Button { sheet = .muse } label: {
+                                Label(tripText("muse.adjust", "Plan with Muse"), systemImage: "arrow.up.right")
+                            }
+                            .accessibilityIdentifier("trip.muse")
+                        }
                         if record.id == "example-japan" {
                             Button { sheet = .credit } label: { Label(tripText("photo", "Cover photo"), systemImage: "photo") }
                         }
@@ -204,7 +237,7 @@ struct TripDetailView: View {
         .clipShape(.rect(cornerRadius: 22))
     }
 
-    private static let kyotoCover = Bundle.main.url(forResource: "TripCoverKyoto", withExtension: "jpg")
+    static let kyotoCover = Bundle.main.url(forResource: "TripCoverKyoto", withExtension: "jpg")
         .flatMap { UIImage(contentsOfFile: $0.path) }
 
     private var controls: some View {
@@ -212,17 +245,6 @@ struct TripDetailView: View {
             sectionButton(tripText("schedule", "Schedule"), guide: false)
             sectionButton(tripText("handbook", "Handbook"), guide: true)
             Spacer(minLength: 0)
-            Button {
-                sheet = .muse
-            } label: {
-                Label("Muse", systemImage: "sparkles").font(.subheadline.weight(.semibold))
-                    .frame(minHeight: 44)
-                    .padding(.horizontal, 10)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(CompanionHomeStyle.accent)
-            .accessibilityLabel(tripText("muse.adjust", "Plan with Muse"))
-            .accessibilityIdentifier("trip.muse")
         }
     }
 
@@ -297,7 +319,7 @@ struct TripDetailView: View {
                 Divider().overlay(CompanionHomeStyle.line)
             }
             #if DEBUG
-            if record.isExample, let stop = day.stops.first(where: { $0.id == "jp-river" }),
+            if workspace != nil, record.isExample, let stop = day.stops.first(where: { $0.id == "jp-river" }),
                let proposal = TripAdviser.indoorAlternative(to: stop, day: day, in: record,
                     summary: tripText("rain.demo.summary", "Rain practice: move the walk and use a saved indoor stop.")) {
                 Button { sheet = .proposal(proposal) } label: {
@@ -328,7 +350,7 @@ struct TripDetailView: View {
         return VStack(alignment: .leading, spacing: 0) {
             Text(day.city.name).font(.title2.bold()).accessibilityAddTraits(.isHeader).padding(.bottom, 5)
             if places.isEmpty {
-                Text(tripText("guide.empty", "No saved places for this city yet. Ask Muse to add a few."))
+                Text(tripText("guide.empty", "No saved places for this city yet."))
                     .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk).padding(.vertical, 18)
             }
             ForEach(places) { entry in
@@ -368,10 +390,38 @@ struct TripDetailView: View {
         .accessibilityElement(children: .combine)
     }
 
+    private func previewPlace(_ target: TripPlaceTarget) -> some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 9) {
+                    Text(target.title).font(.system(.title, design: .serif, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    Text([target.day.city.name, target.stop?.time, target.stop.map { duration($0.durationMinutes) }
+                          ?? target.guide.map { duration($0.durationMinutes) }].compactMap { $0 }.joined(separator: " · "))
+                        .font(.subheadline)
+                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    if let note = target.note {
+                        Text(note).font(.body)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(22)
+            }
+            .background(CompanionHomeStyle.paper.ignoresSafeArea())
+            .navigationTitle(tripText("example", "Sample"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(tripText("done", "Done")) { sheet = nil }
+                }
+            }
+        }
+    }
+
     private func duration(_ minutes: Int) -> String { String(format: tripText("minutes", "%d min"), minutes) }
 
     private func add(_ entry: TripGuidePlace, at time: String, on day: TripDay, in record: TripRecord) {
-        guard record.plan.plannedChanges[entry.id] == nil,
+        guard let workspace, record.plan.plannedChanges[entry.id] == nil,
               let dayIndex = record.plan.days.firstIndex(where: { $0.id == day.id }) else { return }
         var plan = record.plan
         plan.days[dayIndex].stops.append(entry.stop(at: time))

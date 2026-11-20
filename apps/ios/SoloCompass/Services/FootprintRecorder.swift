@@ -35,8 +35,9 @@ struct FootprintEntry: Codable, Identifiable, Equatable, Sendable {
     }
     var date: Date { Date(timeIntervalSince1970: Double(at) / 1000) }
     var coordinate: CLLocationCoordinate2D? {
-        guard let latitude, let longitude else { return nil }
-        return .init(latitude: latitude, longitude: longitude)
+        guard let latitude, let longitude, latitude.isFinite, longitude.isFinite else { return nil }
+        let coordinate = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+        return CLLocationCoordinate2DIsValid(coordinate) ? coordinate : nil
     }
     var displayedMinutes: Int? {
         guard let end, end - at >= 10 * 60 * 1000 else { return nil }
@@ -54,13 +55,13 @@ struct FootprintEntry: Codable, Identifiable, Equatable, Sendable {
 
 // This SQLite file is independent of shared app caches and account document sync.
 @MainActor
-private final class FootprintDisk {
+final class FootprintDisk {
     private let db: OpaquePointer
     let url: URL
 
-    init(scope: String) throws {
-        var root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                               appropriateFor: nil, create: true).appendingPathComponent("Footprints")
+    init(scope: String, directory: URL? = nil) throws {
+        var root = try directory ?? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                            appropriateFor: nil, create: true).appendingPathComponent("Footprints")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
                                                 attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
         var backupValues = URLResourceValues()
@@ -123,14 +124,22 @@ private final class FootprintDisk {
         guard sqlite3_step(q) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
     }
 
-    func day(_ start: Int64, _ end: Int64) throws -> [FootprintEntry] {
-        try read("SELECT body FROM entries WHERE at >= ? AND at < ? AND deleted=0 ORDER BY at") {
-            sqlite3_bind_int64($0, 1, start)
-            sqlite3_bind_int64($0, 2, end)
+    func savePhotos(_ entries: [FootprintEntry]) throws {
+        guard sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        do {
+            for entry in entries { try save(entry) }
+            guard sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+        } catch {
+            sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
+            throw error
         }
     }
 
-    nonisolated static func history(at url: URL) throws -> [FootprintEntry] {
+    private nonisolated static func reading<Value>(at url: URL, _ body: (OpaquePointer) throws -> Value) throws -> Value {
         var handle: OpaquePointer?
         guard sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK,
               let handle else {
@@ -139,14 +148,39 @@ private final class FootprintDisk {
         }
         defer { sqlite3_close(handle) }
         sqlite3_busy_timeout(handle, 1_000)
-        return try read(handle, """
-            SELECT CASE WHEN kind = 'photo' THEN json_remove(CAST(body AS TEXT), '$.preview') ELSE body END
-            FROM entries WHERE deleted=0 ORDER BY at, id
-            """) { _ in }
+        return try body(handle)
     }
 
-    func photos() throws -> [FootprintEntry] {
-        try read("SELECT json_remove(CAST(body AS TEXT),'$.preview') FROM entries WHERE kind='photo'") { _ in }
+    nonisolated static func history(at url: URL, includePhotos: Bool,
+                                    range: Range<Int64>? = nil) throws -> [FootprintEntry] {
+        let projection = includePhotos
+            ? "CASE WHEN kind = 'photo' THEN json_remove(CAST(body AS TEXT), '$.preview') ELSE body END"
+            : "body"
+        let kinds = includePhotos ? "" : " AND kind IN ('point', 'visit')"
+        let dates = range == nil ? "" : " AND at >= ? AND at < ?"
+        return try reading(at: url) { handle in
+            try read(handle, "SELECT \(projection) FROM entries WHERE deleted=0\(kinds)\(dates) ORDER BY at, id") {
+                if let range {
+                    sqlite3_bind_int64($0, 1, range.lowerBound)
+                    sqlite3_bind_int64($0, 2, range.upperBound)
+                }
+            }
+        }
+    }
+
+    nonisolated static func photos(at url: URL) throws -> [FootprintEntry] {
+        try reading(at: url) { handle in
+            try read(handle, "SELECT json_remove(CAST(body AS TEXT), '$.preview') FROM entries WHERE kind='photo'") { _ in }
+        }
+    }
+
+    nonisolated static func photoPreview(at url: URL, id: UUID, version: Int64) throws -> Data? {
+        try reading(at: url) { handle in
+            try read(handle, "SELECT body FROM entries WHERE id=? AND version=? AND kind='photo' AND deleted=0 LIMIT 1") {
+                sqlite3_bind_text($0, 1, id.uuidString, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+                sqlite3_bind_int64($0, 2, version)
+            }.first?.preview
+        }
     }
 
     func visit(arriving at: Int64) throws -> FootprintEntry? {
@@ -231,10 +265,13 @@ final class FootprintRecorder: NSObject {
     private var lastPoint: CLLocation?
     private var syncing: Task<Void, Never>?
     private var scanning: Task<Void, Never>?
+    private var photoScanID: UUID?
+    private var needsPhotoRescan = false
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
 
     private var pref: String { "footprints.v1." + scope }
     var hasAccount: Bool { account.identity != nil }
+    var importingFavorites: Bool { scanning != nil }
     var endpoint: URL? {
         Secrets.resolvedHarnessBaseURL().flatMap { TravelerHarnessClient.validatedOrigin($0.absoluteString) }?
             .appendingPathComponent("mcp/footprints")
@@ -258,8 +295,7 @@ final class FootprintRecorder: NSObject {
         if key != scope {
             stop()
             cancelSync()
-            scanning?.cancel()
-            scanning = nil
+            cancelPhotoScan()
             scope = key
             boundOwner = account.identity?.userID
             hasStarted = UserDefaults.standard.bool(forKey: pref + ".started")
@@ -278,7 +314,7 @@ final class FootprintRecorder: NSObject {
         photosAuthorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         openDiskIfNeeded()
         reconcileLocation()
-        if foreground { scanFavorites(); sync() }
+        if foreground { scanFavorites(); sync() } else { cancelPhotoScan() }
     }
 
     func deferSetup() {
@@ -308,7 +344,7 @@ final class FootprintRecorder: NSObject {
         isEnabled = false
         UserDefaults.standard.set(false, forKey: pref + ".enabled")
         stop()
-        scanning?.cancel()
+        cancelPhotoScan()
     }
 
     func setCloud(_ enabled: Bool) {
@@ -333,27 +369,43 @@ final class FootprintRecorder: NSObject {
         scanFavorites()
     }
 
-    func entries(on date: Date) -> [FootprintEntry] {
-        guard let day = Calendar.current.dateInterval(of: .day, for: date), let disk else { return [] }
-        return (try? disk.day(FootprintEntry.timestamp(day.start), FootprintEntry.timestamp(day.end))) ?? []
-    }
-
     var historyScope: String { scope }
 
-    func history(cities: [FootprintCity]) async throws -> FootprintHistory {
+    func history(cities: [FootprintCity], includePhotos: Bool) async throws -> FootprintHistory {
+        try await readHistory { url in
+            FootprintHistory(entries: try FootprintDisk.history(at: url, includePhotos: includePhotos), cities: cities)
+        } ?? FootprintHistory()
+    }
+
+    func journalDay(on date: Date, allowedEntryIDs: Set<UUID>?, includePhotos: Bool) async throws -> FootprintMapDay {
+        guard let day = Calendar.current.dateInterval(of: .day, for: date) else { return FootprintMapDay() }
+        let range = FootprintEntry.timestamp(day.start)..<FootprintEntry.timestamp(day.end)
+        return try await readHistory { url in
+            let entries = try FootprintDisk.history(at: url, includePhotos: includePhotos, range: range)
+            return FootprintMapDay(entries: entries, allowedEntryIDs: allowedEntryIDs)
+        } ?? FootprintMapDay()
+    }
+
+    func photoPreview(for entry: FootprintEntry) async -> Data? {
+        try? await readHistory { url in
+            try FootprintDisk.photoPreview(at: url, id: entry.id, version: entry.version)
+        } ?? nil
+    }
+
+    private func readHistory<Value: Sendable>(_ read: @escaping @Sendable (URL) throws -> Value) async throws -> Value? {
         guard let url = disk?.url else {
             if storageFailed { throw CocoaError(.fileReadUnknown) }
-            return FootprintHistory()
+            return nil
         }
-        let task = Task.detached(priority: .userInitiated) {
-            let entries = try FootprintDisk.history(at: url)
-            return FootprintHistory(entries: entries, cities: cities)
-        }
-        return try await withTaskCancellationHandler {
+        let scope = scope
+        let task = Task.detached(priority: .userInitiated) { try read(url) }
+        let result = try await withTaskCancellationHandler {
             try await task.value
         } onCancel: {
             task.cancel()
         }
+        guard scope == self.scope, !Task.isCancelled else { throw CancellationError() }
+        return result
     }
 
     private func openDiskIfNeeded() {
@@ -454,47 +506,119 @@ final class FootprintRecorder: NSObject {
         if save(entry) { sync() }
     }
 
+    private var canScanFavorites: Bool {
+        foreground && isEnabled && account.identity?.userID == boundOwner &&
+            favoritesEnabled && CompanionPhotoLibrary.canRead(photosAuthorization)
+    }
+
+    private func cancelPhotoScan() {
+        scanning?.cancel()
+        scanning = nil
+        photoScanID = nil
+        needsPhotoRescan = false
+    }
+
     private func scanFavorites() {
-        guard foreground, isEnabled, account.identity?.userID == boundOwner, favoritesEnabled, CompanionPhotoLibrary.canRead(photosAuthorization),
-              scanning == nil, let disk else { return }
+        guard canScanFavorites, scanning == nil, let disk else { return }
+        let run = UUID()
         let scope = scope
-        scanning = Task { [weak self] in
-            guard let self else { return }
-            defer { if self.scope == scope { self.scanning = nil; self.sync() } }
-            let options = PHFetchOptions()
-            options.predicate = NSPredicate(format: "favorite == YES")
-            options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-            let result = PHAsset.fetchAssets(with: .image, options: options)
-            guard let saved = try? disk.photos() else { return }
-            let stored = Dictionary(uniqueKeysWithValues: saved.map { ($0.id, $0) })
-            var eligible = Set<UUID>()
-            for index in 0..<result.count {
-                if Task.isCancelled || self.scope != scope || !self.isEnabled { return }
-                let asset = result.object(at: index)
-                guard let date = asset.creationDate, date <= Date().addingTimeInterval(600) else { continue }
-                let hash = SHA256.hash(data: Data((scope + "/" + asset.localIdentifier).utf8))
-                let hex = Array(hash.prefix(16)).map { String(format: "%02x", $0) }.joined()
-                let chars = Array(hex)
-                let uuidText = [0..<8, 8..<12, 12..<16, 16..<20, 20..<32].map { String(chars[$0]) }.joined(separator: "-")
-                guard let id = UUID(uuidString: uuidText) else { continue }
-                eligible.insert(id)
-                let loc = asset.location?.coordinate
-                let old = stored[id]
-                if old?.deleted != true, old?.at == FootprintEntry.timestamp(date),
-                   old?.latitude == loc?.latitude, old?.longitude == loc?.longitude { continue }
-                guard let image = try? await CompanionPhotoLibrary.thumbnail(asset) else { continue }
-                guard !Task.isCancelled, self.scope == scope, self.isEnabled,
-                      let preview = image.jpegData(compressionQuality: 0.55), preview.count <= 72 * 1024 else { continue }
-                _ = self.save(.init(id: id, kind: .photo, at: FootprintEntry.timestamp(date), latitude: loc?.latitude,
-                                    longitude: loc?.longitude, preview: preview,
-                                    version: max(FootprintEntry.timestamp(Date()), (old?.version ?? 0) + 1)))
+        let url = disk.url
+        photoScanID = run
+        let storeBatch: @Sendable ([FootprintEntry]) async -> Bool = { [weak self] batch in
+            await self?.storePhotoBatch(batch, run: run) ?? false
+        }
+        let worker = Task.detached(priority: .utility) {
+            try await Self.importFavorites(at: url, scope: scope, emit: storeBatch)
+        }
+        scanning = Task {
+            defer {
+                if photoScanID == run {
+                    scanning = nil
+                    photoScanID = nil
+                    if needsPhotoRescan {
+                        needsPhotoRescan = false
+                        scanFavorites()
+                    }
+                    sync()
+                }
             }
-            guard !Task.isCancelled, self.scope == scope else { return }
-            for var item in saved where item.deleted != true && !eligible.contains(item.id) {
-                item.removePhoto()
-                _ = self.save(item)
+            do {
+                try await withTaskCancellationHandler {
+                    try await worker.value
+                } onCancel: { worker.cancel() }
+            } catch {
+                if photoScanID == run, !Task.isCancelled { storageFailed = true }
             }
         }
+    }
+
+    private func storePhotoBatch(_ entries: [FootprintEntry], run: UUID) -> Bool {
+        guard photoScanID == run, canScanFavorites, let disk else { return false }
+        guard CompanionPhotoLibrary.canRead(PHPhotoLibrary.authorizationStatus(for: .readWrite)) else { return false }
+        do {
+            try disk.savePhotos(entries)
+            revision += 1
+            sync()
+            return true
+        } catch {
+            storageFailed = true
+            return false
+        }
+    }
+
+    private nonisolated static func importFavorites(
+        at url: URL, scope: String, emit: @Sendable ([FootprintEntry]) async -> Bool
+    ) async throws {
+        let options = PHFetchOptions()
+        options.predicate = NSPredicate(format: "favorite == YES")
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        let result = PHAsset.fetchAssets(with: .image, options: options)
+        let saved = try FootprintDisk.photos(at: url)
+        let stored = Dictionary(uniqueKeysWithValues: saved.map { ($0.id, $0) })
+        var eligible = Set<UUID>()
+        var batch: [FootprintEntry] = []
+        let newest = Date().addingTimeInterval(600)
+        for index in 0..<result.count {
+            try Task.checkCancellation()
+            let asset = result.object(at: index)
+            guard let date = asset.creationDate, date <= newest else { continue }
+            let id = favoriteID(scope: scope, localIdentifier: asset.localIdentifier)
+            eligible.insert(id)
+            let coordinate = asset.location?.coordinate
+            let old = stored[id]
+            let at = FootprintEntry.timestamp(date)
+            if old?.deleted != true, old?.at == at,
+               old?.latitude == coordinate?.latitude, old?.longitude == coordinate?.longitude { continue }
+            guard let image = try? await CompanionPhotoLibrary.thumbnail(asset),
+                  let preview = image.jpegData(compressionQuality: 0.55),
+                  preview.count <= 72 * 1_024 else { continue }
+            batch.append(.init(id: id, kind: .photo, at: at, latitude: coordinate?.latitude,
+                               longitude: coordinate?.longitude, preview: preview,
+                               version: max(FootprintEntry.timestamp(Date()), (old?.version ?? 0) + 1)))
+            if batch.count == 12 {
+                try Task.checkCancellation()
+                guard await emit(batch) else { return }
+                batch.removeAll(keepingCapacity: true)
+            }
+        }
+        // Reconcile deletions only after enumerating the complete visible library.
+        for var item in saved where item.deleted != true && !eligible.contains(item.id) {
+            try Task.checkCancellation()
+            item.removePhoto()
+            batch.append(item)
+            if batch.count == 12 {
+                guard await emit(batch) else { return }
+                batch.removeAll(keepingCapacity: true)
+            }
+        }
+        try Task.checkCancellation()
+        if !batch.isEmpty { _ = await emit(batch) }
+    }
+
+    nonisolated static func favoriteID(scope: String, localIdentifier: String) -> UUID {
+        let digest = Array(SHA256.hash(data: Data((scope + "/" + localIdentifier).utf8)).prefix(16))
+        return UUID(uuid: (digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7],
+                           digest[8], digest[9], digest[10], digest[11], digest[12], digest[13], digest[14], digest[15]))
     }
 
     private func cancelSync() {
@@ -597,6 +721,9 @@ extension FootprintRecorder: CLLocationManagerDelegate, PHPhotoLibraryChangeObse
     }
 
     nonisolated func photoLibraryDidChange(_ changeInstance: PHChange) {
-        Task { @MainActor in self.scanFavorites() }
+        Task { @MainActor in
+            if self.scanning == nil { self.scanFavorites() }
+            else { self.needsPhotoRescan = true }
+        }
     }
 }
