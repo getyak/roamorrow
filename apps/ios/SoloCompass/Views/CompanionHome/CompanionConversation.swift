@@ -12,6 +12,7 @@ struct CompanionConversation: View {
     let onPlace: (CompanionHomeEntry, String?) -> Void
     let onCommitments: () -> Void
     let onMedia: (CompanionMediaAttachment) -> Void
+    let onQuote: (CompanionQuotedMessage) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     // Only the iOS 17 binding publishes this value. Modern visible-ID readback
     // records an ignored checkpoint without invalidating the whole lazy list.
@@ -21,9 +22,11 @@ struct CompanionConversation: View {
     init(store: CompanionHomeStore, isActive: Bool,
          onSources: @escaping (CompanionHomeEntry) -> Void,
          onPlace: @escaping (CompanionHomeEntry, String?) -> Void,
-         onCommitments: @escaping () -> Void, onMedia: @escaping (CompanionMediaAttachment) -> Void) {
+         onCommitments: @escaping () -> Void, onMedia: @escaping (CompanionMediaAttachment) -> Void,
+         onQuote: @escaping (CompanionQuotedMessage) -> Void) {
         self.store = store; self.isActive = isActive; self.onSources = onSources
         self.onPlace = onPlace; self.onCommitments = onCommitments; self.onMedia = onMedia
+        self.onQuote = onQuote
         _legacyAnchorID = State(initialValue: store.readingState.anchorID)
         _scrolling = State(initialValue: CompanionScrollState(reading: store.readingState))
     }
@@ -65,7 +68,7 @@ struct CompanionConversation: View {
                                         onRetry: { Task { await store.retry(id: entry.id) } },
                                         onSources: { onSources(entry) },
                                         onPlace: { id in onPlace(entry, id) },
-                                        onMedia: onMedia, onQuote: { store.setDraftQuote($0) },
+                                        onMedia: onMedia, onQuote: onQuote,
                                         onReaction: { part, emoji in store.toggleReaction(entryID: entry.id, partIndex: part, emoji: emoji) },
                                         onTranscript: { attachmentID, text in
                                             store.setMessageTranscript(entryID: entry.id, attachmentID: attachmentID, text: text)

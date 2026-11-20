@@ -10,6 +10,7 @@ struct CompanionComposer: View {
     let onSend: () -> Void
     let onCancel: () -> Void
     var store: CompanionHomeStore? = nil
+    var companionName = ""
     var onAddMedia: (() -> Void)? = nil
     var onOpenMedia: ((CompanionMediaAttachment) -> Void)? = nil
     var focusOnAppear = false
@@ -42,13 +43,6 @@ struct CompanionComposer: View {
                     }.accessibilityIdentifier("companion.scope.clear")
                 }.padding(.leading, 12)
                     .background(CompanionHomeStyle.incoming, in: RoundedRectangle(cornerRadius: 16))
-            }
-            if let quote = store?.draftQuote {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "arrowshape.turn.up.left").accessibilityHidden(true)
-                    Text(quote.text).font(.subheadline).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                    CompanionIconButton(symbol: "xmark", label: companionText("companion.im.cancelReply", "取消引用")) { store?.setDraftQuote(nil) }
-                }.padding(.leading, 12).background(CompanionHomeStyle.incoming, in: RoundedRectangle(cornerRadius: 14))
             }
             // Keep the original visible during transcription. Inserting this section
             // on permission dismissal can stall a long lazy conversation's layout.
@@ -104,26 +98,10 @@ struct CompanionComposer: View {
                     CompanionIconButton(symbol: "xmark", label: companionText("companion.dismiss_notice", "关闭提示")) { notice = nil; audio.clearError() }
                 }.padding(.horizontal, 8)
             }
-            Group {
-                if audio.isRecording {
-                    CompanionVoiceRecordingBar(canSend: !isWorking, onPause: pauseRecording, onSend: sendRecording)
-                } else if recordTask != nil {
-                    pendingInput(companionText("companion.media.startingRecording", "正在开启麦克风…"),
-                        cancelLabel: companionText("companion.media.cancelRecording", "取消录音")) { finishRecording() }
-                } else if transcribingID != nil {
-                    pendingInput(companionText("companion.media.transcribing", "正在转成文字…"),
-                        cancelLabel: companionText("companion.media.cancelTranscribe", "取消转写"), action: cancelTranscription)
-                } else {
-                    textInput
-                }
-            }
-            .padding(.horizontal, 5).padding(.vertical, 3)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 27))
-            .overlay(RoundedRectangle(cornerRadius: 27).strokeBorder(CompanionHomeStyle.line, lineWidth: 0.5))
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: audio.isRecording)
+            composerSurface
         }
         .foregroundStyle(CompanionHomeStyle.ink)
-        .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 8)
+        .padding(.horizontal, CompanionHomeStyle.inset).padding(.top, 5).padding(.bottom, isFocused ? 5 : 3)
         .onAppear {
             if focusOnAppear && isActive { isFocused = true }
             traceComposer("appeared")
@@ -163,34 +141,131 @@ struct CompanionComposer: View {
         .disabled(!isActive)
     }
 
+    private var composerSurface: some View {
+        let shape = RoundedRectangle(cornerRadius: store?.draftQuote == nil ? 24 : 21, style: .continuous)
+        return VStack(spacing: 0) {
+            if let quote = store?.draftQuote {
+                quotePreview(quote)
+                Rectangle().fill(CompanionHomeStyle.line)
+                    .frame(height: 0.5).padding(.horizontal, 13)
+                    .accessibilityHidden(true)
+            }
+            Group {
+                if audio.isRecording {
+                    CompanionVoiceRecordingBar(canSend: !isWorking, onPause: pauseRecording, onSend: sendRecording)
+                } else if recordTask != nil {
+                    pendingInput(companionText("companion.media.startingRecording", "正在开启麦克风…"),
+                        cancelLabel: companionText("companion.media.cancelRecording", "取消录音")) { finishRecording() }
+                } else if transcribingID != nil {
+                    pendingInput(companionText("companion.media.transcribing", "正在转成文字…"),
+                        cancelLabel: companionText("companion.media.cancelTranscribe", "取消转写"), action: cancelTranscription)
+                } else {
+                    textInput
+                }
+            }
+            .padding(.horizontal, 3).padding(.vertical, 2)
+        }
+        .companionGlass(in: shape, interactive: false)
+        .overlay(shape.strokeBorder(isFocused ? CompanionHomeStyle.accent.opacity(0.24) : CompanionHomeStyle.line,
+                                    lineWidth: isFocused ? 1 : 0.5).allowsHitTesting(false))
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: audio.isRecording)
+    }
+
+    private func quotePreview(_ quote: CompanionQuotedMessage) -> some View {
+        let title = quote.role == .user
+            ? companionText("companion.im.replyToSelf", "回复自己")
+            : String(format: companionText("companion.im.replyToName", "回复 %@"), companionName)
+        return HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(CompanionHomeStyle.accent)
+                Text(quote.text)
+                    .font(.subheadline)
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 10)
+            .overlay(alignment: .leading) {
+                Capsule().fill(CompanionHomeStyle.accent.opacity(0.65)).frame(width: 2)
+            }
+            .padding(.vertical, 8)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("companion.composer.quote")
+            composerButton("xmark", label: companionText("companion.im.cancelReply", "取消引用")) { store?.setDraftQuote(nil) }
+                .accessibilityIdentifier("companion.composer.cancelQuote")
+        }
+        .padding(.leading, 13).padding(.trailing, 3)
+    }
+
     private var textInput: some View {
-        HStack(alignment: .bottom, spacing: 2) {
-            CompanionIconButton(symbol: "plus", label: companionText("companion.media.add", "添加内容")) {
+        HStack(alignment: .bottom, spacing: 3) {
+            composerButton("plus", label: companionText("companion.media.add", "添加内容"), highlighted: true) {
                 traceComposer("focus-revoke-add-media")
                 isFocused = false; finishRecording(); onAddMedia?()
             }.disabled(onAddMedia == nil || transcribingID != nil)
                 .accessibilityIdentifier("companion.media.add")
-            TextField(companionText("companion.im.placeholder", "和旅伴说说…"), text: $text,
-                prompt: Text(companionText("companion.im.placeholder", "和旅伴说说…")).foregroundColor(CompanionHomeStyle.secondaryInk), axis: .vertical)
-                .font(.body).lineLimit(1...(typeSize.isAccessibilitySize ? 1 : 5)).fixedSize(horizontal: false, vertical: true)
-                .padding(.vertical, 12).focused($isFocused).submitLabel(.return)
-                .accessibilityIdentifier("companion.composer")
+            messageField
             if isWorking {
-                CompanionIconButton(symbol: "stop.fill", label: companionText("companion.cancel_response", "停止回应"), action: onCancel)
+                composerButton("stop.fill", label: companionText("companion.cancel_response", "停止回应"), action: onCancel)
             } else if hasContent {
                 Button {
                     finishRecording(); cancelTranscription(); onSend()
                 } label: {
                     Image(systemName: "arrow.up").font(.system(size: 18, weight: .semibold))
-                        .frame(width: 34, height: 34).foregroundStyle(CompanionHomeStyle.paper)
+                        .frame(width: 32, height: 32).foregroundStyle(CompanionHomeStyle.paper)
                         .background(CompanionHomeStyle.ink, in: Circle()).frame(width: 44, height: 44).contentShape(Rectangle())
-                }.accessibilityLabel(companionText("companion.send", "发送"))
+                }.buttonStyle(.plain).accessibilityLabel(companionText("companion.send", "发送"))
                     .accessibilityIdentifier("companion.send").disabled(audio.isRecording || transcribingID != nil)
             } else {
-                CompanionIconButton(symbol: "mic", label: companionText("companion.media.recordVoice", "录制语音消息"), action: startRecording)
+                composerButton("mic", label: companionText("companion.media.recordVoice", "录制语音消息"), action: startRecording)
                     .accessibilityIdentifier("companion.audio.record")
             }
         }
+    }
+
+    private var messageField: some View {
+        let placeholder = companionText("companion.im.placeholder", "写消息…")
+        return ZStack(alignment: .leading) {
+            TextField("", text: $text, axis: .vertical)
+                .font(.body)
+                .lineLimit(1...(typeSize.isAccessibilitySize ? 1 : 5))
+                .fixedSize(horizontal: false, vertical: true)
+                .focused($isFocused)
+                .submitLabel(.return)
+                .accessibilityLabel(placeholder)
+                .accessibilityIdentifier("companion.composer")
+            if !isFocused && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(placeholder)
+                    .font(.body)
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    .lineLimit(1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
+        .simultaneousGesture(TapGesture().onEnded {
+            if !isFocused { isFocused = true }
+        })
+    }
+
+    private func composerButton(_ symbol: String, label: String, highlighted: Bool = false,
+                                action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+                Image(systemName: symbol)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(highlighted ? CompanionHomeStyle.ink : CompanionHomeStyle.secondaryInk)
+                .frame(width: 32, height: 32)
+                .background(highlighted ? CompanionHomeStyle.accent.opacity(0.12) : Color.clear, in: Circle())
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 
     private func pendingInput(_ label: String, cancelLabel: String, action: @escaping () -> Void) -> some View {

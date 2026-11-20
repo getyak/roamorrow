@@ -10,6 +10,231 @@ enum FootprintText {
     }
 }
 
+enum FootprintStyle {
+    static let accent = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.40, green: 0.83, blue: 0.80, alpha: 1)
+            : UIColor(red: 0.05, green: 0.40, blue: 0.41, alpha: 1)
+    })
+}
+
+
+extension FootprintText {
+    @MainActor
+    static func title(_ entry: FootprintEntry, experiences: ExperienceService) -> String {
+        if entry.kind == .photo { return text("photo") }
+        if let label = entry.label { return label }
+        if let accuracy = entry.accuracy, accuracy <= 60, let coordinate = entry.coordinate,
+           let name = experiences.getExperiences(near: coordinate, radiusKm: 0.06).first?.title {
+            return name
+        }
+        return text("visit")
+    }
+
+    static func timeLabel(_ entry: FootprintEntry) -> String {
+        let start = entry.date.formatted(date: .omitted, time: .shortened)
+        guard entry.displayedMinutes != nil, let end = entry.end else { return start }
+        let departure = Date(timeIntervalSince1970: Double(end) / 1000)
+        let sameDay = Calendar.current.isDate(entry.date, inSameDayAs: departure)
+        let finish = departure.formatted(date: sameDay ? .omitted : .abbreviated, time: .shortened)
+        return String.localizedStringWithFormat(text("timeRange"), start, finish)
+    }
+
+    static func durationLabel(_ minutes: Int) -> String {
+        let duration = Duration.seconds(minutes * 60)
+            .formatted(.units(allowed: [.hours, .minutes], width: .wide))
+        return String.localizedStringWithFormat(text("estimatedDuration"), duration)
+    }
+
+}
+
+extension FootprintStyle {
+    static func entryTint(_ entry: FootprintEntry) -> Color { entry.kind == .photo ? .pink : accent }
+}
+
+struct FootprintMapDay: Sendable {
+    let entries: [FootprintEntry]
+    let rows: [FootprintEntry]
+    let routes: [[CLLocationCoordinate2D]]
+    let isolatedPoints: [CLLocationCoordinate2D]
+    let routeEndpoint: CLLocationCoordinate2D?
+
+    init(entries: [FootprintEntry] = [], breakBefore: Set<UUID> = [], allowedEntryIDs: Set<UUID>? = nil) {
+        self.entries = allowedEntryIDs.map { ids in entries.filter { ids.contains($0.id) } } ?? entries
+        rows = self.entries.filter { $0.kind != .point }
+        var segments: [[CLLocationCoordinate2D]] = []
+        var previous: FootprintEntry?
+        for entry in entries where entry.kind == .point {
+            if let allowedEntryIDs, !allowedEntryIDs.contains(entry.id) {
+                previous = nil
+                continue
+            }
+            guard let coordinate = entry.coordinate else { continue }
+            if !breakBefore.contains(entry.id), let old = previous, let oldCoordinate = old.coordinate,
+               old.segment == entry.segment,
+               !FootprintEntry.startsNewSegment(elapsed: entry.date.timeIntervalSince(old.date),
+                     distance: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+                         .distance(from: CLLocation(latitude: oldCoordinate.latitude, longitude: oldCoordinate.longitude))) {
+                segments[segments.count - 1].append(coordinate)
+            } else {
+                segments.append([coordinate])
+            }
+            previous = entry
+        }
+        routes = segments.filter { $0.count > 1 }
+        isolatedPoints = segments.compactMap { $0.count == 1 ? $0.first : nil }
+        routeEndpoint = segments.last.flatMap { $0.count > 1 ? $0.last : nil }
+    }
+
+    var hasMap: Bool { !routes.isEmpty || !isolatedPoints.isEmpty || rows.contains { $0.coordinate != nil } }
+
+    var cameraPosition: MapCameraPosition? {
+        cameraPosition(focusRecent: false)
+    }
+
+    func cameraPosition(focusRecent: Bool) -> MapCameraPosition? {
+        let coordinates = routes.flatMap { $0 } + rows.compactMap(\.coordinate) + isolatedPoints
+        guard !coordinates.isEmpty else { return nil }
+        let focus = focusRecent
+            ? rows.lazy.reversed().compactMap(\.coordinate).first ?? entries.lazy.reversed().compactMap(\.coordinate).first
+            : nil
+        return Self.frame(coordinates, focus: focus)
+    }
+
+    private static func frame(_ coordinates: [CLLocationCoordinate2D], focus: CLLocationCoordinate2D?) -> MapCameraPosition {
+        let points = coordinates.map(MKMapPoint.init)
+        let world = MKMapRect.world.width
+        let minX = points.map(\.x).min() ?? 0
+        let maxX = points.map(\.x).max() ?? 0
+        let crossesDateLine = maxX - minX > world / 2
+        var cut = 0.0
+        if crossesDateLine {
+            let longitudes = points.map(\.x).sorted()
+            var largestGap = minX + world - maxX
+            for (left, right) in zip(longitudes, longitudes.dropFirst()) where right - left > largestGap {
+                largestGap = right - left
+                cut = right
+            }
+        }
+        var rect = MKMapRect.null
+        for point in points {
+            let x = point.x < cut ? point.x + world : point.x
+            rect = rect.union(.init(x: x, y: point.y, width: 1, height: 1))
+        }
+        // At world scale the portrait map can make every recorded place hard
+        // to see. Start over recent activity while leaving the full map live.
+        if let focus, rect.width > world / 4 || rect.height > world / 3 {
+            let center = CLLocation(latitude: focus.latitude, longitude: focus.longitude)
+            let nearby = coordinates.filter {
+                abs($0.latitude - focus.latitude) < 0.7 &&
+                    center.distance(from: CLLocation(latitude: $0.latitude, longitude: $0.longitude)) <= 75_000
+            }
+            return Self.frame(nearby.isEmpty ? [focus] : nearby, focus: nil)
+        }
+        let padded = rect.insetBy(dx: -max(rect.width * 0.15, 1_600), dy: -max(rect.height * 0.17, 1_600))
+        if crossesDateLine {
+            let center = MKMapPoint(x: padded.midX.truncatingRemainder(dividingBy: world), y: padded.midY).coordinate
+            let north = MKMapPoint(x: 0, y: max(0, padded.minY)).coordinate.latitude
+            let south = MKMapPoint(x: 0, y: min(world, padded.maxY)).coordinate.latitude
+            let span = MKCoordinateSpan(latitudeDelta: min(170, north - south),
+                                        longitudeDelta: min(359, padded.width / world * 360))
+            return .region(MKCoordinateRegion(center: center, span: span))
+        }
+        return .rect(padded)
+    }
+}
+
+struct FootprintMapContent: MapContent {
+    let day: FootprintMapDay
+    let selectedID: UUID?
+    let title: (FootprintEntry) -> String
+    let selectionHint: String
+    let select: (UUID) -> Void
+
+    var body: some MapContent {
+        ForEach(Array(day.routes.enumerated()), id: \.offset) { _, segment in
+            MapPolyline(coordinates: segment)
+                .stroke(Color(uiColor: .systemBackground).opacity(0.9),
+                        style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
+            MapPolyline(coordinates: segment)
+                .stroke(FootprintStyle.accent,
+                        style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+        }
+        ForEach(Array(day.isolatedPoints.enumerated()), id: \.offset) { _, coordinate in
+            Annotation("", coordinate: coordinate, anchor: .center) {
+                Circle().fill(FootprintStyle.accent.opacity(0.58))
+                    .overlay(Circle().strokeBorder(Color(uiColor: .systemBackground), lineWidth: 1))
+                    .frame(width: 6, height: 6)
+                    .accessibilityHidden(true)
+            }
+        }
+        if let routeEndpoint = day.routeEndpoint {
+            Annotation("", coordinate: routeEndpoint, anchor: .center) {
+                Circle().fill(FootprintStyle.accent)
+                    .overlay(Circle().strokeBorder(Color(uiColor: .systemBackground), lineWidth: 1.5))
+                    .frame(width: 9, height: 9)
+                    .accessibilityHidden(true)
+            }
+        }
+        ForEach(day.rows) { entry in
+            if let coordinate = entry.coordinate {
+                Annotation("", coordinate: coordinate, anchor: .center) {
+                    Button { select(entry.id) } label: {
+                        Image(systemName: entry.kind == .photo ? "heart.fill" : "mappin")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(selectedID == entry.id ? Color(uiColor: .systemBackground) : FootprintStyle.entryTint(entry))
+                            .frame(width: 24, height: 24)
+                            .background(selectedID == entry.id ? FootprintStyle.entryTint(entry) : Color(uiColor: .systemBackground), in: Circle())
+                            .overlay(Circle().strokeBorder(FootprintStyle.entryTint(entry).opacity(0.38), lineWidth: 1))
+                            .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(title(entry))
+                    .accessibilityHint(FootprintText.text(selectionHint))
+                    .accessibilityIdentifier("footprints.marker.\(entry.id.uuidString)")
+                }
+            }
+        }
+    }
+}
+
+@MainActor
+struct FootprintCalendar: View {
+    @Environment(\.dismiss) private var dismiss
+    @Binding var date: Date
+
+    private func t(_ key: String) -> String { FootprintText.text(key) }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                DatePicker(t("day"), selection: $date, in: ...Date(), displayedComponents: .date)
+                    .datePickerStyle(.graphical)
+                    .labelsHidden()
+                    .padding(.horizontal, 16)
+            }
+            .navigationTitle(t("day"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(t("today")) {
+                        date = Date()
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(t("done")) { dismiss() }
+                        .accessibilityIdentifier("footprints.calendarDone")
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+}
+
 @MainActor
 struct FootprintSession: ViewModifier {
     var ready: Bool
@@ -38,77 +263,70 @@ struct FootprintSession: ViewModifier {
 @MainActor
 struct FootprintJournalView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(ExperienceService.self) private var experiences
     @State private var recorder = FootprintRecorder.shared
-    @State private var date = Date()
-    @State private var entries: [FootprintEntry] = []
+    @State private var date: Date
+    @State private var day = FootprintMapDay()
     @State private var camera: MapCameraPosition = .automatic
-    @State private var centered = false
+    @State private var framedDay = false
+    @State private var selectedID: UUID?
     @State private var favorites = true
     @State private var cloud = true
-    @State private var showConnection = false
+    @State private var showingCalendar = false
+    @State private var showingSettings = false
     @State private var selectedPhoto: FootprintEntry?
     @State private var namingStop: FootprintEntry?
     @State private var stopName = ""
+    private let fixedDay: Bool
+    private let allowedEntryIDs: Set<UUID>?
+
+    private enum Target: Hashable { case map, entry(UUID) }
 
     private func t(_ key: String) -> String { FootprintText.text(key) }
-    private var rows: [FootprintEntry] { entries.filter { $0.kind != .point } }
-    private var routeSegments: [[CLLocationCoordinate2D]] {
-        var routes: [[CLLocationCoordinate2D]] = []
-        var previous: FootprintEntry?
-        for entry in entries where entry.kind == .point {
-            guard let coordinate = entry.coordinate else { continue }
-            if let old = previous, let oldCoordinate = old.coordinate {
-                let distance = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
-                    .distance(from: CLLocation(latitude: oldCoordinate.latitude, longitude: oldCoordinate.longitude))
-                if old.segment != entry.segment || FootprintEntry.startsNewSegment(
-                    elapsed: entry.date.timeIntervalSince(old.date), distance: distance
-                ) {
-                    routes.append([coordinate])
-                } else if let last = routes.indices.last {
-                    routes[last].append(coordinate)
-                }
-            } else {
-                routes.append([coordinate])
-            }
-            previous = entry
-        }
-        return routes
+    init(date: Date = Date(), selectedID: UUID? = nil, fixedDay: Bool = false,
+         allowedEntryIDs: Set<UUID>? = nil) {
+        _date = State(initialValue: date)
+        _selectedID = State(initialValue: selectedID)
+        self.fixedDay = fixedDay
+        self.allowedEntryIDs = allowedEntryIDs
     }
+
+    private var isToday: Bool { Calendar.current.isDateInToday(date) }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    if recorder.hasStarted {
-                        VStack(alignment: .leading, spacing: 7) {
-                            Label(status, systemImage: "location.circle.fill")
-                                .font(.subheadline.weight(.semibold))
-                            if recorder.isEnabled { permissionActions }
-                            if recorder.storageFailed { Text(t("storageError")).foregroundStyle(.red) }
-                        }
-                        dayPicker
-                        if entries.contains(where: { $0.coordinate != nil }) { routeMap }
-                        if entries.isEmpty {
-                            ContentUnavailableView(t("empty"), systemImage: "map", description: Text(t("emptyDetail")))
+            ScrollViewReader { scroll in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        if recorder.hasStarted {
+                            journal(scroll: scroll)
                         } else {
-                            LazyVStack(alignment: .leading, spacing: 0) {
-                                ForEach(rows) { entry in journalRow(entry) }
-                            }
+                            setup
                         }
-                        settings
-                    } else {
-                        setup
                     }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+                    .padding(.bottom, 28)
+                    .frame(maxWidth: 660)
+                    .frame(maxWidth: .infinity)
                 }
-                .padding(20)
+                .scrollIndicators(.hidden)
             }
-            .background(.background)
+            .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle(t("title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(t("done")) { dismiss() }
+                }
+                if recorder.hasStarted {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button(t("recordSettings"), systemImage: "slider.horizontal.3") { showingSettings = true }
+                            .labelStyle(.iconOnly)
+                            .accessibilityIdentifier("footprints.recordSettings")
+                    }
                 }
             }
             .alert(t("nameStop"), isPresented: .init(get: { namingStop != nil }, set: { if !$0 { namingStop = nil } })) {
@@ -119,262 +337,562 @@ struct FootprintJournalView: View {
                 }
                 Button(t("cancel"), role: .cancel) { namingStop = nil }
             }
-            .sheet(isPresented: $showConnection) { FootprintConnectionView() }
+            .sheet(isPresented: $showingCalendar) { FootprintCalendar(date: $date) }
+            .sheet(isPresented: $showingSettings) { FootprintSettingsView() }
             .sheet(item: $selectedPhoto) { photo in
                 if let data = photo.preview, let image = UIImage(data: data) {
-                    Image(uiImage: image).resizable().scaledToFit().padding()
-                        .presentationDetents([.medium, .large])
+                    photoPreview(photo, image: image)
                 }
             }
         }
+        .tint(FootprintStyle.accent)
         .onChange(of: recorder.revision, initial: true) { _, _ in refreshEntries() }
-        .onChange(of: date) { _, _ in centered = false; camera = .automatic; refreshEntries() }
-    }
-
-    private var setup: some View {
-        VStack(alignment: .leading, spacing: 17) {
-            Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
-                .font(.system(size: 44, weight: .light)).foregroundStyle(.teal)
-                .padding(.vertical, 12)
-            Text(t("setupTitle")).font(.largeTitle.bold())
-            Text(t("setupDetail")).foregroundStyle(.secondary)
-            Toggle(t("favorites"), isOn: $favorites)
-            if recorder.hasAccount {
-                Toggle(t("cloud"), isOn: $cloud)
-                Text(t("cloudDetail")).font(.footnote).foregroundStyle(.secondary)
-            } else {
-                Text(t("signIn")).font(.footnote).foregroundStyle(.secondary)
-            }
-            Button {
-                recorder.enable(favorites: favorites, cloud: cloud)
-            } label: {
-                Text(t("enable")).frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent).tint(.teal).controlSize(.large)
-            .accessibilityIdentifier("footprints.enable")
-            Button(t("later")) { recorder.deferSetup(); dismiss() }
-                .frame(maxWidth: .infinity)
+        .onChange(of: date) { old, new in
+            guard !Calendar.current.isDate(old, inSameDayAs: new) else { return }
+            selectedID = nil
+            framedDay = false
+            camera = .automatic
+            refreshEntries()
         }
     }
 
-    private var status: String {
-        guard recorder.isEnabled else { return t("paused") }
-        return switch recorder.authorization {
-        case .authorizedAlways: t("background")
-        case .authorizedWhenInUse: t("foreground")
-        default: t("awaiting")
-        }
-    }
-
-    @ViewBuilder private var permissionActions: some View {
-        if recorder.authorization == .authorizedWhenInUse {
-            Button(t("always")) { recorder.requestAlways() }
-        }
-        if recorder.favoritesEnabled && !CompanionPhotoLibrary.canRead(recorder.photosAuthorization) {
-            if recorder.photosAuthorization == .notDetermined {
-                Button(t("allowPhotos")) { Task { await recorder.requestPhotos() } }
-            }
-        }
-        if recorder.authorization == .denied || recorder.authorization == .restricted ||
-            (recorder.favoritesEnabled && [.denied, .limited, .restricted].contains(recorder.photosAuthorization)) ||
-            recorder.authorization == .authorizedWhenInUse {
-            Button(t("settings")) {
-                if let url = URL(string: UIApplication.openSettingsURLString) {
-                    UIApplication.shared.open(url)
+    @ViewBuilder private func journal(scroll: ScrollViewProxy) -> some View {
+        let dayRows = day.rows
+        dayHeader
+        if day.hasMap {
+            routeMap { id in
+                selectedID = id
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                    scroll.scrollTo(Target.entry(id), anchor: .center)
                 }
             }
+            .id(Target.map)
+        }
+        if day.entries.isEmpty {
+            ContentUnavailableView(t("empty"), systemImage: "point.topleft.down.to.point.bottomright.curvepath",
+                                   description: Text(t(isToday ? "emptyDetail" : "emptyPast")))
+                .padding(.vertical, 14)
+        } else if dayRows.isEmpty {
+            if recorder.isEnabled && isToday {
+                Label(t("pointsOnly"), systemImage: "mappin")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        } else {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(dayRows) { entry in
+                    journalRow(entry) {
+                        guard let coordinate = entry.coordinate else { return }
+                        selectedID = entry.id
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.24)) {
+                            camera = .region(.init(center: coordinate, latitudinalMeters: 550, longitudinalMeters: 550))
+                            scroll.scrollTo(Target.map, anchor: .top)
+                        }
+                    }
+                    .id(Target.entry(entry.id))
+                    if entry.id != dayRows.last?.id { Divider().padding(.leading, 54) }
+                }
+            }
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 21))
         }
     }
 
-    private var dayPicker: some View {
-        HStack {
-            Button {
-                date = Calendar.current.date(byAdding: .day, value: -1, to: date) ?? date
-            } label: {
-                Image(systemName: "chevron.left").frame(width: 44, height: 44)
-            }.accessibilityLabel(t("previous"))
-            DatePicker(t("day"), selection: $date, in: ...Date(), displayedComponents: .date)
-                .labelsHidden()
-            Button {
-                date = min(Date(), Calendar.current.date(byAdding: .day, value: 1, to: date) ?? date)
-            } label: {
-                Image(systemName: "chevron.right").frame(width: 44, height: 44)
-            }.accessibilityLabel(t("next")).disabled(Calendar.current.isDateInToday(date))
-            Spacer()
+    private var dayHeader: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                if fixedDay {
+                    dateHeading
+                } else {
+                    Button {
+                        showingCalendar = true
+                    } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: 7) {
+                            dateHeading
+                            Image(systemName: "chevron.down")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .multilineTextAlignment(.leading)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(t("day"))
+                    .accessibilityValue(date.formatted(date: .complete, time: .omitted))
+                    .accessibilityIdentifier("footprints.date")
+                    Spacer(minLength: 0)
+                    HStack(spacing: 0) {
+                        dayArrow(-1, icon: "chevron.left", label: "previous")
+                        Divider().frame(height: 16)
+                        dayArrow(1, icon: "chevron.right", label: "next").disabled(isToday)
+                    }
+                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+                }
+            }
+            if recorder.storageFailed {
+                Label(t("storageError"), systemImage: "exclamationmark.circle")
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            } else if isToday {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { recordingControls }
+                    VStack(alignment: .leading, spacing: 5) { recordingControls }
+                }
+            } else if !day.entries.isEmpty {
+                daySummary
+            }
         }
-        .font(.headline).tint(.primary)
     }
 
-    private var routeMap: some View {
+    private var dateHeading: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(date.formatted(.dateTime.weekday(.wide)))
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+            Text(date.formatted(.dateTime.year().month(.abbreviated).day()))
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(.primary)
+        }
+    }
+
+    @ViewBuilder private var recordingControls: some View {
+        Button { showingSettings = true } label: {
+            Label(recorder.recordingStatus, systemImage: recorder.isEnabled ? "location.fill" : "pause.circle")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(recorder.authorization == .authorizedAlways && recorder.isEnabled ? FootprintStyle.accent : Color.secondary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(t("recordSettings"))
+        if recorder.isEnabled && recorder.favoritesEnabled && recorder.photosAuthorization == .notDetermined &&
+            (recorder.authorization == .authorizedAlways || recorder.authorization == .authorizedWhenInUse) {
+            Button(t("allowPhotos")) { Task { await recorder.requestPhotos() } }
+                .font(.footnote.weight(.medium))
+        }
+    }
+
+    private var daySummary: some View {
+        let visits = day.rows.count { $0.kind == .visit }
+        let photos = day.rows.count { $0.kind == .photo }
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5)) : AnyLayout(HStackLayout(spacing: 13))
+        return layout {
+            if !day.routes.isEmpty { metric(day.routes.count, key: "segmentCount", icon: "point.topleft.down.to.point.bottomright.curvepath") }
+            if day.routes.isEmpty && !day.isolatedPoints.isEmpty {
+                metric(day.isolatedPoints.count, key: "pointCount", icon: "circle.dotted")
+            }
+            if visits > 0 { metric(visits, key: "visitCount", icon: "mappin") }
+            if photos > 0 { metric(photos, key: "photoCount", icon: "heart") }
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+    }
+
+    private func metric(_ count: Int, key: String, icon: String) -> some View {
+        Label(String.localizedStringWithFormat(t(key), count), systemImage: icon)
+            .foregroundStyle(.secondary)
+    }
+
+    private func dayArrow(_ delta: Int, icon: String, label: String) -> some View {
+        Button {
+            if let target = Calendar.current.date(byAdding: .day, value: delta, to: date) {
+                date = min(Date(), target)
+            }
+        } label: {
+            Image(systemName: icon)
+                .font(.subheadline.weight(.semibold))
+                .frame(width: 44, height: 44)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(t(label))
+    }
+
+    private func routeMap(select: @escaping (UUID) -> Void) -> some View {
         Map(position: $camera) {
-            ForEach(Array(routeSegments.filter { $0.count > 1 }.enumerated()), id: \.offset) { _, segment in
-                MapPolyline(coordinates: segment).stroke(.teal, lineWidth: 4)
-            }
-            ForEach(rows) { entry in
-                if let coordinate = entry.coordinate {
-                    Marker(title(entry), systemImage: entry.kind == .photo ? "heart.fill" : "mappin.circle",
-                           coordinate: coordinate).tint(entry.kind == .photo ? .pink : .teal)
-                }
-            }
-            if let point = entries.last(where: { $0.kind == .point }), let coordinate = point.coordinate {
-                Marker(t("lastPoint"), systemImage: "location.fill", coordinate: coordinate).tint(.teal)
-            }
+            FootprintMapContent(day: day, selectedID: selectedID, title: title,
+                                selectionHint: "showInJournal", select: select)
         }
-        .frame(height: 280)
-        .clipShape(.rect(cornerRadius: 20))
+        .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
+        .frame(height: 307)
+        .overlay(alignment: .topTrailing) {
+            Button {
+                selectedID = nil
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { frameDay() }
+            } label: {
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 44, height: 44)
+                    .background(.regularMaterial, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .padding(10)
+            .accessibilityLabel(t("showFullDay"))
+            .accessibilityIdentifier("footprints.fullDay")
+        }
+        .clipShape(.rect(cornerRadius: 23))
     }
 
     private func title(_ entry: FootprintEntry) -> String {
-        if entry.kind == .photo { return t("photo") }
-        if let label = entry.label { return label }
-        if let accuracy = entry.accuracy, accuracy <= 60, let coordinate = entry.coordinate,
-           let name = experiences.getExperiences(near: coordinate, radiusKm: 0.06).first?.title {
-            return name
-        }
-        return t("visit")
+        FootprintText.title(entry, experiences: experiences)
     }
 
-    private func journalRow(_ entry: FootprintEntry) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: entry.kind == .photo ? "heart.circle" : "mappin.circle")
-                .font(.title2).foregroundStyle(.teal).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 5) {
-                if entry.kind == .visit {
-                    Button {
-                        stopName = entry.label ?? ""
-                        namingStop = entry
-                    } label: {
-                        Label(title(entry), systemImage: "pencil").font(.headline)
-                    }.buttonStyle(.plain).accessibilityHint(t("nameStop"))
-                } else {
-                    Text(title(entry)).font(.headline)
-                }
-                HStack {
-                    Text(entry.date.formatted(date: .omitted, time: .shortened))
-                    if let minutes = entry.displayedMinutes {
-                        Text(String.localizedStringWithFormat(t("duration"), minutes))
+    private func journalRow(_ entry: FootprintEntry, focus: @escaping () -> Void) -> some View {
+        HStack(spacing: 0) {
+            Button {
+                if entry.kind == .photo { selectedPhoto = entry } else { focus() }
+            } label: {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: entry.kind == .photo ? "heart.fill" : "mappin")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(FootprintStyle.entryTint(entry))
+                        .frame(width: 32, height: 32)
+                        .background(FootprintStyle.entryTint(entry).opacity(0.11), in: Circle())
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(title(entry))
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                        Text(FootprintText.timeLabel(entry))
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        if let minutes = entry.displayedMinutes {
+                            Text(FootprintText.durationLabel(minutes))
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(FootprintStyle.accent)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(FootprintStyle.accent.opacity(0.09), in: Capsule())
+                        } else if entry.kind == .photo && entry.coordinate == nil {
+                            Text(t("noPhotoLocation")).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
-                    if entry.kind == .photo && entry.coordinate == nil { Text(t("noPhotoLocation")) }
-                }.font(.footnote).foregroundStyle(.secondary)
-                if let coordinate = entry.coordinate, entry.kind == .visit {
-                    Text(verbatim: "\(coordinate.latitude.formatted(.number.precision(.fractionLength(4)))) · \(coordinate.longitude.formatted(.number.precision(.fractionLength(4))))")
-                        .font(.caption2).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if entry.kind == .photo, let data = entry.preview, let image = UIImage(data: data) {
+                        Image(uiImage: image)
+                            .resizable().scaledToFill()
+                            .frame(width: 64, height: 53)
+                            .clipShape(.rect(cornerRadius: 8))
+                            .accessibilityHidden(true)
+                    }
                 }
-                if let data = entry.preview, let image = UIImage(data: data) {
-                    Button { selectedPhoto = entry } label: {
-                        Image(uiImage: image).resizable().scaledToFill()
-                            .frame(width: 108, height: 76).clipShape(.rect(cornerRadius: 10))
-                    }.buttonStyle(.plain).accessibilityLabel(t("photo"))
-                }
+                .padding(.leading, 12)
+                .padding(.vertical, 11)
+                .contentShape(Rectangle())
             }
-            Spacer()
-            if let coordinate = entry.coordinate {
-                Button {
-                    camera = .region(.init(center: coordinate, latitudinalMeters: 600, longitudinalMeters: 600))
+            .buttonStyle(.plain)
+            .disabled(entry.kind == .photo ? entry.preview == nil : entry.coordinate == nil)
+            .accessibilityHint(t(entry.kind == .photo ? "openPhoto" : "locate"))
+            .accessibilityIdentifier("footprints.entry.\(entry.id.uuidString)")
+
+            if entry.kind == .visit || entry.coordinate != nil {
+                Menu {
+                    if entry.coordinate != nil { Button(t("locate"), systemImage: "location", action: focus) }
+                    if entry.kind == .visit {
+                        Button(t("nameStop"), systemImage: "pencil") {
+                            stopName = entry.label ?? ""
+                            namingStop = entry
+                        }
+                    }
                 } label: {
-                    Image(systemName: "location").frame(width: 44, height: 44)
-                }.accessibilityLabel(t("locate"))
+                    Image(systemName: "ellipsis")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(t("entryActions"))
+                .accessibilityIdentifier("footprints.actions.\(entry.id.uuidString)")
             }
         }
-        .padding(.vertical, 11)
-        .overlay(alignment: .bottom) { Divider() }
+        .padding(.trailing, 4)
+        .background(selectedID == entry.id ? FootprintStyle.entryTint(entry).opacity(0.08) : .clear)
+        .clipShape(.rect(cornerRadius: 17))
     }
 
-    private var settings: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if !recorder.favoritesEnabled {
-                Button(t("allowPhotos")) { Task { await recorder.requestPhotos() } }
+    private func photoPreview(_ entry: FootprintEntry, image: UIImage) -> some View {
+        NavigationStack {
+            VStack(spacing: 14) {
+                Image(uiImage: image).resizable().scaledToFit()
+                    .accessibilityLabel(t("photo"))
+                Text(entry.date.formatted(date: .abbreviated, time: .shortened))
+                    .font(.footnote).foregroundStyle(.secondary)
             }
-            if recorder.hasAccount {
-                Toggle(t("cloud"), isOn: .init(get: { recorder.cloudEnabled }, set: { recorder.setCloud($0) }))
-                Text(t("cloudDetail")).font(.footnote).foregroundStyle(.secondary)
-                if recorder.isSyncing { ProgressView(t("syncing")) }
-                if recorder.syncFailed { Text(t("syncError")).font(.footnote).foregroundStyle(.secondary) }
-                if let lastSync = recorder.lastSync {
-                    Text(t("lastSync") + " " + lastSync.formatted()).font(.footnote).foregroundStyle(.secondary)
+            .padding(18)
+            .navigationTitle(t("photo"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(t("done")) { selectedPhoto = nil }
                 }
-                Button(t("agent")) { showConnection = true }
-            } else {
-                Text(t("signIn")).font(.footnote).foregroundStyle(.secondary)
-            }
-            if recorder.isEnabled {
-                Button(t("pause")) { recorder.pause() }
-            } else {
-                Button(t("enable")) {
-                    recorder.enable(favorites: recorder.favoritesEnabled, cloud: recorder.cloudEnabled)
-                }.buttonStyle(.borderedProminent)
             }
         }
-        .padding(.top, 6)
+        .presentationDetents([.medium, .large])
+    }
+
+    private var setup: some View {
+        VStack(alignment: .leading, spacing: 21) {
+            VStack(alignment: .leading, spacing: 11) {
+                Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
+                    .font(.system(size: 29, weight: .medium))
+                    .foregroundStyle(FootprintStyle.accent)
+                    .frame(width: 60, height: 60)
+                    .background(FootprintStyle.accent.opacity(0.11), in: .rect(cornerRadius: 19))
+                    .accessibilityHidden(true)
+                Text(t("setupTitle"))
+                    .font(.largeTitle.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Text(t("setupDetail"))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.top, 17)
+
+            VStack(alignment: .leading, spacing: 0) {
+                Toggle(isOn: $favorites) {
+                    Label(t("favorites"), systemImage: "heart")
+                }
+                .padding(14)
+
+                if recorder.hasAccount {
+                    Divider().padding(.leading, 14)
+                    Toggle(isOn: $cloud) {
+                        Label(t("cloud"), systemImage: "icloud")
+                    }
+                    .padding(14)
+
+                    Text(t("cloudDetail"))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 14)
+                } else {
+                    Text(t("deviceOnly"))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 14)
+                }
+            }
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 20))
+
+            VStack(spacing: 9) {
+                Button {
+                    recorder.enable(favorites: favorites, cloud: cloud)
+                } label: {
+                    Text(t("enable")).fontWeight(.semibold).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .accessibilityIdentifier("footprints.enable")
+
+                Button(t("later")) { recorder.deferSetup(); dismiss() }
+                    .buttonStyle(.borderless)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+        }
     }
 
     private func refreshEntries() {
-        entries = recorder.entries(on: date)
-        guard !centered, let coordinates = routeSegments.last ?? entries.last?.coordinate.map({ [$0] }),
-              let last = coordinates.last else { return }
-        var rect = MKMapRect.null
-        for coordinate in coordinates {
-            let point = MKMapPoint(coordinate)
-            rect = rect.union(.init(x: point.x, y: point.y, width: 1, height: 1))
+        let entries = recorder.entries(on: date)
+        day = FootprintMapDay(entries: entries, allowedEntryIDs: allowedEntryIDs)
+        if !framedDay { frameDay() }
+    }
+
+    private func frameDay() {
+        if let position = day.cameraPosition {
+            camera = position
+            framedDay = true
         }
-        if rect.size.width < 500 && rect.size.height < 500 {
-            camera = .region(.init(center: last, latitudinalMeters: 1000, longitudinalMeters: 1000))
-        } else {
-            camera = .rect(rect.insetBy(dx: -800, dy: -800))
+    }
+
+}
+
+@MainActor
+private extension FootprintRecorder {
+    var recordingStatus: String {
+        guard isEnabled else { return FootprintText.text("paused") }
+        return switch authorization {
+        case .authorizedAlways: FootprintText.text("background")
+        case .authorizedWhenInUse: FootprintText.text("foreground")
+        case .denied, .restricted: FootprintText.text("locationOff")
+        default: FootprintText.text("awaiting")
         }
-        centered = true
     }
 }
 
 @MainActor
-private struct FootprintConnectionView: View {
-    @State private var service = FootprintRecorder.shared
-    @State private var raw = false
-    @State private var previews = false
-    @State private var token: String?
-    @State private var message: String?
-    @State private var working = false
+private struct FootprintSettingsView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var recorder = FootprintRecorder.shared
 
     private func t(_ key: String) -> String { FootprintText.text(key) }
 
     var body: some View {
         NavigationStack {
             Form {
+                Section(t("recording")) {
+                    Label(recorder.recordingStatus, systemImage: recorder.isEnabled ? "location.fill" : "pause.circle")
+                    if recorder.isEnabled {
+                        if recorder.authorization == .authorizedWhenInUse {
+                            Button(t("always")) { recorder.requestAlways() }
+                        }
+                        if recorder.authorization == .denied || recorder.authorization == .restricted || recorder.authorization == .authorizedWhenInUse {
+                            Button(t("settings"), action: openSystemSettings)
+                        }
+                        Button(t("pause")) { recorder.pause() }
+                            .accessibilityIdentifier("footprints.pause")
+                    } else {
+                        Button(t("enable")) {
+                            recorder.enable(favorites: recorder.favoritesEnabled, cloud: recorder.cloudEnabled)
+                        }
+                        .accessibilityIdentifier("footprints.resume")
+                    }
+                }
+                Section(t("photosSection")) {
+                    if recorder.favoritesEnabled && CompanionPhotoLibrary.canRead(recorder.photosAuthorization) {
+                        Label(t("favorites"), systemImage: "heart.fill")
+                    } else if recorder.isEnabled {
+                        if recorder.photosAuthorization == .denied || recorder.photosAuthorization == .restricted {
+                            Button(t("settings"), action: openSystemSettings)
+                        } else {
+                            Button(t("allowPhotos")) { Task { await recorder.requestPhotos() } }
+                        }
+                    }
+                    if recorder.favoritesEnabled && recorder.photosAuthorization == .limited {
+                        Button(t("settings"), action: openSystemSettings)
+                    }
+                    Text(t("photosDetail")).font(.footnote).foregroundStyle(.secondary)
+                }
+                Section(t("syncSection")) {
+                    if recorder.hasAccount {
+                        Toggle(t("cloud"), isOn: .init(get: { recorder.cloudEnabled }, set: { recorder.setCloud($0) }))
+                        Text(t("cloudDetail")).font(.footnote).foregroundStyle(.secondary)
+                        if recorder.isSyncing { ProgressView(t("syncing")) }
+                        if recorder.syncFailed { Text(t("syncError")).foregroundStyle(.secondary) }
+                        if let lastSync = recorder.lastSync {
+                            LabeledContent(t("lastSync"), value: lastSync.formatted(date: .abbreviated, time: .shortened))
+                        }
+                        NavigationLink {
+                            FootprintConnectionView()
+                        } label: {
+                            Label(t("agent"), systemImage: "link")
+                        }
+                        .accessibilityIdentifier("footprints.agentLink")
+                    } else {
+                        Label(t("deviceOnly"), systemImage: "iphone")
+                        Text(t("signIn")).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .tint(FootprintStyle.accent)
+            .navigationTitle(t("recordSettings"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(t("done")) { dismiss() }
+                        .accessibilityIdentifier("footprints.settingsDone")
+                }
+            }
+        }
+    }
+
+    private func openSystemSettings() {
+        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+    }
+}
+
+@MainActor
+private struct FootprintConnectionView: View {
+    private enum Operation: String, Identifiable {
+        case issue, revoke
+        var id: Self { self }
+    }
+    @State private var service = FootprintRecorder.shared
+    @State private var raw = false
+    @State private var previews = false
+    @State private var token: String?
+    @State private var message: String?
+    @State private var operation: Operation?
+    @State private var working = false
+
+    private func t(_ key: String) -> String { FootprintText.text(key) }
+
+    var body: some View {
+        Form {
+            Section {
+                if let endpoint = service.endpoint {
+                    Text(endpoint.absoluteString)
+                        .font(.footnote.monospaced())
+                        .textSelection(.enabled)
+                    Button(t("copyEndpoint"), systemImage: "doc.on.doc") {
+                        UIPasteboard.general.setItems([["public.url": endpoint, "public.utf8-plain-text": endpoint.absoluteString]],
+                                                        options: [.localOnly: true])
+                        message = t("endpointCopied")
+                    }
+                } else {
+                    Label(t("missingEndpoint"), systemImage: "exclamationmark.circle")
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text(t("endpoint"))
+            } footer: {
                 Text(t("agentDetail"))
+            }
+            Section(t("agentScope")) {
+                Label(t("includedScope"), systemImage: "checkmark.circle")
                 Toggle(t("raw"), isOn: $raw)
                 Toggle(t("previews"), isOn: $previews)
-                if let endpoint = service.endpoint {
-                    Text(endpoint.absoluteString).textSelection(.enabled)
-                }
-                Button(t("issueGrant")) {
-                    working = true
-                    token = nil
-                    Task {
-                        defer { working = false }
-                        do { token = try await service.issueGrant(raw: raw, previews: previews); message = nil }
-                        catch { message = t("connectionError") }
-                    }
-                }.disabled(working)
+            }
+            Section {
                 if let token {
-                    Text(t("tokenDetail")).font(.footnote)
-                    Button(t("copyToken")) {
+                    Button(t("copyToken"), systemImage: "key") {
                         UIPasteboard.general.setItems([["public.utf8-plain-text": token]], options: [
                             .localOnly: true, .expirationDate: Date().addingTimeInterval(300)
                         ])
+                        message = t("tokenCopied")
                     }
+                    .accessibilityIdentifier("footprints.copyToken")
                 }
-                Button(t("revoke"), role: .destructive) {
-                    working = true
-                    Task {
-                        defer { working = false }
-                        do { try await service.revokeGrant(); token = nil; message = t("revoked") }
-                        catch { message = t("connectionError") }
-                    }
-                }.disabled(working)
-                if let message { Text(message).font(.footnote) }
+                Button(t("issueGrant"), systemImage: "key.horizontal") { operation = .issue }
+                    .accessibilityIdentifier("footprints.issueGrant")
+                if working { ProgressView() }
+                if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
+            } footer: {
+                if token != nil { Text(t("tokenDetail")) }
             }
-            .navigationTitle(t("agent"))
-            .navigationBarTitleDisplayMode(.inline)
+            Section {
+                Button(t("revoke"), role: .destructive) { operation = .revoke }
+                    .accessibilityIdentifier("footprints.revokeGrant")
+            }
+        }
+        .disabled(working || service.endpoint == nil)
+        .navigationTitle(t("agent"))
+        .navigationBarTitleDisplayMode(.inline)
+        .alert(item: $operation) { action in
+            Alert(title: Text(t(action == .issue ? "issueGrant" : "revoke")),
+                  message: Text(t(action == .issue ? "rotateDetail" : "revokeDetail")),
+                  primaryButton: action == .issue
+                      ? .default(Text(t("issueGrant"))) { perform(action) }
+                      : .destructive(Text(t("revoke"))) { perform(action) },
+                  secondaryButton: .cancel(Text(t("cancel"))))
+        }
+    }
+
+    private func perform(_ action: Operation) {
+        working = true
+        message = nil
+        Task {
+            defer { working = false }
+            do {
+                switch action {
+                case .issue:
+                    token = try await service.issueGrant(raw: raw, previews: previews)
+                    message = t("grantReady")
+                case .revoke:
+                    try await service.revokeGrant()
+                    token = nil
+                    message = t("revoked")
+                }
+            } catch {
+                message = t("connectionError")
+            }
         }
     }
 }
