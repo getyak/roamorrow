@@ -25,6 +25,8 @@ final class EmailAccountService {
     private(set) var lastCodeSentAt: Date?
     /// Invalidates account-scoped responses after sign-out, refresh or replacement.
     private(set) var generation: UInt64 = 0
+    /// Advances when a login starts a new account session or the session is cleared.
+    private(set) var identityGeneration: UInt64 = 0
     private let transport: URLSession
     private let config: (() -> (url: URL, anonKey: String)?)
     private let readSession: () -> SupabaseClient.Session?
@@ -129,6 +131,7 @@ final class EmailAccountService {
         generation &+= 1
         clearSession()
         identity = nil
+        identityGeneration &+= 1
         codeSentTo = nil
         _ = saveIdentity(nil)
         if let token { _ = try? await request(path: "logout", body: [:], token: token) }
@@ -165,10 +168,12 @@ final class EmailAccountService {
         guard saveSession(session), saveIdentity(newIdentity) else {
             clearSession()
             identity = nil
+            identityGeneration &+= 1
             _ = saveIdentity(nil)
             throw Failure.storage
         }
         identity = newIdentity
+        if expectedUserID == nil { identityGeneration &+= 1 }
         generation &+= 1
     }
 

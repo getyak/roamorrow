@@ -81,12 +81,31 @@ func TestFootprintsLiveChain(t *testing.T) {
 	if err := jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 8, 8)), nil); err != nil {
 		t.Fatal(err)
 	}
-	p := footprint{ID: photo, Kind: "photo", At: millis, Preview: buf.Bytes(), Version: 1}
+	p := footprint{ID: photo, Kind: "photo", At: -86400000, Preview: buf.Bytes(), Version: 1}
 	batch := gin.H{"records": []footprint{point, p}}
 	post("POST", "/v1/footprints/sync", "owner", batch, 200)
 	post("POST", "/v1/footprints/sync", "owner", batch, 200)
 	read := gin.H{"from": now.Add(-time.Hour), "to": now.Add(time.Hour)}
+	post("GET", "/v1/footprints/status", "invalid", nil, 401)
+	status := post("GET", "/v1/footprints/status", "owner", nil, 200)
+	if status["track_points"] != float64(1) || status["visits"] != float64(0) ||
+		status["favorite_photos"] != float64(1) || status["latest_received_at_ms"] == nil ||
+		status["agent_access"] != false {
+		t.Fatalf("unexpected owner status: %v", status)
+	}
 	first := grant("owner", false)
+	limitedCatalog := post("POST", "/mcp/footprints", first, gin.H{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, 200)
+	for _, tool := range limitedCatalog["result"].(map[string]any)["tools"].([]any) {
+		name := tool.(map[string]any)["name"]
+		if name == "list_track_points" || name == "get_photo_preview" {
+			t.Fatal("limited grant advertised tools outside its scope")
+		}
+	}
+	otherStatus := post("GET", "/v1/footprints/status", "other", nil, 200)
+	if otherStatus["track_points"] != float64(0) || otherStatus["favorite_photos"] != float64(0) ||
+		otherStatus["latest_received_at_ms"] != nil || otherStatus["agent_access"] != false {
+		t.Fatalf("status crossed the account boundary: %v", otherStatus)
+	}
 	firstFeed := rpc(first, "list_footprint_changes", gin.H{"cursor": "0"})["structuredContent"].(map[string]any)
 	firstRecords := firstFeed["records"].([]any)
 	if len(firstRecords) != 1 || firstRecords[0].(map[string]any)["id"] != photo || firstRecords[0].(map[string]any)["preview"] != nil {
@@ -131,6 +150,10 @@ func TestFootprintsLiveChain(t *testing.T) {
 	p.Deleted, p.Version, p.Preview = true, 2, nil
 	post("POST", "/v1/footprints/sync", "owner", gin.H{"records": []footprint{p}}, 200)
 	post("POST", "/v1/footprints/sync", "owner", batch, 200)
+	status = post("GET", "/v1/footprints/status", "owner", nil, 200)
+	if status["favorite_photos"] != float64(0) || status["agent_access"] != true {
+		t.Fatalf("status did not reflect the tombstone and active grant: %v", status)
+	}
 	updates := rpc(second, "list_footprint_changes", gin.H{"cursor": snapshot["next_cursor"]})["structuredContent"].(map[string]any)
 	changes := updates["records"].([]any)
 	if len(changes) != 1 || changes[0].(map[string]any)["deleted"] != true || changes[0].(map[string]any)["id"] != photo {
@@ -141,5 +164,8 @@ func TestFootprintsLiveChain(t *testing.T) {
 	}
 	post("POST", "/mcp/footprints", first, gin.H{"jsonrpc": "2.0", "id": 1, "method": "ping"}, 401)
 	post("DELETE", "/v1/footprints/grant", "owner", nil, 200)
+	if post("GET", "/v1/footprints/status", "owner", nil, 200)["agent_access"] != false {
+		t.Fatal("status retained a revoked grant")
+	}
 	post("POST", "/mcp/footprints", second, gin.H{"jsonrpc": "2.0", "id": 1, "method": "ping"}, 401)
 }

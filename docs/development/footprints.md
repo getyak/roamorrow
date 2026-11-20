@@ -6,8 +6,12 @@ Estimated dwell time is rendered at ten minutes or longer. Location delivery
 depends on iOS authorization and runtime conditions. Day views preserve capture
 gaps and separate discontinuous routes.
 
-Signed-in travelers can choose cloud sync. The device stores pending entries in
-an account-scoped SQLite journal and retries unacknowledged uploads. Favorite
+Travelers can sign in or register with email directly from Footprints. After
+verifying the email, they can enable cloud sync in Footprints settings. The
+device stores pending entries in an account-scoped SQLite journal. It retries
+failed uploads while the app is active, and **Sync now** runs an immediate
+attempt. Use **Footprints in your account** to check cloud counts, the latest
+successful upload and whether an Agent credential is active. Favorite
 photo thumbnails and available location metadata use the same outbox. Removed
 favorites are sent as versioned tombstones to prevent replay from restoring them.
 The unsigned device profile is separate from signed-in history.
@@ -16,15 +20,19 @@ The existing Go runtime applies the footprint migration to its private Harness
 database during startup. The app uses its configured Harness origin. Each
 record is bound to the verified account on ingestion. The connection sheet
 provides the HTTPS MCP endpoint and a durable read-only bearer credential.
+Configure the Agent client to use Streamable HTTP and send the credential in
+the `Authorization: Bearer <credential>` header. Use the client's secret
+storage for the bearer value.
 Creating a credential replaces the prior one. Owner actions can revoke access
 or erase the server history through the authenticated API. Device sync settings
 govern any later upload.
 
 The remote endpoint implements Streamable HTTP MCP 2025-11-25 at
 `/mcp/footprints`. The sync and grant endpoints use owner authentication under
-`/v1/footprints`. MCP queries support date windows and cursor pagination.
-Exact track points and image previews require separate selections on the
-grant. A cloud Agent also needs a network route to the deployed origin and
+`/v1/footprints`, including the owner-only `GET /v1/footprints/status`.
+MCP queries support date windows and cursor pagination. Exact track points and
+image previews require separate selections on the grant, and only appear in
+the tool catalog when enabled. A cloud Agent also needs a network route to the deployed origin and
 support for a custom authorization header.
 
 `list_footprint_changes` lets a running Agent follow new uploads across reconnects

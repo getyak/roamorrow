@@ -103,6 +103,21 @@ final class EmailAccountServiceTests: XCTestCase {
         XCTAssertTrue(AccountTestURLProtocol.requests.isEmpty)
     }
 
+    func testRefreshPreservesIdentityGenerationUntilTheAccountSessionEnds() async throws {
+        AccountTestURLProtocol.reset([(200, try authResponse()), (200, Data("{}".utf8))])
+        let box = SessionBox()
+        box.identity = .init(userID: userID, email: "traveler@example.test")
+        box.session = .init(userId: userID, accessToken: "expired", refreshToken: "synthetic", expiresAt: .distantPast)
+        let auth = service(box)
+        let initial = auth.identityGeneration
+
+        let token = try await auth.accessToken()
+        XCTAssertEqual(token, "synthetic-access")
+        XCTAssertEqual(auth.identityGeneration, initial)
+        await auth.signOut()
+        XCTAssertNotEqual(auth.identityGeneration, initial)
+    }
+
     func testRejectedCodeCanChangeEmailAndRequestAgain() async throws {
         AccountTestURLProtocol.reset([(200, Data("{}".utf8)), (400, Data()), (200, Data("{}".utf8))])
         let auth = service()

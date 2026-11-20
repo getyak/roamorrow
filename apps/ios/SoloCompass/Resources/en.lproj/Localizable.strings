@@ -3472,7 +3472,7 @@
 "footprints.favorites" = "Add favorite photos";
 "footprints.cloud" = "Sync footprints to Roamorrow";
 "footprints.cloudDetail" = "Sync sends recorded locations and favorite photo thumbnails to your private Roamorrow account. Agent access is granted separately.";
-"footprints.signIn" = "Sign in from Me to sync and connect an Agent.";
+"footprints.signIn" = "Sign in or create an account";
 "footprints.enable" = "Start recording";
 "footprints.later" = "Later";
 "footprints.background" = "Background recording enabled";
@@ -3492,8 +3492,8 @@
 "footprints.noPhotoLocation" = "Location to confirm";
 "footprints.locate" = "Show on map";
 "footprints.syncing" = "Syncing footprints";
-"footprints.syncError" = "Sync will retry when the service is available.";
-"footprints.lastSync" = "Last synced";
+"footprints.syncError" = "Upload failed. Your footprints are still on this device.";
+"footprints.lastSync" = "Latest cloud upload";
 "footprints.pause" = "Pause recording";
 "footprints.agent" = "Connect a personal Agent";
 "footprints.agentDetail" = "Connect an Agent with a read-only credential that stays active until you revoke or replace it. Share it only with the Agent you choose.";
@@ -3709,3 +3709,10 @@
 "companion.location.approximate" = "Approximate location";
 "companion.location.unavailable" = "Your current location is unavailable. Try again.";
 "footprints.mapUnavailable" = "Map positions unavailable. You can still view the list.";
+"footprints.syncNow" = "Sync now";
+"footprints.cloudHistory" = "Footprints in your account";
+"footprints.cloudTrackPoints" = "Track points";
+"footprints.cloudVisits" = "Stops";
+"footprints.cloudPhotos" = "Favorite photos";
+"footprints.grantActive" = "Agent access is enabled";
+"footprints.retryCloudStatus" = "Retry cloud status";

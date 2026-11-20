@@ -18,6 +18,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+var oldestFootprintPhoto = time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+
 var footprintUUID = regexp.MustCompile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 type footprint struct {
@@ -36,7 +38,11 @@ type footprint struct {
 }
 
 func (p footprint) valid(now time.Time) bool {
-	if len(p.Label) > 800 || (p.Label != "" && p.Kind != "visit") || !footprintUUID.MatchString(p.ID) || p.Version < 1 || p.At < 1 || p.At > now.Add(10*time.Minute).UnixMilli() {
+	if len(p.Label) > 800 || (p.Label != "" && p.Kind != "visit") || !footprintUUID.MatchString(p.ID) || p.Version < 1 || p.At > now.Add(10*time.Minute).UnixMilli() {
+		return false
+	}
+	// A scanned or imported favorite can legitimately predate the Unix epoch.
+	if p.At < oldestFootprintPhoto || (p.At < 1 && p.Kind != "photo") {
 		return false
 	}
 	hasLocation := p.Latitude != nil && p.Longitude != nil
@@ -69,6 +75,7 @@ func (p footprint) valid(now time.Time) bool {
 func (s *Server) registerFootprints(r *gin.Engine) {
 	group := r.Group("/v1/footprints", s.AuthMiddleware)
 	group.POST("/sync", s.syncFootprints)
+	group.GET("/status", s.footprintStatus)
 	group.POST("/grant", s.grantFootprints)
 	group.DELETE("/grant", s.revokeFootprints)
 	group.DELETE("/history", s.deleteFootprints)
@@ -85,6 +92,38 @@ func (s *Server) footprintDB(c *gin.Context) *sql.DB {
 	}
 	c.Header("Cache-Control", "no-store")
 	return store.db
+}
+
+func (s *Server) footprintStatus(c *gin.Context) {
+	db := s.footprintDB(c)
+	if db == nil {
+		return
+	}
+	owner, _ := IdentityFrom(c)
+	var points, visits, photos int64
+	var latest sql.NullTime
+	var agentAccess bool
+	err := db.QueryRowContext(c.Request.Context(), `SELECT
+		count(*) FILTER (WHERE kind='point'),
+		count(*) FILTER (WHERE kind='visit'),
+		count(*) FILTER (WHERE kind='photo' AND NOT (payload ? 'deleted')),
+		max(received_at),
+		EXISTS (SELECT 1 FROM harness.footprint_grants WHERE user_id=$1 AND (expires_at IS NULL OR expires_at>$2))
+		FROM harness.footprints WHERE user_id=$1`, owner.ID, s.now()).Scan(
+		&points, &visits, &photos, &latest, &agentAccess,
+	)
+	if err != nil {
+		failJSON(c, http.StatusServiceUnavailable, "footprint status unavailable")
+		return
+	}
+	var receivedAt any
+	if latest.Valid {
+		receivedAt = latest.Time.UnixMilli()
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"track_points": points, "visits": visits, "favorite_photos": photos,
+		"latest_received_at_ms": receivedAt, "agent_access": agentAccess,
+	})
 }
 
 func (s *Server) syncFootprints(c *gin.Context) {
@@ -279,7 +318,14 @@ func (s *Server) footprintMCP(c *gin.Context) {
 	case "ping":
 		result = gin.H{}
 	case "tools/list":
-		result = gin.H{"tools": footprintTools}
+		tools := make([]gin.H, 0, len(footprintTools))
+		for _, tool := range footprintTools {
+			if tool["name"] == "list_track_points" && !raw || tool["name"] == "get_photo_preview" && !previews {
+				continue
+			}
+			tools = append(tools, tool)
+		}
+		result = gin.H{"tools": tools}
 	case "tools/call":
 		var input struct {
 			Name string          `json:"name"`

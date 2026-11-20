@@ -3483,7 +3483,7 @@
 "footprints.favorites" = "添加爱心照片";
 "footprints.cloud" = "同步足迹到 Roamorrow";
 "footprints.cloudDetail" = "同步会把定位记录和爱心照片的小图保存到你的 Roamorrow 账号。Agent 需要单独授权。";
-"footprints.signIn" = "在「我」里登录后可同步足迹和连接 Agent。";
+"footprints.signIn" = "登录或注册账号";
 "footprints.enable" = "开始记录";
 "footprints.later" = "稍后";
 "footprints.background" = "已开启后台记录";
@@ -3503,8 +3503,8 @@
 "footprints.noPhotoLocation" = "位置待确认";
 "footprints.locate" = "在地图上显示";
 "footprints.syncing" = "正在同步足迹";
-"footprints.syncError" = "服务恢复后会重试同步。";
-"footprints.lastSync" = "上次同步";
+"footprints.syncError" = "上传失败，足迹已保存在本机。";
+"footprints.lastSync" = "最近上传到云端";
 "footprints.pause" = "暂停记录";
 "footprints.agent" = "连接个人 Agent";
 "footprints.agentDetail" = "为选定的 Agent 生成只读凭证。它会一直有效，直到你撤销访问或生成新凭证。";
@@ -3720,3 +3720,10 @@
 "companion.location.approximate" = "大致位置";
 "companion.location.unavailable" = "暂时无法获取当前位置，请重试。";
 "footprints.mapUnavailable" = "地图位置暂时无法核实，仍可查看足迹列表。";
+"footprints.syncNow" = "立即同步";
+"footprints.cloudHistory" = "账号里的足迹";
+"footprints.cloudTrackPoints" = "轨迹点";
+"footprints.cloudVisits" = "停留记录";
+"footprints.cloudPhotos" = "爱心照片";
+"footprints.grantActive" = "已开启 Agent 访问";
+"footprints.retryCloudStatus" = "重新查询云端状态";
