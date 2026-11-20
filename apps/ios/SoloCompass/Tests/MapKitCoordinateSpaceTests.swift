@@ -168,6 +168,64 @@ final class MapKitCoordinateSpaceTests: XCTestCase {
         XCTAssertEqual(presentation.target?.longitude, haodian.longitude, "Echo must not reset the gesture's preparation target")
     }
 
+    func testFootprintRectReframesInNativeDatumAndPreservesCanonicalViewport() async throws {
+        let space = MapKitCoordinateSpace(renderStyles: [.standard], fetchSample: { self.sample($0) })
+        let point = MKMapPoint(haodian)
+        let rect = MKMapRect(x: point.x - 1800, y: point.y - 1000, width: 3600, height: 2000)
+        let camera = MapCameraPosition.rect(rect)
+        XCTAssertNil(space.mapPosition(camera))
+        try await space.prepare(near: haodian)
+
+        let native = try XCTUnwrap(space.mapPosition(camera)?.rect)
+        XCTAssertNotEqual(native.midX, rect.midX)
+        XCTAssertEqual(native.width, rect.width)
+        XCTAssertEqual(native.height, rect.height)
+        let canonical = try XCTUnwrap(space.canonicalRect(native))
+        XCTAssertEqual(canonical.midX, rect.midX, accuracy: 0.001)
+        XCTAssertEqual(canonical.midY, rect.midY, accuracy: 0.001)
+    }
+
+    func testCalibrationTargetsDeduplicatePublicRegionsAndOmitUnresolvedPoints() {
+        let otherMainland = CLLocationCoordinate2D(latitude: 30.5, longitude: 114.3)
+        let tokyo = CLLocationCoordinate2D(latitude: 35.68, longitude: 139.75)
+        let unresolved = CLLocationCoordinate2D(latitude: 20, longitude: 120)
+        XCTAssertEqual(MapKitCoordinateSpace.area(for: unresolved), .unresolved)
+        XCTAssertEqual(MapCalibrationTarget.targets(for: [haodian, otherMainland, tokyo, unresolved]),
+                       MapCalibrationTarget.targets(for: [otherMainland]))
+    }
+
+    func testCalibratedCitySelectionSupersedesPreviousGestureCamera() async throws {
+        let space = MapKitCoordinateSpace(renderStyles: [.standard], fetchSample: { self.sample($0) })
+        let tokyo = CLLocationCoordinate2D(latitude: 35.68, longitude: 139.75)
+        let presentation = MapCoordinatePresentation()
+        let span = MKCoordinateSpan(latitudeDelta: 0.02, longitudeDelta: 0.02)
+        let oldCamera = MapCameraPosition.region(.init(center: tokyo, span: span))
+        presentation.request(oldCamera, fallback: tokyo, space: space)
+        presentation.noteGesture()
+        let destination = MapCameraPosition.region(.init(center: haodian, span: span))
+        presentation.request(destination, fallback: haodian, space: space)
+        XCTAssertNil(presentation.finish(.init(center: tokyo, span: span), space: space))
+        XCTAssertEqual(presentation.position, oldCamera)
+
+        try await space.prepare(near: haodian)
+        _ = presentation.recover(destination, fallback: haodian, space: space)
+        XCTAssertEqual(presentation.position.region?.center.longitude, space.mapCoordinate(haodian)?.longitude)
+    }
+
+    func testFootprintProjectionSplitsATrailAtAnUnverifiedPoint() {
+        let space = MapKitCoordinateSpace(renderStyles: [.standard])
+        let tokyo = CLLocationCoordinate2D(latitude: 35.68, longitude: 139.75)
+        let west = CLLocationCoordinate2D(latitude: 35.68, longitude: 139.74)
+        let drawing = FootprintMapDay.Drawing(
+            trails: [.init(id: 5, coordinates: [west, tokyo, haodian, tokyo, west], isLatest: true)],
+            isolatedPoints: [haodian], stops: [], photos: [], endpoint: haodian)
+        let projected = ProjectedFootprintDrawing(drawing, projection: space.renderProjection())
+        XCTAssertEqual(projected.trails.map { $0.coordinates.count }, [2, 2])
+        XCTAssertEqual(Set(projected.trails.map(\.id)).count, 2)
+        XCTAssertTrue(projected.isolatedPoints.isEmpty)
+        XCTAssertNil(projected.endpoint)
+    }
+
     func testExpiryAndInvalidationFreezePresentedCamera() async throws {
         var clock = Date()
         let space = MapKitCoordinateSpace(now: { clock }, renderStyles: [.standard], fetchSample: { self.sample($0) })

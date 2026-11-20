@@ -40,8 +40,10 @@ struct FootprintEntry: Codable, Identifiable, Equatable, Sendable {
         return CLLocationCoordinate2DIsValid(coordinate) ? coordinate : nil
     }
     var displayedMinutes: Int? {
-        guard let end, end - at >= 10 * 60 * 1000 else { return nil }
-        return Int((end - at) / 60_000)
+        guard let end else { return nil }
+        let (duration, overflow) = end.subtractingReportingOverflow(at)
+        guard !overflow, duration >= 600_000 else { return nil }
+        return Int(duration / 60_000)
     }
 
     mutating func removePhoto() {
@@ -50,6 +52,102 @@ struct FootprintEntry: Codable, Identifiable, Equatable, Sendable {
         preview = nil
         deleted = true
         version = max(version + 1, Self.timestamp(Date()))
+    }
+}
+
+struct FootprintPlaceCandidate: Identifiable {
+    let id: String
+    let name: String
+    let address: String?
+    let distance: CLLocationDistance
+}
+
+extension FootprintEntry {
+    var placeSearchRadius: CLLocationDistance? {
+        guard kind == .visit, displayedMinutes != nil, coordinate != nil,
+              let accuracy, accuracy > 0, accuracy <= 100 else { return nil }
+        return min(150, max(60, accuracy + 40))
+    }
+
+    func placeCandidates(from experiences: [Experience], previouslyNamed: [FootprintEntry]) -> [FootprintPlaceCandidate] {
+        guard let radius = placeSearchRadius, let coordinate, let minutes = displayedMinutes else { return [] }
+        let center = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        let namedPlaces = previouslyNamed.compactMap { visit -> (String, CLLocation)? in
+            guard visit.kind == .visit, visit.id != id, visit.at < at, let label = visit.label,
+                  let coordinate = visit.coordinate, let accuracy = visit.accuracy,
+                  accuracy > 0, accuracy <= 100 else { return nil }
+            let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+            return center.distance(from: location) <= radius ? (label, location) : nil
+        }
+        let ranked = experiences.compactMap { experience -> (FootprintPlaceCandidate, Double)? in
+            let name = experience.shortName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard experience.status != .retired, !name.isEmpty, let coordinate = experience.coordinate,
+                  CLLocationCoordinate2DIsValid(coordinate) else { return nil }
+            let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+            let distance = center.distance(from: location)
+            guard distance <= radius else { return nil }
+            let duration = experience.durationMinutes
+            let durationGap = max(0, Double(duration.min) - Double(minutes), Double(minutes) - Double(duration.max))
+            let dwellPenalty = duration.min > 0 && duration.max >= duration.min ? min(1, durationGap / 60) * 0.2 : 0
+            let seen = namedPlaces.contains { label, previous in
+                label.localizedCaseInsensitiveCompare(name) == .orderedSame && previous.distance(from: location) <= 35
+            }
+            let candidate = FootprintPlaceCandidate(id: experience.id, name: name,
+                                                    address: experience.location.addressHint, distance: distance)
+            return (candidate, distance / radius + dwellPenalty - (seen ? 0.3 : 0))
+        }
+        let sorted = ranked.sorted { lhs, rhs in
+            lhs.1 == rhs.1 ? lhs.0.id < rhs.0.id : lhs.1 < rhs.1
+        }
+        return sorted.prefix(3).map { $0.0 }
+    }
+
+    static func refinementWindow(arrival: Int64, departure: Int64) -> Range<Int64>? {
+        let (duration, overflow) = departure.subtractingReportingOverflow(arrival)
+        guard !overflow, duration >= 600_000 else { return nil }
+        let middle = arrival + duration / 2
+        let radius = min(450_000, duration / 2 - 120_000)
+        return (middle - radius)..<(middle + radius)
+    }
+
+    /// A completed visit can use a tightly clustered set of existing track points.
+    /// Keep the operating system's arrival and departure and prefer its fix when
+    /// the track does not establish a more precise center.
+    static func refineVisit(at coordinate: CLLocationCoordinate2D, accuracy: CLLocationAccuracy,
+                            arrival: Int64, departure: Int64, points: [FootprintEntry])
+        -> (coordinate: CLLocationCoordinate2D, accuracy: CLLocationAccuracy)? {
+        guard accuracy > 0, accuracy <= 250,
+              let window = refinementWindow(arrival: arrival, departure: departure) else { return nil }
+        let center = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        let nearby = points.compactMap { point -> (at: Int64, location: CLLocation, accuracy: Double)? in
+            guard point.kind == .point, window.contains(point.at),
+                  let accuracy = point.accuracy, accuracy > 0, accuracy <= 35,
+                  let coordinate = point.coordinate else { return nil }
+            return (point.at, CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude), accuracy)
+        }
+        guard nearby.count >= 3, let first = nearby.map({ $0.at }).min(), let last = nearby.map({ $0.at }).max(),
+              last - first >= 120_000,
+              nearby.allSatisfy({ $0.location.distance(from: center) <= min(125, max(35, accuracy)) }) else { return nil }
+
+        var weightSum = 0.0
+        var latitudeSum = 0.0
+        var longitudeDeltaSum = 0.0
+        for sample in nearby {
+            let accuracy = max(8, sample.accuracy)
+            let weight = 1 / (accuracy * accuracy)
+            weightSum += weight
+            latitudeSum += sample.location.coordinate.latitude * weight
+            let delta = (sample.location.coordinate.longitude - coordinate.longitude).remainder(dividingBy: 360)
+            longitudeDeltaSum += delta * weight
+        }
+        let latitude = latitudeSum / weightSum
+        let longitude = (coordinate.longitude + longitudeDeltaSum / weightSum).remainder(dividingBy: 360)
+        let refined = CLLocation(latitude: latitude, longitude: longitude)
+        let spread = nearby.map { $0.location.distance(from: refined) }
+        guard let furthest = spread.max(), furthest <= 25 else { return nil }
+        let envelope = max(15, zip(nearby, spread).map { sample, distance in sample.accuracy + distance }.max() ?? accuracy)
+        guard envelope < accuracy else { return nil }
+        return (refined.coordinate, envelope)
     }
 }
 
@@ -191,6 +289,31 @@ final class FootprintDisk {
 
     func openVisit() throws -> FootprintEntry? {
         try read("SELECT body FROM entries WHERE kind='visit' ORDER BY at DESC LIMIT 1") { _ in }.first
+    }
+
+    func trackPoints(in range: Range<Int64>) throws -> [FootprintEntry] {
+        try read("""
+            SELECT body FROM entries INDEXED BY entries_date
+            WHERE kind='point' AND deleted=0 AND at>=? AND at<? ORDER BY at LIMIT 48
+            """) {
+            sqlite3_bind_int64($0, 1, range.lowerBound)
+            sqlite3_bind_int64($0, 2, range.upperBound)
+        }
+    }
+
+    nonisolated static func namedVisits(at url: URL, before: Int64) throws -> [FootprintEntry] {
+        try reading(at: url) { db in
+            try read(db, """
+                SELECT body FROM entries WHERE kind='visit' AND deleted=0 AND at<?
+                AND json_type(CAST(body AS TEXT), '$.label')='text' ORDER BY at DESC LIMIT 64
+                """) { sqlite3_bind_int64($0, 1, before) }
+        }
+    }
+
+    func visit(id: UUID) throws -> FootprintEntry? {
+        try read("SELECT body FROM entries WHERE id=? AND kind='visit' AND deleted=0") {
+            sqlite3_bind_text($0, 1, id.uuidString, -1, transient)
+        }.first
     }
 
     func outbox() throws -> [FootprintEntry] {
@@ -392,6 +515,12 @@ final class FootprintRecorder: NSObject {
         } ?? nil
     }
 
+    func namedVisits(before entry: FootprintEntry) async -> [FootprintEntry] {
+        (try? await readHistory { url in
+            try FootprintDisk.namedVisits(at: url, before: entry.at)
+        }) ?? []
+    }
+
     private func readHistory<Value: Sendable>(_ read: @escaping @Sendable (URL) throws -> Value) async throws -> Value? {
         guard let url = disk?.url else {
             if storageFailed { throw CocoaError(.fileReadUnknown) }
@@ -476,13 +605,17 @@ final class FootprintRecorder: NSObject {
         sync()
     }
 
-    func nameStop(_ item: FootprintEntry, name: String) {
-        guard item.kind == .visit, account.identity?.userID == boundOwner,
-              var current = try? disk?.visit(arriving: item.at), current.id == item.id else { return }
+    func nameStop(_ item: FootprintEntry, name: String, scope expectedScope: String) -> Bool {
+        guard item.kind == .visit, scope == expectedScope, account.identity?.userID == boundOwner,
+              var current = try? disk?.visit(id: item.id) else { return false }
         let name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(100))
-        current.label = name.isEmpty ? nil : name
+        let label = name.isEmpty ? nil : name
+        guard current.label != label else { return true }
+        current.label = label
         current.version = max(current.version + 1, FootprintEntry.timestamp(Date()))
-        if save(current) { sync() }
+        guard save(current) else { return false }
+        sync()
+        return true
     }
 
     private func record(visit: FootprintVisitObservation) {
@@ -496,11 +629,20 @@ final class FootprintRecorder: NSObject {
         guard let arrived else { return }
         let departed = visit.departureDate == .distantFuture ? nil : FootprintEntry.timestamp(visit.departureDate)
         guard departed.map({ $0 >= arrived }) ?? true else { return }
-        let same = closeBy && previous?.at == arrived
+        let same = previous?.at == arrived && (hasArrival || closeBy)
         if same && previous?.end != nil && departed == nil { return }
+        let accuracy = visit.horizontalAccuracy >= 0 && visit.horizontalAccuracy <= 100_000 ? visit.horizontalAccuracy : nil
+        let refined = departed.flatMap { end -> (coordinate: CLLocationCoordinate2D, accuracy: CLLocationAccuracy)? in
+            guard let accuracy, accuracy > 0, accuracy <= 250,
+                  let range = FootprintEntry.refinementWindow(arrival: arrived, departure: end),
+                  let points = try? disk?.trackPoints(in: range) else { return nil }
+            return FootprintEntry.refineVisit(at: visit.coordinate, accuracy: accuracy,
+                                              arrival: arrived, departure: end, points: points)
+        }
+        let coordinate = refined?.coordinate ?? visit.coordinate
         let entry = FootprintEntry(id: same ? previous?.id ?? UUID() : UUID(), kind: .visit, at: arrived, end: departed,
-                                   latitude: visit.coordinate.latitude, longitude: visit.coordinate.longitude,
-                                   accuracy: visit.horizontalAccuracy >= 0 && visit.horizontalAccuracy <= 100_000 ? visit.horizontalAccuracy : nil,
+                                   latitude: coordinate.latitude, longitude: coordinate.longitude,
+                                   accuracy: refined?.accuracy ?? accuracy,
                                    label: same ? previous?.label : nil,
                                    version: max(FootprintEntry.timestamp(Date()), same ? (previous?.version ?? 0) + 1 : 0))
         if save(entry) { sync() }

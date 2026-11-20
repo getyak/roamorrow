@@ -61,6 +61,79 @@ final class NavigationLauncherTests: XCTestCase {
         }
     }
 
+    func testInvalidDestinationsDoNotProduceThirdPartyURLs() {
+        let invalid = [
+            CLLocationCoordinate2D(latitude: .nan, longitude: 114),
+            CLLocationCoordinate2D(latitude: 32, longitude: .infinity),
+            CLLocationCoordinate2D(latitude: 91, longitude: 114),
+            CLLocationCoordinate2D(latitude: 32, longitude: 181),
+        ]
+        for destination in invalid {
+            XCTAssertNil(NavigationLauncher.preferredWalkingApp(for: destination) { _ in
+                XCTFail("Invalid destinations should not check for installed apps")
+                return true
+            })
+            XCTAssertNil(NavigationLauncher.url(for: .amap, coordinate: destination, name: nil))
+            XCTAssertNil(NavigationLauncher.url(for: .googleMaps, coordinate: destination, name: nil))
+        }
+    }
+
+    func testPreferredWalkingAppChoosesAmapOnlyForMainlandDestinations() {
+        let xinyang = CLLocationCoordinate2D(latitude: 32.1469, longitude: 114.0910)
+        let hongKong = CLLocationCoordinate2D(latitude: 22.2837, longitude: 114.1581)
+        let taipei = CLLocationCoordinate2D(latitude: 25.0339, longitude: 121.5645)
+
+        XCTAssertEqual(NavigationLauncher.preferredWalkingApp(for: xinyang) { $0.scheme == "iosamap" }, .amap)
+        XCTAssertEqual(NavigationLauncher.preferredWalkingApp(for: xinyang) { _ in false }, .appleMaps)
+        for destination in [coordinate, hongKong, taipei] {
+            XCTAssertEqual(NavigationLauncher.preferredWalkingApp(for: destination) { _ in
+                XCTFail("Outside mainland China, use Apple Maps without probing Amap")
+                return true
+            }, .appleMaps)
+        }
+    }
+
+    func testAmapHandoffPreservesCanonicalDestinationAndDelegatesLiveOrigin() async throws {
+        let destination = CLLocationCoordinate2D(latitude: 32.1469, longitude: 114.0910)
+        var openedURL: URL?
+        await NavigationLauncher.openWalkingDirections(
+            to: destination,
+            name: "信阳市",
+            canOpen: { $0.scheme == "iosamap" },
+            openURL: { openedURL = $0; return true },
+            openAppleMaps: { _, _ in XCTFail("Amap opened successfully") }
+        )
+        let url = try XCTUnwrap(openedURL)
+        let items = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+        let values = Dictionary(uniqueKeysWithValues: items.compactMap { item in item.value.map { (item.name, $0) } })
+        XCTAssertEqual(values["dlat"], String(destination.latitude))
+        XCTAssertEqual(values["dlon"], String(destination.longitude))
+        XCTAssertEqual(values["dname"], "信阳市")
+        XCTAssertEqual(values["dev"], "1")
+        XCTAssertEqual(values["t"], "2")
+        XCTAssertTrue(Set(values.keys).isDisjoint(with: ["sid", "slat", "slon", "sname", "did"]))
+    }
+
+    func testAmapLaunchFailureFallsBackToAppleMapsWithTheSameDestination() async {
+        let destination = CLLocationCoordinate2D(latitude: 32.1469, longitude: 114.0910)
+        var attemptedAmap = false
+        var openedAppleMaps = false
+        await NavigationLauncher.openWalkingDirections(
+            to: destination,
+            name: "信阳市",
+            canOpen: { _ in true },
+            openURL: { _ in attemptedAmap = true; return false },
+            openAppleMaps: { coordinate, name in
+                XCTAssertTrue(attemptedAmap)
+                XCTAssertEqual(coordinate.latitude, destination.latitude)
+                XCTAssertEqual(coordinate.longitude, destination.longitude)
+                XCTAssertEqual(name, "信阳市")
+                openedAppleMaps = true
+            }
+        )
+        XCTAssertTrue(openedAppleMaps)
+    }
+
     // MARK: - availableApps(canOpen:)
 
     func test_availableApps_alwaysIncludesAppleMaps_evenWhenNothingInstalled() {

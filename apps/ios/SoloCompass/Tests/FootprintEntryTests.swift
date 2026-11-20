@@ -4,6 +4,69 @@ import XCTest
 @testable import SoloCompass
 
 final class FootprintEntryTests: XCTestCase {
+    @MainActor
+    func testOnlySavedNameIsPresentedAsThePlace() {
+        var visit = FootprintEntry(kind: .visit, at: 0, end: 3_600_000,
+                                   latitude: 18.79, longitude: 98.99, accuracy: 12)
+        XCTAssertEqual(FootprintText.title(visit), FootprintText.text("visit"))
+        visit.label = "Confirmed cafe"
+        XCTAssertEqual(FootprintText.title(visit), "Confirmed cafe")
+    }
+
+    func testCandidatesRequireACompletedReliableStayAndRemainBounded() {
+        var visit = FootprintEntry(kind: .visit, at: 0, end: 2_700_000,
+                                   latitude: 18.79, longitude: 98.99, accuracy: 16)
+        let nearby = (1...4).map { index in
+            Experience.userDraft(uuid: String(index), title: "Cafe \(index)", oneLiner: "", category: .coffee,
+                                 coordinates: [98.99, 18.79 + Double(index) / 100_000], cityCode: "cmi")
+        }
+        let oldVisit = FootprintEntry(kind: .visit, at: -86_400_000, latitude: 18.79, longitude: 98.99,
+                                      accuracy: 16, label: "Cafe 4")
+        XCTAssertEqual(visit.placeCandidates(from: nearby, previouslyNamed: [oldVisit]).map(\.name),
+                       ["Cafe 4", "Cafe 1", "Cafe 2"])
+        visit.accuracy = 150
+        XCTAssertTrue(visit.placeCandidates(from: nearby, previouslyNamed: []).isEmpty)
+        visit.accuracy = 16
+        visit.end = nil
+        XCTAssertTrue(visit.placeCandidates(from: nearby, previouslyNamed: []).isEmpty)
+    }
+
+    func testTrackPointsRefineCompletedStayOnlyWithTightTimeSpanningCluster() throws {
+        let arrival: Int64 = 0
+        let departure: Int64 = 1_200_000
+        let original = CLLocationCoordinate2D(latitude: 18.79, longitude: 98.99)
+        let points = [480_000, 600_000, 720_000].enumerated().map { index, at in
+            FootprintEntry(kind: .point, at: Int64(at), latitude: 18.7903,
+                           longitude: 98.99 + Double(index) / 1_000_000, accuracy: 12)
+        }
+        let result = try XCTUnwrap(FootprintEntry.refineVisit(at: original, accuracy: 65, arrival: arrival,
+                                                            departure: departure, points: points))
+        XCTAssertEqual(result.coordinate.latitude, 18.7903, accuracy: 0.00001)
+        XCTAssertLessThan(result.accuracy, 65)
+        XCTAssertNil(FootprintEntry.refineVisit(at: original, accuracy: 65, arrival: arrival,
+                                               departure: departure, points: Array(points.prefix(2))))
+        let split = Array(points.prefix(2)) + [FootprintEntry(kind: .point, at: 720_000, latitude: 18.7912,
+                                                               longitude: 98.99, accuracy: 10)]
+        XCTAssertNil(FootprintEntry.refineVisit(at: original, accuracy: 65, arrival: arrival,
+                                               departure: departure, points: split))
+    }
+
+    @MainActor
+    func testNamedVisitHistoryUsesEarlierLabelsAndLookupUsesRecordIdentity() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let disk = try FootprintDisk(scope: "test", directory: folder)
+        let named = FootprintEntry(kind: .visit, at: 1, label: "Saved cafe")
+        let sameTime = FootprintEntry(kind: .visit, at: 1)
+        let later = FootprintEntry(kind: .visit, at: 2, label: "Later cafe")
+        let tombstone = FootprintEntry(kind: .visit, at: 1, label: "Deleted cafe", deleted: true)
+        for entry in [named, sameTime, later, tombstone] { try disk.save(entry) }
+
+        XCTAssertEqual(try FootprintDisk.namedVisits(at: disk.url, before: 2), [named])
+        XCTAssertEqual(try disk.visit(id: sameTime.id), sameTime)
+        XCTAssertNil(try disk.visit(id: tombstone.id))
+    }
+
     func testDurationOnlyAppearsAtTenMinutes() {
         var visit = FootprintEntry(kind: .visit, at: 1_000)
         XCTAssertNil(visit.displayedMinutes)

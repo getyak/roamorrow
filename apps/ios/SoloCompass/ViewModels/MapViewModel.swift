@@ -613,6 +613,7 @@ public final class MapViewModel {
         _ coordinate: CLLocationCoordinate2D,
         runAutoExplore: Bool = false
     ) {
+        workspaceViewportUnverified = false
         if let city = nearestKnownCity(to: coordinate) {
             let alreadySelected = selectedCity.map { Self.cityCodeMatches(city, selected: $0) } ?? false
             if !alreadySelected {
@@ -772,6 +773,7 @@ public final class MapViewModel {
         didSet {
             guard selectedCity != oldValue else { return }
             lastVisibleMapCenter = nil
+            workspaceViewportUnverified = false
             // A deliberately different city starts a new map browsing context.
             // An older answer remains in its conversation and can reopen its
             // exact IDs; it must not quietly pin the new city's browsing view.
@@ -1804,6 +1806,7 @@ public final class MapViewModel {
     /// collection for this viewport. Network/model work remains an explicit
     /// caller action; this method never silently launches either.
     public func searchThisArea() {
+        guard !workspaceViewportUnverified else { return }
         mapWorkspaceRevision &+= 1
         if !isProgrammaticCityAdoption { agentSearchInteractionRevision &+= 1 }
         messageResultIDs = nil
@@ -1818,12 +1821,23 @@ public final class MapViewModel {
               region.center.latitude.isFinite, region.center.longitude.isFinite,
               region.span.latitudeDelta.isFinite, region.span.longitudeDelta.isFinite,
               region.span.latitudeDelta > 0, region.span.longitudeDelta > 0 else { return }
+        workspaceViewportUnverified = false
         if userInteraction,
            lastVisibleMapCenter?.latitude != region.center.latitude || lastVisibleMapCenter?.longitude != region.center.longitude {
             agentSearchInteractionRevision &+= 1
         }
         lastVisibleMapCenter = region.center
         currentSpanLatitudeDelta = region.span.latitudeDelta
+    }
+
+    private(set) var workspaceViewportUnverified = false
+
+    func invalidateWorkspaceViewport() {
+        guard !workspaceViewportUnverified else { return }
+        workspaceViewportUnverified = true
+        lastVisibleMapCenter = nil
+        workspaceUsesVisibleArea = false
+        agentSearchInteractionRevision &+= 1
     }
 
     /// A deliberate pan follows the visible local collection without changing
@@ -3830,6 +3844,7 @@ public final class MapViewModel {
     /// Agent searches must name their actual scope and never promote the
     /// startup placeholder city into the traveler's current location.
     var agentSearchOrigin: (coordinate: CLLocationCoordinate2D, source: String)? {
+        guard !workspaceViewportUnverified else { return nil }
         func valid(_ coordinate: CLLocationCoordinate2D) -> Bool {
             coordinate.latitude.isFinite && coordinate.longitude.isFinite && CLLocationCoordinate2DIsValid(coordinate)
         }
@@ -3843,9 +3858,8 @@ public final class MapViewModel {
                 ?? availableCities.first(where: { Self.cityCodeMatches($0.code, selected: city) })?.center
             if let center, valid(center) { return (center, "selected_city") }
         }
-        if locationService.authorizationStatus == .authorizedWhenInUse || locationService.authorizationStatus == .authorizedAlways,
-           let coordinate = locationService.currentLocation?.coordinate, valid(coordinate) {
-            return (coordinate, "authorized_location")
+        if let fix = locationService.foregroundFix(), fix.quality == .reliable {
+            return (fix.location.coordinate, "authorized_location")
         }
         return nil
     }
