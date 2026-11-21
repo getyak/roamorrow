@@ -3723,7 +3723,8 @@
 "companion.location.approximate" = "Approximate location";
 "companion.location.unavailable" = "Your current location is unavailable. Try again.";
 "footprints.mapUnavailable" = "Map positions unavailable. You can still view the list.";
-"footprints.routePreview" = "Saved route preview · Basemap alignment unavailable";
+"footprints.routePreview" = "Route preview · Basemap unaligned";
+"footprints.routePreviewGestures" = "Drag to move around and pinch to zoom.";
 "footprints.showBasemap" = "Show basemap";
 "footprints.showRoutePreview" = "Show route preview";
 "footprints.syncNow" = "Sync now";

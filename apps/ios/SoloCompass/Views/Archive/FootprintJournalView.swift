@@ -152,14 +152,30 @@ struct FootprintMapDay: Sendable {
 
     func drawing(in bounds: MKMapRect) -> Drawing {
         let world = MKMapRect.world.width
-        let viewportCopies = [bounds, bounds.offsetBy(dx: -world, dy: 0), bounds.offsetBy(dx: world, dy: 0)]
+        let copies = [bounds, bounds.offsetBy(dx: -world, dy: 0), bounds.offsetBy(dx: world, dy: 0)]
         func isVisible(_ point: CLLocationCoordinate2D) -> Bool {
             let nativePoint = MKMapPoint(point)
-            return viewportCopies.contains { $0.contains(nativePoint) }
+            return copies.contains { $0.contains(nativePoint) }
         }
+        let dots = Array(isolatedPoints.reversed().lazy.filter(isVisible).prefix(96))
+        let visits = Array(stops.reversed().lazy.filter { $0.coordinate.map(isVisible) ?? false }.prefix(96))
+        let endpoint = routeEndpoint.flatMap { isVisible($0) ? $0 : nil }
+        return Drawing(trails: drawableTrails(in: copies), isolatedPoints: dots, stops: visits,
+                       photos: photoMarkers(in: bounds), endpoint: endpoint)
+    }
+
+    func previewTrails(including visible: [Drawing.Trail]) -> [Drawing.Trail] {
+        let missing = Self.routeLimit - visible.count
+        guard missing > 0 else { return visible }
+        let ids = Set(visible.map(\.id))
+        let other = drawableTrails(in: [.world]).reversed().lazy.filter { !ids.contains($0.id) }.prefix(missing)
+        return (visible + other).sorted { $0.id < $1.id }
+    }
+
+    private func drawableTrails(in bounds: [MKMapRect]) -> [Drawing.Trail] {
         let maximum = Self.routePointLimit
         let trails = routes.indices.reversed().lazy.filter { index in
-            viewportCopies.contains { $0.intersects(routeBounds[index]) }
+            bounds.contains { $0.intersects(routeBounds[index]) }
         }.prefix(Self.routeLimit).map { index in
             let route = routes[index]
             let points = route.count <= maximum ? route : (0..<maximum).map {
@@ -167,11 +183,7 @@ struct FootprintMapDay: Sendable {
             }
             return Drawing.Trail(id: index, coordinates: points, isLatest: index == routes.indices.last)
         }
-        let dots = Array(isolatedPoints.reversed().lazy.filter(isVisible).prefix(96))
-        let visits = Array(stops.reversed().lazy.filter { $0.coordinate.map(isVisible) ?? false }.prefix(96))
-        let endpoint = routeEndpoint.flatMap { isVisible($0) ? $0 : nil }
-        return Drawing(trails: Array(trails.reversed()), isolatedPoints: dots, stops: visits,
-                       photos: photoMarkers(in: bounds), endpoint: endpoint)
+        return Array(trails.reversed())
     }
 
     func liveRegion(centeredOn position: CLLocationCoordinate2D) -> MKCoordinateRegion {
@@ -341,90 +353,6 @@ struct ProjectedFootprintDrawing: Sendable {
         guard (hasUnverifiedTrail || cameraUnverified), !drawing.trails.isEmpty,
               bounds.width > 0, bounds.height > 0 else { return nil }
         return FootprintRoutePreviewData(trails: drawing.trails, bounds: bounds)
-    }
-}
-
-struct FootprintRoutePreviewData: Sendable {
-    let trails: [FootprintMapDay.Drawing.Trail]
-    let bounds: MKMapRect
-
-    private func scale(for size: CGSize) -> Double {
-        min(max(1, size.width - 40) / bounds.width, max(1, size.height - 40) / bounds.height)
-    }
-
-    func position(for coordinate: CLLocationCoordinate2D, size: CGSize) -> CGPoint {
-        let point = MKMapPoint(coordinate)
-        let world = MKMapRect.world.width
-        let x = point.x + ((bounds.midX - point.x) / world).rounded() * world
-        let scale = scale(for: size)
-        return CGPoint(x: size.width / 2 + (x - bounds.midX) * scale,
-                       y: size.height / 2 + (point.y - bounds.midY) * scale)
-    }
-
-    func path(for trail: FootprintMapDay.Drawing.Trail, size: CGSize) -> Path {
-        let halfWorld = MKMapRect.world.width * scale(for: size) / 2
-        var path = Path()
-        var previous: CGPoint?
-        for coordinate in trail.coordinates {
-            let point = position(for: coordinate, size: size)
-            // A wrap at the edge of a global frame must not cross the canvas.
-            if let previous, abs(point.x - previous.x) <= halfWorld {
-                path.addLine(to: point)
-            } else {
-                path.move(to: point)
-            }
-            previous = point
-        }
-        return path
-    }
-}
-
-/// A geographic sketch from the saved samples, with no basemap or network lookup.
-struct FootprintRoutePreview: View {
-    let data: FootprintRoutePreviewData
-
-    var body: some View {
-        Canvas { context, size in
-            for trail in data.trails {
-                context.stroke(data.path(for: trail, size: size),
-                               with: .color(FootprintStyle.accent.opacity(trail.isLatest ? 1 : 0.6)),
-                               style: StrokeStyle(lineWidth: trail.isLatest ? 4 : 2.5, lineCap: .round, lineJoin: .round))
-            }
-        }
-        .background(Color(uiColor: .systemGroupedBackground))
-        .contentShape(Rectangle())
-        .clipped()
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(FootprintText.text("routePreview"))
-        .accessibilityIdentifier("footprints.routePreview")
-    }
-}
-
-struct FootprintRoutePreviewControl: View {
-    @Binding var showBasemap: Bool
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { controls }
-            VStack(alignment: .leading, spacing: 4) { controls }
-        }
-        .font(.caption)
-        .padding(.horizontal, 12)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-    }
-
-    @ViewBuilder private var controls: some View {
-        if !showBasemap { Text(FootprintText.text("routePreview")) }
-        Button {
-            showBasemap.toggle()
-        } label: {
-            Text(FootprintText.text(showBasemap ? "showRoutePreview" : "showBasemap"))
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .fontWeight(.semibold)
-        .buttonStyle(.plain)
-        .foregroundStyle(FootprintStyle.accent)
     }
 }
 
@@ -752,9 +680,8 @@ struct FootprintJournalView: View {
                     HStack(spacing: 12) { recordingControls }
                     VStack(alignment: .leading, spacing: 5) { recordingControls }
                 }
-            } else if !day.entries.isEmpty {
-                daySummary
             }
+            if !recorder.storageFailed && !day.entries.isEmpty { daySummary }
         }
     }
 
@@ -835,7 +762,7 @@ struct FootprintJournalView: View {
         .allowsHitTesting(routePreview == nil || showBasemap)
         .accessibilityHidden(routePreview != nil && !showBasemap)
         .overlay {
-            if let routePreview, !showBasemap { FootprintRoutePreview(data: routePreview) }
+            if let routePreview, !showBasemap { FootprintRoutePreview(data: routePreview, topInset: 32, bottomInset: 56) }
         }
         .frame(height: 307)
         .overlay(alignment: .bottom) {

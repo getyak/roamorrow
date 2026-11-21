@@ -550,6 +550,70 @@ final class CompanionMapPanelUITests: XCTestCase {
 
 @MainActor
 final class FootprintMapCameraUITests: XCTestCase {
+    func testUnalignedFootprintPreviewPansZoomsAndOpensCompactJournal() throws {
+        let app = XCUIApplication(bundleIdentifier: "com.solocompass.app")
+        app.launchArguments = [
+            "-devSkipOnboarding", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+            "-uiTestBypassLocationPrompt", "-uiTestFootprintPreview", "-startCity", "cmi",
+        ]
+        app.launchEnvironment = ["FF_CONTINUOUS_COMPANION": "1"]
+        app.launch()
+        func item(_ id: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(identifier: id).firstMatch
+        }
+        let nearby = item("companion.surface.nearby")
+        XCTAssertTrue(nearby.waitForExistence(timeout: 20))
+        nearby.tap()
+        let footprints = item("companion.map.footprints")
+        XCTAssertTrue(footprints.waitForExistence(timeout: 10))
+        footprints.tap()
+
+        let preview = item("footprints.routePreview")
+        let journal = item("companion.map.footprints.journal")
+        let all = item("companion.map.footprints.fullDay")
+        XCTAssertTrue(preview.waitForExistence(timeout: 10))
+        XCTAssertTrue(journal.isHittable)
+        XCTAssertEqual(journal.label, "足迹日志")
+        XCTAssertLessThanOrEqual(journal.frame.height, 48)
+        XCTAssertLessThan(journal.frame.width, 160)
+
+        XCTAssertTrue(all.isHittable)
+        all.tap()
+        let fitHidden = NSPredicate { _, _ in !all.exists }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: fitHidden, object: nil)], timeout: 5), .completed)
+        let center = preview.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.48))
+        center.press(forDuration: 0.10, thenDragTo: center.withOffset(CGVector(dx: 70, dy: -35)))
+        XCTAssertTrue(all.waitForExistence(timeout: 5), "Dragging should move the preview and make refitting available")
+
+        let zoomBefore = try XCTUnwrap(preview.value as? String)
+        preview.pinch(withScale: 1.9, velocity: 1)
+        let zoomed = NSPredicate { _, _ in
+            guard let value = preview.value as? String else { return false }
+            return value != zoomBefore
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: zoomed, object: nil)], timeout: 5), .completed)
+        all.tap()
+        let restored = NSPredicate { _, _ in preview.value as? String == zoomBefore }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: restored, object: nil)], timeout: 5), .completed)
+
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "compact-footprint-journal-and-interactive-preview"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+
+        let switchLayer = item("footprints.preview.toggle")
+        XCTAssertTrue(switchLayer.isHittable)
+        switchLayer.tap()
+        XCTAssertTrue(item("companion.map.footprintLayer").waitForExistence(timeout: 5))
+        XCTAssertFalse(preview.exists)
+        switchLayer.tap()
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+
+        journal.tap()
+        XCTAssertTrue(app.navigationBars["足迹日志"].waitForExistence(timeout: 5))
+        XCTAssertTrue(item("footprints.history.day").exists)
+    }
+
     func testLocationCentersAndFootprintPinchKeepsMapInteractive() {
         let app = XCUIApplication(bundleIdentifier: "com.solocompass.app")
         app.launchArguments = [
