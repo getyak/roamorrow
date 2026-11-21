@@ -226,6 +226,60 @@ final class MapKitCoordinateSpaceTests: XCTestCase {
         XCTAssertNil(projected.endpoint)
     }
 
+    func testRecordedRoutesStayAvailableInPreviewWithoutChinaRenderCalibration() async throws {
+        let xinyang = CLLocationCoordinate2D(latitude: 32.147, longitude: 114.091)
+        let day = FootprintMapDay(entries: [
+            .init(kind: .point, at: 0, latitude: xinyang.latitude, longitude: xinyang.longitude),
+            .init(kind: .point, at: 60_000, latitude: xinyang.latitude + 0.002, longitude: xinyang.longitude)
+        ])
+        let frame = try XCTUnwrap(day.latestTrailFrame?.position.rect)
+        let drawing = day.drawing(in: frame)
+        let space = MapKitCoordinateSpace(renderStyles: [.standard], fetchSample: { self.sample($0) })
+
+        let unavailable = ProjectedFootprintDrawing(drawing, projection: space.renderProjection())
+        XCTAssertTrue(unavailable.trails.isEmpty)
+        let preview = try XCTUnwrap(unavailable.routePreview(for: drawing, in: frame))
+        XCTAssertEqual(preview.trails.count, 1)
+        let route = try XCTUnwrap(preview.trails.first)
+        XCTAssertEqual(route.coordinates.count, 2)
+        XCTAssertEqual(try XCTUnwrap(route.coordinates.first).latitude, xinyang.latitude, accuracy: 0.00001)
+        let size = CGSize(width: 240, height: 160)
+        let first = preview.position(for: route.coordinates[0], size: size)
+        let last = preview.position(for: route.coordinates[1], size: size)
+        XCTAssertGreaterThan(first.y, last.y, "North renders above south")
+        XCTAssertTrue(CGRect(origin: .zero, size: size).contains(first))
+        XCTAssertTrue(CGRect(origin: .zero, size: size).contains(last))
+
+        try await space.prepare(near: xinyang)
+        let calibrated = ProjectedFootprintDrawing(drawing, projection: space.renderProjection())
+        XCTAssertEqual(calibrated.trails.count, 1)
+        XCTAssertNil(calibrated.routePreview(for: drawing, in: frame))
+
+        let unsupported = MapKitCoordinateSpace(renderStyles: [], fetchSample: { self.sample($0) })
+        try await unsupported.prepare(near: xinyang)
+        let unsupportedProjection = ProjectedFootprintDrawing(drawing, projection: unsupported.renderProjection())
+        XCTAssertTrue(unsupportedProjection.trails.isEmpty)
+        XCTAssertNotNil(unsupportedProjection.routePreview(for: drawing, in: frame))
+    }
+
+    func testRoutePreviewDoesNotDrawAcrossTheWorldAtTheDateLine() {
+        let trail = FootprintMapDay.Drawing.Trail(id: 0, coordinates: [
+            .init(latitude: 0, longitude: 179.999),
+            .init(latitude: 0, longitude: -179.999)
+        ], isLatest: true)
+        let size = CGSize(width: 240, height: 160)
+        let overview = FootprintRoutePreviewData(trails: [trail], bounds: .world)
+        let seam = FootprintRoutePreviewData(trails: [trail], bounds: .init(
+            x: MKMapRect.world.width - 3_000, y: MKMapRect.world.midY - 3_000,
+            width: 6_000, height: 6_000))
+        var overviewLines = 0
+        overview.path(for: trail, size: size).forEach { if case .line = $0 { overviewLines += 1 } }
+        var seamLines = 0
+        seam.path(for: trail, size: size).forEach { if case .line = $0 { seamLines += 1 } }
+        XCTAssertEqual(overviewLines, 0)
+        XCTAssertEqual(seamLines, 1)
+    }
+
     func testExpiryAndInvalidationFreezePresentedCamera() async throws {
         var clock = Date()
         let space = MapKitCoordinateSpace(now: { clock }, renderStyles: [.standard], fetchSample: { self.sample($0) })

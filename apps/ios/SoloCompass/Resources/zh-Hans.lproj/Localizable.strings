@@ -3734,6 +3734,9 @@
 "companion.location.approximate" = "大致位置";
 "companion.location.unavailable" = "暂时无法获取当前位置，请重试。";
 "footprints.mapUnavailable" = "地图位置暂时无法核实，仍可查看足迹列表。";
+"footprints.routePreview" = "已记录路线预览 · 暂时无法与底图对齐";
+"footprints.showBasemap" = "查看底图";
+"footprints.showRoutePreview" = "查看路线预览";
 "footprints.syncNow" = "立即同步";
 "footprints.cloudHistory" = "账号里的足迹";
 "footprints.cloudTrackPoints" = "轨迹点";
