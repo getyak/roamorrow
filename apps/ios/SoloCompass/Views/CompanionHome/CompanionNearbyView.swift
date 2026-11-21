@@ -91,6 +91,9 @@ private struct CompanionNearbyMap: View {
     @State private var footprintCamera: MapCameraPosition = .automatic
     @State private var footprintDrawingBounds = MKMapRect.world
     @State private var footprintDrawing = ProjectedFootprintDrawing.empty
+    @State private var footprintRoutePreview: FootprintRoutePreviewData?
+    @State private var showFootprintBasemap = false
+    @State private var footprintCenteredOnRequest = false
     @State private var footprintFitFrame: FootprintMapDay.CameraFrame?
     @State private var footprintRecentFrame: FootprintMapDay.CameraFrame?
     @State private var footprintDrawingRevision = 0
@@ -319,6 +322,7 @@ private struct CompanionNearbyMap: View {
                 nearbyPresentation.request(position, fallback: model.exploreAnchorCoordinate, space: coordinateSpace)
             }
             .onChange(of: footprintCamera) { _, position in
+                footprintDrawingBounds = position.footprintDrawingBounds ?? .world
                 footprintPresentation.request(position, fallback: model.exploreAnchorCoordinate, space: coordinateSpace)
             }
             .onChange(of: coordinateSpace.revision) { _, _ in recoverPresentedMaps() }
@@ -490,6 +494,11 @@ private struct CompanionNearbyMap: View {
             mapUserLocation
         }
         .mapStyle(MapStyleChoice.standard.mapStyle)
+        .allowsHitTesting(footprintRoutePreview == nil || showFootprintBasemap)
+        .accessibilityHidden(footprintRoutePreview != nil && !showFootprintBasemap)
+        .overlay {
+            if let footprintRoutePreview, !showFootprintBasemap { FootprintRoutePreview(data: footprintRoutePreview) }
+        }
         .accessibilityIdentifier("companion.map.footprintLayer")
         .onMapCameraChange(frequency: .continuous) { context in
             guard isActive, footprintsActive, lastFootprintCamera != context.camera else { return }
@@ -654,6 +663,7 @@ private struct CompanionNearbyMap: View {
                 Button {
                     pendingLocationCenter = nil
                     footprintSelection = nil
+                    showFootprintBasemap = false
                     if let latest = footprintRecentFrame {
                         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { footprintCamera = latest.position }
                     }
@@ -671,6 +681,7 @@ private struct CompanionNearbyMap: View {
                 Button {
                     pendingLocationCenter = nil
                     footprintSelection = nil
+                    showFootprintBasemap = false
                     if let position = footprintFitFrame?.position {
                         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { footprintCamera = position }
                     }
@@ -738,8 +749,14 @@ private struct CompanionNearbyMap: View {
         searchTask?.cancel()
         revealMapChrome()
         lastFootprintCamera = nil
-        footprintCamera = footprintDay.cameraPosition(focusRecent: true) ?? model.cameraPosition
-        footprintNeedsRecenter = false
+        showFootprintBasemap = false
+        footprintCenteredOnRequest = false
+        let frame = footprintFilter.isActive ? footprintFitFrame : footprintRecentFrame ?? footprintFitFrame
+        let local = footprintFilter.isActive ? nil : reliableLocationCoordinate.flatMap { footprintDay.localRouteRegion(near: $0) }
+        let initial = local.map(MapCameraPosition.region) ?? frame?.position ?? model.cameraPosition
+        footprintCamera = initial
+        footprintDrawingBounds = initial.footprintDrawingBounds ?? .world
+        footprintNeedsRecenter = !footprintFilter.isActive && footprintRecentFrame != nil
         footprintsActive = true
     }
 
@@ -762,6 +779,9 @@ private struct CompanionNearbyMap: View {
         footprintSelection = nil
         footprintDay = FootprintMapDay()
         footprintDrawing = .empty
+        footprintRoutePreview = nil
+        showFootprintBasemap = false
+        footprintCenteredOnRequest = false
         footprintFitFrame = nil
         footprintRecentFrame = nil
         footprintDrawingRevision += 1
@@ -779,6 +799,9 @@ private struct CompanionNearbyMap: View {
         footprintVisibleCities = []
         footprintDay = FootprintMapDay()
         footprintDrawing = .empty
+        footprintRoutePreview = nil
+        showFootprintBasemap = false
+        footprintCenteredOnRequest = false
         footprintFitFrame = nil
         footprintRecentFrame = nil
         footprintDrawingBounds = .world
@@ -832,14 +855,18 @@ private struct CompanionNearbyMap: View {
 
     private func publishFootprintHistory(_ history: FootprintHistory, query: FootprintQuery) async {
         let reframe = loadedFootprintFilter != query.filter || !footprintDay.hasMap
+        let hadRoutes = !footprintDay.routes.isEmpty
+        let coordinate = reliableLocationCoordinate
         let task = Task.detached(priority: .userInitiated) {
             let selection = history.select(query.filter)
             let fit = selection.map.cameraFrame(focusRecent: false)
             let recent = selection.map.latestTrailFrame
-            let camera = reframe ? (query.filter.isActive ? fit : (recent ?? fit)) : nil
-            return (selection, camera, fit, recent)
+            let hasNewRoutes = !hadRoutes && recent != nil
+            let shouldFrame = reframe || hasNewRoutes
+            let local = shouldFrame && !query.filter.isActive ? coordinate.flatMap { selection.map.localRouteRegion(near: $0) } : nil
+            return (selection, fit, recent, local, shouldFrame)
         }
-        let (selection, camera, fit, recent) = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        let (selection, fit, recent, local, shouldFrame) = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         guard !Task.isCancelled, footprintQuery == query else { return }
         footprintHistory = history
         loadedFootprintFilter = query.filter
@@ -852,12 +879,19 @@ private struct CompanionNearbyMap: View {
         if let footprintSelection, !selection.map.rows.contains(where: { $0.id == footprintSelection }) {
             self.footprintSelection = nil
         }
-        if reframe {
-            footprintNeedsRecenter = false
-            if !query.filter.isActive, !footprintPresentation.isGestureCamera, let coordinate = reliableLocationCoordinate {
+        if shouldFrame {
+            if footprintCenteredOnRequest || (footprintPresentation.isGestureCamera && !query.filter.isActive) {
+                footprintNeedsRecenter = selection.map.hasMap
+                return
+            }
+            footprintNeedsRecenter = !query.filter.isActive && recent != nil
+            if let local {
+                footprintCamera = .region(local)
+            } else if !query.filter.isActive, recent == nil, let coordinate {
                 footprintCamera = .region(selection.map.liveRegion(centeredOn: coordinate))
-            } else if !footprintPresentation.isGestureCamera || query.filter.isActive {
-                footprintCamera = camera?.position ?? model.cameraPosition
+                footprintNeedsRecenter = selection.map.hasMap
+            } else {
+                footprintCamera = (query.filter.isActive ? fit : recent ?? fit)?.position ?? model.cameraPosition
             }
         }
     }
@@ -866,27 +900,34 @@ private struct CompanionNearbyMap: View {
         let revision: Int
         let calibration: UInt
         let bounds: MKMapRect
+        let cameraUnverified: Bool
 
         static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.revision == rhs.revision && lhs.calibration == rhs.calibration && lhs.bounds.minX == rhs.bounds.minX && lhs.bounds.minY == rhs.bounds.minY &&
-                lhs.bounds.width == rhs.bounds.width && lhs.bounds.height == rhs.bounds.height
+            lhs.revision == rhs.revision && lhs.calibration == rhs.calibration &&
+                lhs.cameraUnverified == rhs.cameraUnverified && lhs.bounds.minX == rhs.bounds.minX &&
+                lhs.bounds.minY == rhs.bounds.minY && lhs.bounds.width == rhs.bounds.width && lhs.bounds.height == rhs.bounds.height
         }
     }
 
     private var footprintDrawingQuery: FootprintDrawingQuery? {
         guard footprintsActive, isActive, scenePhase == .active else { return nil }
-        return FootprintDrawingQuery(revision: footprintDrawingRevision, calibration: coordinateSpace.revision, bounds: footprintDrawingBounds)
+        let cameraUnverified = footprintPresentation.target.map { coordinateSpace.mapCoordinate($0) == nil } ?? false
+        return FootprintDrawingQuery(revision: footprintDrawingRevision, calibration: coordinateSpace.revision,
+                                     bounds: footprintDrawingBounds, cameraUnverified: cameraUnverified)
     }
 
     private func projectFootprintDrawing(_ query: FootprintDrawingQuery) async {
         let day = footprintDay
         let projection = coordinateSpace.renderProjection()
         let task = Task.detached(priority: .userInitiated) {
-            ProjectedFootprintDrawing(day.drawing(in: query.bounds), projection: projection)
+            let drawing = day.drawing(in: query.bounds)
+            let projected = ProjectedFootprintDrawing(drawing, projection: projection)
+            return (projected, projected.routePreview(for: drawing, in: query.bounds, cameraUnverified: query.cameraUnverified))
         }
-        let drawing = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        let (drawing, preview) = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         guard !Task.isCancelled, footprintDrawingQuery == query else { return }
         footprintDrawing = drawing
+        footprintRoutePreview = preview
     }
 
     private var footprintCities: [FootprintCity] {
@@ -1428,17 +1469,24 @@ private struct CompanionNearbyMap: View {
 
     @ViewBuilder private var locationStatus: some View {
         if showsMapChrome {
+            let hasPreview = footprintsActive && footprintRoutePreview != nil
+            if hasPreview {
+                FootprintRoutePreviewControl(showBasemap: $showFootprintBasemap)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             if explicitLocationRequest, pendingLocationCenter != nil {
                 locationStatusLabel("companion.location.finding")
-            } else if foregroundFix?.quality == .approximate {
-                locationStatusLabel("companion.location.approximate")
-            } else if locationTimedOut, foregroundFix == nil {
-                locationStatusLabel(locationAuthorized ? "companion.location.unavailable" : "companion.nearby.locationDenied")
-            } else if model.workspaceViewportUnverified && !footprintsActive {
-                locationStatusLabel("map.coordinates.unavailable")
-            } else if let target = footprintsActive ? footprintPresentation.target : nearbyPresentation.target,
-                      coordinateSpace.mapCoordinate(target) == nil {
-                locationStatusLabel("map.coordinates.unavailable")
+            } else if !hasPreview || showFootprintBasemap {
+                if foregroundFix?.quality == .approximate {
+                    locationStatusLabel("companion.location.approximate")
+                } else if locationTimedOut, foregroundFix == nil {
+                    locationStatusLabel(locationAuthorized ? "companion.location.unavailable" : "companion.nearby.locationDenied")
+                } else if model.workspaceViewportUnverified && !footprintsActive {
+                    locationStatusLabel("map.coordinates.unavailable")
+                } else if !hasPreview, let target = footprintsActive ? footprintPresentation.target : nearbyPresentation.target,
+                          coordinateSpace.mapCoordinate(target) == nil {
+                    locationStatusLabel(footprintsActive ? "footprints.mapUnavailable" : "map.coordinates.unavailable")
+                }
             }
         }
     }
@@ -1511,8 +1559,12 @@ private struct CompanionNearbyMap: View {
         case .footprints:
             guard footprintsActive else { return }
             footprintSelection = nil
+            showFootprintBasemap = false
+            footprintCenteredOnRequest = true
             footprintNeedsRecenter = footprintDay.hasMap
-            footprintCamera = .region(precise ? footprintDay.liveRegion(centeredOn: coordinate) : broadRegion)
+            let region = precise ? footprintDay.liveRegion(centeredOn: coordinate) : broadRegion
+            footprintCamera = .region(region)
+            footprintDrawingBounds = region.mapRectForDrawing
             footprintPresentation.request(footprintCamera, fallback: coordinate, space: coordinateSpace)
             useNativeLocationCameraIfNeeded(footprintPresentation, coordinate: coordinate)
         }

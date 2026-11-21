@@ -48,6 +48,10 @@ extension FootprintStyle {
     static func entryTint(_ entry: FootprintEntry) -> Color { entry.kind == .photo ? .pink : accent }
 }
 
+extension MapCameraPosition {
+    var footprintDrawingBounds: MKMapRect? { rect ?? region?.mapRectForDrawing }
+}
+
 struct FootprintMapDay: Sendable {
     let entries: [FootprintEntry]
     let rows: [FootprintEntry]
@@ -180,6 +184,20 @@ struct FootprintMapDay: Sendable {
         return MKCoordinateRegion(center: position, latitudinalMeters: span, longitudinalMeters: span)
     }
 
+    /// Prefer the live camera on entry only when it actually includes a recorded route.
+    func localRouteRegion(near position: CLLocationCoordinate2D) -> MKCoordinateRegion? {
+        let region = liveRegion(centeredOn: position)
+        let bounds = region.mapRectForDrawing
+        let world = MKMapRect.world.width
+        let copies = [bounds, bounds.offsetBy(dx: -world, dy: 0), bounds.offsetBy(dx: world, dy: 0)]
+        for index in routes.indices.reversed() where copies.contains(where: { $0.intersects(routeBounds[index]) }) {
+            if routes[index].contains(where: { coordinate in copies.contains { $0.contains(MKMapPoint(coordinate)) } }) {
+                return region
+            }
+        }
+        return nil
+    }
+
     var latestTrailFrame: CameraFrame? {
         guard let latest = routes.last else { return nil }
         return Self.frame(latest, focus: nil)
@@ -272,11 +290,21 @@ struct ProjectedFootprintDrawing: Sendable {
     let isolatedPoints: [CLLocationCoordinate2D]
     let markers: [Marker]
     let endpoint: CLLocationCoordinate2D?
+    private let hasUnverifiedTrail: Bool
 
-    static let empty = Self(trails: [], isolatedPoints: [], markers: [], endpoint: nil)
+    static let empty = Self()
+
+    private init() {
+        trails = []
+        isolatedPoints = []
+        markers = []
+        endpoint = nil
+        hasUnverifiedTrail = false
+    }
 
     init(_ drawing: FootprintMapDay.Drawing, projection: MapKitCoordinateSpace.RenderProjection) {
         var renderedTrails: [FootprintMapDay.Drawing.Trail] = []
+        var unverifiedTrail = false
         for trail in drawing.trails {
             if Task.isCancelled { break }
             var run: [CLLocationCoordinate2D] = []
@@ -291,11 +319,15 @@ struct ProjectedFootprintDrawing: Sendable {
             }
             for point in trail.coordinates {
                 if let coordinate = projection.coordinate(for: point) { run.append(coordinate) }
-                else { finishRun() }
+                else {
+                    unverifiedTrail = true
+                    finishRun()
+                }
             }
             finishRun()
         }
         trails = renderedTrails
+        hasUnverifiedTrail = unverifiedTrail
         isolatedPoints = drawing.isolatedPoints.compactMap(projection.coordinate)
         markers = (drawing.stops + drawing.photos).compactMap { entry in
             guard let coordinate = entry.coordinate.flatMap(projection.coordinate) else { return nil }
@@ -304,12 +336,95 @@ struct ProjectedFootprintDrawing: Sendable {
         endpoint = drawing.endpoint.flatMap(projection.coordinate)
     }
 
-    private init(trails: [FootprintMapDay.Drawing.Trail], isolatedPoints: [CLLocationCoordinate2D],
-                 markers: [Marker], endpoint: CLLocationCoordinate2D?) {
-        self.trails = trails
-        self.isolatedPoints = isolatedPoints
-        self.markers = markers
-        self.endpoint = endpoint
+    func routePreview(for drawing: FootprintMapDay.Drawing, in bounds: MKMapRect,
+                      cameraUnverified: Bool = false) -> FootprintRoutePreviewData? {
+        guard (hasUnverifiedTrail || cameraUnverified), !drawing.trails.isEmpty,
+              bounds.width > 0, bounds.height > 0 else { return nil }
+        return FootprintRoutePreviewData(trails: drawing.trails, bounds: bounds)
+    }
+}
+
+struct FootprintRoutePreviewData: Sendable {
+    let trails: [FootprintMapDay.Drawing.Trail]
+    let bounds: MKMapRect
+
+    private func scale(for size: CGSize) -> Double {
+        min(max(1, size.width - 40) / bounds.width, max(1, size.height - 40) / bounds.height)
+    }
+
+    func position(for coordinate: CLLocationCoordinate2D, size: CGSize) -> CGPoint {
+        let point = MKMapPoint(coordinate)
+        let world = MKMapRect.world.width
+        let x = point.x + ((bounds.midX - point.x) / world).rounded() * world
+        let scale = scale(for: size)
+        return CGPoint(x: size.width / 2 + (x - bounds.midX) * scale,
+                       y: size.height / 2 + (point.y - bounds.midY) * scale)
+    }
+
+    func path(for trail: FootprintMapDay.Drawing.Trail, size: CGSize) -> Path {
+        let halfWorld = MKMapRect.world.width * scale(for: size) / 2
+        var path = Path()
+        var previous: CGPoint?
+        for coordinate in trail.coordinates {
+            let point = position(for: coordinate, size: size)
+            // A wrap at the edge of a global frame must not cross the canvas.
+            if let previous, abs(point.x - previous.x) <= halfWorld {
+                path.addLine(to: point)
+            } else {
+                path.move(to: point)
+            }
+            previous = point
+        }
+        return path
+    }
+}
+
+/// A geographic sketch from the saved samples, with no basemap or network lookup.
+struct FootprintRoutePreview: View {
+    let data: FootprintRoutePreviewData
+
+    var body: some View {
+        Canvas { context, size in
+            for trail in data.trails {
+                context.stroke(data.path(for: trail, size: size),
+                               with: .color(FootprintStyle.accent.opacity(trail.isLatest ? 1 : 0.6)),
+                               style: StrokeStyle(lineWidth: trail.isLatest ? 4 : 2.5, lineCap: .round, lineJoin: .round))
+            }
+        }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .contentShape(Rectangle())
+        .clipped()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(FootprintText.text("routePreview"))
+        .accessibilityIdentifier("footprints.routePreview")
+    }
+}
+
+struct FootprintRoutePreviewControl: View {
+    @Binding var showBasemap: Bool
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { controls }
+            VStack(alignment: .leading, spacing: 4) { controls }
+        }
+        .font(.caption)
+        .padding(.horizontal, 12)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    @ViewBuilder private var controls: some View {
+        if !showBasemap { Text(FootprintText.text("routePreview")) }
+        Button {
+            showBasemap.toggle()
+        } label: {
+            Text(FootprintText.text(showBasemap ? "showRoutePreview" : "showBasemap"))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .fontWeight(.semibold)
+        .buttonStyle(.plain)
+        .foregroundStyle(FootprintStyle.accent)
     }
 }
 
@@ -446,6 +561,8 @@ struct FootprintJournalView: View {
     @State private var day = FootprintMapDay()
     @State private var drawingRevision = 0
     @State private var renderedDrawing = ProjectedFootprintDrawing.empty
+    @State private var routePreview: FootprintRoutePreviewData?
+    @State private var showBasemap = false
     @State private var loadingDay = true
     @State private var camera: MapCameraPosition = .automatic
     @State private var cameraPresentation = MapCoordinatePresentation()
@@ -517,6 +634,7 @@ struct FootprintJournalView: View {
         }
         .tint(FootprintStyle.accent)
         .onChange(of: camera, initial: true) { _, position in
+            showBasemap = false
             guard let anchor = position.coordinateCenter else {
                 cameraPresentation.position = .automatic
                 return
@@ -714,9 +832,16 @@ struct FootprintJournalView: View {
                                 selectionHint: "showInJournal", select: select)
         }
         .mapStyle(MapStyleChoice.standard.mapStyle)
+        .allowsHitTesting(routePreview == nil || showBasemap)
+        .accessibilityHidden(routePreview != nil && !showBasemap)
+        .overlay {
+            if let routePreview, !showBasemap { FootprintRoutePreview(data: routePreview) }
+        }
         .frame(height: 307)
         .overlay(alignment: .bottom) {
-            if let anchor = camera.coordinateCenter, coordinateSpace.mapCoordinate(anchor) == nil {
+            if routePreview != nil {
+                FootprintRoutePreviewControl(showBasemap: $showBasemap).padding(12)
+            } else if let anchor = camera.coordinateCenter, coordinateSpace.mapCoordinate(anchor) == nil {
                 Text(t("mapUnavailable")).font(.caption)
                     .padding(8).background(.regularMaterial, in: Capsule()).padding(12)
             }
@@ -724,6 +849,7 @@ struct FootprintJournalView: View {
         .overlay(alignment: .topTrailing) {
             Button {
                 selectedID = nil
+                showBasemap = false
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { frameDay() }
             } label: {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
@@ -924,13 +1050,19 @@ struct FootprintJournalView: View {
     private struct DrawingKey: Equatable {
         let day: Int
         let calibration: UInt
+        let camera: MapCameraPosition
     }
 
-    private var drawingKey: DrawingKey { .init(day: drawingRevision, calibration: coordinateSpace.revision) }
+    private var drawingKey: DrawingKey {
+        .init(day: drawingRevision, calibration: coordinateSpace.revision, camera: camera)
+    }
 
     private func showDay(_ value: FootprintMapDay) {
         day = value
-        if !value.hasMap { renderedDrawing = .empty }
+        if !value.hasMap {
+            renderedDrawing = .empty
+            routePreview = nil
+        }
         drawingRevision &+= 1
     }
 
@@ -939,12 +1071,19 @@ struct FootprintJournalView: View {
         let day = day
         let projection = coordinateSpace.renderProjection()
         if !day.hasMap { return }
+        let bounds = camera.footprintDrawingBounds ?? .world
+        let cameraUnverified = camera.coordinateCenter.map { projection.coordinate(for: $0) == nil } ?? false
         let task = Task.detached(priority: .userInitiated) {
-            ProjectedFootprintDrawing(day.drawing(in: .world), projection: projection)
+            let drawing = day.drawing(in: .world)
+            let projected = ProjectedFootprintDrawing(drawing, projection: projection)
+            let visible = day.drawing(in: bounds)
+            let visibleProjection = ProjectedFootprintDrawing(visible, projection: projection)
+            return (projected, visibleProjection.routePreview(for: visible, in: bounds, cameraUnverified: cameraUnverified))
         }
-        let drawing = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        let (drawing, preview) = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         guard !Task.isCancelled, key == drawingKey else { return }
         renderedDrawing = drawing
+        routePreview = preview
     }
 
     private func frameDay() {

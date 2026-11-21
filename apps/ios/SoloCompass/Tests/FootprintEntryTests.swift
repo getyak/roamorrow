@@ -345,6 +345,21 @@ final class FootprintEntryTests: XCTestCase {
         XCTAssertNotNil(day.latestTrailFrame)
     }
 
+    func testOpeningFootprintsFindsRecordedRouteWhenCurrentLocationIsFarAway() throws {
+        let xinyang = CLLocationCoordinate2D(latitude: 32.147, longitude: 114.091)
+        let otherCity = CLLocationCoordinate2D(latitude: 31.717, longitude: 113.383)
+        let day = FootprintMapDay(entries: [
+            .init(kind: .point, at: 0, latitude: xinyang.latitude, longitude: xinyang.longitude),
+            .init(kind: .point, at: 60_000, latitude: xinyang.latitude + 0.002, longitude: xinyang.longitude)
+        ])
+
+        XCTAssertEqual(day.routes.count, 1)
+        let nearby = try XCTUnwrap(day.localRouteRegion(near: xinyang))
+        XCTAssertEqual(nearby.center.latitude, xinyang.latitude, accuracy: 0.00001)
+        XCTAssertNil(day.localRouteRegion(near: otherCity))
+        XCTAssertNotNil(day.latestTrailFrame)
+    }
+
     func testLiveFrameKeepsUserAtCenterAndRejectsBrokenCoordinates() {
         let here = CLLocationCoordinate2D(latitude: 18.78, longitude: 98.98)
         let region = FootprintMapDay().liveRegion(centeredOn: here)
