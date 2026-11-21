@@ -19,7 +19,8 @@ import (
 
 func TestFootprintOAuthOriginAndRedirects(t *testing.T) {
 	for _, raw := range []string{"http://example.test", "https://user@mcp.example.test", "https://a.test/foo",
-		"https://a.test?resource=other", "https://a.test#fragment", "https://a.test\""} {
+		"https://a.test?resource=other", "https://a.test#fragment", "https://a.test\"",
+		"https://-a.test", "https://a.test.", "https://a.test:0", "https://a.test:", "https://a.test:70000", "https://[a.test]"} {
 		if origin := footprintOAuthOrigin(raw); origin != "" {
 			t.Errorf("accepted noncanonical or insecure origin %q", raw)
 		}

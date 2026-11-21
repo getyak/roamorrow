@@ -38,6 +38,7 @@ const (
 )
 
 var (
+	footprintDNSLabel        = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
 	footprintFlowIDPattern   = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 	footprintVerifierPattern = regexp.MustCompile(`^[A-Za-z0-9_.~-]{43,128}$`)
 	footprintCallbackPattern = regexp.MustCompile(`^/callback(?:/[A-Za-z0-9_-]{1,100})?/?$`)
@@ -49,7 +50,26 @@ func footprintOAuthOrigin(raw string) string {
 		u.Fragment != "" || u.RawPath != "" || (u.Path != "" && u.Path != "/") {
 		return ""
 	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && footprintLoopback(u.Hostname())) {
+	host := u.Hostname()
+	if u.Scheme != "https" && !(u.Scheme == "http" && footprintLoopback(host)) {
+		return ""
+	}
+	if net.ParseIP(host) == nil {
+		if len(host) > 253 || strings.HasPrefix(u.Host, "[") {
+			return ""
+		}
+		for _, label := range strings.Split(host, ".") {
+			if !footprintDNSLabel.MatchString(label) {
+				return ""
+			}
+		}
+	}
+	if port := u.Port(); port != "" {
+		number, err := strconv.Atoi(port)
+		if err != nil || number < 1 || number > 65535 {
+			return ""
+		}
+	} else if strings.HasSuffix(u.Host, ":") {
 		return ""
 	}
 	return u.Scheme + "://" + strings.ToLower(u.Host)
