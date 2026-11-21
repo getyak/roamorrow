@@ -34,10 +34,11 @@ enum MapStyleChoice: String, CaseIterable {
     }
 
     var mapStyle: MapStyle {
+        let diningPointsOfInterest = PointOfInterestCategories.including([.cafe, .restaurant, .bakery])
         switch self {
-        case .standard: return .standard(elevation: .flat, pointsOfInterest: .excludingAll)
+        case .standard: return .standard(elevation: .flat, pointsOfInterest: diningPointsOfInterest)
         case .imagery:  return .imagery(elevation: .flat)
-        case .hybrid:   return .hybrid(elevation: .flat, pointsOfInterest: .excludingAll)
+        case .hybrid:   return .hybrid(elevation: .flat, pointsOfInterest: diningPointsOfInterest)
         }
     }
 

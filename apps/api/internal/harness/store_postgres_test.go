@@ -372,3 +372,38 @@ func TestHarnessMigrationsAreIdempotent(t *testing.T) {
 		t.Fatal("no harness migrations found")
 	}
 }
+
+func TestAccountDeletionRequestPersistsInPostgres(t *testing.T) {
+	dsn := os.Getenv("FOOTPRINTS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("requires a dedicated PostgreSQL database with harness migrations")
+	}
+	db, err := OpenHarnessDB(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	owner := Identity{ID: "account-deletion-integration-a", Email: "a@example.test"}
+	other := Identity{ID: "account-deletion-integration-b", Email: "b@example.test"}
+	defer db.ExecContext(ctx, "DELETE FROM harness.account_deletion_requests WHERE user_id IN ($1, $2)", owner.ID, other.ID)
+
+	first := time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC)
+	later := first.Add(time.Hour)
+	store := NewPostgresStore(db)
+	for _, attempt := range []struct {
+		owner Identity
+		now   time.Time
+		want  time.Time
+	}{{owner, first, first}, {other, later, later}, {owner, later, first}} {
+		got, err := store.RequestAccountDeletion(ctx, attempt.owner, attempt.now)
+		if err != nil || !got.Equal(attempt.want) {
+			t.Fatalf("request got %v, %v; want %v", got, err, attempt.want)
+		}
+	}
+
+	var queuedEmail string
+	if err := db.QueryRowContext(ctx, "SELECT email FROM harness.account_deletion_requests WHERE user_id = $1", owner.ID).Scan(&queuedEmail); err != nil || queuedEmail != owner.Email {
+		t.Fatalf("request did not retain verified contact: %v", err)
+	}
+}

@@ -713,7 +713,7 @@ struct FootprintJournalView: View {
             FootprintMapContent(drawing: renderedDrawing, selectedID: selectedID, title: title,
                                 selectionHint: "showInJournal", select: select)
         }
-        .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
+        .mapStyle(MapStyleChoice.standard.mapStyle)
         .frame(height: 307)
         .overlay(alignment: .bottom) {
             if let anchor = camera.coordinateCenter, coordinateSpace.mapCoordinate(anchor) == nil {
@@ -1272,8 +1272,13 @@ private struct FootprintSettingsView: View {
                 }
                 Section(t("syncSection")) {
                     if recorder.hasAccount {
-                        Toggle(t("cloud"), isOn: .init(get: { recorder.cloudEnabled }, set: { recorder.setCloud($0) }))
-                        Text(t("cloudDetail")).font(.footnote).foregroundStyle(.secondary)
+                        Toggle(isOn: .init(get: { recorder.cloudEnabled }, set: { recorder.setCloud($0) })) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(t("cloud"))
+                                Text(t("cloudDetail")).font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                        .accessibilityIdentifier("footprints.cloudSync")
                         if recorder.cloudEnabled {
                             Button(t("syncNow")) {
                                 recorder.syncNow()

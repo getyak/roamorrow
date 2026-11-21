@@ -31,6 +31,7 @@ final class TravelerHarnessClient {
     }
     struct Authorization: Decodable { let authorization_url: URL; let expires_at: String }
     struct Disconnection: Decodable { let disconnected: Bool; let provider_revocation_confirmed: Bool }
+    private struct DeletionReceipt: Decodable { let status: String }
     struct ChatResponse: Decodable {
         struct ToolCall: Decodable { let name: String; let status: String }
         let reply: String
@@ -63,6 +64,11 @@ final class TravelerHarnessClient {
 
     func capabilities() async throws -> Capabilities { try await call("capabilities", authenticated: false) }
     func profile() async throws -> Profile { try await call("profile") }
+
+    func requestAccountDeletion() async throws {
+        let receipt: DeletionReceipt = try await call("account/deletion", method: "POST")
+        guard receipt.status == "pending" else { throw Failure.rejected }
+    }
 
     func save(_ profile: ProfileUpdate) async throws -> Profile {
         try await call("profile", method: "PUT", body: JSONEncoder().encode(profile))

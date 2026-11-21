@@ -9,14 +9,16 @@ gaps and displays estimated dwell times of at least ten minutes.
 
 Email verification uses the same screen for first-time and returning accounts.
 The app returns to the previous screen as soon as the verified session is
-saved. When eligible local history exists, the email form says it will sync to
-the account. The app binds and queues the eligible journal automatically. The
-cloud icon in Footprints opens details about the queue for this iPhone.
-Network recovery and app activation allow an interrupted upload to continue.
+saved. When eligible local history exists, the email form explains that the
+history stays on the iPhone unless cloud sync is turned on. Sign-in binds an
+eligible journal to the account locally. In Footprints settings, enabling cloud sync sends the
+recorded locations and favorite-photo thumbnails to the private account. The
+cloud icon opens the queue details. Network recovery and app activation can
+resume an interrupted upload.
 
-A new account defaults to cloud sync. An existing device preference to pause
-sync carries forward. History already bound to another account stays in that
-account's local partition. A guest journal whose earlier ownership cannot be
+Cloud sync starts off whenever there is no saved preference for the account
+on this iPhone. Previously saved choices carry forward. History already bound
+to another account stays in that account's local partition. A guest journal whose earlier ownership cannot be
 established remains local. The account-scoped journal retains pending entries
 across restarts. Stable IDs and monotone versions make repeat uploads safe;
 removed favorites use versions and tombstones. An authenticated device can
@@ -64,8 +66,9 @@ database with the migrations applied.
 
 For device acceptance, use the Roamorrow test account and a dedicated backend
 database. Capture or prepare a labeled set of test visits on the iPhone before
-sign-in, verify that signing in closes the form and starts sync without an
-extra action, and read the same day in a freshly connected Codex session.
+sign-in and verify that sign-in returns to the journal without uploading.
+Enable cloud sync in settings, then read the same day in a freshly connected
+Codex session.
 Verify a second query after a new upload, recovery after offline capture, and
 loss of access after revocation. Verify that switching accounts cannot expose
 or upload the original journal. Keep device evidence separate from local API,
@@ -78,7 +81,7 @@ deletion, revocation or device installation blocks release at any score.
 | Points | Observe on the candidate build |
 | ---: | --- |
 | 20 | Invalid and expired codes recover in place. A successful verification returns to the same date or map without a setup detour. |
-| 25 | Pre-login visits appear in the correct account. The first sync starts without a tap. The cloud icon and detail agree after an interrupted upload, relaunch and Wi-Fi recovery. |
+| 25 | Pre-login visits remain on the device until cloud sync is enabled, then appear in the correct account. The cloud icon and detail agree after an interrupted upload, relaunch and Wi-Fi recovery. |
 | 25 | A fresh Codex client completes one authorization, reads the fixture, reads new data with the same grant, and loses access after revoke. Empty or partial data is labeled accurately. |
 | 15 | No stale records or location callbacks cross accounts. Limited photo visibility preserves hidden favorites. |
 | 15 | Light and dark appearance, large text and VoiceOver retain readable text and accessible controls. Default success shows a cloud icon without pushing the journal down. |

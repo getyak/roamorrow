@@ -3245,7 +3245,14 @@
 "account.passwordSubtitle" = "使用 Roamorrow 账号的密码登录。";
 "account.codeTitle" = "输入验证码";
 "account.codeRecipient" = "验证码已发送至 %@。";
-"account.footprintDisclosure" = "登录后，本机足迹会自动同步到此账号。";
+"account.footprintDisclosure" = "足迹会保留在本机。你可以在足迹设置中开启云同步。";
+"account.delete.title" = "删除账号";
+"account.delete.submit" = "申请删除";
+"account.delete.detail" = "此操作会申请永久删除你的 Roamorrow 账号、已同步的足迹及其他关联数据。已连接的应用将无法继续访问。App Store 订阅需另行管理。";
+"account.delete.received" = "已收到删除申请";
+"account.delete.receivedDetail" = "我们计划在 14 天内处理，并在账号删除后通过邮件通知你。";
+"account.delete.done" = "完成";
+"account.delete.subscriptions" = "管理 App Store 订阅";
 "account.resendCode" = "重新发送";
 
 "companion.tab.conversation" = "对话";

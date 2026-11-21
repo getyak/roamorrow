@@ -124,7 +124,9 @@ Native AI defaults to DeepSeek and can use the selected OpenAI/custom endpoint o
 
 The app includes Supabase account/sync/conversation integration and configured Sentry diagnostics. Optional companion messages/attachments and push notifications have the data uses explained in the published Privacy Policy. Do not submit claims of no accounts, no third-party SDKs, all data on-device or universally anonymous diagnostics.
 
-The first-use summary links to the public documents; Settings and the paywall retain access. Device permission prompts and feature-specific confirmations remain separate. Local Forget me/Clear data actions do not delete a backend account, cancel a subscription or erase every recipient's copy. Verify account-deletion requirements and the actual operational process before App Review; a contact email by itself is not proof of full in-app account deletion.
+The first-use summary links to the public documents; Settings and the paywall retain access. Device permission prompts and feature-specific confirmations remain separate. Local Forget me/Clear data actions do not delete a backend account, cancel a subscription or erase every recipient's copy. In Account Settings, Delete account submits a request for the verified Roamorrow account. See the [account deletion procedure](operations/account-deletion.md). Confirm that the submitted build uses a backend that records the request and that operations can fulfill it and notify the user. Verify any separate guest or Apple authentication identity on the submitted build.
+
+Footprints cloud sync is optional and starts off for an account with no saved preference. If enabled, its recorded locations and favorite-photo thumbnails are stored under the signed-in user. Verify Precise Location, Coarse Location as applicable, Photos or Videos, User ID and Email Address as linked to the user for app functionality in App Store Connect. The Codex connection authorizes visit summaries separately.
 
 Privacy Policy: https://roamorrow.com/privacy
 Terms of Service: https://roamorrow.com/terms

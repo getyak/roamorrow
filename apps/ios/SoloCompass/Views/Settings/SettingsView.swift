@@ -390,7 +390,10 @@ public struct SettingsView: View {
             .accessibilityIdentifier("settings.emailAccount")
 
             // US-036: Save with Apple (anonymous only) / Linked to Apple ID
-            if EmailAccountService.shared.identity == nil { appleIDRow }
+            if FeatureFlags.backendSync, DeviceIdentityService.shared.anonymousUserId != nil,
+               EmailAccountService.shared.identity == nil {
+                appleIDRow
+            }
 
             HStack {
                 settingsIconLabel(
