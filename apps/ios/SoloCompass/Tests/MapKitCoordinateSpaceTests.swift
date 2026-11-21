@@ -262,6 +262,34 @@ final class MapKitCoordinateSpaceTests: XCTestCase {
         XCTAssertNotNil(unsupportedProjection.routePreview(for: drawing, in: frame))
     }
 
+    func testRoutePreviewPansAndZoomsWithoutMovingThePinchAnchor() {
+        let original = FootprintPreviewViewport().applying(translation: CGSize(width: 80, height: -30))
+        let anchor = CGPoint(x: 55, y: 42)
+        let zoomed = original.applying(magnification: 2, anchor: anchor)
+        XCTAssertEqual(zoomed.zoom, 2)
+        XCTAssertEqual(zoomed.offset.x, 105, accuracy: 0.0001)
+        XCTAssertEqual(zoomed.offset.y, -102, accuracy: 0.0001)
+        XCTAssertEqual(zoomed.applying(magnification: 1_000).zoom, FootprintPreviewViewport.maximumZoom)
+        XCTAssertEqual(zoomed.applying(magnification: 0.0001).zoom, FootprintPreviewViewport.minimumZoom)
+    }
+
+    func testRoutePreviewFitsBetweenChromeAndKeepsScaleWhilePanning() {
+        let point = CLLocationCoordinate2D(latitude: 32.14, longitude: 114.09)
+        let projected = MKMapPoint(point)
+        let data = FootprintRoutePreviewData(trails: [], bounds: .init(
+            x: projected.x - 2_000, y: projected.y - 2_000, width: 4_000, height: 4_000))
+        let plot = FootprintRoutePreview.plotRect(in: CGSize(width: 320, height: 600), top: 110, bottom: 160)
+        XCTAssertEqual(plot.minY, 110)
+        XCTAssertEqual(plot.maxY, 440)
+        let center = data.position(for: point, in: plot, viewport: .init())
+        XCTAssertEqual(center.x, plot.midX, accuracy: 0.0001)
+        XCTAssertEqual(center.y, plot.midY, accuracy: 0.0001)
+        let moved = data.position(for: point, in: plot,
+                                  viewport: .init().applying(translation: CGSize(width: 60, height: -40)))
+        XCTAssertEqual(moved.x, center.x + 60, accuracy: 0.0001)
+        XCTAssertEqual(moved.y, center.y - 40, accuracy: 0.0001)
+    }
+
     func testRoutePreviewDoesNotDrawAcrossTheWorldAtTheDateLine() {
         let trail = FootprintMapDay.Drawing.Trail(id: 0, coordinates: [
             .init(latitude: 0, longitude: 179.999),

@@ -389,6 +389,7 @@ private struct FootprintRangeSlider: View {
 struct FootprintHistoryJournal: View {
     let days: [FootprintHistory.Day]
     let scope: String
+    let summary: String
     var allowedEntryIDs: ((Date) -> Set<UUID>)?
     @Environment(\.dismiss) private var dismiss
     @State private var selected: FootprintHistory.Day?
@@ -419,7 +420,10 @@ struct FootprintHistoryJournal: View {
                         .accessibilityIdentifier("footprints.history.day")
                     }
                 } header: {
-                    Text(scope).textCase(nil)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(scope)
+                        Text(summary).font(.caption).foregroundStyle(.secondary)
+                    }.textCase(nil)
                 }
             }
             .navigationTitle(FootprintText.text("mapJournal"))
