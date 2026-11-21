@@ -563,9 +563,15 @@ final class FootprintMapCameraUITests: XCTestCase {
         }
         let nearby = item("companion.surface.nearby")
         XCTAssertTrue(nearby.waitForExistence(timeout: 20))
-        nearby.tap()
         let footprints = item("companion.map.footprints")
-        XCTAssertTrue(footprints.waitForExistence(timeout: 10))
+        let deferSetup = app.buttons["稍后"]
+        for _ in 0..<2 {
+            if deferSetup.waitForExistence(timeout: 3) { deferSetup.tap() }
+            if footprints.exists { break }
+            nearby.tap()
+            if footprints.waitForExistence(timeout: 3) { break }
+        }
+        XCTAssertTrue(footprints.waitForExistence(timeout: 8))
         footprints.tap()
 
         let preview = item("footprints.routePreview")
