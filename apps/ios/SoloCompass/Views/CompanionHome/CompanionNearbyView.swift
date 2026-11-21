@@ -566,6 +566,10 @@ private struct CompanionNearbyMap: View {
                 .accessibilityLabel(FootprintText.text("filterReset"))
                 .accessibilityIdentifier("companion.map.footprints.reset")
             }
+            if footprintRecorder.syncIndicator != nil {
+                Divider().frame(height: 14).accessibilityHidden(true)
+                FootprintSyncControl()
+            }
         }
         .foregroundStyle(CompanionHomeStyle.ink)
         .companionGlass(in: Capsule(), interactive: false)

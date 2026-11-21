@@ -17,15 +17,18 @@ import (
 // encrypted Google tokens, bounded read tools, the DeepSeek loop and the
 // authenticated MCP endpoint.
 type Server struct {
-	cfg         Config
-	store       Store
-	verifier    Verifier
-	google      GoogleReader
-	deepseek    DeepSeekClient
-	crypto      *Cipher
-	limiter     *Limiter
-	authLimiter *Limiter
-	now         func() time.Time
+	cfg                   Config
+	store                 Store
+	verifier              Verifier
+	google                GoogleReader
+	deepseek              DeepSeekClient
+	crypto                *Cipher
+	limiter               *Limiter
+	authLimiter           *Limiter
+	footprintOAuthLimiter *Limiter
+	footprintLoginLimiter *Limiter
+	footprintLoginClient  *http.Client
+	now                   func() time.Time
 }
 
 // NewServer builds a Server. Missing optional config degrades to disabled
@@ -33,11 +36,14 @@ type Server struct {
 // are assigned so interface fields never carry typed nils.
 func NewServer(cfg Config, store Store) *Server {
 	s := &Server{
-		cfg:         cfg,
-		store:       store,
-		limiter:     NewLimiter(cfg.RatePerMin, cfg.MaxConcurrentUser, cfg.MaxConcurrentTotal),
-		authLimiter: NewLimiter(120, 4, 8),
-		now:         time.Now,
+		cfg:                   cfg,
+		store:                 store,
+		limiter:               NewLimiter(cfg.RatePerMin, cfg.MaxConcurrentUser, cfg.MaxConcurrentTotal),
+		authLimiter:           NewLimiter(120, 4, 8),
+		footprintOAuthLimiter: NewLimiter(90, 5, 18),
+		footprintLoginLimiter: NewLimiter(12, 2, 8),
+		footprintLoginClient:  noRedirectClient(8 * time.Second),
+		now:                   time.Now,
 	}
 	if v := NewSupabaseVerifier(cfg.SupabaseURL, cfg.SupabaseAnonKey); v != nil {
 		s.verifier = v
@@ -84,6 +90,7 @@ func (s *Server) Register(r *gin.Engine) {
 	// commands. The frozen read-only onboarding MCP catalog is unchanged.
 	s.registerTravel(r)
 	s.registerFootprints(r)
+	s.registerFootprintOAuth(r)
 }
 
 // checkOrigin validates browser Origin headers on /mcp against the configured

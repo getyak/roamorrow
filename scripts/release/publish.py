@@ -121,7 +121,8 @@ def main():
     if not backend_source.exists():
         backend_source.parent.mkdir(parents=True, exist_ok=True)
         command(['git', 'worktree', 'add', '--detach', str(backend_source), revision])
-    env = dict(os.environ, TRAVEL_RUNTIME_ENV=args.runtime_env, SOURCE_REVISION=revision, TRAVEL_GO_BIN=str(Path(args.go).resolve()))
+    env = dict(os.environ, TRAVEL_RUNTIME_ENV=args.runtime_env, SOURCE_REVISION=revision,
+               TRAVEL_PUBLIC_ORIGIN=ORIGIN, TRAVEL_GO_BIN=str(Path(args.go).resolve()))
     command(['bash', 'scripts/travel-backend/up.sh'], cwd=backend_source, env=env, log=out / 'backend-deploy.log')
     command([sys.executable, 'scripts/travel-backend/probe.py', '--origin', ORIGIN, '--revision', revision], log=out / 'public-probe.log')
     source = out / 'Source'

@@ -409,13 +409,20 @@ struct FootprintSession: ViewModifier {
     @Environment(\.scenePhase) private var phase
     @State private var recorder = FootprintRecorder.shared
     @State private var account = EmailAccountService.shared
+    @State private var network = NetworkMonitor.shared
     @State private var showSetup = false
 
     func body(content: Content) -> some View {
         content
             .onChange(of: ready, initial: true) { _, _ in update() }
             .onChange(of: phase) { _, _ in update() }
-            .onChange(of: account.identity?.userID) { _, _ in update() }
+            .onChange(of: account.identityGeneration) { _, _ in
+                guard ready else { return }
+                recorder.refresh(foreground: phase == .active)
+            }
+            .onChange(of: network.isConnected) { _, online in
+                if ready && online { recorder.networkRestored() }
+            }
             .sheet(isPresented: $showSetup, onDismiss: { recorder.deferSetup() }) {
                 FootprintJournalView()
             }
@@ -446,7 +453,6 @@ struct FootprintJournalView: View {
     @State private var framedDay = false
     @State private var selectedID: UUID?
     @State private var favorites = true
-    @State private var cloud = true
     @State private var showingCalendar = false
     @State private var showingSettings = false
     @State private var selectedPhoto: FootprintEntry?
@@ -493,7 +499,8 @@ struct FootprintJournalView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(t("done")) { dismiss() }
                 }
-                ToolbarItem(placement: .primaryAction) {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    FootprintSyncControl()
                     Button(t("recordSettings"), systemImage: "slider.horizontal.3") { showingSettings = true }
                         .labelStyle(.iconOnly)
                         .accessibilityIdentifier("footprints.recordSettings")
@@ -850,19 +857,8 @@ struct FootprintJournalView: View {
                 }
                 .padding(14)
 
-                if recorder.hasAccount {
+                if !recorder.hasAccount {
                     Divider().padding(.leading, 14)
-                    Toggle(isOn: $cloud) {
-                        Label(t("cloud"), systemImage: "icloud")
-                    }
-                    .padding(14)
-
-                    Text(t("cloudDetail"))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 14)
-                        .padding(.bottom, 14)
-                } else {
                     NavigationLink {
                         AccountSetupView(isSettings: true)
                     } label: {
@@ -877,7 +873,7 @@ struct FootprintJournalView: View {
 
             VStack(spacing: 9) {
                 Button {
-                    recorder.enable(favorites: favorites, cloud: cloud)
+                    recorder.enable(favorites: favorites, cloud: recorder.cloudEnabled)
                 } label: {
                     Text(t("enable")).fontWeight(.semibold).frame(maxWidth: .infinity)
                 }
@@ -1093,6 +1089,133 @@ private extension FootprintRecorder {
 }
 
 @MainActor
+struct FootprintSyncControl: View {
+    @State private var service = FootprintRecorder.shared
+    @State private var showsDetails = false
+
+    var body: some View {
+        if let status = service.syncIndicator {
+            Button { showsDetails = true } label: {
+                Image(systemName: status.symbol)
+                    .font(.system(size: 17, weight: .medium))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(FootprintText.text("syncTitle"))
+            .accessibilityValue(FootprintText.text(status.labelKey))
+            .accessibilityIdentifier("footprints.syncStatus")
+            .sheet(isPresented: $showsDetails) { FootprintSyncDetail() }
+        }
+    }
+}
+
+private extension FootprintSyncIndicator {
+    var symbol: String {
+        switch self {
+        case .syncing: "icloud.and.arrow.up"
+        case .synced: "checkmark.icloud"
+        case .waitingForNetwork, .paused: "icloud.slash"
+        case .retrying, .needsLogin, .partial: "exclamationmark.icloud"
+        }
+    }
+
+    var labelKey: String {
+        switch self {
+        case .syncing: "syncing"
+        case .synced: "syncComplete"
+        case .waitingForNetwork: "syncOffline"
+        case .retrying: "syncRetrying"
+        case .paused: "syncPaused"
+        case .needsLogin: "syncNeedsLogin"
+        case .partial: "syncPartial"
+        }
+    }
+}
+
+@MainActor
+private struct FootprintSyncDetail: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var service = FootprintRecorder.shared
+    @State private var account = EmailAccountService.shared
+
+    private func t(_ key: String) -> String { FootprintText.text(key) }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                if let status = service.syncIndicator {
+                    VStack(alignment: .leading, spacing: 22) {
+                        VStack(alignment: .leading, spacing: 9) {
+                            Image(systemName: status.symbol)
+                                .font(.title2).foregroundStyle(CompanionHomeStyle.accent)
+                                .accessibilityHidden(true)
+                            Text(t(status.labelKey))
+                                .font(.system(.largeTitle, design: .serif))
+                                .accessibilityAddTraits(.isHeader)
+                            Text(t(status.labelKey + "Detail"))
+                                .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                        }
+                        VStack(alignment: .leading, spacing: 13) {
+                            detailRow(t("syncDevice"), value: t("thisiPhone"))
+                            if let email = account.identity?.email {
+                                Divider()
+                                detailRow(t("syncAccount"), value: email)
+                            }
+                            if let date = service.lastSyncedAt {
+                                Divider()
+                                detailRow(t("lastSync"), value: date.formatted(date: .abbreviated, time: .shortened))
+                            }
+                        }
+                        .padding(16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 16))
+
+                        if status == .needsLogin {
+                            NavigationLink(t("syncSignInAgain")) {
+                                AccountSetupView(isSettings: true, reauthenticate: true)
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                    }
+                    .padding(24).frame(maxWidth: 520).frame(maxWidth: .infinity)
+                }
+            }
+            .background(CompanionHomeStyle.paper.ignoresSafeArea())
+            .foregroundStyle(CompanionHomeStyle.ink)
+            .tint(CompanionHomeStyle.accent)
+            .navigationTitle(t("syncTitle"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(t("done")) { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func detailRow(_ label: String, value: String) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                Text(label).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                Spacer(minLength: 0)
+                Text(value)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(maxWidth: .infinity)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(label).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                Text(value)
+            }
+        }
+        .font(.subheadline)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+@MainActor
 private struct FootprintSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var recorder = FootprintRecorder.shared
@@ -1151,8 +1274,6 @@ private struct FootprintSettingsView: View {
                     if recorder.hasAccount {
                         Toggle(t("cloud"), isOn: .init(get: { recorder.cloudEnabled }, set: { recorder.setCloud($0) }))
                         Text(t("cloudDetail")).font(.footnote).foregroundStyle(.secondary)
-                        if recorder.isSyncing { ProgressView(t("syncing")) }
-                        if recorder.syncFailed { Text(t("syncError")).foregroundStyle(.secondary) }
                         if recorder.cloudEnabled {
                             Button(t("syncNow")) {
                                 recorder.syncNow()
@@ -1168,7 +1289,7 @@ private struct FootprintSettingsView: View {
                         }
                         .accessibilityIdentifier("footprints.agentLink")
                     } else {
-                        Label(t("deviceOnly"), systemImage: "iphone")
+                        Label(t("deviceOnly"), systemImage: "iphone").foregroundStyle(.secondary)
                         NavigationLink {
                             AccountSetupView(isSettings: true)
                         } label: {
@@ -1238,10 +1359,28 @@ private struct FootprintSettingsView: View {
 @MainActor
 private struct FootprintConnectionView: View {
     private enum Operation: String, Identifiable {
-        case issue, revoke
+        case issue, revoke, revokeOAuth
         var id: Self { self }
+
+        var titleKey: String {
+            switch self {
+            case .issue: "issueGrant"
+            case .revoke: "revoke"
+            case .revokeOAuth: "codexDisconnect"
+            }
+        }
+
+        var detailKey: String {
+            switch self {
+            case .issue: "rotateDetail"
+            case .revoke: "revokeDetail"
+            case .revokeOAuth: "codexDisconnectDetail"
+            }
+        }
     }
+    @Environment(\.scenePhase) private var scenePhase
     @State private var service = FootprintRecorder.shared
+    @State private var account = EmailAccountService.shared
     @State private var raw = false
     @State private var previews = false
     @State private var token: String?
@@ -1249,100 +1388,181 @@ private struct FootprintConnectionView: View {
     @State private var message: String?
     @State private var operation: Operation?
     @State private var working = false
+    @State private var status: FootprintCloudStatus?
+    @State private var statusUnavailable = false
+    @State private var statusRefresh = 0
+    @State private var endpointCopied = false
+
+    private struct StatusQuery: Equatable {
+        let generation: UInt64
+        let grantRevision: Int
+        let refresh: Int
+        let foreground: Bool
+    }
 
     private func t(_ key: String) -> String { FootprintText.text(key) }
 
     var body: some View {
         Form {
             Section {
-                if let endpoint = service.endpoint {
-                    Text(endpoint.absoluteString)
-                        .font(.footnote.monospaced())
-                        .textSelection(.enabled)
-                    Button(t("copyEndpoint"), systemImage: "doc.on.doc") {
-                        UIPasteboard.general.setItems([["public.url": endpoint, "public.utf8-plain-text": endpoint.absoluteString]],
-                                                        options: [.localOnly: true])
-                        message = t("endpointCopied")
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(t("codex"))
+                        .font(.system(.largeTitle, design: .serif))
+                        .accessibilityAddTraits(.isHeader)
+                    Text(t("codexScope"))
+                        .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    if status?.oauthConnected == true {
+                        Label(t("codexConnected"), systemImage: "checkmark.circle")
+                            .font(.footnote.weight(.medium)).foregroundStyle(CompanionHomeStyle.accent)
+                            .accessibilityIdentifier("footprints.codexConnected")
+                    }
+                }
+                .padding(.vertical, 8)
+            }
+            if status?.oauthAvailable == true, let endpoint = service.endpoint {
+                if status?.oauthConnected == true {
+                    Section {
+                        DisclosureGroup(t("codexAnotherClient")) { codexSetup(endpoint) }
+                        Button(t("codexDisconnect"), role: .destructive) { operation = .revokeOAuth }
+                            .accessibilityIdentifier("footprints.revokeOAuth")
                     }
                 } else {
-                    Label(t("missingEndpoint"), systemImage: "exclamationmark.circle")
-                        .foregroundStyle(.secondary)
+                    Section {
+                        codexSetup(endpoint)
+                    } header: { Text(t("codexSetup")) }
                 }
-            } header: {
-                Text(t("endpoint"))
-            } footer: {
-                Text(t("agentDetail"))
-            }
-            Section(t("agentScope")) {
-                Label(t("includedScope"), systemImage: "checkmark.circle")
-                Toggle(t("raw"), isOn: $raw)
-                Toggle(t("previews"), isOn: $previews)
+            } else if statusUnavailable {
+                Section {
+                    Button(t("retryCloudStatus")) { statusRefresh += 1 }
+                } footer: { Text(t("connectionError")) }
+            } else if status == nil && service.endpoint != nil && service.hasAccount {
+                Section { ProgressView().accessibilityLabel(t("codexLoading")) }
+            } else {
+                Section { Text(t("codexUnavailable")).foregroundStyle(.secondary) }
             }
             Section {
-                if let token, tokenOwner == service.accountID {
-                    Button(t("copyToken"), systemImage: "key") {
-                        UIPasteboard.general.setItems([["public.utf8-plain-text": token]], options: [
-                            .localOnly: true, .expirationDate: Date().addingTimeInterval(300)
-                        ])
-                        message = t("tokenCopied")
-                    }
-                    .accessibilityIdentifier("footprints.copyToken")
+                DisclosureGroup(t("agentLegacy")) {
+                    legacyControls
                 }
-                Button(t("issueGrant"), systemImage: "key.horizontal") { operation = .issue }
-                    .accessibilityIdentifier("footprints.issueGrant")
-                if working { ProgressView() }
-                if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
             } footer: {
-                if token != nil, tokenOwner == service.accountID { Text(t("tokenDetail")) }
-            }
-            Section {
-                Button(t("revoke"), role: .destructive) { operation = .revoke }
-                    .accessibilityIdentifier("footprints.revokeGrant")
+                if let message { Text(message).accessibilityAddTraits(.updatesFrequently) }
             }
         }
-        .disabled(working || service.endpoint == nil || !service.hasAccount)
-        .onChange(of: service.accountID) { _, _ in
-            token = nil
-            tokenOwner = nil
-            message = nil
-            operation = nil
+        .scrollContentBackground(.hidden)
+        .background(CompanionHomeStyle.paper.ignoresSafeArea())
+        .foregroundStyle(CompanionHomeStyle.ink)
+        .tint(CompanionHomeStyle.accent)
+        .disabled(working || !service.hasAccount)
+        .task(id: StatusQuery(generation: account.identityGeneration, grantRevision: service.grantRevision,
+                              refresh: statusRefresh, foreground: scenePhase == .active)) {
+            if scenePhase == .active { await refreshOAuthStatus() }
+        }
+        .onChange(of: account.identityGeneration) { _, _ in
+            token = nil; tokenOwner = nil; message = nil; operation = nil
+            status = nil; statusUnavailable = false; endpointCopied = false
+            raw = false; previews = false
         }
         .navigationTitle(t("agent"))
         .navigationBarTitleDisplayMode(.inline)
         .alert(item: $operation) { action in
-            Alert(title: Text(t(action == .issue ? "issueGrant" : "revoke")),
-                  message: Text(t(action == .issue ? "rotateDetail" : "revokeDetail")),
+            Alert(title: Text(t(action.titleKey)), message: Text(t(action.detailKey)),
                   primaryButton: action == .issue
-                      ? .default(Text(t("issueGrant"))) { perform(action) }
-                      : .destructive(Text(t("revoke"))) { perform(action) },
+                      ? .default(Text(t(action.titleKey))) { perform(action) }
+                      : .destructive(Text(t(action.titleKey))) { perform(action) },
                   secondaryButton: .cancel(Text(t("cancel"))))
+        }
+    }
+
+    @ViewBuilder private func codexSetup(_ endpoint: URL) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(t("codexAddTitle")).font(.headline)
+            Text(t("codexAddDetail")).font(.subheadline).foregroundStyle(.secondary)
+        }
+        serverAddress(endpoint)
+        VStack(alignment: .leading, spacing: 7) {
+            Text(t("codexSignInTitle")).font(.headline)
+            Text(t("codexSignInDetail")).font(.subheadline).foregroundStyle(.secondary)
+        }
+    }
+
+    private func serverAddress(_ endpoint: URL) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(endpoint.absoluteString).font(.footnote.monospaced()).textSelection(.enabled)
+            Button(t(endpointCopied ? "endpointCopied" : "copyEndpoint"),
+                   systemImage: endpointCopied ? "checkmark" : "doc.on.doc") {
+                UIPasteboard.general.setItems([["public.url": endpoint, "public.utf8-plain-text": endpoint.absoluteString]],
+                                               options: [.localOnly: true])
+                endpointCopied = true
+            }
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("footprints.copyEndpoint")
+        }
+    }
+
+    @ViewBuilder private var legacyControls: some View {
+        Text(t("agentDetail")).font(.footnote).foregroundStyle(.secondary)
+        if let endpoint = service.endpoint, status?.oauthAvailable != true { serverAddress(endpoint) }
+        Toggle(t("raw"), isOn: $raw)
+        Toggle(t("previews"), isOn: $previews)
+        if let token, tokenOwner == service.accountID {
+            Button(t("copyToken"), systemImage: "key") {
+                UIPasteboard.general.setItems([["public.utf8-plain-text": token]], options: [
+                    .localOnly: true, .expirationDate: Date().addingTimeInterval(300)
+                ])
+                message = t("tokenCopied")
+            }
+            .accessibilityIdentifier("footprints.copyToken")
+            Text(t("tokenDetail")).font(.footnote).foregroundStyle(.secondary)
+        }
+        Button(t("issueGrant"), systemImage: "key.horizontal") { operation = .issue }
+            .disabled(service.endpoint == nil)
+            .accessibilityIdentifier("footprints.issueGrant")
+        Button(t("revoke"), role: .destructive) { operation = .revoke }
+            .accessibilityIdentifier("footprints.revokeGrant")
+    }
+
+    private func refreshOAuthStatus() async {
+        let generation = account.identityGeneration
+        guard service.hasAccount else { return }
+        do {
+            let value = try await service.cloudStatus()
+            guard !Task.isCancelled, account.identityGeneration == generation else { return }
+            status = value; statusUnavailable = false
+        } catch {
+            guard !Task.isCancelled, account.identityGeneration == generation else { return }
+            statusUnavailable = true
         }
     }
 
     private func perform(_ action: Operation) {
         guard let owner = service.accountID else { return }
+        let generation = account.identityGeneration
         working = true
         message = nil
         Task {
             defer { working = false }
-            guard service.accountID == owner else { return }
+            guard account.identityGeneration == generation else { return }
             do {
                 switch action {
                 case .issue:
                     let issued = try await service.issueGrant(raw: raw, previews: previews)
-                    guard service.accountID == owner else { return }
+                    guard account.identityGeneration == generation else { return }
                     token = issued
                     tokenOwner = owner
                     message = t("grantReady")
                 case .revoke:
                     try await service.revokeGrant()
-                    guard service.accountID == owner else { return }
+                    guard account.identityGeneration == generation else { return }
                     token = nil
                     tokenOwner = nil
                     message = t("revoked")
+                case .revokeOAuth:
+                    try await service.revokeOAuth()
+                    guard account.identityGeneration == generation else { return }
+                    message = t("codexDisconnected")
                 }
             } catch {
-                if service.accountID == owner { message = t("connectionError") }
+                if account.identityGeneration == generation { message = t("connectionError") }
             }
         }
     }

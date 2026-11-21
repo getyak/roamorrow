@@ -162,10 +162,88 @@ func TestFootprintsLiveChain(t *testing.T) {
 	if rpc(second, "get_photo_preview", gin.H{"id": photo})["isError"] != true {
 		t.Fatal("old upload resurrected the photo")
 	}
+	dayArgs := gin.H{"date": "2024-04-20", "time_zone": "Asia/Shanghai", "limit": 1}
+	arrival := time.Date(2024, 4, 19, 15, 45, 0, 0, time.UTC).UnixMilli()
+	departure := time.Date(2024, 4, 19, 16, 15, 0, 0, time.UTC).UnixMilli()
+	firstVisit := footprint{ID: "50000000-0000-4000-8000-000000000001", Kind: "visit",
+		At: arrival, End: &departure, Latitude: &lat, Longitude: &lon, City: "杭州", District: "西湖区",
+		Label: "Private journal label", Version: 1}
+	secondVisit := firstVisit
+	secondVisit.ID = "50000000-0000-4000-8000-000000000002"
+	secondVisit.At, secondVisit.End = departure, nil
+	post("POST", "/v1/footprints/sync", "owner", gin.H{"records": []footprint{firstVisit, secondVisit}}, 200)
+	day := rpc(second, "get_footprint_day", dayArgs)["structuredContent"].(map[string]any)
+	dayVisits := day["visits"].([]any)
+	if day["coverage"] != "partial" || len(dayVisits) != 1 || day["next_cursor"] == nil {
+		t.Fatalf("expected the first visit and a continuation: %v", day)
+	}
+	firstSummary := dayVisits[0].(map[string]any)
+	if firstSummary["arrival"] != "2024-04-19T15:45:00Z" || firstSummary["district"] != "西湖区" {
+		t.Fatalf("cross-midnight visit lost its original timestamp or district: %v", firstSummary)
+	}
+	for _, key := range []string{"latitude", "longitude", "label", "device_id", "id"} {
+		if _, ok := firstSummary[key]; ok {
+			t.Fatalf("summary exposed %s", key)
+		}
+	}
+	otherDay := rpc(otherGrant, "get_footprint_day", dayArgs)["structuredContent"].(map[string]any)
+	if otherDay["coverage"] != "unknown" || len(otherDay["visits"].([]any)) != 0 {
+		t.Fatal("empty result inferred completeness or crossed the owner boundary")
+	}
+	dayArgs["cursor"] = day["next_cursor"]
+	nextDay := rpc(second, "get_footprint_day", dayArgs)["structuredContent"].(map[string]any)
+	if len(nextDay["visits"].([]any)) != 1 || nextDay["next_cursor"] != nil {
+		t.Fatalf("next visit not found: %v", nextDay)
+	}
+	firstRestore := post("GET", "/v1/footprints/history?limit=1", "owner", nil, 200)
+	if len(firstRestore["records"].([]any)) != 1 || firstRestore["has_more"] != true {
+		t.Fatal("owner history failed to page")
+	}
+	restored := post("GET", "/v1/footprints/history?cursor="+firstRestore["next_cursor"].(string), "owner", nil, 200)
+	restoreRecords := restored["records"].([]any)
+	if len(restoreRecords) != 3 || restored["has_more"] != false || restoreRecords[0].(map[string]any)["deleted"] != true {
+		t.Fatal("restoring did not include subsequent records and tombstones")
+	}
+	isolated := post("GET", "/v1/footprints/history", "other", nil, 200)
+	if len(isolated["records"].([]any)) != 0 {
+		t.Fatal("owner history crossed the account boundary")
+	}
 	post("POST", "/mcp/footprints", first, gin.H{"jsonrpc": "2.0", "id": 1, "method": "ping"}, 401)
 	post("DELETE", "/v1/footprints/grant", "owner", nil, 200)
 	if post("GET", "/v1/footprints/status", "owner", nil, 200)["agent_access"] != false {
 		t.Fatal("status retained a revoked grant")
 	}
 	post("POST", "/mcp/footprints", second, gin.H{"jsonrpc": "2.0", "id": 1, "method": "ping"}, 401)
+}
+
+func TestFootprintDayInterval(t *testing.T) {
+	for _, test := range []struct {
+		date  string
+		zone  string
+		hours int
+	}{
+		{"2024-03-10", "America/New_York", 23},
+		{"2024-11-03", "America/New_York", 25},
+		{"2024-03-10", "Asia/Shanghai", 24},
+		{"2018-11-03", "America/Sao_Paulo", 24},
+		{"2018-11-04", "America/Sao_Paulo", 23},
+		{"2011-12-29", "Pacific/Apia", 24},
+		{"2011-12-30", "Pacific/Apia", 0},
+		{"2024-02-31", "Asia/Shanghai", 0},
+		{"2024-03-10", "Local", 0},
+		{"2024-03-10", "not/a/zone", 0},
+	} {
+		t.Run(test.date+"/"+test.zone, func(t *testing.T) {
+			start, end, err := (footprintDayQuery{Date: test.date, TimeZone: test.zone}).interval()
+			if test.hours == 0 {
+				if err == nil {
+					t.Fatal("invalid date or zone was accepted")
+				}
+				return
+			}
+			if err != nil || end.Sub(start) != time.Duration(test.hours)*time.Hour {
+				t.Fatalf("wrong civil-day bounds: %s to %s (%v)", start, end, err)
+			}
+		})
+	}
 }

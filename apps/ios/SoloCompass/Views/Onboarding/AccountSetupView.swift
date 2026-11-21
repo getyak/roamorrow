@@ -1,11 +1,12 @@
 import SwiftUI
 import AuthenticationServices
 
-/// Email, optional sources, then a traveler-reviewed profile. Guest use remains available.
+/// Email sign-in and account settings. Optional sources stay in account settings.
 @MainActor
 struct AccountSetupView: View {
     @Environment(\.dismiss) private var dismiss
     let isSettings: Bool
+    let reauthenticate: Bool
     let onComplete: () -> Void
     @State private var account = EmailAccountService.shared
     @State private var authorization = GoogleAccountAuthorization()
@@ -23,16 +24,20 @@ struct AccountSetupView: View {
     @State private var allowsMail = false
     @State private var aiConsent = false
     @State private var working = false
+    @State private var syncDisclosureReady = false
     @State private var notice: String?
     @State private var isError = false
     @State private var suggestion: String?
     @State private var task: Task<Void, Never>?
+    @FocusState private var focus: Field?
     private let client = TravelerHarnessClient()
 
     private enum Stage: Int { case email, connections, profile, welcome }
+    private enum Field { case email, code, password }
 
-    init(isSettings: Bool = false, onComplete: @escaping () -> Void = {}) {
+    init(isSettings: Bool = false, reauthenticate: Bool = false, onComplete: @escaping () -> Void = {}) {
         self.isSettings = isSettings
+        self.reauthenticate = reauthenticate
         self.onComplete = onComplete
     }
 
@@ -47,29 +52,98 @@ struct AccountSetupView: View {
         .task {
             if let identity = account.identity {
                 email = identity.email
-                stage = isSettings ? .profile : .connections
-                await loadProfile()
+                if !reauthenticate {
+                    stage = isSettings ? .profile : .welcome
+                    if isSettings { await loadProfile() }
+                }
             }
-            capabilities = try? await client.capabilities()
+            if stage == .email, let recipient = account.codeSentTo { email = recipient }
+            if stage != .email { capabilities = try? await client.capabilities() }
         }
-        .onDisappear { task?.cancel(); password = ""; code = "" }
+        .onDisappear {
+            task?.cancel(); password = ""; code = ""
+            if stage == .email && account.codeSentTo != nil { account.resetCode() }
+        }
     }
 
     private var setupContent: some View {
+        Group {
+            if stage == .email { signInContent }
+            else { profileContent }
+        }
+        .foregroundStyle(CompanionHomeStyle.ink)
+        .navigationTitle(isSettings && stage != .email ? accountText("account.settings.title") : "")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var signInContent: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                HStack {
-                    Text(accountText("account.step.\(stage.rawValue)"))
-                        .font(.caption.weight(.semibold)).tracking(1.5)
+            VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(accountText(account.codeSentTo == nil ? "account.signInTitle" : "account.codeTitle"))
+                        .font(.system(.largeTitle, design: .serif))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(signInSubtitle)
+                        .font(.subheadline)
                         .foregroundStyle(CompanionHomeStyle.secondaryInk)
-                    Spacer()
-                    if !isSettings {
-                        Button(accountText("account.later")) { stage = .welcome }
-                            .font(.subheadline).disabled(working || account.isWorking)
-                            .accessibilityIdentifier("account.later")
-                    }
+                        .fixedSize(horizontal: false, vertical: true)
                 }.padding(.top, 28)
 
+                VStack(alignment: .leading, spacing: 12) {
+                    emailFields
+                    noticeLine
+                    primaryButton
+                    if account.codeSentTo != nil { codeActions }
+                }
+
+                if account.codeSentTo == nil {
+                    if !reauthenticate && FootprintRecorder.shared.hasUnownedPendingFootprints {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Divider()
+                            Label(accountText("account.footprintDisclosure"), systemImage: "icloud.and.arrow.up")
+                                .font(.footnote)
+                                .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    Button(accountText(usesPassword ? "account.useCode" : "account.usePassword")) {
+                        account.resetCode(); usesPassword.toggle(); notice = nil; password = ""; code = ""
+                        focus = usesPassword && !email.isEmpty ? .password : .email
+                    }
+                    .font(.subheadline)
+                    .frame(minHeight: 44)
+                    .disabled(working || account.isWorking)
+                    .accessibilityIdentifier("account.credentialMode")
+                }
+                if !isSettings {
+                    Button(accountText("account.guest")) { stage = .welcome }
+                        .font(.subheadline)
+                        .frame(minHeight: 44)
+                        .disabled(working || account.isWorking)
+                        .accessibilityIdentifier("account.guest")
+                }
+            }
+            .padding(.horizontal, 24).padding(.bottom, 28)
+            .frame(maxWidth: 480, alignment: .leading).frame(maxWidth: .infinity)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .task {
+            if !reauthenticate { await FootprintRecorder.shared.preloadLocalSyncDisclosure() }
+            syncDisclosureReady = true
+        }
+    }
+
+    private var signInSubtitle: String {
+        if let recipient = account.codeSentTo {
+            return String(format: accountText("account.codeRecipient"), recipient)
+        }
+        return accountText(usesPassword ? "account.passwordSubtitle" : "account.signInSubtitle")
+    }
+
+    private var profileContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(accountText("account.title.\(stage.rawValue)"))
                         .font(.system(.largeTitle, design: .serif)).fixedSize(horizontal: false, vertical: true)
@@ -78,17 +152,11 @@ struct AccountSetupView: View {
                         .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk).lineSpacing(5)
                 }
                 switch stage {
-                case .email: emailFields
+                case .email, .welcome: EmptyView()
                 case .connections: connectionFields
                 case .profile: profileFields
-                case .welcome: EmptyView()
                 }
-                if let notice {
-                    Text(notice).font(.footnote).lineSpacing(4)
-                        .foregroundStyle(isError ? Color.red : CompanionHomeStyle.secondaryInk)
-                        .accessibilityIdentifier("account.notice")
-                        .accessibilityAddTraits(.updatesFrequently)
-                }
+                noticeLine
                 if let suggestion {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(accountText("account.suggestion.title")).font(.headline)
@@ -97,49 +165,81 @@ struct AccountSetupView: View {
                     }.padding(20).background(CompanionHomeStyle.incoming, in: RoundedRectangle(cornerRadius: 20))
                         .accessibilityIdentifier("account.suggestion")
                 }
-            }.padding(.horizontal, 28).padding(.bottom, 28).frame(maxWidth: 560, alignment: .leading)
+            }.padding(.horizontal, 24).padding(.vertical, 24).frame(maxWidth: 560, alignment: .leading)
                 .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom) { footer }
-        .foregroundStyle(CompanionHomeStyle.ink)
-        .navigationTitle(isSettings ? accountText("account.settings.title") : "")
-        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    @ViewBuilder private var noticeLine: some View {
+        if let notice {
+            Text(notice).font(.footnote).lineSpacing(4)
+                .foregroundStyle(isError ? Color.red : CompanionHomeStyle.secondaryInk)
+                .accessibilityIdentifier("account.notice")
+                .accessibilityAddTraits(.updatesFrequently)
+        }
     }
 
     private var emailFields: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            inputLabel("account.email")
-            TextField(accountText("account.email.placeholder"), text: $email)
-                .textContentType(.emailAddress).keyboardType(.emailAddress)
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
-                .accountInput().accessibilityIdentifier("account.email")
-                .disabled(account.codeSentTo != nil || working)
-            if usesPassword {
-                SecureField(accountText("account.password"), text: $password)
-                    .textContentType(.password).accountInput().accessibilityIdentifier("account.password")
-            } else if account.codeSentTo != nil {
-                Text(accountText("account.code.sent")).font(.footnote).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 8) {
+            if account.codeSentTo != nil {
+                inputLabel("account.code")
                 TextField(accountText("account.code"), text: $code)
                     .textContentType(.oneTimeCode).keyboardType(.numberPad)
+                    .focused($focus, equals: .code)
                     .accountInput().accessibilityIdentifier("account.code")
-                HStack(spacing: 20) {
-                    Button(accountText("account.changeEmail")) {
-                        account.resetCode(); code = ""; notice = nil
-                    }.accessibilityIdentifier("account.changeEmail")
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        Button(accountText("account.resendCode")) {
-                            run { try await account.requestCode(email: email); code = "" }
-                        }.disabled(context.date.timeIntervalSince(account.lastCodeSentAt ?? .distantPast) < 60)
-                    }
-                }.font(.subheadline).disabled(working || account.isWorking)
+                    .disabled(working)
+            } else {
+                inputLabel("account.email")
+                TextField(accountText("account.email.placeholder"), text: $email)
+                    .textContentType(.emailAddress).keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .focused($focus, equals: .email)
+                    .submitLabel(usesPassword ? .next : .go)
+                    .onSubmit { if usesPassword { focus = .password } else { performPrimary() } }
+                    .accountInput().accessibilityIdentifier("account.email")
+                    .disabled(working || reauthenticate)
+                if usesPassword {
+                    inputLabel("account.password")
+                    SecureField(accountText("account.password"), text: $password)
+                        .textContentType(.password)
+                        .focused($focus, equals: .password)
+                        .submitLabel(.go).onSubmit(performPrimary)
+                        .accountInput().accessibilityIdentifier("account.password")
+                        .disabled(working)
+                }
             }
-            Button(accountText(usesPassword ? "account.useCode" : "account.usePassword")) {
-                account.resetCode(); usesPassword.toggle(); notice = nil; password = ""; code = ""
-            }.font(.subheadline).disabled(working || account.isWorking)
-            Text(accountText("account.email.disclosure")).font(.footnote)
-                .foregroundStyle(CompanionHomeStyle.secondaryInk).lineSpacing(5)
         }
+    }
+
+    private var codeActions: some View {
+        let layout = AnyLayout(HStackLayout(alignment: .center, spacing: 16))
+        let stacked = AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+        return ViewThatFits(in: .horizontal) {
+            codeActions(using: layout)
+            codeActions(using: stacked)
+        }
+    }
+
+    private func codeActions(using layout: AnyLayout) -> some View {
+        layout {
+            if !reauthenticate {
+                Button(accountText("account.changeEmail")) {
+                    account.resetCode(); code = ""; notice = nil; focus = .email
+                }.accessibilityIdentifier("account.changeEmail").frame(minHeight: 44)
+            }
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let remaining = max(0, Int(ceil(60 - context.date.timeIntervalSince(account.lastCodeSentAt ?? .distantPast))))
+                Button(remaining == 0 ? accountText("account.resendCode") : String(format: accountText("account.resendIn"), remaining)) {
+                    run { try await account.requestCode(email: email); code = ""; focus = .code }
+                }
+                .disabled(remaining > 0)
+                .accessibilityIdentifier("account.resendCode")
+                .frame(minHeight: 44)
+            }
+        }
+        .font(.subheadline).disabled(working || account.isWorking)
     }
 
     private var connectionFields: some View {
@@ -220,40 +320,54 @@ struct AccountSetupView: View {
 
     private var footer: some View {
         VStack(spacing: 12) {
-            Button {
-                switch stage {
-                case .email: run { try await authenticate() }
-                case .connections: stage = .profile; notice = nil
-                case .profile:
-                    run {
-                        try await saveProfile()
-                        if isSettings { dismiss() } else { stage = .welcome }
-                    }
-                case .welcome: onComplete()
-                }
-            } label: {
-                HStack {
-                    if working || account.isWorking { ProgressView().tint(CompanionHomeStyle.paper) }
-                    Text(primaryTitle).font(.body.weight(.medium))
-                }.frame(maxWidth: .infinity, minHeight: 52)
-                    .foregroundStyle(CompanionHomeStyle.paper)
-                    .background(CompanionHomeStyle.ink, in: Capsule())
-            }.disabled(working || account.isWorking || (stage == .profile && profile == nil))
-                .accessibilityIdentifier("account.continue")
-            if stage == .email && !isSettings {
-                Button(accountText("account.guest")) { stage = .welcome }
-                    .font(.subheadline).disabled(working || account.isWorking)
-                    .accessibilityIdentifier("account.guest")
-            } else if stage == .profile && profile == nil {
+            primaryButton
+            if stage == .profile && profile == nil {
                 Button(accountText("account.retry")) { run { await loadProfile() } }
             }
-        }.padding(.horizontal, 28).padding(.vertical, 18).frame(maxWidth: 560).frame(maxWidth: .infinity)
+        }.padding(.horizontal, 24).padding(.vertical, 18).frame(maxWidth: 560).frame(maxWidth: .infinity)
             .background(CompanionHomeStyle.paper)
+    }
+
+    private var primaryButton: some View {
+        Button(action: performPrimary) {
+            HStack(spacing: 10) {
+                if working || account.isWorking { ProgressView().tint(CompanionHomeStyle.paper) }
+                Text(primaryTitle).font(.body.weight(.semibold))
+                    .multilineTextAlignment(.center)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .foregroundStyle(CompanionHomeStyle.paper)
+            .background(CompanionHomeStyle.accent, in: .rect(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .opacity(primaryActionUnavailable && !working ? 0.58 : 1)
+        .disabled(primaryActionUnavailable)
+        .accessibilityIdentifier("account.continue")
+    }
+
+    private var primaryActionUnavailable: Bool {
+        working || account.isWorking || (stage == .email && !syncDisclosureReady) || (stage == .profile && profile == nil)
+    }
+
+    private func performPrimary() {
+        guard !primaryActionUnavailable else { return }
+        switch stage {
+        case .email: run { try await authenticate() }
+        case .connections: stage = .profile; notice = nil
+        case .profile:
+            run {
+                try await saveProfile()
+                if isSettings { dismiss() } else { stage = .welcome }
+            }
+        case .welcome: onComplete()
+        }
     }
 
     private var primaryTitle: String {
         switch stage {
-        case .email: return accountText(usesPassword ? "account.signIn" : (account.codeSentTo == nil ? "account.sendCode" : "account.verify"))
+        case .email: return accountText(usesPassword || account.codeSentTo != nil ? "account.signIn" : "account.sendCode")
         case .connections: return accountText(profile?.google.connected == true ? "account.next" : "account.google.skip")
         case .profile: return accountText(isSettings ? "account.save" : "account.saveContinue")
         case .welcome: return accountText("account.next")
@@ -276,7 +390,10 @@ struct AccountSetupView: View {
         guard !working else { return }
         notice = nil; isError = false; working = true
         task = Task { @MainActor in
-            defer { working = false; task = nil }
+            defer {
+                if Task.isCancelled && account.codeSentTo != nil { account.resetCode() }
+                working = false; task = nil
+            }
             do { try await operation() }
             catch is CancellationError { }
             catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
@@ -289,11 +406,19 @@ struct AccountSetupView: View {
     }
 
     private func authenticate() async throws {
-        if usesPassword { try await account.signIn(email: email, password: password); password = "" }
-        else if account.codeSentTo != nil { try await account.verifyCode(code); code = "" }
-        else { try await account.requestCode(email: email); return }
-        stage = .connections
-        await loadProfile()
+        if usesPassword {
+            try await account.signIn(email: email, password: password)
+            password = ""
+        } else if account.codeSentTo != nil {
+            try await account.verifyCode(code)
+            code = ""
+        } else {
+            try await account.requestCode(email: email)
+            focus = .code
+            return
+        }
+        focus = nil
+        if isSettings { dismiss() } else { stage = .welcome }
     }
 
     private func loadProfile() async {
@@ -327,7 +452,9 @@ struct AccountSetupView: View {
 
 private extension View {
     func accountInput() -> some View {
-        padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background(CompanionHomeStyle.incoming, in: RoundedRectangle(cornerRadius: 14))
+        padding(.horizontal, 14).padding(.vertical, 11)
+            .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+            .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 12))
+            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(CompanionHomeStyle.line) }
     }
 }

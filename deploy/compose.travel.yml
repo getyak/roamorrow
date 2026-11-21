@@ -17,6 +17,7 @@ x-api: &api
   environment:
     PORT: "8080"
     HARNESS_MIGRATIONS_DIR: /app/migrations/harness
+    HARNESS_FOOTPRINT_OAUTH_ORIGIN: "${TRAVEL_PUBLIC_ORIGIN:-}"
   mem_limit: 256m
   cpus: 1
   read_only: true

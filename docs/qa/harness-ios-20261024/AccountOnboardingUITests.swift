@@ -24,6 +24,9 @@ final class AccountOnboardingUITests: XCTestCase {
     }
 
     func test01InvalidEmailKeepsTheRealEntryRecoverable() {
+        XCTAssertTrue(app.staticTexts["登录 Roamorrow"].exists)
+        XCTAssertFalse(app.switches["account.calendar"].exists)
+        XCTAssertFalse(app.switches["account.mail"].exists)
         capture("email-entry-zh")
         let field = app.textFields["account.email"]
         field.tap(); field.typeText("not-an-email")
@@ -45,11 +48,12 @@ final class AccountOnboardingUITests: XCTestCase {
     }
 
     func test03ExistingAccountPasswordIsSecureAndOptional() {
-        app.buttons["已有账户？用密码登录"].tap()
+        let credentialMode = app.buttons["account.credentialMode"]
+        credentialMode.tap()
         XCTAssertTrue(app.secureTextFields["account.password"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["account.guest"].exists)
         capture("existing-account-password-entry")
-        app.buttons["改用邮箱验证码"].tap()
+        credentialMode.tap()
         XCTAssertFalse(app.secureTextFields["account.password"].exists)
         XCTAssertTrue(app.textFields["account.email"].exists)
     }
