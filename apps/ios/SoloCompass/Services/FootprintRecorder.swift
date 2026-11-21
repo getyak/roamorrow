@@ -359,6 +359,18 @@ final class FootprintDisk {
     }
 }
 
+struct FootprintCloudStatus: Decodable {
+    let trackPoints: Int
+    let visits: Int
+    let favoritePhotos: Int
+    let latestReceivedAtMs: Int64?
+    let agentAccess: Bool
+
+    var latestUpload: Date? {
+        latestReceivedAtMs.map { Date(timeIntervalSince1970: Double($0) / 1_000) }
+    }
+}
+
 @MainActor @Observable
 final class FootprintRecorder: NSObject {
     static let shared = FootprintRecorder()
@@ -372,6 +384,7 @@ final class FootprintRecorder: NSObject {
     private(set) var syncFailed = false
     private(set) var storageFailed = false
     private(set) var lastSync: Date?
+    private(set) var grantRevision = 0
     private(set) var revision = 0
     private(set) var scopeNeedsSetup = false
     private let manager = CLLocationManager()
@@ -387,13 +400,16 @@ final class FootprintRecorder: NSObject {
     private var segment = UUID()
     private var lastPoint: CLLocation?
     private var syncing: Task<Void, Never>?
+    private var syncID: UUID?
+    private var retryTask: Task<Void, Never>?
     private var scanning: Task<Void, Never>?
     private var photoScanID: UUID?
     private var needsPhotoRescan = false
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
 
     private var pref: String { "footprints.v1." + scope }
-    var hasAccount: Bool { account.identity != nil }
+    var accountID: String? { account.identity?.userID }
+    var hasAccount: Bool { accountID != nil }
     var importingFavorites: Bool { scanning != nil }
     var endpoint: URL? {
         Secrets.resolvedHarnessBaseURL().flatMap { TravelerHarnessClient.validatedOrigin($0.absoluteString) }?
@@ -437,7 +453,13 @@ final class FootprintRecorder: NSObject {
         photosAuthorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         openDiskIfNeeded()
         reconcileLocation()
-        if foreground { scanFavorites(); sync() } else { cancelPhotoScan() }
+        if foreground {
+            scanFavorites()
+            sync()
+        } else {
+            cancelPhotoScan()
+            cancelRetry()
+        }
     }
 
     func deferSetup() {
@@ -446,6 +468,7 @@ final class FootprintRecorder: NSObject {
     }
 
     func enable(favorites: Bool, cloud: Bool) {
+        guard accountID == boundOwner, !scope.isEmpty else { return }
         deferSetup()
         isEnabled = true
         hasStarted = true
@@ -471,10 +494,16 @@ final class FootprintRecorder: NSObject {
     }
 
     func setCloud(_ enabled: Bool) {
+        guard accountID == boundOwner, !scope.isEmpty else { return }
         cloudEnabled = enabled && hasAccount
         UserDefaults.standard.set(cloudEnabled, forKey: pref + ".cloud")
         retryAfter = nil
-        if cloudEnabled { sync() } else { cancelSync() }
+        if cloudEnabled {
+            syncNow()
+        } else {
+            cancelSync()
+            syncFailed = false
+        }
     }
 
     func requestAlways() { manager.requestAlwaysAuthorization() }
@@ -587,10 +616,12 @@ final class FootprintRecorder: NSObject {
 
     private func record(samples: [CLLocation]) {
         guard isEnabled, isRunning, account.identity?.userID == boundOwner else { return }
+        let now = Date()
         for point in samples.sorted(by: { $0.timestamp < $1.timestamp }) {
+            let age = now.timeIntervalSince(point.timestamp)
             guard point.horizontalAccuracy >= 0, point.horizontalAccuracy <= 100,
                   CLLocationCoordinate2DIsValid(point.coordinate),
-                  abs(point.timestamp.timeIntervalSinceNow) < 15 * 60 else { continue }
+                  age > -10 * 60, age < 15 * 60 else { continue }
             if let lastPoint {
                 let elapsed = point.timestamp.timeIntervalSince(lastPoint.timestamp)
                 let distance = point.distance(from: lastPoint)
@@ -763,7 +794,22 @@ final class FootprintRecorder: NSObject {
                            digest[8], digest[9], digest[10], digest[11], digest[12], digest[13], digest[14], digest[15]))
     }
 
+    private func cancelRetry() {
+        retryTask?.cancel()
+        retryTask = nil
+    }
+
+    func syncNow() {
+        guard cloudEnabled, hasAccount, accountID == boundOwner else { return }
+        cancelRetry()
+        retryAfter = nil
+        openDiskIfNeeded()
+        sync()
+    }
+
     private func cancelSync() {
+        cancelRetry()
+        syncID = nil
         syncing?.cancel()
         syncing = nil
         isSyncing = false
@@ -777,30 +823,53 @@ final class FootprintRecorder: NSObject {
         }
     }
 
+    private func scheduleRetry(at date: Date) {
+        guard foreground, retryTask == nil else { return }
+        let owner = boundOwner
+        retryTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(max(0, date.timeIntervalSinceNow))) }
+            catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.retryTask = nil
+            guard self.foreground, self.accountID == owner else { return }
+            self.sync()
+        }
+    }
+
     private func sync() {
-        guard cloudEnabled, syncing == nil, let disk, hasAccount,
-              retryAfter.map({ $0 <= Date() }) ?? true else { return }
-        let scope = scope
+        guard cloudEnabled, syncing == nil, let disk, hasAccount, accountID == boundOwner else { return }
+        if let retryAfter, retryAfter > Date() {
+            scheduleRetry(at: retryAfter)
+            return
+        }
+        cancelRetry()
+        let id = UUID()
+        syncID = id
         backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Footprint sync") { [weak self] in
-            Task { @MainActor in self?.cancelSync() }
+            Task { @MainActor in
+                guard self?.syncID == id else { return }
+                self?.cancelSync()
+            }
         }
         isSyncing = true
         syncing = Task { [weak self] in
             guard let self else { return }
             defer {
-                if self.scope == scope, !Task.isCancelled {
+                if self.syncID == id {
+                    self.syncID = nil
                     self.syncing = nil
                     self.endBackgroundTime()
                     self.isSyncing = false
                 }
             }
             do {
-                while !Task.isCancelled, self.scope == scope, self.cloudEnabled {
+                while !Task.isCancelled, self.syncID == id, self.cloudEnabled {
                     let batch = try disk.outbox()
                     guard !batch.isEmpty else { break }
-                    _ = try await self.request("sync", method: "POST", body: JSONEncoder().encode(["records": batch]))
+                    let response = try await self.request("sync", method: "POST", body: JSONEncoder().encode(["records": batch]))
+                    try Self.validateAcknowledgement(response, expected: batch.count)
                     try Task.checkCancellation()
-                    guard self.scope == scope, self.cloudEnabled else { break }
+                    guard self.syncID == id, self.cloudEnabled else { break }
                     try disk.acknowledge(batch)
                     self.lastSync = Date()
                     UserDefaults.standard.set(self.lastSync, forKey: self.pref + ".sync")
@@ -808,29 +877,52 @@ final class FootprintRecorder: NSObject {
                     self.retryAfter = nil
                 }
             } catch {
-                if !Task.isCancelled, self.scope == scope {
+                if !Task.isCancelled, self.syncID == id {
                     self.syncFailed = true
-                    self.retryAfter = Date().addingTimeInterval(30)
+                    let retry = Date().addingTimeInterval(30)
+                    self.retryAfter = retry
+                    self.scheduleRetry(at: retry)
                 }
             }
         }
+    }
+
+    nonisolated static func validateAcknowledgement(_ data: Data, expected: Int) throws {
+        struct Acknowledgement: Decodable { let received: Int }
+        guard try JSONDecoder().decode(Acknowledgement.self, from: data).received == expected else {
+            throw URLError(.badServerResponse)
+        }
+    }
+
+    func cloudStatus() async throws -> FootprintCloudStatus {
+        let data = try await request("status", method: "GET")
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(FootprintCloudStatus.self, from: data)
     }
 
     func issueGrant(raw: Bool, previews: Bool) async throws -> String {
         let body = try JSONEncoder().encode(["raw_tracks": raw, "photo_previews": previews])
         let data = try await request("grant", method: "POST", body: body)
         struct Grant: Decodable { let token: String }
-        return try JSONDecoder().decode(Grant.self, from: data).token
+        let token = try JSONDecoder().decode(Grant.self, from: data).token
+        grantRevision += 1
+        return token
     }
 
-    func revokeGrant() async throws { _ = try await request("grant", method: "DELETE") }
+    func revokeGrant() async throws {
+        _ = try await request("grant", method: "DELETE")
+        grantRevision += 1
+    }
 
     private func request(_ path: String, method: String, body: Data? = nil) async throws -> Data {
         guard let base = Secrets.resolvedHarnessBaseURL().flatMap({ TravelerHarnessClient.validatedOrigin($0.absoluteString) }),
               let owner = account.identity, owner.userID == boundOwner else { throw URLError(.userAuthenticationRequired) }
+        let generation = account.identityGeneration
         let token = try await account.accessToken()
         try Task.checkCancellation()
-        guard account.identity == owner else { throw CancellationError() }
+        guard account.identity == owner, boundOwner == owner.userID,
+              account.identityGeneration == generation else { throw CancellationError() }
         var request = URLRequest(url: base.appendingPathComponent("v1/footprints").appendingPathComponent(path), timeoutInterval: 20)
         request.httpMethod = method
         request.httpBody = body
@@ -838,7 +930,8 @@ final class FootprintRecorder: NSObject {
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         let (data, response) = try await transport.data(for: request)
         try Task.checkCancellation()
-        guard account.identity == owner, let response = response as? HTTPURLResponse,
+        guard account.identity == owner, account.identityGeneration == generation else { throw CancellationError() }
+        guard let response = response as? HTTPURLResponse,
               (200..<300).contains(response.statusCode) else { throw URLError(.badServerResponse) }
         return data
     }

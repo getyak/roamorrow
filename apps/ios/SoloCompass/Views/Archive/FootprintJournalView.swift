@@ -493,12 +493,10 @@ struct FootprintJournalView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(t("done")) { dismiss() }
                 }
-                if recorder.hasStarted {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button(t("recordSettings"), systemImage: "slider.horizontal.3") { showingSettings = true }
-                            .labelStyle(.iconOnly)
-                            .accessibilityIdentifier("footprints.recordSettings")
-                    }
+                ToolbarItem(placement: .primaryAction) {
+                    Button(t("recordSettings"), systemImage: "slider.horizontal.3") { showingSettings = true }
+                        .labelStyle(.iconOnly)
+                        .accessibilityIdentifier("footprints.recordSettings")
                 }
             }
             .sheet(item: $namingStop) { entry in
@@ -865,11 +863,14 @@ struct FootprintJournalView: View {
                         .padding(.horizontal, 14)
                         .padding(.bottom, 14)
                 } else {
-                    Text(t("deviceOnly"))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 14)
-                        .padding(.bottom, 14)
+                    NavigationLink {
+                        AccountSetupView(isSettings: true)
+                    } label: {
+                        Label(t("signIn"), systemImage: "envelope")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(14)
+                    .accessibilityIdentifier("footprints.signIn")
                 }
             }
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 20))
@@ -1095,6 +1096,18 @@ private extension FootprintRecorder {
 private struct FootprintSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var recorder = FootprintRecorder.shared
+    @State private var status: FootprintCloudStatus?
+    @State private var statusOwner: String?
+    @State private var statusUnavailable = false
+    @State private var statusRefresh = 0
+
+    private struct StatusQuery: Equatable {
+        let scope: String
+        let owner: String?
+        let lastSync: Date?
+        let grantRevision: Int
+        let refresh: Int
+    }
 
     private func t(_ key: String) -> String { FootprintText.text(key) }
 
@@ -1140,8 +1153,13 @@ private struct FootprintSettingsView: View {
                         Text(t("cloudDetail")).font(.footnote).foregroundStyle(.secondary)
                         if recorder.isSyncing { ProgressView(t("syncing")) }
                         if recorder.syncFailed { Text(t("syncError")).foregroundStyle(.secondary) }
-                        if let lastSync = recorder.lastSync {
-                            LabeledContent(t("lastSync"), value: lastSync.formatted(date: .abbreviated, time: .shortened))
+                        if recorder.cloudEnabled {
+                            Button(t("syncNow")) {
+                                recorder.syncNow()
+                                statusRefresh += 1
+                            }
+                            .disabled(recorder.isSyncing)
+                            .accessibilityIdentifier("footprints.syncNow")
                         }
                         NavigationLink {
                             FootprintConnectionView()
@@ -1151,9 +1169,34 @@ private struct FootprintSettingsView: View {
                         .accessibilityIdentifier("footprints.agentLink")
                     } else {
                         Label(t("deviceOnly"), systemImage: "iphone")
-                        Text(t("signIn")).font(.footnote).foregroundStyle(.secondary)
+                        NavigationLink {
+                            AccountSetupView(isSettings: true)
+                        } label: {
+                            Text(t("signIn"))
+                        }
+                        .accessibilityIdentifier("footprints.signIn")
                     }
                 }
+                if let owner = recorder.accountID, owner == statusOwner {
+                    Section(t("cloudHistory")) {
+                        if let status {
+                            LabeledContent(t("cloudTrackPoints"), value: status.trackPoints.formatted())
+                            LabeledContent(t("cloudVisits"), value: status.visits.formatted())
+                            LabeledContent(t("cloudPhotos"), value: status.favoritePhotos.formatted())
+                            if let received = status.latestUpload {
+                                LabeledContent(t("lastSync"), value: received.formatted(date: .abbreviated, time: .shortened))
+                            }
+                            if status.agentAccess { Text(t("grantActive")) }
+                        } else if statusUnavailable {
+                            Button(t("retryCloudStatus")) { statusRefresh += 1 }
+                        }
+                    }
+                    .accessibilityIdentifier("footprints.cloudHistory")
+                }
+            }
+            .task(id: StatusQuery(scope: recorder.historyScope, owner: recorder.accountID, lastSync: recorder.lastSync,
+                                  grantRevision: recorder.grantRevision, refresh: statusRefresh)) {
+                await refreshCloudStatus()
             }
             .tint(FootprintStyle.accent)
             .navigationTitle(t("recordSettings"))
@@ -1164,6 +1207,26 @@ private struct FootprintSettingsView: View {
                         .accessibilityIdentifier("footprints.settingsDone")
                 }
             }
+        }
+    }
+
+    private func refreshCloudStatus() async {
+        let owner = recorder.accountID
+        if statusOwner != owner {
+            status = nil
+            statusUnavailable = false
+            statusOwner = owner
+        }
+        guard let owner else { return }
+        do {
+            let value = try await recorder.cloudStatus()
+            guard !Task.isCancelled, recorder.accountID == owner else { return }
+            status = value
+            statusUnavailable = false
+        } catch {
+            guard !Task.isCancelled, recorder.accountID == owner else { return }
+            status = nil
+            statusUnavailable = true
         }
     }
 
@@ -1182,6 +1245,7 @@ private struct FootprintConnectionView: View {
     @State private var raw = false
     @State private var previews = false
     @State private var token: String?
+    @State private var tokenOwner: String?
     @State private var message: String?
     @State private var operation: Operation?
     @State private var working = false
@@ -1215,7 +1279,7 @@ private struct FootprintConnectionView: View {
                 Toggle(t("previews"), isOn: $previews)
             }
             Section {
-                if let token {
+                if let token, tokenOwner == service.accountID {
                     Button(t("copyToken"), systemImage: "key") {
                         UIPasteboard.general.setItems([["public.utf8-plain-text": token]], options: [
                             .localOnly: true, .expirationDate: Date().addingTimeInterval(300)
@@ -1229,14 +1293,20 @@ private struct FootprintConnectionView: View {
                 if working { ProgressView() }
                 if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
             } footer: {
-                if token != nil { Text(t("tokenDetail")) }
+                if token != nil, tokenOwner == service.accountID { Text(t("tokenDetail")) }
             }
             Section {
                 Button(t("revoke"), role: .destructive) { operation = .revoke }
                     .accessibilityIdentifier("footprints.revokeGrant")
             }
         }
-        .disabled(working || service.endpoint == nil)
+        .disabled(working || service.endpoint == nil || !service.hasAccount)
+        .onChange(of: service.accountID) { _, _ in
+            token = nil
+            tokenOwner = nil
+            message = nil
+            operation = nil
+        }
         .navigationTitle(t("agent"))
         .navigationBarTitleDisplayMode(.inline)
         .alert(item: $operation) { action in
@@ -1250,22 +1320,29 @@ private struct FootprintConnectionView: View {
     }
 
     private func perform(_ action: Operation) {
+        guard let owner = service.accountID else { return }
         working = true
         message = nil
         Task {
             defer { working = false }
+            guard service.accountID == owner else { return }
             do {
                 switch action {
                 case .issue:
-                    token = try await service.issueGrant(raw: raw, previews: previews)
+                    let issued = try await service.issueGrant(raw: raw, previews: previews)
+                    guard service.accountID == owner else { return }
+                    token = issued
+                    tokenOwner = owner
                     message = t("grantReady")
                 case .revoke:
                     try await service.revokeGrant()
+                    guard service.accountID == owner else { return }
                     token = nil
+                    tokenOwner = nil
                     message = t("revoked")
                 }
             } catch {
-                message = t("connectionError")
+                if service.accountID == owner { message = t("connectionError") }
             }
         }
     }

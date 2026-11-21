@@ -67,6 +67,12 @@ final class FootprintEntryTests: XCTestCase {
         XCTAssertNil(try disk.visit(id: tombstone.id))
     }
 
+    func testSyncAcknowledgementMustCoverTheWholeBatch() throws {
+        try FootprintRecorder.validateAcknowledgement(Data(#"{"received":2}"#.utf8), expected: 2)
+        XCTAssertThrowsError(try FootprintRecorder.validateAcknowledgement(Data(#"{"received":1}"#.utf8), expected: 2))
+        XCTAssertThrowsError(try FootprintRecorder.validateAcknowledgement(Data(#"{"ok":true}"#.utf8), expected: 2))
+    }
+
     func testDurationOnlyAppearsAtTenMinutes() {
         var visit = FootprintEntry(kind: .visit, at: 1_000)
         XCTAssertNil(visit.displayedMinutes)
