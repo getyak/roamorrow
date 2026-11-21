@@ -363,7 +363,7 @@ private struct CompanionNearbyMap: View {
             }
             mapUserLocation
         }
-        .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
+        .mapStyle(MapStyleChoice.standard.mapStyle)
         .accessibilityIdentifier("companion.nearby.map")
         .onMapCameraChange(frequency: .continuous) { context in
             guard isActive, !footprintsActive else { return }
@@ -489,7 +489,7 @@ private struct CompanionNearbyMap: View {
             }
             mapUserLocation
         }
-        .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
+        .mapStyle(MapStyleChoice.standard.mapStyle)
         .accessibilityIdentifier("companion.map.footprintLayer")
         .onMapCameraChange(frequency: .continuous) { context in
             guard isActive, footprintsActive, lastFootprintCamera != context.camera else { return }

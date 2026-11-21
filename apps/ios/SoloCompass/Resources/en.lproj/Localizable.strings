@@ -3235,7 +3235,14 @@
 "account.passwordSubtitle" = "Use the password for your Roamorrow account.";
 "account.codeTitle" = "Enter your code";
 "account.codeRecipient" = "We sent a code to %@.";
-"account.footprintDisclosure" = "Footprints on this iPhone sync to this account when you sign in.";
+"account.footprintDisclosure" = "Footprints stay on this iPhone unless you turn on cloud sync in Footprints settings.";
+"account.delete.title" = "Delete account";
+"account.delete.submit" = "Request deletion";
+"account.delete.detail" = "This requests permanent deletion of your Roamorrow account, synced footprints and other associated data. Connected apps will lose access. App Store subscriptions must be managed separately.";
+"account.delete.received" = "Deletion requested";
+"account.delete.receivedDetail" = "We aim to complete your request within 14 days and will email you when your account is deleted.";
+"account.delete.done" = "Done";
+"account.delete.subscriptions" = "Manage App Store subscriptions";
 
 "companion.tab.conversation" = "Conversation";
 

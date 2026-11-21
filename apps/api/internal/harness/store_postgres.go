@@ -40,6 +40,16 @@ func OpenHarnessDB(dsn string) (*sql.DB, error) {
 	return db, nil
 }
 
+func (s *PostgresStore) RequestAccountDeletion(ctx context.Context, owner Identity, now time.Time) (time.Time, error) {
+	var requestedAt time.Time
+	err := s.db.QueryRowContext(ctx, `
+		INSERT INTO harness.account_deletion_requests (user_id, email, requested_at)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (user_id) DO UPDATE SET email = EXCLUDED.email
+		RETURNING requested_at`, owner.ID, owner.Email, now).Scan(&requestedAt)
+	return requestedAt, err
+}
+
 func (s *PostgresStore) GetProfile(ctx context.Context, userID string) (Profile, error) {
 	var (
 		p     = Profile{UserID: userID}

@@ -69,6 +69,8 @@ type StateRecord struct {
 // The generation ("epoch") advances on every connect and disconnect; token
 // commits are compare-and-set against it and roll back on every failure.
 type Store interface {
+	RequestAccountDeletion(ctx context.Context, owner Identity, now time.Time) (time.Time, error)
+
 	// GetProfile returns the stored profile or ErrNotFound (caller then uses
 	// identity-derived defaults).
 	GetProfile(ctx context.Context, userID string) (Profile, error)

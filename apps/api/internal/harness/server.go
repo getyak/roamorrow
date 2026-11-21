@@ -74,6 +74,7 @@ func (s *Server) Register(r *gin.Engine) {
 	auth := h.Group("", s.AuthMiddleware)
 	auth.GET("/profile", s.handleGetProfile)
 	auth.PUT("/profile", s.handlePutProfile)
+	auth.POST("/account/deletion", s.handleRequestAccountDeletion)
 	auth.POST("/google/start", s.handleGoogleStart)
 	auth.DELETE("/google", s.handleGoogleDisconnect)
 	auth.GET("/context", s.handleContext)
@@ -190,6 +191,27 @@ func (s *Server) profileFor(c *gin.Context, ident Identity) (profileResponse, bo
 		}
 	}
 	return out, true
+}
+
+func (s *Server) handleRequestAccountDeletion(c *gin.Context) {
+	if c.Request.ContentLength != 0 {
+		var empty struct{}
+		if err := decodeStrict(c, &empty, 256); err != nil {
+			failJSON(c, http.StatusBadRequest, "invalid deletion request")
+			return
+		}
+	}
+	if s.store == nil {
+		failJSON(c, http.StatusServiceUnavailable, "database not configured")
+		return
+	}
+	ident, _ := IdentityFrom(c)
+	requestedAt, err := s.store.RequestAccountDeletion(c.Request.Context(), ident, s.now().UTC())
+	if err != nil {
+		failJSON(c, http.StatusServiceUnavailable, "store unavailable")
+		return
+	}
+	c.JSON(http.StatusAccepted, gin.H{"status": "pending", "requested_at": requestedAt.UTC()})
 }
 
 func (s *Server) handleGetProfile(c *gin.Context) {

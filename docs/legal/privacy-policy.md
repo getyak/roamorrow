@@ -46,7 +46,9 @@ Bot requests and the most recent typed or transcribed intent can remain in the r
 
 The iOS **Forget me** action resets the local AI memory snapshot and taste profile. It is not a cloud-account deletion action and does not erase every visit, capsule, conversation or recipient's copy. **Clear data** resets its listed local experience/preference data; it must not be interpreted as deleting all backend accounts or messages. Exported files and data already shared with someone else require separate handling.
 
-To request access, correction or deletion of account/backend personal data, email the private contact above. Include enough information to identify the relevant account or feature, but never a password, API key or identity document in an initial request. We may need to verify that the request concerns your information. Applicable legal retention exceptions and third-party copies may limit deletion; we will explain the applicable outcome. Deleting app data does not cancel an App Store subscription.
+Cloud sync for Footprints is off until you enable it in Footprints settings. It sends recorded locations, stops and favorite-photo thumbnails to your Roamorrow account. Connecting Codex separately authorizes it to read visit timestamps and available city or district information.
+
+For a verified Roamorrow email account, use **Delete account** in Account Settings to request permanent deletion. We aim to complete requests within 14 days and email you after completion. For other access, correction or deletion requests, use the private contact above. Include enough information to identify the relevant account or feature, but never a password, API key or identity document in an initial request. We may need to verify that the request concerns your information. Applicable legal retention exceptions and third-party copies may limit deletion; we will explain the applicable outcome. Deleting app data does not cancel an App Store subscription.
 
 ### 4. Your choices and rights
 
@@ -100,7 +102,9 @@ We will date policy revisions and make material changes available with an approp
 
 iOS 的**忘记我**操作会重置本地 AI 记忆快照与口味档案，不等于注销云端账号，也不会删除全部到访、胶囊、对话或接收者副本。**清除数据**只重置该功能列明的本地体验/偏好数据，不能理解为删除全部后端账号与消息。导出文件和已分享给他人的内容需单独处理。
 
-如需访问、更正或删除账号/后端个人数据，请通过顶部私密联系邮箱提出请求。提供足以定位相关账号或功能的信息即可，初次请求不要附上密码、API 密钥或身份证件。我们可能需要核实请求是否涉及你的信息；法律保留要求与第三方副本可能限制删除，我们会说明适用结果。删除应用数据不会取消 App Store 订阅。
+足迹云同步默认关闭。你在足迹设置中开启后，定位记录、停留及收藏照片缩略图会同步到 Roamorrow 账号。连接 Codex 需单独授权，它可读取停留时间及已有的城市或区县信息。
+
+已验证的 Roamorrow 邮箱账号可以在「账号设置」选择「删除账号」，申请永久删除。我们计划在 14 天内处理，并在删除完成后通过邮件通知。其他访问、更正或删除请求可通过顶部私密联系邮箱提出。提供足以定位相关账号或功能的信息即可，初次请求不要附上密码、API 密钥或身份证件。我们可能需要核实请求是否涉及你的信息；法律保留要求与第三方副本可能限制删除，我们会说明适用结果。删除应用数据不会取消 App Store 订阅。
 
 ### 4. 选择与权利
 

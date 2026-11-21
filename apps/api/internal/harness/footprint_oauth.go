@@ -46,7 +46,7 @@ var (
 
 func footprintOAuthOrigin(raw string) string {
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery ||
+	if err != nil || u.Host == "" || strings.ContainsRune(u.Host, '"') || u.User != nil || u.RawQuery != "" || u.ForceQuery ||
 		u.Fragment != "" || u.RawPath != "" || (u.Path != "" && u.Path != "/") {
 		return ""
 	}

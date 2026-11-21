@@ -200,6 +200,34 @@ final class EmailAccountServiceTests: XCTestCase {
         XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first?.value, "local")
     }
 
+    func testAccountDeletionUsesSignedInAccountAndRequiresPendingReceipt() async throws {
+        AccountTestURLProtocol.reset([
+            (200, try authResponse()),
+            (202, Data(#"{"status":"pending"}"#.utf8)),
+            (200, Data(#"{"status":"unexpected"}"#.utf8))
+        ])
+        let auth = service()
+        try await auth.signIn(email: "traveler@example.test", password: "synthetic")
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [AccountTestURLProtocol.self]
+        let client = TravelerHarnessClient(baseURL: URL(string: "https://harness.example.test"),
+            transport: URLSession(configuration: configuration), account: auth)
+
+        try await client.requestAccountDeletion()
+        let request = try XCTUnwrap(AccountTestURLProtocol.requests.last)
+        XCTAssertEqual(request.url?.path, "/v1/harness/account/deletion")
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer synthetic-access")
+        XCTAssertTrue(request.httpBody?.isEmpty ?? true)
+
+        do {
+            try await client.requestAccountDeletion()
+            XCTFail("An unexpected receipt must not confirm a request")
+        } catch TravelerHarnessClient.Failure.rejected {
+            // Expected.
+        }
+    }
+
     func testHarnessOriginRejectsCredentialsAndNonOriginComponents() {
         for raw in ["http://localhost:4437", "https://user:secret@example.test", "https://example.test/api",
                     "https://example.test?token=x", "https://example.test#fragment", "file:///tmp"] {

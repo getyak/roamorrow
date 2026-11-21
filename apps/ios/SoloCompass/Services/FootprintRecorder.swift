@@ -749,7 +749,7 @@ final class FootprintRecorder: NSObject {
             favoritesEnabled = false
             hasUnownedPendingFootprints = false
             hasUnclaimedHistory = false
-            cloudEnabled = owner != nil && (UserDefaults.standard.object(forKey: pref + ".cloud") as? Bool ?? true)
+            cloudEnabled = owner != nil && UserDefaults.standard.bool(forKey: pref + ".cloud")
             scopeNeedsSetup = false
             lastSync = nil
             photoIdentityScope = nil
@@ -921,7 +921,7 @@ final class FootprintRecorder: NSObject {
             hasStarted = defaults.bool(forKey: pref + ".started")
             isEnabled = defaults.bool(forKey: pref + ".enabled")
             favoritesEnabled = defaults.bool(forKey: pref + ".favorites")
-            cloudEnabled = hasAccount && (defaults.object(forKey: pref + ".cloud") as? Bool ?? true)
+            cloudEnabled = hasAccount && defaults.bool(forKey: pref + ".cloud")
             scopeNeedsSetup = !hasAccount && !defaults.bool(forKey: pref + ".setup")
             lastSync = defaults.object(forKey: pref + ".sync") as? Date
             storageFailed = false

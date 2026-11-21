@@ -15,12 +15,13 @@ import (
 // one-use OAuth states and the connection-generation disconnect invariant) so
 // tests never need a database, network or secrets.
 type memStore struct {
-	mu         sync.Mutex
-	profiles   map[string]Profile
-	tokens     map[string]StoredTokens
-	states     map[string]stateRow
-	generation map[string]int64
-	now        func() time.Time
+	mu               sync.Mutex
+	profiles         map[string]Profile
+	tokens           map[string]StoredTokens
+	states           map[string]stateRow
+	generation       map[string]int64
+	deletionRequests map[string]time.Time
+	now              func() time.Time
 }
 
 type stateRow struct {
@@ -31,15 +32,26 @@ type stateRow struct {
 
 func newMemStore() *memStore {
 	return &memStore{
-		profiles:   map[string]Profile{},
-		tokens:     map[string]StoredTokens{},
-		states:     map[string]stateRow{},
-		generation: map[string]int64{},
-		now:        time.Now,
+		profiles:         map[string]Profile{},
+		tokens:           map[string]StoredTokens{},
+		states:           map[string]stateRow{},
+		generation:       map[string]int64{},
+		deletionRequests: map[string]time.Time{},
+		now:              time.Now,
 	}
 }
 
 func (m *memStore) currentGen(userID string) int64 { return m.generation[userID] }
+
+func (m *memStore) RequestAccountDeletion(_ context.Context, owner Identity, now time.Time) (time.Time, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if saved, exists := m.deletionRequests[owner.ID]; exists {
+		return saved, nil
+	}
+	m.deletionRequests[owner.ID] = now
+	return now, nil
+}
 
 func (m *memStore) GetProfile(_ context.Context, userID string) (Profile, error) {
 	m.mu.Lock()

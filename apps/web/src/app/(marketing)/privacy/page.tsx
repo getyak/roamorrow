@@ -38,7 +38,7 @@ export const metadata: Metadata = {
 const COLLECT: [string, string][] = [
   [
     "Account and sync",
-    "Signing in and using sync sends account information and synced records to the configured Supabase backend. Local sample exploration does not require an account.",
+    "Signing in sends account information to our authentication service. Footprints stay on your device until you enable cloud sync, which saves recorded locations, stops and favorite-photo thumbnails to your Roamorrow account.",
   ],
   [
     "Diagnostics",
@@ -170,8 +170,8 @@ export default function PrivacyEn() {
               </h2>
               <p className="ds-body-lg mt-4 text-fg-muted">
                 Manage location, microphone, camera and photo permissions in system settings.
-                Account and sync controls are available in the app. This implementation summary does
-                not set a data-retention deadline or replace the published legal policy.
+                Manage cloud sync in Footprints settings. To request deletion of your email account
+                and its associated data, choose Delete account in Account Settings.
               </p>
             </article>
           </Container>

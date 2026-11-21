@@ -25,6 +25,8 @@ struct AccountSetupView: View {
     @State private var aiConsent = false
     @State private var working = false
     @State private var syncDisclosureReady = false
+    @State private var confirmAccountDeletion = false
+    @State private var deletionRequested = false
     @State private var notice: String?
     @State private var isError = false
     @State private var suggestion: String?
@@ -49,6 +51,21 @@ struct AccountSetupView: View {
         .tint(CompanionHomeStyle.accent)
         .background(CompanionHomeStyle.paper.ignoresSafeArea())
         .interactiveDismissDisabled(!isSettings)
+        .confirmationDialog(accountText("account.delete.title"), isPresented: $confirmAccountDeletion, titleVisibility: .visible) {
+            Button(accountText("account.delete.submit"), role: .destructive) {
+                run {
+                    try await client.requestAccountDeletion()
+                    deletionRequested = true
+                }
+            }
+        } message: {
+            Text(accountText("account.delete.detail"))
+        }
+        .alert(accountText("account.delete.received"), isPresented: $deletionRequested) {
+            Button(accountText("account.delete.done"), role: .cancel) {}
+        } message: {
+            Text(accountText("account.delete.receivedDetail"))
+        }
         .task {
             if let identity = account.identity {
                 email = identity.email
@@ -314,6 +331,17 @@ struct AccountSetupView: View {
                         email = ""; password = ""; suggestion = nil; stage = .email
                     }
                 }.accessibilityIdentifier("account.signOut")
+                if account.identity != nil {
+                    Button(accountText("account.delete.title"), role: .destructive) {
+                        confirmAccountDeletion = true
+                    }
+                    .disabled(working || account.isWorking)
+                    .accessibilityIdentifier("account.delete")
+                    if let subscriptionsURL = URL(string: "https://apps.apple.com/account/subscriptions") {
+                        Link(accountText("account.delete.subscriptions"), destination: subscriptionsURL)
+                            .font(.footnote)
+                    }
+                }
             }
         }
     }

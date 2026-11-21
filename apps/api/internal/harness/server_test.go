@@ -390,3 +390,35 @@ func TestNewServerMissingGoogleWithSavedTokens(t *testing.T) {
 		t.Fatalf("expected google_not_configured, got %v", m)
 	}
 }
+
+func TestAccountDeletionRequestIsAuthenticatedAndIdempotent(t *testing.T) {
+	h := newTestHarness(t)
+	h.auth("tok-a", "user-a", "a@example.test")
+	path := "/v1/harness/account/deletion"
+
+	if w := doJSON(t, h, http.MethodPost, path, "", nil); w.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated request got %d", w.Code)
+	}
+	if w := doJSON(t, h, http.MethodPost, path, "tok-a", map[string]string{"user_id": "user-b"}); w.Code != http.StatusBadRequest {
+		t.Fatalf("request with alternate owner got %d", w.Code)
+	}
+	var first any
+	for i := 0; i < 2; i++ {
+		w := doJSON(t, h, http.MethodPost, path, "tok-a", nil)
+		if w.Code != http.StatusAccepted {
+			t.Fatalf("request got %d: %s", w.Code, w.Body.String())
+		}
+		result := decodeBody(t, w)
+		if result["status"] != "pending" || result["requested_at"] == nil {
+			t.Fatalf("unexpected receipt: %v", result)
+		}
+		if i == 0 {
+			first = result["requested_at"]
+		} else if result["requested_at"] != first {
+			t.Fatalf("retry changed receipt: %v", result)
+		}
+	}
+	if len(h.store.deletionRequests) != 1 || h.store.deletionRequests["user-a"].IsZero() {
+		t.Fatal("request was not stored for the authenticated account")
+	}
+}
