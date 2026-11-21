@@ -39,20 +39,21 @@ const (
 // disabled (visible via GET /v1/harness/capabilities) instead of failing
 // startup when their environment variables are missing.
 type Config struct {
-	SupabaseURL        string
-	SupabaseAnonKey    string
-	GoogleClientID     string
-	GoogleClientSecret string
-	GoogleRedirectURI  string
-	TokenKey           []byte // AES-256 key for provider token encryption
-	DeepSeekAPIKey     string
-	DeepSeekBaseURL    string
-	DatabaseDSN        string
-	MigrationsDir      string
-	AllowedOrigins     []string
-	RatePerMin         int
-	MaxConcurrentUser  int
-	MaxConcurrentTotal int
+	SupabaseURL          string
+	SupabaseAnonKey      string
+	GoogleClientID       string
+	GoogleClientSecret   string
+	GoogleRedirectURI    string
+	TokenKey             []byte // AES-256 key for provider token encryption
+	DeepSeekAPIKey       string
+	DeepSeekBaseURL      string
+	DatabaseDSN          string
+	MigrationsDir        string
+	AllowedOrigins       []string
+	FootprintOAuthOrigin string
+	RatePerMin           int
+	MaxConcurrentUser    int
+	MaxConcurrentTotal   int
 
 	// Upstream endpoints (overridable in tests; fixed in production).
 	GoogleAuthURL     string
@@ -69,18 +70,19 @@ type Config struct {
 // malformed values are a hard startup error (never silently ignored).
 func LoadConfig() (Config, error) {
 	cfg := Config{
-		SupabaseURL:        strings.TrimSpace(os.Getenv("SUPABASE_URL")),
-		SupabaseAnonKey:    strings.TrimSpace(os.Getenv("SUPABASE_ANON_KEY")),
-		GoogleClientID:     strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")),
-		GoogleClientSecret: strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET")),
-		GoogleRedirectURI:  strings.TrimSpace(os.Getenv("GOOGLE_REDIRECT_URI")),
-		DeepSeekAPIKey:     strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY")),
-		DeepSeekBaseURL:    strings.TrimSpace(os.Getenv("DEEPSEEK_BASE_URL")),
-		DatabaseDSN:        strings.TrimSpace(os.Getenv("HARNESS_DATABASE_URL")),
-		MigrationsDir:      getenvDefault("HARNESS_MIGRATIONS_DIR", "migrations/harness"),
-		RatePerMin:         getenvInt("HARNESS_RATE_LIMIT_PER_MIN", 6),
-		MaxConcurrentUser:  getenvInt("HARNESS_MAX_CONCURRENT_PER_USER", 2),
-		MaxConcurrentTotal: getenvInt("HARNESS_MAX_CONCURRENT_TOTAL", 8),
+		SupabaseURL:          strings.TrimSpace(os.Getenv("SUPABASE_URL")),
+		SupabaseAnonKey:      strings.TrimSpace(os.Getenv("SUPABASE_ANON_KEY")),
+		GoogleClientID:       strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")),
+		GoogleClientSecret:   strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET")),
+		GoogleRedirectURI:    strings.TrimSpace(os.Getenv("GOOGLE_REDIRECT_URI")),
+		DeepSeekAPIKey:       strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY")),
+		DeepSeekBaseURL:      strings.TrimSpace(os.Getenv("DEEPSEEK_BASE_URL")),
+		DatabaseDSN:          strings.TrimSpace(os.Getenv("HARNESS_DATABASE_URL")),
+		MigrationsDir:        getenvDefault("HARNESS_MIGRATIONS_DIR", "migrations/harness"),
+		FootprintOAuthOrigin: strings.TrimSpace(os.Getenv("HARNESS_FOOTPRINT_OAUTH_ORIGIN")),
+		RatePerMin:           getenvInt("HARNESS_RATE_LIMIT_PER_MIN", 6),
+		MaxConcurrentUser:    getenvInt("HARNESS_MAX_CONCURRENT_PER_USER", 2),
+		MaxConcurrentTotal:   getenvInt("HARNESS_MAX_CONCURRENT_TOTAL", 8),
 
 		GoogleAuthURL:     googleAuthURL,
 		GoogleTokenURL:    googleTokenURL,
@@ -89,6 +91,9 @@ func LoadConfig() (Config, error) {
 		GoogleCalendarURL: googleCalendarURL,
 		GoogleGmailList:   googleGmailListURL,
 		GoogleGmailGet:    googleGmailGetURL,
+	}
+	if cfg.FootprintOAuthOrigin != "" && footprintOAuthOrigin(cfg.FootprintOAuthOrigin) == "" {
+		return Config{}, fmt.Errorf("harness: HARNESS_FOOTPRINT_OAUTH_ORIGIN must be an HTTPS origin")
 	}
 	if cfg.DeepSeekBaseURL == "" {
 		cfg.DeepSeekBaseURL = defaultDeepSeekBaseURL

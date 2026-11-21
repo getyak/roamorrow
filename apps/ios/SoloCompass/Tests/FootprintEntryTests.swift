@@ -1,5 +1,6 @@
 import CoreLocation
 import MapKit
+import Photos
 import XCTest
 @testable import SoloCompass
 
@@ -71,6 +72,116 @@ final class FootprintEntryTests: XCTestCase {
         try FootprintRecorder.validateAcknowledgement(Data(#"{"received":2}"#.utf8), expected: 2)
         XCTAssertThrowsError(try FootprintRecorder.validateAcknowledgement(Data(#"{"received":1}"#.utf8), expected: 2))
         XCTAssertThrowsError(try FootprintRecorder.validateAcknowledgement(Data(#"{"ok":true}"#.utf8), expected: 2))
+    }
+
+    func testCaptureScopeRejectsPreviousOwnerCallbacksAndQueuedHistoricalLocations() {
+        let oldScope = FootprintCaptureScope(since: Date(timeIntervalSince1970: 10))
+        let newScope = FootprintCaptureScope(since: Date(timeIntervalSince1970: 20))
+        XCTAssertFalse(newScope.accepts(oldScope.id, at: Date(timeIntervalSince1970: 21)))
+        XCTAssertFalse(newScope.accepts(newScope.id, at: Date(timeIntervalSince1970: 19)))
+        XCTAssertTrue(newScope.accepts(newScope.id, at: Date(timeIntervalSince1970: 20)))
+    }
+
+    func testLimitedPhotoAuthorizationDoesNotReconcileMissingAssets() {
+        XCTAssertTrue(FootprintRecorder.canRemoveMissingFavorites(startedWith: .authorized, current: .authorized))
+        XCTAssertFalse(FootprintRecorder.canRemoveMissingFavorites(startedWith: .limited, current: .authorized))
+        XCTAssertFalse(FootprintRecorder.canRemoveMissingFavorites(startedWith: .authorized, current: .limited))
+        XCTAssertFalse(FootprintRecorder.canRemoveMissingFavorites(startedWith: .limited, current: .limited))
+    }
+
+    func testFootprintLabelPreservesWholeGraphemesWithinTheServerByteLimit() {
+        let family = "👩‍👩‍👧‍👦"
+        let label = FootprintRecorder.footprintLabel(String(repeating: family, count: 100))
+        XCTAssertEqual(label, String(repeating: family, count: 800 / family.utf8.count))
+        XCTAssertLessThanOrEqual(label.utf8.count, 800)
+        XCTAssertEqual(FootprintRecorder.footprintLabel(String(repeating: "a", count: 120)).count, 100)
+    }
+
+    @MainActor
+    func testCitySummaryUsesOnlyNearbyCoverageFromTheLocalCatalog() {
+        let shyOfFutian = CLLocationCoordinate2D(latitude: 22.5431, longitude: 114.0579)
+        XCTAssertNotNil(FootprintRecorder.knownCity(near: shyOfFutian, accuracy: 12))
+        XCTAssertNil(FootprintRecorder.knownCity(near: shyOfFutian, accuracy: 2_000))
+        let ocean = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+        XCTAssertNil(FootprintRecorder.knownCity(near: ocean, accuracy: 12))
+    }
+
+    @MainActor
+    func testGuestJournalSealsOriginalMembershipAndKeepsTheReceiptAcrossRetries() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let guest = try FootprintDisk(scope: "device", directory: folder)
+        let originalVisit = FootprintEntry(kind: .visit, at: 1, end: 700_000,
+                                           latitude: 39.90, longitude: 116.39,
+                                           label: "Recorded stop", version: 6)
+        let laterGuestVisit = FootprintEntry(kind: .visit, at: 2)
+        try guest.save(originalVisit)
+
+        XCTAssertTrue(try guest.sealGuestJournal(for: "accountA", mayClaim: true))
+        XCTAssertFalse(try guest.hasEntries())
+        try guest.save(laterGuestVisit)
+        XCTAssertFalse(try guest.sealGuestJournal(for: "accountB", mayClaim: true))
+
+        let reopenedGuest = try FootprintDisk(scope: "device", directory: folder)
+        let accountA = try FootprintDisk(scope: "accountA", directory: folder)
+        let accountB = try FootprintDisk(scope: "accountB", directory: folder)
+        XCTAssertTrue(try reopenedGuest.sealGuestJournal(for: "accountA", mayClaim: false))
+        try accountA.importGuestJournal(reopenedGuest, scope: "accountA")
+        XCTAssertEqual(try accountA.outbox(), [originalVisit])
+        try accountA.acknowledge([originalVisit])
+        try accountA.importGuestJournal(reopenedGuest, scope: "accountA")
+        XCTAssertTrue(try accountA.outbox().isEmpty)
+        XCTAssertEqual(try FootprintDisk.history(at: accountA.url, includePhotos: false), [originalVisit])
+        XCTAssertEqual(try FootprintDisk.history(at: guest.url, includePhotos: false), [laterGuestVisit])
+
+        XCTAssertThrowsError(try accountB.importGuestJournal(reopenedGuest, scope: "accountB"))
+        XCTAssertTrue(try accountB.outbox().isEmpty)
+    }
+
+    @MainActor
+    func testAmbiguousGuestHistoryStaysLocalWhenAnAccountJournalAlreadyExists() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let guest = try FootprintDisk(scope: String(repeating: "1", count: 64), directory: folder)
+        let previousAccount = try FootprintDisk(scope: String(repeating: "2", count: 64), directory: folder)
+        let visit = FootprintEntry(kind: .visit, at: 1)
+        try guest.save(visit)
+
+        XCTAssertTrue(guest.hasPriorAccountJournal)
+        XCTAssertFalse(try guest.sealGuestJournal(for: "accountB", mayClaim: !guest.hasPriorAccountJournal))
+        XCTAssertFalse(try guest.sealGuestJournal(for: "accountA", mayClaim: true))
+        XCTAssertEqual(try FootprintDisk.history(at: guest.url, includePhotos: false), [visit])
+        XCTAssertTrue(try previousAccount.outbox().isEmpty)
+    }
+
+    @MainActor
+    func testCloudRestorePreservesLocalPendingChangesAndSkipsRemotePhotosDuringReconciliation() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let account = try FootprintDisk(scope: "account", directory: folder)
+        let local = FootprintEntry(kind: .visit, at: 1, label: "Local edit", version: 3)
+        let remoteVisit = FootprintEntry(kind: .visit, at: 2, version: 4)
+        let remotePhoto = FootprintEntry(kind: .photo, at: 3, preview: Data([1, 2, 3]), version: 4)
+        var stale = local
+        stale.label = nil
+        stale.version = 2
+        try account.save(local)
+
+        try account.mergeCloud([stale, remoteVisit, remotePhoto], cursor: "42")
+        XCTAssertEqual(try account.cloudCursor(), "42")
+        XCTAssertEqual(try account.outbox(), [local])
+        XCTAssertEqual(try account.visit(id: remoteVisit.id), remoteVisit)
+        XCTAssertEqual(try account.openVisit(), local)
+        XCTAssertTrue(try FootprintDisk.photos(at: account.url).isEmpty)
+        XCTAssertEqual(try FootprintDisk.photoPreview(at: account.url, id: remotePhoto.id, version: remotePhoto.version),
+                       remotePhoto.preview)
+
+        var tombstone = remotePhoto
+        tombstone.removePhoto()
+        try account.mergeCloud([tombstone], cursor: "43")
+        XCTAssertEqual(try account.cloudCursor(), "43")
+        XCTAssertEqual(try account.outbox(), [local])
+        XCTAssertNil(try FootprintDisk.photoPreview(at: account.url, id: remotePhoto.id, version: tombstone.version))
     }
 
     func testDurationOnlyAppearsAtTenMinutes() {

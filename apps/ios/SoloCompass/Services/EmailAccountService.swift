@@ -72,7 +72,10 @@ final class EmailAccountService {
         guard let email = Self.normalizedEmail(raw) else { throw Failure.invalidEmail }
         isWorking = true
         defer { isWorking = false }
+        let generation = generation
         _ = try await request(path: "otp", body: ["email": email, "create_user": true])
+        try Task.checkCancellation()
+        guard self.generation == generation else { throw Failure.rejected }
         codeSentTo = email
         lastCodeSentAt = Date()
     }

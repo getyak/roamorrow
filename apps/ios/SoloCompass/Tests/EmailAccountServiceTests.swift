@@ -131,6 +131,24 @@ final class EmailAccountServiceTests: XCTestCase {
         XCTAssertNil(auth.identity)
     }
 
+    func testPendingCodeRequestCannotReappearAfterSignOut() async {
+        AccountTestURLProtocol.reset([(200, Data("{}".utf8))])
+        let auth = service()
+        let started = expectation(description: "Code request started")
+        AccountTestURLProtocol.holdNext(started: started)
+        let pending = Task { try await auth.requestCode(email: "traveler@example.test") }
+        await fulfillment(of: [started], timeout: 3)
+
+        await auth.signOut()
+        AccountTestURLProtocol.releaseHeld()
+        do {
+            try await pending.value
+            XCTFail("The previous account request completed after sign-out")
+        } catch { }
+        XCTAssertNil(auth.codeSentTo)
+        XCTAssertNil(auth.identity)
+    }
+
     func testExpiredRefreshCannotRestoreAnAccountAfterSignOut() async throws {
         AccountTestURLProtocol.reset([(200, try authResponse()), (503, Data())])
         let box = SessionBox()

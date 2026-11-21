@@ -32,12 +32,18 @@ type footprint struct {
 	Accuracy  *float64 `json:"accuracy,omitempty"`
 	Segment   string   `json:"segment,omitempty"`
 	Label     string   `json:"label,omitempty"`
+	City      string   `json:"city,omitempty"`
+	District  string   `json:"district,omitempty"`
 	Preview   []byte   `json:"preview,omitempty"`
 	Deleted   bool     `json:"deleted,omitempty"`
 	Version   int64    `json:"version"`
 }
 
 func (p footprint) valid(now time.Time) bool {
+	if len(p.City) > 120 || len(p.District) > 120 ||
+		(p.City != "" || p.District != "") && p.Kind != "visit" {
+		return false
+	}
 	if len(p.Label) > 800 || (p.Label != "" && p.Kind != "visit") || !footprintUUID.MatchString(p.ID) || p.Version < 1 || p.At > now.Add(10*time.Minute).UnixMilli() {
 		return false
 	}
@@ -76,12 +82,14 @@ func (s *Server) registerFootprints(r *gin.Engine) {
 	group := r.Group("/v1/footprints", s.AuthMiddleware)
 	group.POST("/sync", s.syncFootprints)
 	group.GET("/status", s.footprintStatus)
+	group.GET("/history", s.restoreFootprints)
 	group.POST("/grant", s.grantFootprints)
 	group.DELETE("/grant", s.revokeFootprints)
+	group.DELETE("/oauth", s.revokeFootprintOAuth)
 	group.DELETE("/history", s.deleteFootprints)
-	r.POST("/mcp/footprints", s.checkOrigin, s.footprintMCP)
-	r.GET("/mcp/footprints", s.checkOrigin, s.handleMCPMethodNotAllowed)
-	r.DELETE("/mcp/footprints", s.checkOrigin, s.handleMCPMethodNotAllowed)
+	r.POST(footprintMCPPath, s.checkOrigin, s.footprintMCP)
+	r.GET(footprintMCPPath, s.checkOrigin, s.footprintMCP)
+	r.DELETE(footprintMCPPath, s.checkOrigin, s.footprintMCP)
 }
 
 func (s *Server) footprintDB(c *gin.Context) *sql.DB {
@@ -102,15 +110,17 @@ func (s *Server) footprintStatus(c *gin.Context) {
 	owner, _ := IdentityFrom(c)
 	var points, visits, photos int64
 	var latest sql.NullTime
-	var agentAccess bool
+	var agentAccess, oauthConnected bool
 	err := db.QueryRowContext(c.Request.Context(), `SELECT
 		count(*) FILTER (WHERE kind='point'),
 		count(*) FILTER (WHERE kind='visit'),
 		count(*) FILTER (WHERE kind='photo' AND NOT (payload ? 'deleted')),
 		max(received_at),
-		EXISTS (SELECT 1 FROM harness.footprint_grants WHERE user_id=$1 AND (expires_at IS NULL OR expires_at>$2))
-		FROM harness.footprints WHERE user_id=$1`, owner.ID, s.now()).Scan(
-		&points, &visits, &photos, &latest, &agentAccess,
+		EXISTS (SELECT 1 FROM harness.footprint_grants WHERE user_id=$1 AND (expires_at IS NULL OR expires_at>$2)),
+		EXISTS (SELECT 1 FROM harness.footprint_oauth_sessions WHERE user_id=$1 AND refresh_expires_at>$2
+			AND refresh_digest IS NOT NULL AND revoked_at IS NULL AND resource=$3)
+		FROM harness.footprints WHERE user_id=$1`, owner.ID, s.now(), s.footprintResource()).Scan(
+		&points, &visits, &photos, &latest, &agentAccess, &oauthConnected,
 	)
 	if err != nil {
 		failJSON(c, http.StatusServiceUnavailable, "footprint status unavailable")
@@ -123,6 +133,7 @@ func (s *Server) footprintStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"track_points": points, "visits": visits, "favorite_photos": photos,
 		"latest_received_at_ms": receivedAt, "agent_access": agentAccess,
+		"oauth_available": s.footprintOAuthReady(), "oauth_connected": oauthConnected,
 	})
 }
 
@@ -238,6 +249,14 @@ func (s *Server) deleteFootprints(c *gin.Context) {
 		return
 	}
 	defer tx.Rollback()
+	if err = footprintOAuthOwnerLock(ctx, tx, owner.ID); err != nil {
+		failJSON(c, 503, "delete unavailable")
+		return
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM harness.footprint_oauth_sessions WHERE user_id=$1`, owner.ID); err != nil {
+		failJSON(c, 503, "delete unavailable")
+		return
+	}
 	for _, query := range []string{`DELETE FROM harness.footprint_grants WHERE user_id=$1`, `DELETE FROM harness.footprints WHERE user_id=$1`} {
 		if _, err = tx.ExecContext(ctx, query, owner.ID); err != nil {
 			failJSON(c, 503, "delete unavailable")
@@ -262,6 +281,7 @@ func footprintTool(name, description string, props gin.H, required ...string) gi
 var historySchema = gin.H{"from": gin.H{"type": "string", "format": "date-time"}, "to": gin.H{"type": "string", "format": "date-time"},
 	"cursor": gin.H{"type": "string"}, "limit": gin.H{"type": "integer", "minimum": 1, "maximum": 200}}
 var footprintTools = []gin.H{
+	footprintTool("get_footprint_day", "Read confirmed visit summaries for a calendar day in an IANA time zone. Report unknown or partial coverage explicitly.", footprintDaySchema, "date", "time_zone"),
 	footprintTool("list_visits", "Estimated arrival and departure observations in the authorized travel history.", historySchema, "from", "to"),
 	footprintTool("list_track_points", "Recorded samples with segment identifiers and accuracy. Missing samples remain gaps.", historySchema, "from", "to"),
 	footprintTool("list_favorite_photos", "Favorite photo timestamps and available capture locations.", historySchema, "from", "to"),
@@ -274,27 +294,38 @@ var footprintTools = []gin.H{
 
 func (s *Server) footprintMCP(c *gin.Context) {
 	token, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
-	if !ok || len(token) != 43 {
-		c.Header("WWW-Authenticate", `Bearer realm="roamorrow-footprints"`)
-		failJSON(c, 401, "authorization required")
+	oauthToken, summaryOnly := strings.CutPrefix(token, footprintAccessPrefix)
+	if !ok || !footprintFlowIDPattern.MatchString(oauthToken) || summaryOnly && !s.footprintOAuthReady() {
+		s.footprintOAuthChallenge(c)
 		return
 	}
 	db := s.footprintDB(c)
 	if db == nil {
 		return
 	}
+	ctx := c.Request.Context()
 	digest := sha256.Sum256([]byte(token))
 	var owner string
 	var raw, previews bool
-	err := db.QueryRowContext(c.Request.Context(), `SELECT user_id::text,raw_tracks,photo_previews FROM harness.footprint_grants
-		WHERE digest=$1 AND (expires_at IS NULL OR expires_at>$2)`, digest[:], s.now()).Scan(&owner, &raw, &previews)
+	var err error
+	if summaryOnly {
+		err = db.QueryRowContext(ctx, `SELECT user_id::text FROM harness.footprint_oauth_sessions
+			WHERE access_digest=$1 AND resource=$2 AND access_expires_at>$3 AND revoked_at IS NULL`,
+			digest[:], s.footprintResource(), s.now()).Scan(&owner)
+	} else {
+		err = db.QueryRowContext(ctx, `SELECT user_id::text,raw_tracks,photo_previews FROM harness.footprint_grants
+			WHERE digest=$1 AND (expires_at IS NULL OR expires_at>$2)`, digest[:], s.now()).Scan(&owner, &raw, &previews)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
-		c.Header("WWW-Authenticate", `Bearer realm="roamorrow-footprints"`)
-		failJSON(c, 401, "authorization required")
+		s.footprintOAuthChallenge(c)
 		return
 	}
 	if err != nil {
 		failJSON(c, 503, "footprints unavailable")
+		return
+	}
+	if c.Request.Method != http.MethodPost {
+		s.handleMCPMethodNotAllowed(c)
 		return
 	}
 	var req struct {
@@ -320,7 +351,8 @@ func (s *Server) footprintMCP(c *gin.Context) {
 	case "tools/list":
 		tools := make([]gin.H, 0, len(footprintTools))
 		for _, tool := range footprintTools {
-			if tool["name"] == "list_track_points" && !raw || tool["name"] == "get_photo_preview" && !previews {
+			if summaryOnly && tool["name"] != "get_footprint_day" ||
+				tool["name"] == "list_track_points" && !raw || tool["name"] == "get_photo_preview" && !previews {
 				continue
 			}
 			tools = append(tools, tool)
@@ -338,7 +370,9 @@ func (s *Server) footprintMCP(c *gin.Context) {
 		var value any
 		var image []byte
 		var err error
-		if input.Name == "list_footprint_changes" {
+		if summaryOnly && input.Name != "get_footprint_day" {
+			err = errors.New("tool is outside the authorized footprint summary scope")
+		} else if input.Name == "list_footprint_changes" {
 			value, err = s.readFootprintChanges(c, db, owner, digest, raw, input.Args)
 		} else {
 			value, image, err = s.readFootprints(c, db, owner, raw, previews, input.Name, input.Args)
@@ -439,6 +473,10 @@ func footprintChangePage(c *gin.Context, db *sql.DB, owner string, digest [32]by
 
 func (s *Server) readFootprints(c *gin.Context, db *sql.DB, owner string, raw, previews bool, name string, args json.RawMessage) (any, []byte, error) {
 	ctx := c.Request.Context()
+	if name == "get_footprint_day" {
+		value, err := s.readFootprintDay(ctx, db, owner, args)
+		return value, nil, err
+	}
 	if name == "get_photo_preview" {
 		var input struct {
 			ID string `json:"id"`
