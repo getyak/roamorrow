@@ -189,17 +189,21 @@ enum FootprintRoutePreviewFixture {
 
     #if DEBUG
     static func entries(today: Date) -> [FootprintEntry] {
-        let cities = [(31.231, 121.475), (32.145, 114.083), (35.680, 139.750)]
-        return cities.enumerated().flatMap { index, center -> [FootprintEntry] in
-            guard let date = Calendar.current.date(byAdding: .day, value: index - 2, to: today) else { return [] }
+        let cities: [(latitude: Double, longitude: Double)] = [(31.231, 121.475), (32.145, 114.083), (35.680, 139.750)]
+        var entries: [FootprintEntry] = []
+        for (index, center) in cities.enumerated() {
+            guard let date = Calendar.current.date(byAdding: .day, value: index - 2, to: today) else { continue }
             let segment = UUID()
             let start = FootprintEntry.timestamp(date)
-            return (0..<8).map { sample in
-                FootprintEntry(kind: .point, at: start + Int64((sample + 1) * 60_000),
-                               latitude: center.0 + Double(sample) * 0.001,
-                               longitude: center.1 + Double(sample % 4) * 0.0015, segment: segment)
+            for sample in 0..<8 {
+                let timestamp = start + Int64(sample + 1) * 60_000
+                let latitude = center.latitude + Double(sample) * 0.001
+                let longitude = center.longitude + Double(sample % 4) * 0.0015
+                entries.append(FootprintEntry(kind: .point, at: timestamp, latitude: latitude,
+                                              longitude: longitude, segment: segment))
             }
         }
+        return entries
     }
     #endif
 }
