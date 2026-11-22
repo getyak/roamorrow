@@ -62,7 +62,7 @@ public struct ChatSheet: View {
 
     /// Optional first-turn seed. When non-nil, the sheet submits this string as
     /// the user's first message once the orchestrator finishes seeding. Used
-    /// by the startup self-diagnostics bubble so the AI opens the conversation
+    /// by a caller that supplies the first prompt so the AI opens the conversation
     /// by explaining the detected issues instead of showing an empty state.
     private let initialUserPrompt: String?
 
@@ -204,7 +204,7 @@ public struct ChatSheet: View {
         .onChange(of: orchestrator.uiState) { _, newState in
             handleUIStateChange(newState)
         }
-        // Explicit asks (diagnostics seed, FilterBar "Ask Solo", place ask)
+        // Explicit asks (FilterBar "Ask Solo", place ask)
         // raised via the workspace token are delivered even when this chat was
         // already mounted — no duplicate submission, no missed event.
         .onChange(of: workspace.promptToken) { _, _ in
@@ -1850,8 +1850,7 @@ public struct ChatSheet: View {
 
     /// Removes machine-readable envelope blocks — `<latest_context>` (added
     /// by `VoiceAgentOrchestrator` for hour/timezone/coord refresh) and
-    /// `<solo:diagnostics>` (added by `StartupDiagnosticsService` when the
-    /// traveler taps the diagnostics banner) — before the message text
+    /// `<solo:diagnostics>` in older chat history — before the message text
     /// lands in a `MessageBubble`. LLM payload stays identical; the human
     /// reader gets a clean sentence.
     ///

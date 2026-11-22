@@ -26,9 +26,11 @@ restore its account's cloud history using the history cursor.
 
 ## Connect Codex
 
-Use the HTTPS backend origin configured in the app and append `/mcp/footprints`.
-Add it to Codex as a remote Streamable HTTP server and sign in with the same
-Roamorrow account. With the CLI:
+On iPhone, open **Me → Settings → Sign in**, then go to **Settings → Connected
+apps** and copy the Footprints MCP server address. Footprints settings also
+opens this connection page. The address ends in `/mcp/footprints`.
+
+In Codex, add the address as a remote Streamable HTTP MCP server. With the CLI:
 
 ```sh
 codex mcp add roamorrow --url 'https://YOUR-API-ORIGIN/mcp/footprints'
@@ -37,7 +39,7 @@ codex mcp add roamorrow --url 'https://YOUR-API-ORIGIN/mcp/footprints'
 If adding the server does not open a browser, run `codex mcp login roamorrow`.
 The login opens a Roamorrow authorization page. Browser sign-in verifies a
 Roamorrow account, and approval grants read-only access to visit summaries.
-Use **Connected apps** in Footprints settings to check and revoke this access.
+Use **Connected apps** to check the connection or revoke all MCP sessions for this account.
 The day query only returns timestamps and any available city or district
 metadata. It omits the journal label, coordinates, photos and raw tracks.
 If the backend confirms some visits, the query reports partial coverage. If no
@@ -49,9 +51,9 @@ metadata when `HARNESS_FOOTPRINT_OAUTH_ORIGIN` is configured. The release
 publisher supplies the canonical HTTPS backend origin. A network route to that
 origin is required on the iPhone and the Codex client.
 
-Existing clients using an explicitly created legacy bearer can continue to
-send it in `Authorization`. The legacy permissions and the OAuth connection
-can be revoked independently. Legacy `list_footprint_changes` follows uploads
+Existing clients using a legacy bearer can continue to send it in
+`Authorization`. A still-active legacy credential can be revoked separately
+from the OAuth connections. Legacy `list_footprint_changes` follows uploads
 using `next_cursor`, including favorite-photo tombstones. Call once without a
 cursor to start at the current position, or use `"0"` for existing history.
 Drain `has_more`, persist the new cursor, and upsert by record ID and version.

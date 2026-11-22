@@ -642,6 +642,9 @@ final class FootprintRecorder: NSObject {
     private var pref: String { "footprints.v1." + scope }
     var accountID: String? { account.identity?.userID }
     var hasAccount: Bool { accountID != nil }
+    var isAccountReady: Bool {
+        hasAccount && accountID == boundOwner && boundGeneration == account.identityGeneration
+    }
     var importingFavorites: Bool { scanning != nil }
     var lastSyncedAt: Date? { lastSync }
     var syncIndicator: FootprintSyncIndicator? {
@@ -1443,15 +1446,6 @@ final class FootprintRecorder: NSObject {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         return try decoder.decode(FootprintCloudStatus.self, from: data)
-    }
-
-    func issueGrant(raw: Bool, previews: Bool) async throws -> String {
-        let body = try JSONEncoder().encode(["raw_tracks": raw, "photo_previews": previews])
-        let data = try await request("grant", method: "POST", body: body)
-        struct Grant: Decodable { let token: String }
-        let token = try JSONDecoder().decode(Grant.self, from: data).token
-        grantRevision += 1
-        return token
     }
 
     func revokeGrant() async throws {
