@@ -392,31 +392,25 @@ struct FootprintHistoryJournal: View {
     let summary: String
     var allowedEntryIDs: ((Date) -> Set<UUID>)?
     @Environment(\.dismiss) private var dismiss
-    @State private var selected: FootprintHistory.Day?
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
                     ForEach(Array(days.reversed())) { day in
-                        Button { selected = day } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Text(day.date.formatted(.dateTime.year().month(.abbreviated).day().weekday(.abbreviated)))
-                                        .fontWeight(.medium)
-                                    Text(detail(for: day))
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                                    .font(.caption.weight(.semibold))
+                        NavigationLink {
+                            FootprintJournalView(date: day.date, fixedDay: true,
+                                                 allowedEntryIDs: allowedEntryIDs?(day.date), inHistory: true)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(day.date.formatted(.dateTime.year().month(.abbreviated).day().weekday(.abbreviated)))
+                                    .fontWeight(.medium)
+                                Text(detail(for: day))
+                                    .font(.subheadline)
                                     .foregroundStyle(.secondary)
                             }
                             .frame(minHeight: 45)
-                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
                         .accessibilityIdentifier("footprints.history.day")
                     }
                 } header: {
@@ -433,9 +427,6 @@ struct FootprintHistoryJournal: View {
                     Button(FootprintText.text("done")) { dismiss() }
                 }
             }
-        }
-        .sheet(item: $selected) { day in
-            FootprintJournalView(date: day.date, fixedDay: true, allowedEntryIDs: allowedEntryIDs?(day.date))
         }
     }
 

@@ -77,6 +77,7 @@ struct FootprintRoutePreview: View {
     var bottomInset: CGFloat = 0
     var resetToken = 0
     var onInteraction: (() -> Void)?
+    var accessibilityID = "footprints.routePreview"
 
     private typealias PreviewGesture = SimultaneousGesture<DragGesture, MagnifyGesture>
     @State private var viewport = FootprintPreviewViewport()
@@ -100,7 +101,7 @@ struct FootprintRoutePreview: View {
             .contentShape(Rectangle())
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(FootprintText.text("routePreview"))
-            .accessibilityIdentifier("footprints.routePreview")
+            .accessibilityIdentifier(accessibilityID)
 
             if onInteraction != nil {
                 canvas
@@ -149,6 +150,7 @@ struct FootprintRoutePreview: View {
 
 struct FootprintRoutePreviewControl: View {
     @Binding var showPreview: Bool
+    var accessibilityID = "footprints.preview.toggle"
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -174,7 +176,7 @@ struct FootprintRoutePreviewControl: View {
         .fontWeight(.semibold)
         .buttonStyle(.plain)
         .foregroundStyle(FootprintStyle.accent)
-        .accessibilityIdentifier("footprints.preview.toggle")
+        .accessibilityIdentifier(accessibilityID)
     }
 }
 

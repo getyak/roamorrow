@@ -504,62 +504,24 @@ struct FootprintJournalView: View {
     @State private var namingStop: FootprintEntry?
     private let fixedDay: Bool
     private let allowedEntryIDs: Set<UUID>?
+    private let inHistory: Bool
 
     private enum Target: Hashable { case map, entry(UUID) }
 
     private func t(_ key: String) -> String { FootprintText.text(key) }
     init(date: Date = Date(), selectedID: UUID? = nil, fixedDay: Bool = false,
-         allowedEntryIDs: Set<UUID>? = nil) {
+         allowedEntryIDs: Set<UUID>? = nil, inHistory: Bool = false) {
         _date = State(initialValue: date)
         _selectedID = State(initialValue: selectedID)
         self.fixedDay = fixedDay
         self.allowedEntryIDs = allowedEntryIDs
+        self.inHistory = inHistory
     }
 
     private var isToday: Bool { Calendar.current.isDateInToday(date) }
 
     var body: some View {
-        NavigationStack {
-            ScrollViewReader { scroll in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        if recorder.hasStarted || FootprintRoutePreviewFixture.isEnabled {
-                            journal(scroll: scroll)
-                        } else {
-                            setup
-                        }
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 8)
-                    .padding(.bottom, 28)
-                    .frame(maxWidth: 660)
-                    .frame(maxWidth: .infinity)
-                }
-                .scrollIndicators(.hidden)
-            }
-            .background(Color(uiColor: .systemGroupedBackground))
-            .navigationTitle(t("title"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(t("done")) { dismiss() }
-                }
-                ToolbarItemGroup(placement: .primaryAction) {
-                    FootprintSyncControl()
-                    Button(t("recordSettings"), systemImage: "slider.horizontal.3") { showingSettings = true }
-                        .labelStyle(.iconOnly)
-                        .accessibilityIdentifier("footprints.recordSettings")
-                }
-            }
-            .sheet(item: $namingStop) { entry in
-                FootprintStopEditor(entry: entry)
-            }
-            .sheet(isPresented: $showingCalendar) { FootprintCalendar(date: $date) }
-            .sheet(isPresented: $showingSettings) { FootprintSettingsView() }
-            .sheet(item: $selectedPhoto) { photo in
-                photoPreview(photo)
-            }
-        }
+        presentation
         .tint(FootprintStyle.accent)
         .onChange(of: coordinateSpace.revision) { _, _ in
             guard let anchor = camera.coordinateCenter else { return }
@@ -587,6 +549,58 @@ struct FootprintJournalView: View {
             namingStop = nil
             framedDay = false
             requestCamera(.automatic)
+        }
+    }
+
+    @ViewBuilder private var presentation: some View {
+        if inHistory {
+            content
+        } else {
+            NavigationStack { content }
+        }
+    }
+
+    private var content: some View {
+        ScrollViewReader { scroll in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    if recorder.hasStarted || FootprintRoutePreviewFixture.isEnabled {
+                        journal(scroll: scroll)
+                    } else {
+                        setup
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+                .padding(.bottom, 28)
+                .frame(maxWidth: 660)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .navigationTitle(t("title"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !inHistory {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(t("done")) { dismiss() }
+                }
+            }
+            ToolbarItemGroup(placement: .primaryAction) {
+                FootprintSyncControl()
+                Button(t("recordSettings"), systemImage: "slider.horizontal.3") { showingSettings = true }
+                    .labelStyle(.iconOnly)
+                    .accessibilityIdentifier("footprints.recordSettings")
+            }
+        }
+        .sheet(item: $namingStop) { entry in
+            FootprintStopEditor(entry: entry)
+        }
+        .sheet(isPresented: $showingCalendar) { FootprintCalendar(date: $date) }
+        .sheet(isPresented: $showingSettings) { FootprintSettingsView() }
+        .sheet(item: $selectedPhoto) { photo in
+            photoPreview(photo)
         }
     }
 
@@ -755,12 +769,16 @@ struct FootprintJournalView: View {
         .allowsHitTesting(routePreview == nil || !showPreview)
         .accessibilityHidden(routePreview != nil && showPreview)
         .overlay {
-            if let routePreview, showPreview { FootprintRoutePreview(data: routePreview, topInset: 32, bottomInset: 56) }
+            if let routePreview, showPreview {
+                FootprintRoutePreview(data: routePreview, topInset: 32, bottomInset: 56,
+                                      accessibilityID: "footprints.journal.routePreview")
+            }
         }
         .frame(height: 307)
         .overlay(alignment: .bottom) {
             if routePreview != nil {
-                FootprintRoutePreviewControl(showPreview: $showPreview).padding(12)
+                FootprintRoutePreviewControl(showPreview: $showPreview, accessibilityID: "footprints.journal.preview.toggle")
+                    .padding(12)
             } else if renderedDrawing.trails.isEmpty, let anchor = camera.coordinateCenter,
                       coordinateSpace.mapCoordinate(anchor) == nil {
                 Text(t("mapUnavailable")).font(.caption)

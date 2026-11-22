@@ -627,23 +627,33 @@ final class FootprintMapCameraUITests: XCTestCase {
         switchLayer.tap()
         XCTAssertTrue(basemap.waitForExistence(timeout: 5))
         XCTAssertFalse(preview.exists)
-        switchLayer.tap()
-        XCTAssertTrue(preview.waitForExistence(timeout: 5))
 
         journal.tap()
-        XCTAssertTrue(app.navigationBars["足迹日志"].waitForExistence(timeout: 5))
-        let dayRows = app.buttons.matching(identifier: "footprints.history.day")
+        let historyBar = app.navigationBars["足迹日志"]
+        XCTAssertTrue(historyBar.waitForExistence(timeout: 5))
+        let dayRows = app.descendants(matching: .any).matching(identifier: "footprints.history.day")
         XCTAssertEqual(dayRows.count, 3)
         dayRows.element(boundBy: 1).tap()
+        let dailyBar = app.navigationBars["足迹"]
+        XCTAssertTrue(dailyBar.waitForExistence(timeout: 8))
         let dailyMap = item("footprints.journal.basemap")
         XCTAssertTrue(dailyMap.waitForExistence(timeout: 8))
-        XCTAssertFalse(preview.exists)
-        XCTAssertTrue(switchLayer.waitForExistence(timeout: 8))
-        switchLayer.tap()
-        XCTAssertTrue(preview.waitForExistence(timeout: 5))
-        switchLayer.tap()
+        let dailyPreview = item("footprints.journal.routePreview")
+        let dailySwitch = app.buttons["footprints.journal.preview.toggle"]
+        XCTAssertFalse(dailyPreview.exists)
+        XCTAssertTrue(dailySwitch.waitForExistence(timeout: 8))
+        XCTAssertTrue(dailySwitch.isHittable)
+        let dailyScreenshot = XCTAttachment(screenshot: app.screenshot())
+        dailyScreenshot.name = "daily-footprints-basemap"
+        dailyScreenshot.lifetime = .keepAlways
+        add(dailyScreenshot)
+        dailySwitch.tap()
+        XCTAssertTrue(dailyPreview.waitForExistence(timeout: 5))
+        dailySwitch.tap()
         XCTAssertTrue(dailyMap.waitForExistence(timeout: 5))
-        XCTAssertFalse(preview.exists)
+        XCTAssertFalse(dailyPreview.exists)
+        dailyBar.buttons.firstMatch.tap()
+        XCTAssertTrue(historyBar.waitForExistence(timeout: 5))
     }
 
     func testLocationCentersAndFootprintPinchKeepsMapInteractive() {
