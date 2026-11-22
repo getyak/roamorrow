@@ -348,11 +348,11 @@ struct ProjectedFootprintDrawing: Sendable {
         endpoint = drawing.endpoint.flatMap(projection.coordinate)
     }
 
-    func routePreview(for drawing: FootprintMapDay.Drawing, in bounds: MKMapRect,
-                      cameraUnverified: Bool = false) -> FootprintRoutePreviewData? {
-        guard (hasUnverifiedTrail || cameraUnverified), !drawing.trails.isEmpty,
+    func routePreview(for trails: [FootprintMapDay.Drawing.Trail], in bounds: MKMapRect,
+                      keepPreview: Bool = false) -> FootprintRoutePreviewData? {
+        guard (hasUnverifiedTrail || keepPreview), !trails.isEmpty,
               bounds.width > 0, bounds.height > 0 else { return nil }
-        return FootprintRoutePreviewData(trails: drawing.trails, bounds: bounds)
+        return FootprintRoutePreviewData(trails: trails, bounds: bounds)
     }
 }
 
@@ -490,10 +490,10 @@ struct FootprintJournalView: View {
     @State private var drawingRevision = 0
     @State private var renderedDrawing = ProjectedFootprintDrawing.empty
     @State private var routePreview: FootprintRoutePreviewData?
-    @State private var showBasemap = false
+    @State private var showPreview = false
     @State private var loadingDay = true
     @State private var camera: MapCameraPosition = .automatic
-    @State private var cameraPresentation = MapCoordinatePresentation()
+    @State private var cameraPresentation = MapCoordinatePresentation(allowUnalignedFraming: true)
     @State private var coordinateSpace = MapKitCoordinateSpace.shared
     @State private var framedDay = false
     @State private var selectedID: UUID?
@@ -523,7 +523,7 @@ struct FootprintJournalView: View {
             ScrollViewReader { scroll in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
-                        if recorder.hasStarted {
+                        if recorder.hasStarted || FootprintRoutePreviewFixture.isEnabled {
                             journal(scroll: scroll)
                         } else {
                             setup
@@ -561,14 +561,6 @@ struct FootprintJournalView: View {
             }
         }
         .tint(FootprintStyle.accent)
-        .onChange(of: camera, initial: true) { _, position in
-            showBasemap = false
-            guard let anchor = position.coordinateCenter else {
-                cameraPresentation.position = .automatic
-                return
-            }
-            cameraPresentation.request(position, fallback: anchor, space: coordinateSpace)
-        }
         .onChange(of: coordinateSpace.revision) { _, _ in
             guard let anchor = camera.coordinateCenter else { return }
             _ = cameraPresentation.recover(camera, fallback: anchor, space: coordinateSpace)
@@ -586,7 +578,7 @@ struct FootprintJournalView: View {
             loadingDay = true
             selectedID = nil
             framedDay = false
-            camera = .automatic
+            requestCamera(.automatic)
         }
         .onChange(of: recorder.historyScope) { _, _ in
             showDay(FootprintMapDay())
@@ -594,7 +586,7 @@ struct FootprintJournalView: View {
             selectedID = nil
             namingStop = nil
             framedDay = false
-            camera = .automatic
+            requestCamera(.automatic)
         }
     }
 
@@ -629,7 +621,7 @@ struct FootprintJournalView: View {
                         guard let coordinate = entry.coordinate else { return }
                         selectedID = entry.id
                         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.24)) {
-                            camera = .region(.init(center: coordinate, latitudinalMeters: 550, longitudinalMeters: 550))
+                            requestCamera(.region(.init(center: coordinate, latitudinalMeters: 550, longitudinalMeters: 550)))
                             scroll.scrollTo(Target.map, anchor: .top)
                         }
                     }
@@ -747,7 +739,7 @@ struct FootprintJournalView: View {
     }
 
     private var calibrationTargets: [MapCalibrationTarget] {
-        guard scenePhase == .active else { return [] }
+        guard scenePhase == .active, !FootprintRoutePreviewFixture.isEnabled else { return [] }
         return MapCalibrationTarget.targets(for: day.calibrationCoordinates)
     }
 
@@ -759,16 +751,18 @@ struct FootprintJournalView: View {
                                 selectionHint: "showInJournal", select: select)
         }
         .mapStyle(MapStyleChoice.standard.mapStyle)
-        .allowsHitTesting(routePreview == nil || showBasemap)
-        .accessibilityHidden(routePreview != nil && !showBasemap)
+        .accessibilityIdentifier("footprints.journal.basemap")
+        .allowsHitTesting(routePreview == nil || !showPreview)
+        .accessibilityHidden(routePreview != nil && showPreview)
         .overlay {
-            if let routePreview, !showBasemap { FootprintRoutePreview(data: routePreview, topInset: 32, bottomInset: 56) }
+            if let routePreview, showPreview { FootprintRoutePreview(data: routePreview, topInset: 32, bottomInset: 56) }
         }
         .frame(height: 307)
         .overlay(alignment: .bottom) {
             if routePreview != nil {
-                FootprintRoutePreviewControl(showBasemap: $showBasemap).padding(12)
-            } else if let anchor = camera.coordinateCenter, coordinateSpace.mapCoordinate(anchor) == nil {
+                FootprintRoutePreviewControl(showPreview: $showPreview).padding(12)
+            } else if renderedDrawing.trails.isEmpty, let anchor = camera.coordinateCenter,
+                      coordinateSpace.mapCoordinate(anchor) == nil {
                 Text(t("mapUnavailable")).font(.caption)
                     .padding(8).background(.regularMaterial, in: Capsule()).padding(12)
             }
@@ -776,7 +770,6 @@ struct FootprintJournalView: View {
         .overlay(alignment: .topTrailing) {
             Button {
                 selectedID = nil
-                showBasemap = false
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { frameDay() }
             } label: {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
@@ -947,6 +940,16 @@ struct FootprintJournalView: View {
     }
 
     private func refreshEntries() async {
+        #if DEBUG
+        if FootprintRoutePreviewFixture.isEnabled {
+            let calendar = Calendar.current
+            let entries = FootprintRoutePreviewFixture.entries(today: calendar.startOfDay(for: Date()))
+            showDay(FootprintMapDay(entries: entries.filter { calendar.isDate($0.date, inSameDayAs: date) }))
+            loadingDay = false
+            frameDay()
+            return
+        }
+        #endif
         let query = JournalQuery(date: date, scope: recorder.historyScope)
         if !framedDay { showDay(FootprintMapDay()) }
         loadingDay = true
@@ -989,6 +992,7 @@ struct FootprintJournalView: View {
         if !value.hasMap {
             renderedDrawing = .empty
             routePreview = nil
+            showPreview = false
         }
         drawingRevision &+= 1
     }
@@ -999,23 +1003,32 @@ struct FootprintJournalView: View {
         let projection = coordinateSpace.renderProjection()
         if !day.hasMap { return }
         let bounds = camera.footprintDrawingBounds ?? .world
-        let cameraUnverified = camera.coordinateCenter.map { projection.coordinate(for: $0) == nil } ?? false
         let task = Task.detached(priority: .userInitiated) {
             let drawing = day.drawing(in: .world)
             let projected = ProjectedFootprintDrawing(drawing, projection: projection)
             let visible = day.drawing(in: bounds)
             let visibleProjection = ProjectedFootprintDrawing(visible, projection: projection)
-            return (projected, visibleProjection.routePreview(for: visible, in: bounds, cameraUnverified: cameraUnverified))
+            return (projected, visibleProjection.routePreview(for: visible.trails, in: bounds))
         }
         let (drawing, preview) = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         guard !Task.isCancelled, key == drawingKey else { return }
         renderedDrawing = drawing
         routePreview = preview
+        if preview == nil { showPreview = false }
+    }
+
+    private func requestCamera(_ position: MapCameraPosition) {
+        camera = position
+        guard let anchor = position.coordinateCenter else {
+            cameraPresentation.position = .automatic
+            return
+        }
+        cameraPresentation.request(position, fallback: anchor, space: coordinateSpace)
     }
 
     private func frameDay() {
         if let position = day.cameraPosition {
-            camera = position
+            requestCamera(position)
             framedDay = true
         }
     }

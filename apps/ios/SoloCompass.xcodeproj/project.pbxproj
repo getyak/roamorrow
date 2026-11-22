@@ -391,6 +391,7 @@
 		7B611EA960309C795E31B2B8 /* ChatAttachmentService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA96BC45388A8EC99F3B29ED /* ChatAttachmentService.swift */; };
 		7C14629A3FAB31975BFBB0A6 /* ExperienceRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = A250916F91C8EF0BE90DF763 /* ExperienceRepository.swift */; };
 		7C8F870CC2695AD630FE306C /* CompanionMessageActionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BC89D7BA4053C5131E0CB79 /* CompanionMessageActionsView.swift */; };
+		7C99B374F950EF67AA3D6E4E /* FootprintRoutePreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = C31688E49BE0E85B4F34EF49 /* FootprintRoutePreview.swift */; };
 		7CD55916616E3824F391BDD3 /* SeedImportRubricProbeTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13554AD53D06DCDA79E46575 /* SeedImportRubricProbeTest.swift */; };
 		7DBE0CBB02CBB7565A230BA4 /* PushTokenServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14392FEFAE7F1E9596DCCA53 /* PushTokenServiceTests.swift */; };
 		7DE0D7D331590BFAC64D55B9 /* RouteDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1C7F381BB5EE2493C06407 /* RouteDetailView.swift */; };
@@ -1465,6 +1466,7 @@
 		C2A6F8B0FC9EB2CABDA75A0B /* AttachmentDraftStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentDraftStrip.swift; sourceTree = "<group>"; };
 		C2DF27A6681C2B3C47D47A78 /* CompanionPlaceSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionPlaceSheet.swift; sourceTree = "<group>"; };
 		C31343F698EBC4D2410F48A6 /* VoiceButtonAutoStopTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceButtonAutoStopTests.swift; sourceTree = "<group>"; };
+		C31688E49BE0E85B4F34EF49 /* FootprintRoutePreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FootprintRoutePreview.swift; sourceTree = "<group>"; };
 		C378BB94F43B4B2023AF470C /* BookComposeService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookComposeService.swift; sourceTree = "<group>"; };
 		C40F4E3BFD8A1F529DF5DEF0 /* RubricOrchestratorWiringTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RubricOrchestratorWiringTests.swift; sourceTree = "<group>"; };
 		C4C1FBD4F8E450D6B665446D /* RouteGenerationGuardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteGenerationGuardTests.swift; sourceTree = "<group>"; };
@@ -2891,6 +2893,7 @@
 				8A7E5C099EA3546AC77EB7F1 /* CityCodexView.swift */,
 				34D9E42172598F2128675308 /* FootprintFilterSheet.swift */,
 				D559023DDDABFC1BC47A15C5 /* FootprintJournalView.swift */,
+				C31688E49BE0E85B4F34EF49 /* FootprintRoutePreview.swift */,
 			);
 			path = Archive;
 			sourceTree = "<group>";
@@ -3095,12 +3098,12 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				54773438FB1E1E9F2C8DF91C /* SoloCompass */,
+				718021C20FBE1F1F9A85A7D4 /* SoloCompassWidgets */,
+				D49FFD818AF5AD3EDE92522D /* SoloCompassTests */,
+				63C6EDCF0E07A1D6139A2A0F /* CompanionRegressionTests */,
 				D2F17E2E1AE5A875F22CF2F8 /* AccountRegressionTests */,
 				2A1C41144BA5EE784961EF75 /* CompanionAcceptanceUITests */,
-				63C6EDCF0E07A1D6139A2A0F /* CompanionRegressionTests */,
-				54773438FB1E1E9F2C8DF91C /* SoloCompass */,
-				D49FFD818AF5AD3EDE92522D /* SoloCompassTests */,
-				718021C20FBE1F1F9A85A7D4 /* SoloCompassWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -3723,6 +3726,7 @@
 				C18B1FF174CA3008020AE7EC /* FootprintHistory.swift in Sources */,
 				9BDA8F7B450990DE09664B14 /* FootprintJournalView.swift in Sources */,
 				89EC048A49B0C7A64E825F1B /* FootprintRecorder.swift in Sources */,
+				7C99B374F950EF67AA3D6E4E /* FootprintRoutePreview.swift in Sources */,
 				FA1137B32C1B39D8340DD42F /* ForgetMeService.swift in Sources */,
 				E611DCAFD85FC84D6BF6CADD /* FoursquareService.swift in Sources */,
 				5B0BC6BA0AA121D722F38EAE /* FriendAvatarEmoji.swift in Sources */,

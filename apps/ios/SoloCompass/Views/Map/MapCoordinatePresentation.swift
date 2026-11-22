@@ -106,8 +106,8 @@ extension MKCoordinateRegion {
     }
 }
 
-/// Owns the camera actually handed to MapKit. Unknown calibration retains that
-/// camera instead of accidentally sending a canonical WGS84 camera as raw input.
+/// Owns the camera handed to MapKit. Footprint maps may frame an approximate
+/// area during calibration; their routes and pins still require verified projection.
 @MainActor @Observable
 final class MapCoordinatePresentation {
     var position: MapCameraPosition = .automatic
@@ -116,6 +116,11 @@ final class MapCoordinatePresentation {
     private(set) var isGestureCamera = false
     private var userMoved = false
     private var echoedCanonical: MapCameraPosition?
+    private let allowUnalignedFraming: Bool
+
+    init(allowUnalignedFraming: Bool = false) {
+        self.allowUnalignedFraming = allowUnalignedFraming
+    }
 
     func request(_ canonical: MapCameraPosition, fallback: CLLocationCoordinate2D,
                  space: MapKitCoordinateSpace, style: MapKitCoordinateSpace.Style = .standard) {
@@ -128,7 +133,12 @@ final class MapCoordinatePresentation {
         userMoved = false
         isGestureCamera = false
         target = canonical.coordinateCenter ?? fallback
-        if let rendered = space.mapPosition(canonical, style: style) { position = rendered }
+        if let rendered = space.mapPosition(canonical, style: style) {
+            position = rendered
+        } else if allowUnalignedFraming, let center = canonical.coordinateCenter,
+                  MapKitCoordinateSpace.valid(center), canonical.region != nil || canonical.rect != nil {
+            position = canonical
+        }
     }
     func receive(_ raw: MapCameraPosition, space: MapKitCoordinateSpace,
                  style: MapKitCoordinateSpace.Style = .standard) -> MapCameraPosition? {

@@ -3737,6 +3737,7 @@
 "footprints.routePreview" = "路线预览 · 底图未对齐";
 "footprints.routePreviewGestures" = "可拖动查看路线，也可用双指缩放。";
 "footprints.showBasemap" = "查看底图";
+"footprints.routesUnaligned" = "有路线暂未与底图对齐";
 "footprints.showRoutePreview" = "查看路线预览";
 "footprints.syncNow" = "立即同步";
 "footprints.cloudHistory" = "账号里的足迹";

@@ -3726,6 +3726,7 @@
 "footprints.routePreview" = "Route preview · Basemap unaligned";
 "footprints.routePreviewGestures" = "Drag to move around and pinch to zoom.";
 "footprints.showBasemap" = "Show basemap";
+"footprints.routesUnaligned" = "Some routes could not be aligned";
 "footprints.showRoutePreview" = "Show route preview";
 "footprints.syncNow" = "Sync now";
 "footprints.cloudHistory" = "Footprints in your account";

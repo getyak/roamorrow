@@ -148,7 +148,7 @@ struct FootprintRoutePreview: View {
 }
 
 struct FootprintRoutePreviewControl: View {
-    @Binding var showBasemap: Bool
+    @Binding var showPreview: Bool
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -161,14 +161,13 @@ struct FootprintRoutePreviewControl: View {
     }
 
     @ViewBuilder private var controls: some View {
-        if !showBasemap {
-            Label(FootprintText.text("routePreview"), systemImage: "point.topleft.down.to.point.bottomright.curvepath")
-                .foregroundStyle(.secondary)
-        }
+        Label(FootprintText.text(showPreview ? "routePreview" : "routesUnaligned"),
+              systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+            .foregroundStyle(.secondary)
         Button {
-            showBasemap.toggle()
+            showPreview.toggle()
         } label: {
-            Text(FootprintText.text(showBasemap ? "showRoutePreview" : "showBasemap"))
+            Text(FootprintText.text(showPreview ? "showBasemap" : "showRoutePreview"))
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
         }
@@ -177,4 +176,30 @@ struct FootprintRoutePreviewControl: View {
         .foregroundStyle(FootprintStyle.accent)
         .accessibilityIdentifier("footprints.preview.toggle")
     }
+}
+
+enum FootprintRoutePreviewFixture {
+    static var isEnabled: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("-uiTestFootprintPreview")
+        #else
+        false
+        #endif
+    }
+
+    #if DEBUG
+    static func entries(today: Date) -> [FootprintEntry] {
+        let cities = [(31.231, 121.475), (32.145, 114.083), (35.680, 139.750)]
+        return cities.enumerated().flatMap { index, center -> [FootprintEntry] in
+            guard let date = Calendar.current.date(byAdding: .day, value: index - 2, to: today) else { return [] }
+            let segment = UUID()
+            let start = FootprintEntry.timestamp(date)
+            return (0..<8).map { sample in
+                FootprintEntry(kind: .point, at: start + Int64((sample + 1) * 60_000),
+                               latitude: center.0 + Double(sample) * 0.001,
+                               longitude: center.1 + Double(sample % 4) * 0.0015, segment: segment)
+            }
+        }
+    }
+    #endif
 }
