@@ -1123,6 +1123,8 @@ final class FootprintRecorder: NSObject {
     }
 
     private func scanFavorites() {
+        let photoAuthorizationAtStart = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        photosAuthorization = photoAuthorizationAtStart
         guard canScanFavorites, let disk else {
             cancelPhotoScan()
             return
@@ -1136,7 +1138,6 @@ final class FootprintRecorder: NSObject {
         let run = UUID()
         let scope = photoIdentityScope ?? scope
         let url = disk.url
-        let photoAuthorizationAtStart = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         photoScanID = run
         let storeBatch: @Sendable ([FootprintEntry]) async -> Bool = { [weak self] batch in
             await self?.storePhotoBatch(batch, run: run, authorizationAtStart: photoAuthorizationAtStart) ?? false
@@ -1508,6 +1509,7 @@ final class FootprintRecorder: NSObject {
 extension FootprintRecorder: PHPhotoLibraryChangeObserver {
     nonisolated func photoLibraryDidChange(_ changeInstance: PHChange) {
         Task { @MainActor in
+            guard self.observingPhotoChanges else { return }
             if self.scanning == nil { self.scanFavorites() }
             else { self.needsPhotoRescan = true }
         }
