@@ -635,6 +635,7 @@ final class FootprintRecorder: NSObject {
     private var syncID: UUID?
     private var retryTask: Task<Void, Never>?
     private var scanning: Task<Void, Never>?
+    private var observingPhotoChanges = false
     private var photoScanID: UUID?
     private var needsPhotoRescan = false
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
@@ -642,6 +643,9 @@ final class FootprintRecorder: NSObject {
     private var pref: String { "footprints.v1." + scope }
     var accountID: String? { account.identity?.userID }
     var hasAccount: Bool { accountID != nil }
+    var isAccountReady: Bool {
+        hasAccount && accountID == boundOwner && boundGeneration == account.identityGeneration
+    }
     var importingFavorites: Bool { scanning != nil }
     var lastSyncedAt: Date? { lastSync }
     var syncIndicator: FootprintSyncIndicator? {
@@ -659,10 +663,7 @@ final class FootprintRecorder: NSObject {
             .appendingPathComponent("mcp/footprints")
     }
 
-    override private init() {
-        super.init()
-        PHPhotoLibrary.shared().register(self)
-    }
+    override private init() { super.init() }
 
     private static func scopeKey(_ owner: String) -> String {
         SHA256.hash(data: Data(owner.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -1115,14 +1116,28 @@ final class FootprintRecorder: NSObject {
         scanning = nil
         photoScanID = nil
         needsPhotoRescan = false
+        if observingPhotoChanges {
+            PHPhotoLibrary.shared().unregisterChangeObserver(self)
+            observingPhotoChanges = false
+        }
     }
 
     private func scanFavorites() {
-        guard canScanFavorites, scanning == nil, let disk else { return }
+        let photoAuthorizationAtStart = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        photosAuthorization = photoAuthorizationAtStart
+        guard canScanFavorites, let disk else {
+            cancelPhotoScan()
+            return
+        }
+        guard scanning == nil else { return }
+        if !observingPhotoChanges {
+            // Register only after the user enables favorites and iOS grants photo access.
+            PHPhotoLibrary.shared().register(self)
+            observingPhotoChanges = true
+        }
         let run = UUID()
         let scope = photoIdentityScope ?? scope
         let url = disk.url
-        let photoAuthorizationAtStart = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         photoScanID = run
         let storeBatch: @Sendable ([FootprintEntry]) async -> Bool = { [weak self] batch in
             await self?.storePhotoBatch(batch, run: run, authorizationAtStart: photoAuthorizationAtStart) ?? false
@@ -1445,15 +1460,6 @@ final class FootprintRecorder: NSObject {
         return try decoder.decode(FootprintCloudStatus.self, from: data)
     }
 
-    func issueGrant(raw: Bool, previews: Bool) async throws -> String {
-        let body = try JSONEncoder().encode(["raw_tracks": raw, "photo_previews": previews])
-        let data = try await request("grant", method: "POST", body: body)
-        struct Grant: Decodable { let token: String }
-        let token = try JSONDecoder().decode(Grant.self, from: data).token
-        grantRevision += 1
-        return token
-    }
-
     func revokeGrant() async throws {
         _ = try await request("grant", method: "DELETE")
         grantRevision += 1
@@ -1503,6 +1509,7 @@ final class FootprintRecorder: NSObject {
 extension FootprintRecorder: PHPhotoLibraryChangeObserver {
     nonisolated func photoLibraryDidChange(_ changeInstance: PHChange) {
         Task { @MainActor in
+            guard self.observingPhotoChanges else { return }
             if self.scanning == nil { self.scanFavorites() }
             else { self.needsPhotoRescan = true }
         }

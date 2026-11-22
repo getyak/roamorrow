@@ -1,24 +1,6 @@
 import SwiftData
 import SwiftUI
 
-/// User preferences editor — travel style, category filters, max distance.
-/// Accessed via the map's navigation bar settings button.
-///
-/// P1.3 #130 — consolidated from 14 sections to 6 + a hidden Advanced group:
-///
-/// 1. **Your Taste** — travel style, category preferences, filter-bar
-///    customization (all child pages, current value shown on the row).
-/// 2. **Discovery** — radius slider + nearby-nudge toggle.
-/// 3. **Appearance & Language** — theme, haptics, language (menu picker;
-///    a real language change still schedules the restart alert).
-/// 4. **Companion** — the opt-in toggle plus a single hub link that
-///    replaces the former 5 inline NavigationLinks.
-/// 5. **Account** — Apple ID link + subscription status / restore / manage.
-/// 6. **Data & About** — export toggle, destructive resets, version row.
-///
-/// Power-user surfaces (AI provider, tester-email unlock, developer
-/// options) are hidden behind a 7-tap gesture on the version row. The
-/// former Stats section was removed — the same numbers live in MeSheet.
 public struct SettingsView: View {
     @Environment(UserPreferences.self) private var preferences
     @Environment(ExperienceService.self) private var experienceService
@@ -32,6 +14,7 @@ public struct SettingsView: View {
     private var onClearAdditionalData: (@MainActor () -> Bool)?
     private var additionalExportFiles: (@MainActor () throws -> [PersonalDataExporter.File])?
 
+    @State private var account = EmailAccountService.shared
     @State private var showingClearConfirm = false
     // P2.0 #204: "Forget me" — wipes the AgentMemorySnapshot + TasteProfile
     // singletons so the Chat Agent no longer greets the user by past habits.
@@ -56,25 +39,13 @@ public struct SettingsView: View {
     // Written to preferences.maxDistanceKm only on release.
     @State private var draftDistanceKm: Double? = nil
 
-    // Admin / tester email unlock — bypasses StoreKit for allow-listed
-    // emails so internal testers and the project owner can reach Pro
-    // without a sandbox Apple ID.
-    @State private var showingAdminUnlock = false
-    @State private var adminEmailInput = ""
-
-    // US-036: Apple ID link state
-    @State private var isAnonymous: Bool = false
+    @State private var isAnonymous: Bool?
     @State private var appleSignInInFlight = false
     @State private var appleSignInToast: String?
     @State private var appleSignInService = AppleSignInService()
 
     // US-012: Companion opt-in safety consent gate
     @State private var showingCompanionConsent = false
-
-    // #130: Advanced tools reveal — 7 taps on the version row, persisted so
-    // the user never has to rediscover the gesture.
-    @AppStorage("settings.advancedUnlocked") private var advancedUnlocked = false
-    @State private var versionTapCount = 0
 
     public init(
         onClose: @escaping () -> Void = {},
@@ -91,13 +62,35 @@ public struct SettingsView: View {
     public var body: some View {
         NavigationStack {
             List {
-                tasteSection
-                discoverySection
-                appearanceSection
-                companionSection
-                accountSection
-                dataAboutSection
-                advancedSection
+                Section {
+                    NavigationLink {
+                        AccountSetupView(isSettings: true)
+                    } label: {
+                        overviewRow("person.crop.circle", title: account.identity == nil ? "account.signIn" : "settings.account",
+                                    detail: account.identity?.email)
+                    }
+                    .accessibilityIdentifier("settings.emailAccount")
+
+                    NavigationLink {
+                        FootprintConnectionView()
+                    } label: {
+                        overviewRow("link", title: "footprints.agent",
+                                    detail: NSLocalizedString("settings.connections.detail", comment: "MCP connection summary"))
+                    }
+                    .accessibilityIdentifier("settings.connectedApps")
+                }
+
+                Section {
+                    NavigationLink { preferencesPage } label: {
+                        overviewRow("slider.horizontal.3", title: "settings.preferences.title")
+                    }
+                    NavigationLink { subscriptionPage } label: {
+                        overviewRow("creditcard", title: "settings.subscription", detail: entitlementLabel)
+                    }
+                    NavigationLink { dataPage } label: {
+                        overviewRow("hand.raised", title: "settings.privacy.title")
+                    }
+                }
             }
             .listStyle(.insetGrouped)
             .navigationTitle(NSLocalizedString("settings.title", comment: "Settings"))
@@ -110,31 +103,51 @@ public struct SettingsView: View {
                     .fontWeight(.semibold)
                 }
             }
-            .task {
-                isAnonymous = await SupabaseClient.shared.isAnonymous
-            }
-            // US-020: Companion safety consent. Anchored to the stable List —
-            // NOT to `companionSection` — so List row recycling can't tear
-            // down the presentation source mid-transition. Accepting flips
-            // `companionEnabled`, which grows that Section by a row; when the
-            // sheet was anchored to the Section, that row churn destroyed its
-            // own presentation anchor and crashed on device, leaving the flag
-            // unwritten ("enable failed").
-            .sheet(isPresented: $showingCompanionConsent) {
-                // Cancel path: companionEnabled stays false (only accept
-                // writes it). The Toggle re-reads from preferences and
-                // auto-rolls-back. The sheet dismisses itself via the
-                // environment `dismiss`, which resets this binding — so we
-                // only flip the persisted flag here (no double dismissal).
-                CompanionSafetyConsentSheet(onAccepted: {
-                    preferences.companionEnabled = true
-                })
-                .environment(preferences)
-            }
         }
     }
 
-    // MARK: - 1. Your Taste
+    private func overviewRow(_ symbol: String, title: String, detail: String? = nil) -> some View {
+        Label {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(NSLocalizedString(title, comment: "Settings destination"))
+                if let detail {
+                    Text(detail)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.vertical, 4)
+        } icon: {
+            Image(systemName: symbol)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var preferencesPage: some View {
+        List {
+            appearanceSection
+            discoverySection
+            tasteSection
+            companionSection
+            if preferences.aiProvider != .deepseek || !preferences.aiApiKey.isEmpty
+                || !preferences.aiBaseURL.isEmpty || !preferences.aiModelName.isEmpty {
+                Section {
+                    NavigationLink {
+                        AIProviderSettingsView()
+                    } label: {
+                        overviewRow("brain", title: "ai.provider.settings.title")
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle(NSLocalizedString("settings.preferences.title", comment: "Preferences"))
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showingCompanionConsent) {
+            CompanionSafetyConsentSheet(onAccepted: { preferences.companionEnabled = true })
+                .environment(preferences)
+        }
+    }
 
     private var tasteSection: some View {
         Section {
@@ -260,7 +273,7 @@ public struct SettingsView: View {
                     Text(option.localizedName).tag(option)
                 }
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.menu)
 
             Toggle(isOn: Binding(
                 get: { HapticService.shared.isEnabled },
@@ -378,23 +391,8 @@ public struct SettingsView: View {
         }
     }
 
-    // MARK: - 5. Account
-
-    private var accountSection: some View {
-        Section {
-            NavigationLink {
-                AccountSetupView(isSettings: true)
-            } label: {
-                settingsIconLabel(icon: "envelope", color: .green, label: accountText("account.settings.title"))
-            }
-            .accessibilityIdentifier("settings.emailAccount")
-
-            // US-036: Save with Apple (anonymous only) / Linked to Apple ID
-            if FeatureFlags.backendSync, DeviceIdentityService.shared.anonymousUserId != nil,
-               EmailAccountService.shared.identity == nil {
-                appleIDRow
-            }
-
+    private var subscriptionPage: some View {
+        List {
             HStack {
                 settingsIconLabel(
                     icon: "crown", color: .orange,
@@ -422,9 +420,10 @@ public struct SettingsView: View {
                 NSLocalizedString("settings.manage", comment: "Manage subscription"),
                 destination: URL(string: "https://apps.apple.com/account/subscriptions")!
             )
-        } header: {
-            settingsSectionHeader("person.crop.circle", label: NSLocalizedString("settings.account", comment: "Account"))
         }
+        .listStyle(.insetGrouped)
+        .navigationTitle(NSLocalizedString("settings.subscription", comment: "Subscription"))
+        .navigationBarTitleDisplayMode(.inline)
         .alert(
             restoreToast ?? "",
             // Writable binding so any dismiss path clears the toast;
@@ -439,23 +438,11 @@ public struct SettingsView: View {
                 }
             }
         )
-        .alert(
-            appleSignInToast ?? "",
-            isPresented: Binding(
-                get: { appleSignInToast != nil },
-                set: { if !$0 { appleSignInToast = nil } }
-            ),
-            actions: {
-                Button(NSLocalizedString("common.ok", comment: "OK")) {
-                    appleSignInToast = nil
-                }
-            }
-        )
     }
 
     @ViewBuilder
     private var appleIDRow: some View {
-        if isAnonymous {
+        if isAnonymous == true {
             Button {
                 Task { await runAppleLink() }
             } label: {
@@ -472,7 +459,7 @@ public struct SettingsView: View {
             }
             .disabled(appleSignInInFlight)
             .foregroundStyle(.primary)
-        } else {
+        } else if isAnonymous == false {
             HStack(spacing: 10) {
                 Image(systemName: "applelogo")
                     .frame(width: 28)
@@ -486,8 +473,10 @@ public struct SettingsView: View {
     }
 
     private func runAppleLink() async {
-        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-              let window = scene.windows.first else { return }
+        guard let scene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive }),
+              let window = scene.keyWindow else { return }
 
         appleSignInInFlight = true
         defer { appleSignInInFlight = false }
@@ -508,8 +497,61 @@ public struct SettingsView: View {
         }
     }
 
-    // MARK: - 6. Data & About
+    private var dataPage: some View {
+        List {
+            dataAboutSection
+            if FeatureFlags.backendSync, DeviceIdentityService.shared.anonymousUserId != nil,
+               account.identity == nil {
+                Section {
+                    appleIDRow
+                }
+                .task { isAnonymous = await SupabaseClient.shared.isAnonymous }
+                .alert(
+                    appleSignInToast ?? "",
+                    isPresented: Binding(
+                        get: { appleSignInToast != nil },
+                        set: { if !$0 { appleSignInToast = nil } }
+                    )
+                ) {
+                    Button(NSLocalizedString("common.ok", comment: "OK")) { appleSignInToast = nil }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle(NSLocalizedString("settings.privacy.title", comment: "Data & Privacy"))
+        .navigationBarTitleDisplayMode(.inline)
+        // P2.0 #204: forget-me result toast. Writable-binding pattern (see
+        // the restoreToast alert above for why `.constant` was wrong).
+        .alert(
+            forgetMeToast ?? "",
+            isPresented: Binding(
+                get: { forgetMeToast != nil },
+                set: { if !$0 { forgetMeToast = nil } }
+            ),
+            actions: {
+                Button(NSLocalizedString("common.ok", comment: "OK")) {
+                    forgetMeToast = nil
+                }
+            }
+        )
+        // Data-export result toast — covers the empty-data and write-failure
+        // cases (success opens the share sheet instead of a toast). Same
+        // writable-binding pattern as the two alerts above.
+        .alert(
+            exportToast ?? "",
+            isPresented: Binding(
+                get: { exportToast != nil },
+                set: { if !$0 { exportToast = nil } }
+            ),
+            actions: {
+                Button(NSLocalizedString("common.ok", comment: "OK")) {
+                    exportToast = nil
+                }
+            }
+        )
+    }
 
+    @ViewBuilder
     private var dataAboutSection: some View {
         Section {
             Toggle(isOn: Binding(
@@ -520,6 +562,64 @@ public struct SettingsView: View {
                     icon: "map", color: .teal,
                     label: NSLocalizedString("settings.exportMapPreview", comment: "Include map preview in exports")
                 )
+            }
+
+            Button {
+                let result = PersonalDataExporter.shared.exportEverything()
+                let extraFiles: [PersonalDataExporter.File]
+                do { extraFiles = try additionalExportFiles?() ?? [] }
+                catch {
+                    exportToast = NSLocalizedString("settings.exportData.toast.failure", comment: "Export write failed")
+                    return
+                }
+                if result.isEmpty && extraFiles.isEmpty {
+                    exportToast = NSLocalizedString(
+                        "settings.exportData.toast.empty",
+                        comment: "Export empty (nothing accrued yet)"
+                    )
+                    return
+                }
+                exportedFileURLs = Self.writeExportFiles(result.files + extraFiles)
+                if exportedFileURLs.isEmpty {
+                    exportToast = NSLocalizedString(
+                        "settings.exportData.toast.failure",
+                        comment: "Export write failed"
+                    )
+                } else {
+                    showingExportShare = true
+                }
+            } label: {
+                settingsIconLabel(
+                    icon: "square.and.arrow.up", color: .blue,
+                    label: NSLocalizedString("settings.exportData", comment: "Export my data")
+                )
+            }
+            .sheet(isPresented: $showingExportShare) {
+                DataExportActivitySheet(items: exportedFileURLs)
+            }
+
+            Button(role: .destructive) {
+                showingForgetMeConfirm = true
+            } label: {
+                settingsIconLabel(
+                    icon: "brain.head.profile", color: .orange,
+                    label: NSLocalizedString("settings.forgetMe", comment: "Forget me")
+                )
+            }
+            .confirmationDialog(
+                NSLocalizedString("settings.forgetMe.confirm.title", comment: "Forget me confirm title"),
+                isPresented: $showingForgetMeConfirm,
+                titleVisibility: .visible
+            ) {
+                Button(NSLocalizedString("settings.forgetMe.confirm.action", comment: "Forget me action"), role: .destructive) {
+                    let ok = MemoryDigestService.shared.forgetMe()
+                    forgetMeToast = ok
+                        ? NSLocalizedString("settings.forgetMe.toast.success", comment: "Forget me success")
+                        : NSLocalizedString("settings.forgetMe.toast.failure", comment: "Forget me failure")
+                }
+                Button(NSLocalizedString("common.cancel", comment: "Cancel"), role: .cancel) {}
+            } message: {
+                Text(NSLocalizedString("settings.forgetMe.confirm.message", comment: "Forget me message"))
             }
 
             Button(role: .destructive) {
@@ -555,77 +655,10 @@ public struct SettingsView: View {
                      ? NSLocalizedString("settings.clearData.confirm.message", comment: "Clear all data message")
                      : NSLocalizedString("companion.clear_confirm", value: "这会清除本机的对话、未发送文字、待办、同行选择、邀约草稿，以及已完成体验、收藏与偏好。无法恢复；不会删除已经分享出去的副本。", comment: "Companion clear scope"))
             }
-
-            // Data-sovereignty export — the read-side twin of "Forget me".
-            // Non-destructive, so it sits BEFORE the two nukes: offer the user
-            // a way to carry their data out before offering ways to erase it.
-            Button {
-                let result = PersonalDataExporter.shared.exportEverything()
-                let extraFiles: [PersonalDataExporter.File]
-                do { extraFiles = try additionalExportFiles?() ?? [] }
-                catch {
-                    exportToast = NSLocalizedString("settings.exportData.toast.failure", comment: "Export write failed")
-                    return
-                }
-                if result.isEmpty && extraFiles.isEmpty {
-                    exportToast = NSLocalizedString(
-                        "settings.exportData.toast.empty",
-                        comment: "Export empty (nothing accrued yet)"
-                    )
-                    return
-                }
-                exportedFileURLs = Self.writeExportFiles(result.files + extraFiles)
-                if exportedFileURLs.isEmpty {
-                    exportToast = NSLocalizedString(
-                        "settings.exportData.toast.failure",
-                        comment: "Export write failed"
-                    )
-                } else {
-                    showingExportShare = true
-                }
-            } label: {
-                settingsIconLabel(
-                    icon: "square.and.arrow.up", color: .blue,
-                    label: NSLocalizedString("settings.exportData", comment: "Export my data")
-                )
-            }
-            .sheet(isPresented: $showingExportShare) {
-                DataExportActivitySheet(items: exportedFileURLs)
-            }
-
-            // P2.0 #204: "Forget me" — narrower than Clear All Data. Wipes
-            // the AgentMemorySnapshot + TasteProfile singletons so the
-            // Chat Agent forgets any accumulated personalisation. Routes,
-            // favorites, and preferences stay intact. Deliberately placed
-            // AFTER Clear All Data because it's the softer of two nukes.
-            Button(role: .destructive) {
-                showingForgetMeConfirm = true
-            } label: {
-                settingsIconLabel(
-                    icon: "brain.head.profile", color: .orange,
-                    label: NSLocalizedString("settings.forgetMe", comment: "Forget me")
-                )
-            }
-            .confirmationDialog(
-                NSLocalizedString("settings.forgetMe.confirm.title", comment: "Forget me confirm title"),
-                isPresented: $showingForgetMeConfirm,
-                titleVisibility: .visible
-            ) {
-                Button(NSLocalizedString("settings.forgetMe.confirm.action", comment: "Forget me action"), role: .destructive) {
-                    let ok = MemoryDigestService.shared.forgetMe()
-                    forgetMeToast = ok
-                        ? NSLocalizedString("settings.forgetMe.toast.success", comment: "Forget me success")
-                        : NSLocalizedString("settings.forgetMe.toast.failure", comment: "Forget me failure")
-                }
-                Button(NSLocalizedString("common.cancel", comment: "Cancel"), role: .cancel) {}
-            } message: {
-                Text(NSLocalizedString("settings.forgetMe.confirm.message", comment: "Forget me message"))
-            }
-
+        }
+        Section {
             LegalDocumentLinks()
 
-            // #130: 7 taps here reveal the Advanced section (AI provider,
-            // tester unlock, developer options). Persisted via @AppStorage.
             HStack {
                 settingsIconLabel(
                     icon: "info.circle", color: .gray,
@@ -636,40 +669,7 @@ public struct SettingsView: View {
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
-            .contentShape(Rectangle())
-            .onTapGesture { handleVersionTap() }
-        } header: {
-            settingsSectionHeader("externaldrive", label: NSLocalizedString("settings.dataAbout", comment: "Data & About"))
         }
-        // P2.0 #204: forget-me result toast. Writable-binding pattern (see
-        // the restoreToast alert above for why `.constant` was wrong).
-        .alert(
-            forgetMeToast ?? "",
-            isPresented: Binding(
-                get: { forgetMeToast != nil },
-                set: { if !$0 { forgetMeToast = nil } }
-            ),
-            actions: {
-                Button(NSLocalizedString("common.ok", comment: "OK")) {
-                    forgetMeToast = nil
-                }
-            }
-        )
-        // Data-export result toast — covers the empty-data and write-failure
-        // cases (success opens the share sheet instead of a toast). Same
-        // writable-binding pattern as the two alerts above.
-        .alert(
-            exportToast ?? "",
-            isPresented: Binding(
-                get: { exportToast != nil },
-                set: { if !$0 { exportToast = nil } }
-            ),
-            actions: {
-                Button(NSLocalizedString("common.ok", comment: "OK")) {
-                    exportToast = nil
-                }
-            }
-        )
     }
 
     private var appVersion: String {
@@ -701,120 +701,6 @@ public struct SettingsView: View {
         }
     }
 
-    private func handleVersionTap() {
-        guard !advancedUnlocked else { return }
-        versionTapCount += 1
-        if versionTapCount >= 7 {
-            advancedUnlocked = true
-            Haptics.notify(.success)
-        } else if versionTapCount >= 4 {
-            // Progressive feedback so the gesture feels discoverable once found.
-            Haptics.selection()
-        }
-    }
-
-    // MARK: - Advanced (hidden behind 7-tap / tester unlock)
-
-    /// Power-user tools kept out of the everyday list: AI provider config,
-    /// the tester-email Pro unlock, and (once email-unlocked) developer
-    /// options. `@ViewBuilder` so the section fully disappears otherwise.
-    @ViewBuilder
-    private var advancedSection: some View {
-        if advancedUnlocked || subscriptionService.developerModeUnlocked {
-            Section {
-                NavigationLink {
-                    AIProviderSettingsView()
-                        .environment(preferences)
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "brain.head.profile")
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(.white)
-                            .frame(width: 30, height: 30)
-                            .background(aiStatusColor, in: RoundedRectangle(cornerRadius: 7))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(NSLocalizedString("settings.aiProvider", comment: "AI Provider row label"))
-                                .font(.body)
-                            Text(aiStatusSubtitle)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-
-                // Tester / admin email unlock — only unlocks when the entered
-                // email is on the allow-list.
-                Button {
-                    adminEmailInput = ""
-                    showingAdminUnlock = true
-                } label: {
-                    settingsIconLabel(
-                        icon: "envelope.badge", color: .blue,
-                        label: NSLocalizedString("settings.adminUnlock", comment: "Unlock with tester email")
-                    )
-                }
-                .foregroundStyle(.primary)
-
-                if subscriptionService.developerModeUnlocked {
-                    NavigationLink {
-                        DeveloperOptionsView()
-                            .environment(preferences)
-                            .environment(subscriptionService)
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "hammer.fill")
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(.white)
-                                .frame(width: 30, height: 30)
-                                .background(Color.gray, in: RoundedRectangle(cornerRadius: 7))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(NSLocalizedString("dev.title", comment: "Developer Options"))
-                                    .font(.body)
-                                Text(NSLocalizedString("dev.entry.subtitle", comment: "Developer options subtitle"))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-            } header: {
-                settingsSectionHeader("wrench.and.screwdriver", label: NSLocalizedString("settings.advanced", comment: "Advanced"))
-            } footer: {
-                Text(NSLocalizedString("settings.advanced.footer", comment: "Advanced section footer"))
-            }
-            .alert(
-                NSLocalizedString("settings.adminUnlock.title", comment: "Admin unlock title"),
-                isPresented: $showingAdminUnlock
-            ) {
-                TextField(
-                    NSLocalizedString("settings.adminUnlock.placeholder", comment: "Email placeholder"),
-                    text: $adminEmailInput
-                )
-                .textInputAutocapitalization(.never)
-                .keyboardType(.emailAddress)
-                Button(NSLocalizedString("common.cancel", comment: "Cancel"), role: .cancel) {}
-                Button(NSLocalizedString("settings.adminUnlock.action", comment: "Unlock")) {
-                    runAdminUnlock()
-                }
-            } message: {
-                Text(NSLocalizedString("settings.adminUnlock.message", comment: "Admin unlock message"))
-            }
-        }
-    }
-
-    private var aiStatusColor: Color {
-        preferences.aiApiKey.isEmpty ? .orange : .green
-    }
-
-    private var aiStatusSubtitle: String {
-        preferences.aiApiKey.isEmpty
-            ? NSLocalizedString("settings.aiProvider.status.unconfigured", comment: "AI not configured subtitle")
-            : String(
-                format: NSLocalizedString("settings.aiProvider.status.configured", comment: "AI configured subtitle"),
-                preferences.aiProvider.displayName
-              )
-    }
-
     private var entitlementLabel: String {
         switch subscriptionService.entitlement {
         case .pro:        return NSLocalizedString("subscription.tier.pro", comment: "Subscription tier: Pro")
@@ -833,16 +719,6 @@ public struct SettingsView: View {
             comment: "Restore result"
         )
     }
-
-    private func runAdminUnlock() {
-        let success = subscriptionService.unlockWithAdminEmail(adminEmailInput)
-        restoreToast = NSLocalizedString(
-            success ? "settings.adminUnlock.success" : "settings.adminUnlock.failure",
-            comment: "Admin unlock result"
-        )
-    }
-
-    // MARK: - Helpers
 
     private func distanceLabel(_ km: Double) -> String {
         if Locale.current.measurementSystem == .us {

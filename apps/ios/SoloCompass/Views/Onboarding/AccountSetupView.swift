@@ -29,7 +29,6 @@ struct AccountSetupView: View {
     @State private var deletionRequested = false
     @State private var notice: String?
     @State private var isError = false
-    @State private var suggestion: String?
     @State private var task: Task<Void, Never>?
     @FocusState private var focus: Field?
     private let client = TravelerHarnessClient()
@@ -89,7 +88,7 @@ struct AccountSetupView: View {
             else { profileContent }
         }
         .foregroundStyle(CompanionHomeStyle.ink)
-        .navigationTitle(isSettings && stage != .email ? accountText("account.settings.title") : "")
+        .navigationTitle(isSettings && stage != .email ? accountText("settings.account") : "")
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -174,14 +173,6 @@ struct AccountSetupView: View {
                 case .profile: profileFields
                 }
                 noticeLine
-                if let suggestion {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(accountText("account.suggestion.title")).font(.headline)
-                        Text(suggestion).font(.subheadline).lineSpacing(5).textSelection(.enabled)
-                        Text(accountText("account.suggestion.disclosure")).font(.footnote).foregroundStyle(.secondary)
-                    }.padding(20).background(CompanionHomeStyle.incoming, in: RoundedRectangle(cornerRadius: 20))
-                        .accessibilityIdentifier("account.suggestion")
-                }
             }.padding(.horizontal, 24).padding(.vertical, 24).frame(maxWidth: 560, alignment: .leading)
                 .frame(maxWidth: .infinity)
         }
@@ -304,13 +295,6 @@ struct AccountSetupView: View {
             Toggle(accountText("account.ai.consent"), isOn: $aiConsent)
                 .font(.subheadline).accessibilityIdentifier("account.ai.consent")
             Text(accountText("account.ai.disclosure")).font(.footnote).foregroundStyle(.secondary).lineSpacing(5)
-            Button(accountText("account.suggest")) {
-                run {
-                    try await saveProfile()
-                    suggestion = try await client.ask(accountText("account.suggest.prompt")).reply
-                }
-            }.disabled(!aiConsent || profile == nil || capabilities?.deepseek != true || working)
-                .accessibilityIdentifier("account.suggest")
             if isSettings {
                 Button(accountText("account.sources.manage")) { stage = .connections; notice = nil }
                     .accessibilityIdentifier("account.sources.manage")
@@ -328,7 +312,7 @@ struct AccountSetupView: View {
                     run {
                         await account.signOut()
                         profile = nil; displayName = ""; homeCity = ""; interests = ""; aiConsent = false
-                        email = ""; password = ""; suggestion = nil; stage = .email
+                        email = ""; password = ""; stage = .email
                     }
                 }.accessibilityIdentifier("account.signOut")
                 if account.identity != nil {

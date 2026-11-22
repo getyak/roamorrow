@@ -452,7 +452,7 @@
 "journey.breakdown.a11y.label" = "Category breakdown: %@";
 
 /* Settings */
-"settings.title" = "Preferences";
+"settings.title" = "Settings";
 "settings.done" = "Done";
 "settings.travelStyle" = "Travel Style";
 "settings.travelStyle.footer" = "Your style shapes which experiences float to the top.";
@@ -887,13 +887,6 @@
 "settings.manage" = "Manage subscription";
 "restore.success" = "Pro restored.";
 "restore.failure" = "No active subscription found on this Apple ID.";
-"settings.adminUnlock" = "Unlock with tester email";
-"settings.adminUnlock.title" = "Tester Unlock";
-"settings.adminUnlock.message" = "Enter your tester email to unlock Pro on this device.";
-"settings.adminUnlock.placeholder" = "you@example.com";
-"settings.adminUnlock.action" = "Unlock";
-"settings.adminUnlock.success" = "Pro unlocked for tester account.";
-"settings.adminUnlock.failure" = "This email is not on the tester allow-list.";
 
 /* Free-tier paywall hooks */
 "explore.button.pro" = "Explore (Pro)";
@@ -2183,34 +2176,6 @@
 "settings.exportData.toast.failure" = "Couldn't prepare the export. Try again in a moment.";
 
 /* Startup self-diagnostics (StartupDiagnosticsService + SoloAgentBubble) */
-"diagnostics.anthropic.missing.title" = "AI brain isn't wired up";
-"diagnostics.anthropic.missing.detail" = "No AI API key detected — Roamorrow can only rank places with the offline scorer and won't hold a real conversation.";
-"diagnostics.anthropic.missing.fix" = "Head to Settings → AI Provider and paste an Anthropic or DeepSeek key.";
-"diagnostics.amap.missing.title" = "Amap isn't wired up";
-"diagnostics.amap.missing.detail" = "In China, Roamorrow prefers Amap for nearby lookups. Without a key we fall back to Overpass public data — results may be thin.";
-"diagnostics.amap.missing.fix" = "Set AMAP_API_KEY in Settings or your env file and relaunch.";
-"diagnostics.location.denied.title" = "Location is turned off";
-"diagnostics.location.denied.detail" = "The map can't tell where you are, so nearby picks, the Now filter and Live Activities all go quiet.";
-"diagnostics.location.denied.fix" = "Open Settings → Roamorrow → Location → While Using.";
-"diagnostics.location.pending.title" = "Location isn't authorized yet";
-"diagnostics.location.pending.detail" = "Tap Ask or the locate button to request location access.";
-"diagnostics.location.pending.fix" = "Trigger a location prompt.";
-"diagnostics.mic.denied.title" = "Speech recognition is off";
-"diagnostics.mic.denied.detail" = "Voice input can't be transcribed. You can still type to Roamorrow.";
-"diagnostics.mic.denied.fix" = "Open Settings → Roamorrow → Speech Recognition.";
-"diagnostics.notification.denied.title" = "Notifications are blocked";
-"diagnostics.notification.denied.detail" = "You'll miss lonely-hour nudges, Dynamic Island capsules and monthly-insight pushes.";
-"diagnostics.notification.denied.fix" = "Open Settings → Roamorrow → Notifications.";
-"diagnostics.onboarding.incomplete.title" = "Onboarding isn't finished";
-"diagnostics.onboarding.incomplete.detail" = "Without a vibe / city / taste, recommendations fall back to a generic list.";
-"diagnostics.onboarding.incomplete.fix" = "Head back to onboarding and finish the three steps.";
-"diagnostics.seed.empty.title" = "Place data is empty";
-"diagnostics.seed.empty.detail" = "seed_experiences.json didn't load and there's nothing in the on-device store — the map will be blank.";
-"diagnostics.seed.empty.fix" = "Reinstall the app or file a bug.";
-"diagnostics.seed.header" = "At launch you ran a quick health check on my behalf and turned up the issues below. Walk me through each one — the impact and how to fix it.";
-"solo.agent.bubble.dismiss" = "Dismiss";
-"solo.agent.bubble.diagnostics.cta" = "Ask how to fix it →";
-"solo.agent.bubble.diagnostics.subtitle.multi" = "%d more to talk through — tap and I'll explain.";
 
 /* MARK: - Developer Options (tester-email unlock only) */
 "dev.header" = "Developer";
@@ -2483,7 +2448,6 @@
 "today.seal.type.text" = "a note, waiting to resurface";
 
 /* Localization gate repairs + ritual surfaces */
-"diagnostics.seed.ask" = "Ask Roamorrow how to fix this";
 "agent.step.clarify" = "Clarifying what you need";
 "agent.step.planning" = "Planning the next steps";
 "diagnostics.card.header" = "Startup check";
@@ -3193,17 +3157,12 @@
 "account.profile.source" = "Source: entered and confirmed by you. Blank fields stay unknown. Separate interests with commas.";
 "account.ai.consent" = "Allow DeepSeek to use my confirmed context and authorized calendar/mail summaries";
 "account.ai.disclosure" = "Off by default. Save to apply your choice. No full email bodies or attachments are shared. You can turn this off and save again in Settings.";
-"account.suggest" = "Suggest context from my authorized sources";
-"account.suggest.prompt" = "Use only confirmed profile fields and sources I have authorized. Briefly summarize useful travel context, name each source and distinguish suggestions from facts. Do not infer personality, home city or identity from an email address. Do not save anything.";
-"account.suggestion.title" = "A suggestion to review";
-"account.suggestion.disclosure" = "AI suggestion · not saved as profile facts. Edit the fields above yourself before saving.";
 "account.sources.manage" = "Manage connected sources";
 "account.google.disconnect" = "Disconnect Google";
 "account.google.disconnected" = "Google access revoked and local connection removed.";
 "account.google.disconnectedLocal" = "Local access is removed. Google could not confirm revocation; review third-party access in your Google account.";
 "account.google.cancelled" = "Connection cancelled. You can continue without Google.";
 "account.signOut" = "Sign out on this device";
-"account.settings.title" = "Account & connected sources";
 "account.guest" = "Continue on this device";
 "account.retry" = "Retry loading my profile";
 "account.signIn" = "Sign in";
@@ -3510,12 +3469,6 @@
 "footprints.lastSync" = "Latest cloud upload";
 "footprints.pause" = "Pause recording";
 "footprints.agent" = "Connected apps";
-"footprints.agentDetail" = "Connect an Agent with a read-only credential that stays active until you revoke or replace it. Share it only with the Agent you choose.";
-"footprints.raw" = "Allow exact recorded track points";
-"footprints.previews" = "Allow photo thumbnails";
-"footprints.issueGrant" = "Create read-only credential";
-"footprints.tokenDetail" = "Use the copied credential as a Bearer token in the Agent connection.";
-"footprints.copyToken" = "Copy credential";
 "footprints.revoke" = "Revoke credential";
 "footprints.revoked" = "Agent access revoked";
 "footprints.connectionError" = "The footprint service is unavailable. Check your account and try again.";
@@ -3547,12 +3500,8 @@
 "footprints.copyEndpoint" = "Copy server address";
 "footprints.endpointCopied" = "Server address copied";
 "footprints.missingEndpoint" = "MCP server address is unavailable.";
-"footprints.agentScope" = "What the new credential can read";
 "footprints.includedScope" = "Stops and favorite photo locations";
-"footprints.rotateDetail" = "A new credential replaces any existing credential for this account.";
 "footprints.revokeDetail" = "The current credential will stop working immediately.";
-"footprints.grantReady" = "Credential is ready to copy.";
-"footprints.tokenCopied" = "Credential copied";
 "footprints.locationOff" = "Location access is off";
 "footprints.backToMap" = "Back to map";
 "footprints.mapJournal" = "Footprint journal";
@@ -3753,18 +3702,19 @@
 "footprints.thisiPhone" = "This iPhone";
 "footprints.syncAccount" = "Account";
 "footprints.syncSignInAgain" = "Sign in again";
-"footprints.codex" = "Codex";
-"footprints.codexScope" = "Read-only access to dates, stop times, and the cities and districts in your footprint summaries.";
-"footprints.codexSetup" = "Connect once from Codex";
-"footprints.codexAddTitle" = "Add Roamorrow in Codex";
-"footprints.codexAddDetail" = "Open MCP Servers in Codex settings and add this server address.";
-"footprints.codexSignInTitle" = "Sign in and authorize";
-"footprints.codexSignInDetail" = "Choose Connect in Codex. In the browser, sign in to the same Roamorrow account and allow read access. New synced footprints will appear automatically.";
-"footprints.codexConnected" = "Connected · Read-only";
-"footprints.codexAnotherClient" = "Connect another Codex client";
-"footprints.codexDisconnect" = "Revoke all Codex access";
-"footprints.codexDisconnectDetail" = "All current Codex connections for this account will lose access to footprint summaries.";
-"footprints.codexDisconnected" = "Codex access revoked.";
-"footprints.codexUnavailable" = "Codex sign-in is unavailable on this server.";
-"footprints.codexLoading" = "Checking the Codex connection";
-"footprints.agentLegacy" = "Set up with a credential";
+"settings.preferences.title" = "Preferences";
+"settings.privacy.title" = "Data & Privacy";
+"settings.connections.detail" = "Footprints MCP";
+"mcp.title" = "Footprints MCP";
+"mcp.signInRequired" = "Sign in to Roamorrow to connect your footprints to another app.";
+"mcp.instructions" = "Add this address in your MCP client, such as in Codex under MCP Servers. Sign in with the same Roamorrow account and approve access.";
+"mcp.scope" = "Connected apps can read synced dates, stop times, cities and districts.";
+"mcp.connected" = "Connected · Read-only";
+"mcp.loading" = "Checking access to footprints";
+"mcp.unavailable" = "MCP sign-in is unavailable on this server.";
+"mcp.revoke" = "Revoke MCP access";
+"mcp.revokeDetail" = "This ends access for all apps you connected by signing in.";
+"mcp.revoked" = "MCP access revoked.";
+"mcp.legacyDetail" = "An older access credential is still active.";
+"mcp.retry" = "Retry connection check";
+"settings.aiProvider.reset" = "Use built-in AI settings";
