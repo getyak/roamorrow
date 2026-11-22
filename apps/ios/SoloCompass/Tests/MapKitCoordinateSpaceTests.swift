@@ -168,6 +168,38 @@ final class MapKitCoordinateSpaceTests: XCTestCase {
         XCTAssertEqual(presentation.target?.longitude, haodian.longitude, "Echo must not reset the gesture's preparation target")
     }
 
+    func testFootprintFramingKeepsTheRequestedAreaWhenAlignmentIsUnknown() async throws {
+        let space = MapKitCoordinateSpace(renderStyles: [.standard], fetchSample: { self.sample($0) })
+        let point = MKMapPoint(haodian)
+        let camera = MapCameraPosition.rect(.init(x: point.x - 1200, y: point.y - 800, width: 2400, height: 1600))
+        let presentation = MapCoordinatePresentation(allowUnalignedFraming: true)
+
+        presentation.request(camera, fallback: haodian, space: space)
+        XCTAssertEqual(presentation.position, camera)
+        XCTAssertNil(space.mapCoordinate(haodian), "An approximate viewport does not authorize drawing a pin")
+
+        try await space.prepare(near: haodian)
+        _ = presentation.recover(camera, fallback: haodian, space: space)
+        XCTAssertEqual(presentation.position, try XCTUnwrap(space.mapPosition(camera)))
+        XCTAssertNotEqual(presentation.position, camera)
+    }
+
+    func testMixedCityFootprintProjectionKeepsVerifiedRouteAndFullPreview() throws {
+        let space = MapKitCoordinateSpace(renderStyles: [.standard])
+        let tokyo = CLLocationCoordinate2D(latitude: 35.68, longitude: 139.75)
+        let drawing = FootprintMapDay.Drawing(
+            trails: [
+                .init(id: 1, coordinates: [tokyo, .init(latitude: 35.681, longitude: 139.75)], isLatest: false),
+                .init(id: 2, coordinates: [haodian, .init(latitude: 31.790, longitude: 113.753576)], isLatest: true)
+            ], isolatedPoints: [], stops: [], photos: [], endpoint: nil
+        )
+        let projected = ProjectedFootprintDrawing(drawing, projection: space.renderProjection())
+        XCTAssertEqual(projected.trails.count, 1)
+        XCTAssertEqual(projected.trails.first?.coordinates.first?.longitude, tokyo.longitude)
+        let preview = try XCTUnwrap(projected.routePreview(for: drawing.trails, in: .world))
+        XCTAssertEqual(preview.trails.count, 2)
+    }
+
     func testFootprintRectReframesInNativeDatumAndPreservesCanonicalViewport() async throws {
         let space = MapKitCoordinateSpace(renderStyles: [.standard], fetchSample: { self.sample($0) })
         let point = MKMapPoint(haodian)
@@ -238,7 +270,7 @@ final class MapKitCoordinateSpaceTests: XCTestCase {
 
         let unavailable = ProjectedFootprintDrawing(drawing, projection: space.renderProjection())
         XCTAssertTrue(unavailable.trails.isEmpty)
-        let preview = try XCTUnwrap(unavailable.routePreview(for: drawing, in: frame))
+        let preview = try XCTUnwrap(unavailable.routePreview(for: drawing.trails, in: frame))
         XCTAssertEqual(preview.trails.count, 1)
         let route = try XCTUnwrap(preview.trails.first)
         XCTAssertEqual(route.coordinates.count, 2)
@@ -253,13 +285,13 @@ final class MapKitCoordinateSpaceTests: XCTestCase {
         try await space.prepare(near: xinyang)
         let calibrated = ProjectedFootprintDrawing(drawing, projection: space.renderProjection())
         XCTAssertEqual(calibrated.trails.count, 1)
-        XCTAssertNil(calibrated.routePreview(for: drawing, in: frame))
+        XCTAssertNil(calibrated.routePreview(for: drawing.trails, in: frame))
 
         let unsupported = MapKitCoordinateSpace(renderStyles: [], fetchSample: { self.sample($0) })
         try await unsupported.prepare(near: xinyang)
         let unsupportedProjection = ProjectedFootprintDrawing(drawing, projection: unsupported.renderProjection())
         XCTAssertTrue(unsupportedProjection.trails.isEmpty)
-        XCTAssertNotNil(unsupportedProjection.routePreview(for: drawing, in: frame))
+        XCTAssertNotNil(unsupportedProjection.routePreview(for: drawing.trails, in: frame))
     }
 
     func testRoutePreviewPansAndZoomsWithoutMovingThePinchAnchor() {

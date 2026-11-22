@@ -77,6 +77,7 @@ struct FootprintRoutePreview: View {
     var bottomInset: CGFloat = 0
     var resetToken = 0
     var onInteraction: (() -> Void)?
+    var accessibilityID = "footprints.routePreview"
 
     private typealias PreviewGesture = SimultaneousGesture<DragGesture, MagnifyGesture>
     @State private var viewport = FootprintPreviewViewport()
@@ -100,7 +101,7 @@ struct FootprintRoutePreview: View {
             .contentShape(Rectangle())
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(FootprintText.text("routePreview"))
-            .accessibilityIdentifier("footprints.routePreview")
+            .accessibilityIdentifier(accessibilityID)
 
             if onInteraction != nil {
                 canvas
@@ -148,7 +149,8 @@ struct FootprintRoutePreview: View {
 }
 
 struct FootprintRoutePreviewControl: View {
-    @Binding var showBasemap: Bool
+    @Binding var showPreview: Bool
+    var accessibilityID = "footprints.preview.toggle"
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -161,20 +163,49 @@ struct FootprintRoutePreviewControl: View {
     }
 
     @ViewBuilder private var controls: some View {
-        if !showBasemap {
-            Label(FootprintText.text("routePreview"), systemImage: "point.topleft.down.to.point.bottomright.curvepath")
-                .foregroundStyle(.secondary)
-        }
+        Label(FootprintText.text(showPreview ? "routePreview" : "routesUnaligned"),
+              systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+            .foregroundStyle(.secondary)
         Button {
-            showBasemap.toggle()
+            showPreview.toggle()
         } label: {
-            Text(FootprintText.text(showBasemap ? "showRoutePreview" : "showBasemap"))
+            Text(FootprintText.text(showPreview ? "showBasemap" : "showRoutePreview"))
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
         }
         .fontWeight(.semibold)
         .buttonStyle(.plain)
         .foregroundStyle(FootprintStyle.accent)
-        .accessibilityIdentifier("footprints.preview.toggle")
+        .accessibilityIdentifier(accessibilityID)
     }
+}
+
+enum FootprintRoutePreviewFixture {
+    static var isEnabled: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("-uiTestFootprintPreview")
+        #else
+        false
+        #endif
+    }
+
+    #if DEBUG
+    static func entries(today: Date) -> [FootprintEntry] {
+        let cities: [(latitude: Double, longitude: Double)] = [(31.231, 121.475), (32.145, 114.083), (35.680, 139.750)]
+        var entries: [FootprintEntry] = []
+        for (index, center) in cities.enumerated() {
+            guard let date = Calendar.current.date(byAdding: .day, value: index - 2, to: today) else { continue }
+            let segment = UUID()
+            let start = FootprintEntry.timestamp(date)
+            for sample in 0..<8 {
+                let timestamp = start + Int64(sample + 1) * 60_000
+                let latitude = center.latitude + Double(sample) * 0.001
+                let longitude = center.longitude + Double(sample % 4) * 0.0015
+                entries.append(FootprintEntry(kind: .point, at: timestamp, latitude: latitude,
+                                              longitude: longitude, segment: segment))
+            }
+        }
+        return entries
+    }
+    #endif
 }
