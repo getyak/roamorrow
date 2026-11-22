@@ -140,7 +140,27 @@ final class ChatAndMeUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["旅行档案"].waitForExistence(timeout: 8))
         app.navigationBars.buttons.firstMatch.tap()
         app.buttons["me.settings.toolbar"].tap()
-        XCTAssertTrue(app.navigationBars["偏好"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 8))
+    }
+
+    func testSettingsShowsSignInAndMCPWithoutScrolling() {
+        launch()
+        tab("me").tap()
+        app.buttons["me.settings.toolbar"].tap()
+        let signIn = element("settings.emailAccount")
+        let connectedApps = element("settings.connectedApps")
+        XCTAssertTrue(signIn.waitForExistence(timeout: 8))
+        XCTAssertTrue(signIn.isHittable)
+        XCTAssertTrue(connectedApps.isHittable)
+        XCTAssertLessThan(signIn.frame.minY, connectedApps.frame.minY)
+        capture("settings-guest")
+        connectedApps.tap()
+        let connectSignIn = element("footprints.connectSignIn")
+        XCTAssertTrue(connectSignIn.waitForExistence(timeout: 8))
+        XCTAssertFalse(element("footprints.copyEndpoint").exists)
+        connectSignIn.tap()
+        XCTAssertTrue(app.textFields["account.email"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["account.credentialMode"].exists)
     }
 
     /// Run separately after the populated/long-name fixture is installed.

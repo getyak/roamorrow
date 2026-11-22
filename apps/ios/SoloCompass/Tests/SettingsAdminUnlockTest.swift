@@ -1,28 +1,9 @@
 import XCTest
 @testable import SoloCompass
 
-// US-044: Regression coverage for SettingsView's "secret" admin / tester
-// unlock flow. The Subscription section shows an "Unlock with tester email"
-// button that opens an alert with a single TextField (`adminEmailInput`).
-// Tapping "Unlock" runs `runAdminUnlock()`, which forwards the typed string
-// to `SubscriptionService.unlockWithAdminEmail(_:)`. When the email is on the
-// allow-list the entitlement flips to `.pro` (the "admin flag set"); otherwise
-// nothing changes. These tests exercise that exact code path without altering
-// behavior.
+/// Covers entitlement compatibility for existing internal testers.
 @MainActor
 final class SettingsAdminUnlockTest: XCTestCase {
-
-    /// Mirrors SettingsView.runAdminUnlock(): forward the alert's text field
-    /// contents to unlockWithAdminEmail and surface a result toast.
-    private func runAdminUnlock(
-        on service: SubscriptionService,
-        emailInput: String
-    ) -> Bool {
-        // Same call SettingsView makes; the bool drives which toast string
-        // it shows (settings.adminUnlock.success / .failure).
-        service.unlockWithAdminEmail(emailInput)
-    }
-
     func testAllowListedEmailSetsAdminProEntitlement() {
         let service = SubscriptionService()
         // Seed a known non-Pro baseline so the assertion is meaningful even on
@@ -31,10 +12,8 @@ final class SettingsAdminUnlockTest: XCTestCase {
         XCTAssertFalse(service.entitlement.isActive,
                        "Precondition: tester starts without Pro before the unlock")
 
-        // The secret sequence: type an allow-listed email into the unlock
-        // alert and tap Unlock.
         let adminEmail = SubscriptionService.adminEmails.first!
-        let unlocked = runAdminUnlock(on: service, emailInput: adminEmail)
+        let unlocked = service.unlockWithAdminEmail(adminEmail)
 
         XCTAssertTrue(unlocked, "An allow-listed email must report a successful unlock")
         XCTAssertEqual(service.entitlement, .pro,
@@ -47,10 +26,8 @@ final class SettingsAdminUnlockTest: XCTestCase {
         let service = SubscriptionService()
         service._setEntitlementForTesting(.free)
 
-        // SettingsView's TextField uses .never autocapitalization, but users
-        // still fat-finger casing and trailing spaces — the unlock normalizes.
         let messyInput = "  \(SubscriptionService.adminEmails.first!.uppercased())  "
-        let unlocked = runAdminUnlock(on: service, emailInput: messyInput)
+        let unlocked = service.unlockWithAdminEmail(messyInput)
 
         XCTAssertTrue(unlocked, "Unlock must tolerate surrounding whitespace and casing")
         XCTAssertEqual(service.entitlement, .pro)
@@ -60,7 +37,7 @@ final class SettingsAdminUnlockTest: XCTestCase {
         let service = SubscriptionService()
         service._setEntitlementForTesting(.free)
 
-        let unlocked = runAdminUnlock(on: service, emailInput: "stranger@example.com")
+        let unlocked = service.unlockWithAdminEmail("stranger@example.com")
 
         XCTAssertFalse(unlocked, "A non-allow-listed email must not unlock Pro")
         XCTAssertEqual(service.entitlement, .free,
@@ -72,8 +49,7 @@ final class SettingsAdminUnlockTest: XCTestCase {
         let service = SubscriptionService()
         service._setEntitlementForTesting(.free)
 
-        // Default state of the alert's adminEmailInput before the user types.
-        let unlocked = runAdminUnlock(on: service, emailInput: "")
+        let unlocked = service.unlockWithAdminEmail("")
 
         XCTAssertFalse(unlocked, "An empty email field must not unlock Pro")
         XCTAssertEqual(service.entitlement, .free)

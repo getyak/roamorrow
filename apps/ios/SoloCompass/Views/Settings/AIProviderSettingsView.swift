@@ -7,6 +7,8 @@ import SwiftUI
 /// pick up the values immediately without a restart.
 struct AIProviderSettingsView: View {
     @Environment(UserPreferences.self) private var preferences
+    @Environment(\.dismiss) private var dismiss
+    @State private var restoringDefaults = false
 
     var body: some View {
         List {
@@ -17,12 +19,22 @@ struct AIProviderSettingsView: View {
             }
             modelSection
             statusSection
+            Section {
+                Button(NSLocalizedString("settings.aiProvider.reset", comment: "Use built-in AI settings")) {
+                    restoringDefaults = true
+                    preferences.aiProvider = .deepseek
+                    preferences.aiApiKey = ""
+                    preferences.aiBaseURL = ""
+                    preferences.aiModelName = ""
+                    dismiss()
+                }
+            }
         }
         .listStyle(.insetGrouped)
         .navigationTitle(NSLocalizedString("ai.provider.settings.title", comment: "AI Provider"))
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: preferences.aiProvider) { _, newProvider in
-            autoFillDefaults(for: newProvider)
+            if !restoringDefaults { autoFillDefaults(for: newProvider) }
         }
     }
 
