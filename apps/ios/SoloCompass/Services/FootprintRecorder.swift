@@ -635,6 +635,7 @@ final class FootprintRecorder: NSObject {
     private var syncID: UUID?
     private var retryTask: Task<Void, Never>?
     private var scanning: Task<Void, Never>?
+    private var observingPhotoChanges = false
     private var photoScanID: UUID?
     private var needsPhotoRescan = false
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
@@ -662,10 +663,7 @@ final class FootprintRecorder: NSObject {
             .appendingPathComponent("mcp/footprints")
     }
 
-    override private init() {
-        super.init()
-        PHPhotoLibrary.shared().register(self)
-    }
+    override private init() { super.init() }
 
     private static func scopeKey(_ owner: String) -> String {
         SHA256.hash(data: Data(owner.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -1118,10 +1116,23 @@ final class FootprintRecorder: NSObject {
         scanning = nil
         photoScanID = nil
         needsPhotoRescan = false
+        if observingPhotoChanges {
+            PHPhotoLibrary.shared().unregisterChangeObserver(self)
+            observingPhotoChanges = false
+        }
     }
 
     private func scanFavorites() {
-        guard canScanFavorites, scanning == nil, let disk else { return }
+        guard canScanFavorites, let disk else {
+            cancelPhotoScan()
+            return
+        }
+        guard scanning == nil else { return }
+        if !observingPhotoChanges {
+            // Register only after the user enables favorites and iOS grants photo access.
+            PHPhotoLibrary.shared().register(self)
+            observingPhotoChanges = true
+        }
         let run = UUID()
         let scope = photoIdentityScope ?? scope
         let url = disk.url
