@@ -755,7 +755,7 @@ struct FootprintJournalView: View {
     }
 
     private var calibrationTargets: [MapCalibrationTarget] {
-        guard scenePhase == .active, !FootprintRoutePreviewFixture.isEnabled else { return [] }
+        guard scenePhase == .active, !FootprintRoutePreviewFixture.skipsCalibration else { return [] }
         return MapCalibrationTarget.targets(for: day.calibrationCoordinates)
     }
 

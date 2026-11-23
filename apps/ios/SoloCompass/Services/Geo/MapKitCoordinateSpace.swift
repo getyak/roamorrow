@@ -66,7 +66,10 @@ final class MapKitCoordinateSpace {
     static var validatedStyles: Set<Style> {
         #if os(iOS)
         let os = ProcessInfo.processInfo.operatingSystemVersion
-        return os.majorVersion == 26 && os.minorVersion == 5 ? [.standard] : []
+        switch (os.majorVersion, os.minorVersion) {
+        case (26, 5), (27, 2): return [.standard]
+        default: return []
+        }
         #else
         return []
         #endif

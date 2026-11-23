@@ -427,7 +427,7 @@ private struct CompanionNearbyMap: View {
 
     private var calibrationTargets: [MapCalibrationTarget] {
         #if DEBUG
-        if FootprintRoutePreviewFixture.isEnabled { return [] }
+        if FootprintRoutePreviewFixture.skipsCalibration { return [] }
         #endif
         guard isActive, scenePhase == .active else { return [] }
         let target = footprintsActive ? footprintPresentation.target : nearbyPresentation.target
@@ -521,6 +521,9 @@ private struct CompanionNearbyMap: View {
         }
         .mapStyle(MapStyleChoice.standard.mapStyle)
         .accessibilityIdentifier("companion.map.footprintLayer")
+        #if DEBUG
+        .accessibilityValue(Text(verbatim: String(footprintDrawing.trails.count)))
+        #endif
         .onMapCameraChange(frequency: .continuous) { context in
             guard isActive, footprintsActive, lastFootprintCamera != context.camera else { return }
             lastFootprintCamera = context.camera

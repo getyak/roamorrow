@@ -88,6 +88,7 @@ final class MapKitLiveAccuracyTests: XCTestCase, MKMapViewDelegate {
             XCTAssertLessThanOrEqual(referenceResidual, 120, "Independent reference classifies datum, not entrance precision")
             for style in testStyles.sorted(by: { $0.rawValue < $1.rawValue }) {
                 let previousRender = renderPasses
+                let previousFullRender = fullyRenderedPasses
                 switch style {
                 case .standard: map.preferredConfiguration = MKStandardMapConfiguration(elevationStyle: .flat)
                 case .imagery: map.preferredConfiguration = MKImageryMapConfiguration(elevationStyle: .flat)
@@ -100,13 +101,13 @@ final class MapKitLiveAccuracyTests: XCTestCase, MKMapViewDelegate {
                 custom.title = "Canonical → MapKit"
                 map.setRegion(.init(center: native.coordinate, latitudinalMeters: 800, longitudinalMeters: 800), animated: false)
                 map.addAnnotations([native, custom])
-                // Standard tiles are inspected in the saved image. The SDK
-                // does not guarantee a new fullyRendered=true event per style.
-                // Imagery/hybrid remain outside the production compatibility
-                // receipt until their actual tile rendering is independently verified.
-                let deadline = Date().addingTimeInterval(8)
-                while renderPasses <= previousRender, Date() < deadline {
+                let deadline = Date().addingTimeInterval(15)
+                while Date() < deadline,
+                      style == .standard ? fullyRenderedPasses <= previousFullRender : renderPasses <= previousRender {
                     try await Task.sleep(for: .milliseconds(100))
+                }
+                if style == .standard {
+                    XCTAssertGreaterThan(fullyRenderedPasses, previousFullRender, "Standard basemap must finish rendering for \(region.rawValue)")
                 }
                 try await Task.sleep(for: .seconds(2))
                 map.layoutIfNeeded()
