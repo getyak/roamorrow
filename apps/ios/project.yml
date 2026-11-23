@@ -276,6 +276,7 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: SoloCompass/Tests/EmailAccountServiceTests.swift
+      - path: SoloCompass/Tests/FootprintEntryTests.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.solocompass.account-regression-tests

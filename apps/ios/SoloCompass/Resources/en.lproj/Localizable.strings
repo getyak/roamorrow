@@ -3718,3 +3718,23 @@
 "mcp.legacyDetail" = "An older access credential is still active.";
 "mcp.retry" = "Retry connection check";
 "settings.aiProvider.reset" = "Use built-in AI settings";
+
+"settings.about.title" = "About";
+"settings.about.build" = "Build";
+"settings.about.copy" = "Copy Version";
+"settings.about.copied" = "Version Copied";
+"settings.about.developerMode" = "Developer Mode";
+"settings.about.developerModeDetail" = "Show tools for diagnosing and managing data on this iPhone.";
+"settings.about.localData" = "Local Data";
+"settings.about.clearFootprintCopies" = "Clear Downloaded Footprint Copies";
+"settings.about.clearFootprintCopiesDetail" = "This clears downloaded copies from this iPhone. Local recordings, edits waiting to upload, and cloud history are kept. The next cloud sync can download the copies again.";
+"settings.about.noFootprintCopies" = "There are no downloaded copies to clear.";
+"settings.about.clearedFootprintCopies" = "Downloaded copies cleared: %lld";
+"settings.about.clearFootprintCopiesFailed" = "Could not clear downloaded copies. Try again when sync has finished.";
+"footprints.settingsTitle" = "Footprint Recording & Sync";
+"footprints.localHistory" = "On This iPhone";
+"footprints.pendingUpload" = "Waiting to Upload";
+"footprints.localLoading" = "Reading the local journal…";
+"footprints.localUnavailable" = "The local journal could not be read.";
+"settings.about.manageLocalData" = "Export or Clear App Data";
+"footprints.latestCloudUpload" = "Last Cloud Upload";

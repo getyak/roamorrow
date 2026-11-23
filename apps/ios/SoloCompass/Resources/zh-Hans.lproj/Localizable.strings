@@ -3729,3 +3729,23 @@
 "mcp.legacyDetail" = "有一份旧版访问凭证仍然有效。";
 "mcp.retry" = "重新检查连接";
 "settings.aiProvider.reset" = "恢复默认 AI 设置";
+
+"settings.about.title" = "关于";
+"settings.about.build" = "构建号";
+"settings.about.copy" = "复制版本信息";
+"settings.about.copied" = "已复制版本信息";
+"settings.about.developerMode" = "开发者模式";
+"settings.about.developerModeDetail" = "显示用于诊断和管理这台 iPhone 数据的工具。";
+"settings.about.localData" = "本机数据";
+"settings.about.clearFootprintCopies" = "清除下载到本机的足迹副本";
+"settings.about.clearFootprintCopiesDetail" = "清除这台 iPhone 上下载的副本，保留本机录制的足迹、待上传的更改和云端历史。下次云同步可以重新下载。";
+"settings.about.noFootprintCopies" = "没有可清除的已下载足迹。";
+"settings.about.clearedFootprintCopies" = "已清除 %lld 条下载副本";
+"settings.about.clearFootprintCopiesFailed" = "未能清除下载副本，请等同步完成后重试。";
+"footprints.settingsTitle" = "足迹记录与同步";
+"footprints.localHistory" = "这台 iPhone 上的足迹";
+"footprints.pendingUpload" = "待上传";
+"footprints.localLoading" = "正在读取本机足迹…";
+"footprints.localUnavailable" = "暂时无法读取本机足迹。";
+"settings.about.manageLocalData" = "导出或清除 App 本机数据";
+"footprints.latestCloudUpload" = "云端最近收到";

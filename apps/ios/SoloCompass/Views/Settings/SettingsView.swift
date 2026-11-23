@@ -15,6 +15,7 @@ public struct SettingsView: View {
     private var additionalExportFiles: (@MainActor () throws -> [PersonalDataExporter.File])?
 
     @State private var account = EmailAccountService.shared
+    @State private var footprints = FootprintRecorder.shared
     @State private var showingClearConfirm = false
     // P2.0 #204: "Forget me" — wipes the AgentMemorySnapshot + TasteProfile
     // singletons so the Chat Agent no longer greets the user by past habits.
@@ -78,6 +79,14 @@ public struct SettingsView: View {
                                     detail: NSLocalizedString("settings.connections.detail", comment: "MCP connection summary"))
                     }
                     .accessibilityIdentifier("settings.connectedApps")
+
+                    NavigationLink {
+                        FootprintSettingsView()
+                    } label: {
+                        overviewRow("point.topleft.down.to.point.bottomright.curvepath",
+                                    title: "footprints.settingsTitle", detail: footprintSettingsSummary)
+                    }
+                    .accessibilityIdentifier("settings.footprints")
                 }
 
                 Section {
@@ -90,6 +99,13 @@ public struct SettingsView: View {
                     NavigationLink { dataPage } label: {
                         overviewRow("hand.raised", title: "settings.privacy.title")
                     }
+                }
+
+                Section {
+                    NavigationLink { AboutSettingsView(privacyPage: dataPage) } label: {
+                        overviewRow("info.circle", title: "settings.about.title", detail: AppBuildInfo.display)
+                    }
+                    .accessibilityIdentifier("settings.about")
                 }
             }
             .listStyle(.insetGrouped)
@@ -104,6 +120,11 @@ public struct SettingsView: View {
                 }
             }
         }
+    }
+
+    private var footprintSettingsSummary: String {
+        guard let sync = footprints.syncIndicator else { return FootprintText.text("deviceOnly") }
+        return FootprintText.text(sync.labelKey)
     }
 
     private func overviewRow(_ symbol: String, title: String, detail: String? = nil) -> some View {
@@ -656,26 +677,7 @@ public struct SettingsView: View {
                      : NSLocalizedString("companion.clear_confirm", value: "这会清除本机的对话、未发送文字、待办、同行选择、邀约草稿，以及已完成体验、收藏与偏好。无法恢复；不会删除已经分享出去的副本。", comment: "Companion clear scope"))
             }
         }
-        Section {
-            LegalDocumentLinks()
-
-            HStack {
-                settingsIconLabel(
-                    icon: "info.circle", color: .gray,
-                    label: NSLocalizedString("settings.about.version", comment: "Version")
-                )
-                Spacer()
-                Text(appVersion)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-        }
-    }
-
-    private var appVersion: String {
-        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
-        let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
-        return "\(v) (\(b))"
+        Section { LegalDocumentLinks() }
     }
 
     /// Write each exported `File` to a uniquely-scoped temp directory and
