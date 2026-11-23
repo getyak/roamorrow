@@ -165,8 +165,13 @@ final class ChatAndMeUITests: XCTestCase {
 
     func testFootprintSettingsAndAboutAreDiscoverable() {
         launch()
-        tab("me").tap()
-        app.buttons["me.settings.toolbar"].tap()
+        let toolbarSettings = element("me.settings.toolbar")
+        for _ in 0..<3 where !toolbarSettings.exists {
+            tab("me").tap()
+            if toolbarSettings.waitForExistence(timeout: 4) { break }
+        }
+        XCTAssertTrue(toolbarSettings.isHittable)
+        toolbarSettings.tap()
 
         let footprints = element("settings.footprints")
         XCTAssertTrue(footprints.waitForExistence(timeout: 8))
