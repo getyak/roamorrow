@@ -15,7 +15,7 @@
     "@solo-compass/sources-core": "workspace:*",
     "fast-levenshtein": "^3.0.0",
     "openai": "^7.56.0",
-    "posthog-node": "^5.71.0"
+    "posthog-node": "^6.0.5"
   },
   "devDependencies": {
     "@types/fast-levenshtein": "^0.0.4",
