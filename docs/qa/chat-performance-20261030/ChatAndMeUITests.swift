@@ -196,17 +196,20 @@ final class ChatAndMeUITests: XCTestCase {
         XCTAssertTrue(copyVersion.label.contains("已复制版本信息"))
 
         let mode = app.switches["settings.about.developerMode"]
-        if mode.value as? String != "0" { mode.tap() }
-        XCTAssertFalse(element("settings.about.localData").exists)
-        mode.tap()
+        XCTAssertTrue(mode.isHittable)
+        let switchControl = mode.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5))
         let localData = element("settings.about.localData")
+        if localData.exists { switchControl.tap() }
+        XCTAssertFalse(localData.exists)
+        switchControl.tap()
         XCTAssertTrue(localData.waitForExistence(timeout: 8))
         capture("about-version-and-developer-mode")
         localData.tap()
         XCTAssertTrue(element("settings.about.clearFootprintCopies").exists)
         app.navigationBars["本机数据"].buttons.firstMatch.tap()
         XCTAssertTrue(mode.waitForExistence(timeout: 8))
-        mode.tap()
+        switchControl.tap()
+        XCTAssertFalse(localData.exists)
     }
 
     /// Run separately after the populated/long-name fixture is installed.
