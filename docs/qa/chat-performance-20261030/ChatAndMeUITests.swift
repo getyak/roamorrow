@@ -163,6 +163,55 @@ final class ChatAndMeUITests: XCTestCase {
         XCTAssertTrue(app.buttons["account.credentialMode"].exists)
     }
 
+    func testFootprintSettingsAndAboutAreDiscoverable() {
+        launch()
+        let toolbarSettings = element("me.settings.toolbar")
+        for _ in 0..<3 where !toolbarSettings.exists {
+            tab("me").tap()
+            if toolbarSettings.waitForExistence(timeout: 4) { break }
+        }
+        XCTAssertTrue(toolbarSettings.isHittable)
+        toolbarSettings.tap()
+
+        let footprints = element("settings.footprints")
+        XCTAssertTrue(footprints.waitForExistence(timeout: 8))
+        XCTAssertTrue(footprints.isHittable)
+        footprints.tap()
+        let footprintNavigation = app.navigationBars["足迹记录与同步"]
+        XCTAssertTrue(footprintNavigation.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["自动记录"].exists)
+        XCTAssertTrue(app.staticTexts["这台 iPhone 上的足迹"].exists)
+        capture("footprint-recording-and-sync")
+        footprintNavigation.buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 8))
+
+        let about = element("settings.about")
+        for _ in 0..<3 where !about.isHittable { app.swipeUp() }
+        XCTAssertTrue(about.isHittable)
+        about.tap()
+        XCTAssertTrue(element("settings.about.version").waitForExistence(timeout: 8))
+        XCTAssertTrue(element("settings.about.build").exists)
+        let copyVersion = element("settings.about.copy")
+        copyVersion.tap()
+        XCTAssertTrue(copyVersion.label.contains("已复制版本信息"))
+
+        let mode = app.switches["settings.about.developerMode"]
+        XCTAssertTrue(mode.isHittable)
+        let switchControl = mode.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5))
+        let localData = element("settings.about.localData")
+        if localData.exists { switchControl.tap() }
+        XCTAssertFalse(localData.exists)
+        switchControl.tap()
+        XCTAssertTrue(localData.waitForExistence(timeout: 8))
+        capture("about-version-and-developer-mode")
+        localData.tap()
+        XCTAssertTrue(element("settings.about.clearFootprintCopies").exists)
+        app.navigationBars["本机数据"].buttons.firstMatch.tap()
+        XCTAssertTrue(mode.waitForExistence(timeout: 8))
+        switchControl.tap()
+        XCTAssertFalse(localData.exists)
+    }
+
     /// Run separately after the populated/long-name fixture is installed.
     func testMeLongNameLargeTypeAndDarkAppearance() {
         launch(large: true, dark: true)

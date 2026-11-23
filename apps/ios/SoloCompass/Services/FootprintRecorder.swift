@@ -400,6 +400,24 @@ final class FootprintDisk {
         guard sqlite3_step(query) == SQLITE_DONE else { throw CocoaError(.fileReadUnknown) }
     }
 
+    /// Clear only acknowledged copies imported from the current cloud journal.
+    /// Pending edits and locally recorded entries retain their versions and outbox state.
+    func clearDownloadedCopies() throws -> Int {
+        var removed = 0
+        try transaction {
+            try exec("""
+                DELETE FROM entries WHERE pending=0 AND id IN (SELECT id FROM remote_entries)
+                """)
+            removed = Int(sqlite3_changes(db))
+            guard removed > 0 else { return }
+            try exec("""
+                DELETE FROM remote_entries WHERE NOT EXISTS (SELECT 1 FROM entries WHERE entries.id=remote_entries.id);
+                DELETE FROM journal_meta WHERE key='cloud_cursor';
+                """)
+        }
+        return removed
+    }
+
     func cloudCursor() throws -> String {
         try metadata("cloud_cursor") ?? "0"
     }
@@ -441,6 +459,25 @@ final class FootprintDisk {
         defer { sqlite3_close(handle) }
         sqlite3_busy_timeout(handle, 1_000)
         return try body(handle)
+    }
+
+    nonisolated static func localSummary(at url: URL) throws -> FootprintLocalSummary {
+        try reading(at: url) { handle in
+            var statement: OpaquePointer?
+            let sql = """
+                SELECT (SELECT count(*) FROM entries WHERE deleted=0 AND kind='point'),
+                       (SELECT count(*) FROM entries WHERE deleted=0 AND kind='visit'),
+                       (SELECT count(*) FROM entries WHERE pending=1)
+                """
+            guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            defer { sqlite3_finalize(statement) }
+            guard sqlite3_step(statement) == SQLITE_ROW else { throw CocoaError(.fileReadUnknown) }
+            return FootprintLocalSummary(trackPoints: Int(sqlite3_column_int64(statement, 0)),
+                                         visits: Int(sqlite3_column_int64(statement, 1)),
+                                         pending: Int(sqlite3_column_int64(statement, 2)))
+        }
     }
 
     nonisolated static func history(at url: URL, includePhotos: Bool,
@@ -567,6 +604,17 @@ final class FootprintDisk {
 
 enum FootprintSyncIndicator {
     case syncing, synced, waitingForNetwork, retrying, paused, needsLogin, partial
+}
+
+struct FootprintJournalIdentity: Equatable {
+    let scope: String
+    let generation: UInt64
+}
+
+struct FootprintLocalSummary: Equatable, Sendable {
+    let trackPoints: Int
+    let visits: Int
+    let pending: Int
 }
 
 struct FootprintCloudStatus: Decodable {
@@ -844,6 +892,30 @@ final class FootprintRecorder: NSObject {
     }
 
     var historyScope: String { scope }
+
+    var journalIdentity: FootprintJournalIdentity? {
+        guard let boundGeneration, account.identityGeneration == boundGeneration,
+              boundOwner == accountID, disk != nil else { return nil }
+        return FootprintJournalIdentity(scope: scope, generation: boundGeneration)
+    }
+
+    var canClearDownloadedCopies: Bool { hasAccount && journalIdentity != nil && !isSyncing }
+
+    func clearDownloadedCopies(for expectedJournal: FootprintJournalIdentity) throws -> Int {
+        guard canClearDownloadedCopies, journalIdentity == expectedJournal, let disk else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        let removed = try disk.clearDownloadedCopies()
+        if removed > 0 {
+            nextCloudRead = Date().addingTimeInterval(60)
+            revision += 1
+        }
+        return removed
+    }
+
+    func localSummary() async throws -> FootprintLocalSummary? {
+        try await readHistory { try FootprintDisk.localSummary(at: $0) }
+    }
 
     func history(cities: [FootprintCity], includePhotos: Bool) async throws -> FootprintHistory {
         try await readHistory { url in

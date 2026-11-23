@@ -184,6 +184,38 @@ final class FootprintEntryTests: XCTestCase {
         XCTAssertNil(try FootprintDisk.photoPreview(at: account.url, id: remotePhoto.id, version: tombstone.version))
     }
 
+    @MainActor
+    func testClearingDownloadedFootprintsPreservesLocalEntriesAndRestartsRestore() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let disk = try FootprintDisk(scope: "account", directory: folder)
+        let other = try FootprintDisk(scope: "other", directory: folder)
+        let acknowledged = FootprintEntry(kind: .visit, at: 1, version: 1)
+        let downloaded = FootprintEntry(kind: .visit, at: 2, version: 1)
+        let remoteBeforeEdit = FootprintEntry(kind: .visit, at: 3, version: 1)
+        var edited = remoteBeforeEdit
+        edited.label = "My edit"
+        edited.version = 2
+
+        try disk.save(acknowledged)
+        try disk.acknowledge([acknowledged])
+        try disk.mergeCloud([downloaded, remoteBeforeEdit], cursor: "24")
+        try disk.save(edited)
+        try other.mergeCloud([downloaded], cursor: "27")
+        XCTAssertEqual(try FootprintDisk.localSummary(at: disk.url).pending, 1)
+
+        XCTAssertEqual(try disk.clearDownloadedCopies(), 1)
+        XCTAssertEqual(try disk.cloudCursor(), "0")
+        XCTAssertEqual(try disk.outbox(), [edited])
+        XCTAssertEqual(try FootprintDisk.history(at: disk.url, includePhotos: false), [acknowledged, edited])
+        XCTAssertEqual(try FootprintDisk.history(at: other.url, includePhotos: false), [downloaded])
+        XCTAssertEqual(try disk.clearDownloadedCopies(), 0)
+
+        try disk.mergeCloud([downloaded, remoteBeforeEdit], cursor: "24")
+        XCTAssertEqual(try FootprintDisk.history(at: disk.url, includePhotos: false), [acknowledged, downloaded, edited])
+        XCTAssertEqual(try disk.outbox(), [edited])
+    }
+
     func testDurationOnlyAppearsAtTenMinutes() {
         var visit = FootprintEntry(kind: .visit, at: 1_000)
         XCTAssertNil(visit.displayedMinutes)

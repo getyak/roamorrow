@@ -13,8 +13,15 @@ saved. When eligible local history exists, the email form explains that the
 history stays on the iPhone unless cloud sync is turned on. Sign-in binds an
 eligible journal to the account locally. In Footprints settings, enabling cloud sync sends the
 recorded locations and favorite-photo thumbnails to the private account. The
-cloud icon opens the queue details. Network recovery and app activation can
-resume an interrupted upload.
+cloud icon opens the sync status. **Settings → Footprint Recording & Sync**
+shows the recording permission, this iPhone’s counts and upload queue, and
+the account’s cloud counts. Network recovery and app activation can resume
+an interrupted upload.
+
+**Settings → About** shows the installed version and build. Developer Mode
+reveals Local Data tools. Clearing downloaded footprint copies resets the
+cloud restore cursor. It keeps locally recorded entries, pending edits, other
+accounts and the cloud history. The next cloud sync can restore the copies.
 
 Cloud sync starts off whenever there is no saved preference for the account
 on this iPhone. Previously saved choices carry forward. History already bound

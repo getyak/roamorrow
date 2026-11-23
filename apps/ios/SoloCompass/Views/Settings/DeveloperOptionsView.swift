@@ -91,7 +91,7 @@ struct DeveloperOptionsView: View {
                     value: buildConfiguration)
             infoRow(icon: "number", color: .gray,
                     label: NSLocalizedString("dev.status.version", comment: "App version"),
-                    value: appVersion)
+                    value: AppBuildInfo.display)
             infoRow(icon: "crown", color: .yellow,
                     label: NSLocalizedString("dev.status.entitlement", comment: "Entitlement"),
                     value: subscriptionService.entitlement.rawValue)
@@ -268,12 +268,6 @@ struct DeveloperOptionsView: View {
         #else
         return "RELEASE"
         #endif
-    }
-
-    private var appVersion: String {
-        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
-        let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
-        return "\(v) (\(b))"
     }
 
     private var resolvedAIModel: String {

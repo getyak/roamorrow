@@ -598,7 +598,9 @@ struct FootprintJournalView: View {
             FootprintStopEditor(entry: entry)
         }
         .sheet(isPresented: $showingCalendar) { FootprintCalendar(date: $date) }
-        .sheet(isPresented: $showingSettings) { FootprintSettingsView() }
+        .sheet(isPresented: $showingSettings) {
+            NavigationStack { FootprintSettingsView(showsDone: true) }
+        }
         .sheet(item: $selectedPhoto) { photo in
             photoPreview(photo)
         }
@@ -1207,7 +1209,7 @@ struct FootprintSyncControl: View {
     }
 }
 
-private extension FootprintSyncIndicator {
+extension FootprintSyncIndicator {
     var symbol: String {
         switch self {
         case .syncing: "icloud.and.arrow.up"
@@ -1313,13 +1315,22 @@ private struct FootprintSyncDetail: View {
 }
 
 @MainActor
-private struct FootprintSettingsView: View {
+struct FootprintSettingsView: View {
+    private let showsDone: Bool
     @Environment(\.dismiss) private var dismiss
     @State private var recorder = FootprintRecorder.shared
+    @State private var account = EmailAccountService.shared
     @State private var status: FootprintCloudStatus?
     @State private var statusOwner: String?
     @State private var statusUnavailable = false
     @State private var statusRefresh = 0
+    @State private var localStatus: FootprintLocalSummary?
+    @State private var localStatusIdentity: FootprintJournalIdentity?
+    @State private var localStatusUnavailable = false
+
+    init(showsDone: Bool = false) {
+        self.showsDone = showsDone
+    }
 
     private struct StatusQuery: Equatable {
         let scope: String
@@ -1329,107 +1340,158 @@ private struct FootprintSettingsView: View {
         let refresh: Int
     }
 
+    private struct LocalQuery: Equatable {
+        let identity: FootprintJournalIdentity?
+        let storageFailed: Bool
+        let revision: Int
+        let lastSync: Date?
+    }
+
     private func t(_ key: String) -> String { FootprintText.text(key) }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section(t("recording")) {
-                    Label(recorder.recordingStatus, systemImage: recorder.isEnabled ? "location.fill" : "pause.circle")
-                    if recorder.isEnabled {
-                        if recorder.authorization == .authorizedWhenInUse {
-                            Button(t("always")) { recorder.requestAlways() }
-                        }
-                        if recorder.authorization == .denied || recorder.authorization == .restricted || recorder.authorization == .authorizedWhenInUse {
-                            Button(t("settings"), action: openSystemSettings)
-                        }
-                        Button(t("pause")) { recorder.pause() }
-                            .accessibilityIdentifier("footprints.pause")
-                    } else {
-                        Button(t("enable")) {
-                            recorder.enable(favorites: recorder.favoritesEnabled, cloud: recorder.cloudEnabled)
-                        }
-                        .accessibilityIdentifier("footprints.resume")
+        Form {
+            Section(t("localHistory")) {
+                if let identity = recorder.journalIdentity, identity == localStatusIdentity, let localStatus {
+                    LabeledContent(t("cloudTrackPoints"), value: localStatus.trackPoints.formatted())
+                    LabeledContent(t("cloudVisits"), value: localStatus.visits.formatted())
+                    if recorder.hasAccount {
+                        LabeledContent(t("pendingUpload"), value: localStatus.pending.formatted())
                     }
+                } else {
+                    Text(t(localStatusUnavailable ? "localUnavailable" : "localLoading"))
+                        .foregroundStyle(.secondary)
                 }
-                Section(t("photosSection")) {
-                    if recorder.favoritesEnabled && CompanionPhotoLibrary.canRead(recorder.photosAuthorization) {
-                        Label(t("favorites"), systemImage: "heart.fill")
-                    } else if recorder.isEnabled {
-                        if recorder.photosAuthorization == .denied || recorder.photosAuthorization == .restricted {
-                            Button(t("settings"), action: openSystemSettings)
-                        } else {
-                            Button(t("allowPhotos")) { Task { await recorder.requestPhotos() } }
-                        }
+            }
+            .accessibilityIdentifier("footprints.localHistory")
+            Section(t("recording")) {
+                Label(recorder.recordingStatus, systemImage: recorder.isEnabled ? "location.fill" : "pause.circle")
+                if recorder.isEnabled {
+                    if recorder.authorization == .authorizedWhenInUse {
+                        Button(t("always")) { recorder.requestAlways() }
                     }
-                    if recorder.favoritesEnabled && recorder.photosAuthorization == .limited {
+                    if recorder.authorization == .denied || recorder.authorization == .restricted || recorder.authorization == .authorizedWhenInUse {
                         Button(t("settings"), action: openSystemSettings)
                     }
-                    Text(t("photosDetail")).font(.footnote).foregroundStyle(.secondary)
+                    Button(t("pause")) { recorder.pause() }
+                        .accessibilityIdentifier("footprints.pause")
+                } else {
+                    Button(t("enable")) {
+                        recorder.enable(favorites: recorder.favoritesEnabled, cloud: recorder.cloudEnabled)
+                    }
+                    .accessibilityIdentifier("footprints.resume")
                 }
-                Section(t("syncSection")) {
-                    if recorder.hasAccount {
-                        Toggle(isOn: .init(get: { recorder.cloudEnabled }, set: { recorder.setCloud($0) })) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(t("cloud"))
-                                Text(t("cloudDetail")).font(.footnote).foregroundStyle(.secondary)
+            }
+            Section(t("syncSection")) {
+                if recorder.hasAccount {
+                    if let email = account.identity?.email {
+                        LabeledContent(t("syncAccount"), value: email)
+                    }
+                    if let status = recorder.syncIndicator {
+                        Label(t(status.labelKey), systemImage: status.symbol)
+                        if status == .needsLogin {
+                            NavigationLink(t("syncSignInAgain")) {
+                                AccountSetupView(isSettings: true, reauthenticate: true)
                             }
                         }
-                        .accessibilityIdentifier("footprints.cloudSync")
-                        if recorder.cloudEnabled {
-                            Button(t("syncNow")) {
-                                recorder.syncNow()
-                                statusRefresh += 1
-                            }
-                            .disabled(recorder.isSyncing)
-                            .accessibilityIdentifier("footprints.syncNow")
+                    }
+                    Toggle(isOn: .init(get: { recorder.cloudEnabled }, set: { recorder.setCloud($0) })) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(t("cloud"))
+                            Text(t("cloudDetail")).font(.footnote).foregroundStyle(.secondary)
                         }
-                        NavigationLink {
-                            FootprintConnectionView()
-                        } label: {
-                            Label(t("agent"), systemImage: "link")
+                    }
+                    .accessibilityIdentifier("footprints.cloudSync")
+                    if recorder.cloudEnabled {
+                        Button(t("syncNow")) {
+                            recorder.syncNow()
+                            statusRefresh += 1
                         }
-                        .accessibilityIdentifier("footprints.agentLink")
+                        .disabled(recorder.isSyncing || recorder.syncIndicator == .needsLogin)
+                        .accessibilityIdentifier("footprints.syncNow")
+                    }
+                    NavigationLink {
+                        FootprintConnectionView()
+                    } label: {
+                        Label(t("agent"), systemImage: "link")
+                    }
+                    .accessibilityIdentifier("footprints.agentLink")
+                } else {
+                    Label(t("deviceOnly"), systemImage: "iphone").foregroundStyle(.secondary)
+                    NavigationLink {
+                        AccountSetupView(isSettings: true)
+                    } label: {
+                        Text(t("signIn"))
+                    }
+                    .accessibilityIdentifier("footprints.signIn")
+                }
+            }
+            if let owner = recorder.accountID, owner == statusOwner {
+                Section(t("cloudHistory")) {
+                    if let status {
+                        LabeledContent(t("cloudTrackPoints"), value: status.trackPoints.formatted())
+                        LabeledContent(t("cloudVisits"), value: status.visits.formatted())
+                        LabeledContent(t("cloudPhotos"), value: status.favoritePhotos.formatted())
+                        if let received = status.latestUpload {
+                            LabeledContent(t("latestCloudUpload"), value: received.formatted(date: .abbreviated, time: .shortened))
+                        }
+                        if status.agentAccess { Text(t("grantActive")) }
+                    } else if statusUnavailable {
+                        Button(t("retryCloudStatus")) { statusRefresh += 1 }
+                    }
+                }
+                .accessibilityIdentifier("footprints.cloudHistory")
+            }
+            Section(t("photosSection")) {
+                if recorder.favoritesEnabled && CompanionPhotoLibrary.canRead(recorder.photosAuthorization) {
+                    Label(t("favorites"), systemImage: "heart.fill")
+                } else if recorder.isEnabled {
+                    if recorder.photosAuthorization == .denied || recorder.photosAuthorization == .restricted {
+                        Button(t("settings"), action: openSystemSettings)
                     } else {
-                        Label(t("deviceOnly"), systemImage: "iphone").foregroundStyle(.secondary)
-                        NavigationLink {
-                            AccountSetupView(isSettings: true)
-                        } label: {
-                            Text(t("signIn"))
-                        }
-                        .accessibilityIdentifier("footprints.signIn")
+                        Button(t("allowPhotos")) { Task { await recorder.requestPhotos() } }
                     }
                 }
-                if let owner = recorder.accountID, owner == statusOwner {
-                    Section(t("cloudHistory")) {
-                        if let status {
-                            LabeledContent(t("cloudTrackPoints"), value: status.trackPoints.formatted())
-                            LabeledContent(t("cloudVisits"), value: status.visits.formatted())
-                            LabeledContent(t("cloudPhotos"), value: status.favoritePhotos.formatted())
-                            if let received = status.latestUpload {
-                                LabeledContent(t("lastSync"), value: received.formatted(date: .abbreviated, time: .shortened))
-                            }
-                            if status.agentAccess { Text(t("grantActive")) }
-                        } else if statusUnavailable {
-                            Button(t("retryCloudStatus")) { statusRefresh += 1 }
-                        }
-                    }
-                    .accessibilityIdentifier("footprints.cloudHistory")
+                if recorder.favoritesEnabled && recorder.photosAuthorization == .limited {
+                    Button(t("settings"), action: openSystemSettings)
                 }
+                Text(t("photosDetail")).font(.footnote).foregroundStyle(.secondary)
             }
-            .task(id: StatusQuery(scope: recorder.historyScope, owner: recorder.accountID, lastSync: recorder.lastSync,
-                                  grantRevision: recorder.grantRevision, refresh: statusRefresh)) {
-                await refreshCloudStatus()
-            }
-            .tint(FootprintStyle.accent)
-            .navigationTitle(t("recordSettings"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
+        }
+        .task(id: StatusQuery(scope: recorder.historyScope, owner: recorder.accountID, lastSync: recorder.lastSync,
+                              grantRevision: recorder.grantRevision, refresh: statusRefresh)) {
+            await refreshCloudStatus()
+        }
+        .task(id: LocalQuery(identity: recorder.journalIdentity, storageFailed: recorder.storageFailed,
+                             revision: recorder.revision, lastSync: recorder.lastSync)) {
+            await refreshLocalStatus()
+        }
+        .tint(FootprintStyle.accent)
+        .navigationTitle(t("settingsTitle"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if showsDone {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(t("done")) { dismiss() }
                         .accessibilityIdentifier("footprints.settingsDone")
                 }
             }
+        }
+    }
+
+    private func refreshLocalStatus() async {
+        let identity = recorder.journalIdentity
+        do {
+            let result = try await recorder.localSummary()
+            guard !Task.isCancelled, recorder.journalIdentity == identity else { return }
+            localStatus = result
+            localStatusIdentity = identity
+            localStatusUnavailable = false
+        } catch {
+            guard !Task.isCancelled, recorder.journalIdentity == identity else { return }
+            localStatus = nil
+            localStatusIdentity = identity
+            localStatusUnavailable = true
         }
     }
 
