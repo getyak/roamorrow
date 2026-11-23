@@ -3477,7 +3477,8 @@
 "footprints.locate" = "在地图上显示";
 "footprints.syncing" = "正在同步足迹";
 "footprints.syncError" = "上传失败，足迹已保存在本机。";
-"footprints.lastSync" = "最近上传到云端";
+"footprints.lastSync" = "最近同步检查";
+"footprints.lastLocalUpload" = "这台 iPhone 最近上传";
 "footprints.pause" = "暂停记录";
 "footprints.agent" = "已连接的应用";
 "footprints.revoke" = "撤销凭证";
@@ -3745,6 +3746,8 @@
 "footprints.settingsTitle" = "足迹记录与同步";
 "footprints.localHistory" = "这台 iPhone 上的足迹";
 "footprints.pendingUpload" = "待上传";
+"footprints.uploadsNeedAttention" = "上传待重试";
+"footprints.uploadsNeedAttentionDetail" = "这些足迹仍保存在这台 iPhone 上。点「立即同步」可以重试。";
 "footprints.localLoading" = "正在读取本机足迹…";
 "footprints.localUnavailable" = "暂时无法读取本机足迹。";
 "settings.about.manageLocalData" = "导出或清除 App 本机数据";

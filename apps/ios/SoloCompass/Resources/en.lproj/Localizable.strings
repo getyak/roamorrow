@@ -3466,7 +3466,8 @@
 "footprints.locate" = "Show on map";
 "footprints.syncing" = "Syncing footprints";
 "footprints.syncError" = "Upload failed. Your footprints are still on this device.";
-"footprints.lastSync" = "Latest cloud upload";
+"footprints.lastSync" = "Last Sync Check";
+"footprints.lastLocalUpload" = "Last Upload from This iPhone";
 "footprints.pause" = "Pause recording";
 "footprints.agent" = "Connected apps";
 "footprints.revoke" = "Revoke credential";
@@ -3734,6 +3735,8 @@
 "footprints.settingsTitle" = "Footprint Recording & Sync";
 "footprints.localHistory" = "On This iPhone";
 "footprints.pendingUpload" = "Waiting to Upload";
+"footprints.uploadsNeedAttention" = "Uploads Needing Attention";
+"footprints.uploadsNeedAttentionDetail" = "These footprints are saved on this iPhone. Tap Sync Now to retry them.";
 "footprints.localLoading" = "Reading the local journal…";
 "footprints.localUnavailable" = "The local journal could not be read.";
 "settings.about.manageLocalData" = "Export or Clear App Data";

@@ -201,6 +201,15 @@ final class FootprintDisk {
         CREATE INDEX IF NOT EXISTS entries_date ON entries(at);
         CREATE INDEX IF NOT EXISTS entries_pending ON entries(pending, at);
         CREATE INDEX IF NOT EXISTS entries_kind ON entries(kind, deleted);
+        CREATE INDEX IF NOT EXISTS entries_upload_order ON entries((kind='photo'), at, id) WHERE pending=1;
+        """
+
+    private static let uploadRejected = """
+        EXISTS(SELECT 1 FROM rejected_uploads r WHERE r.id=entries.id AND r.version=entries.version)
+        """
+    private static let rejectedPendingUploads = """
+        FROM rejected_uploads r CROSS JOIN entries
+        ON entries.id=r.id AND entries.version=r.version AND entries.pending=1
         """
 
     init(scope: String, directory: URL? = nil) throws {
@@ -229,6 +238,7 @@ final class FootprintDisk {
                 PRAGMA busy_timeout=1000;
                 CREATE TABLE IF NOT EXISTS journal_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS remote_entries(id TEXT PRIMARY KEY);
+                CREATE TABLE IF NOT EXISTS rejected_uploads(id TEXT PRIMARY KEY,version INTEGER NOT NULL);
                 \(Self.entriesSchema)
                 """, nil, nil, nil) == SQLITE_OK else { throw CocoaError(.fileWriteUnknown) }
         } catch {
@@ -360,6 +370,7 @@ final class FootprintDisk {
                 DROP INDEX entries_date;
                 DROP INDEX entries_pending;
                 DROP INDEX entries_kind;
+                DROP INDEX entries_upload_order;
                 \(Self.entriesSchema)
                 """)
             isOwner = true
@@ -467,7 +478,8 @@ final class FootprintDisk {
             let sql = """
                 SELECT (SELECT count(*) FROM entries WHERE deleted=0 AND kind='point'),
                        (SELECT count(*) FROM entries WHERE deleted=0 AND kind='visit'),
-                       (SELECT count(*) FROM entries WHERE pending=1)
+                       (SELECT count(*) FROM entries WHERE pending=1),
+                       (SELECT count(*) \(rejectedPendingUploads))
                 """
             guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
                 throw CocoaError(.fileReadUnknown)
@@ -476,7 +488,8 @@ final class FootprintDisk {
             guard sqlite3_step(statement) == SQLITE_ROW else { throw CocoaError(.fileReadUnknown) }
             return FootprintLocalSummary(trackPoints: Int(sqlite3_column_int64(statement, 0)),
                                          visits: Int(sqlite3_column_int64(statement, 1)),
-                                         pending: Int(sqlite3_column_int64(statement, 2)))
+                                         pending: Int(sqlite3_column_int64(statement, 2)),
+                                         rejected: Int(sqlite3_column_int64(statement, 3)))
         }
     }
 
@@ -560,7 +573,43 @@ final class FootprintDisk {
     }
 
     func outbox() throws -> [FootprintEntry] {
-        try read("SELECT body FROM entries WHERE pending=1 ORDER BY at LIMIT 16") { _ in }
+        let movement = try uploadBatch(photos: false)
+        if !movement.isEmpty { return movement }
+        return try uploadBatch(photos: true)
+    }
+
+    private func uploadBatch(photos: Bool) throws -> [FootprintEntry] {
+        try read("""
+            SELECT body FROM entries INDEXED BY entries_upload_order
+            WHERE pending=1 AND (kind='photo')=? AND NOT \(Self.uploadRejected)
+            ORDER BY at, id LIMIT 16
+            """) { sqlite3_bind_int($0, 1, photos ? 1 : 0) }
+    }
+
+    func rejectUpload(_ entry: FootprintEntry) throws {
+        let q = try prepare("""
+            INSERT INTO rejected_uploads(id,version)
+            SELECT id, version FROM entries WHERE id=? AND version=? AND pending=1
+            ON CONFLICT(id) DO UPDATE SET version=excluded.version
+            """)
+        defer { sqlite3_finalize(q) }
+        sqlite3_bind_text(q, 1, entry.id.uuidString, -1, transient)
+        sqlite3_bind_int64(q, 2, entry.version)
+        guard sqlite3_step(q) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
+    }
+
+    func hasRejectedUploads() throws -> Bool {
+        let q = try prepare("SELECT 1 \(Self.rejectedPendingUploads) LIMIT 1")
+        defer { sqlite3_finalize(q) }
+        switch sqlite3_step(q) {
+        case SQLITE_ROW: return true
+        case SQLITE_DONE: return false
+        default: throw CocoaError(.fileReadUnknown)
+        }
+    }
+
+    func retryRejectedUploads() throws {
+        try exec("DELETE FROM rejected_uploads")
     }
 
     func acknowledge(_ entries: [FootprintEntry]) throws {
@@ -615,6 +664,7 @@ struct FootprintLocalSummary: Equatable, Sendable {
     let trackPoints: Int
     let visits: Int
     let pending: Int
+    let rejected: Int
 }
 
 struct FootprintCloudStatus: Decodable {
@@ -653,6 +703,7 @@ final class FootprintRecorder: NSObject {
     private(set) var syncFailed = false
     private(set) var storageFailed = false
     private(set) var lastSync: Date?
+    private(set) var lastUpload: Date?
     private(set) var grantRevision = 0
     private(set) var revision = 0
     private(set) var scopeNeedsSetup = false
@@ -660,6 +711,7 @@ final class FootprintRecorder: NSObject {
     private var hasUnclaimedHistory = false
     private var needsLogin = false
     private var confirmedCloudRoundTrip = false
+    private var hasRejectedUploads = false
     private var manager = CLLocationManager()
     private var callbacks: FootprintLocationCallbacks?
     private var captureScope = FootprintCaptureScope(since: .distantFuture)
@@ -702,7 +754,7 @@ final class FootprintRecorder: NSObject {
         if !cloudEnabled { return .paused }
         if !NetworkMonitor.shared.isConnected { return .waitingForNetwork }
         if isSyncing || (!preparedJournal && guestImport != nil) { return .syncing }
-        if storageFailed || hasUnclaimedHistory { return .partial }
+        if storageFailed || hasUnclaimedHistory || hasRejectedUploads { return .partial }
         if syncFailed { return confirmedCloudRoundTrip ? .partial : .retrying }
         return confirmedCloudRoundTrip ? .synced : .syncing
     }
@@ -801,6 +853,8 @@ final class FootprintRecorder: NSObject {
             cloudEnabled = owner != nil && UserDefaults.standard.bool(forKey: pref + ".cloud")
             scopeNeedsSetup = false
             lastSync = nil
+            lastUpload = nil
+            hasRejectedUploads = false
             photoIdentityScope = nil
             preparedJournal = false
             nextCloudRead = nil
@@ -997,6 +1051,8 @@ final class FootprintRecorder: NSObject {
             cloudEnabled = hasAccount && defaults.bool(forKey: pref + ".cloud")
             scopeNeedsSetup = !hasAccount && !defaults.bool(forKey: pref + ".setup")
             lastSync = defaults.object(forKey: pref + ".sync") as? Date
+            lastUpload = defaults.object(forKey: pref + ".upload") as? Date
+            hasRejectedUploads = try disk?.hasRejectedUploads() ?? false
             storageFailed = false
             preparedJournal = true
         } catch {
@@ -1337,12 +1393,21 @@ final class FootprintRecorder: NSObject {
         if foreground { syncNow() }
     }
 
-    func syncNow() {
+    func syncNow(retryRejected: Bool = false) {
         guard hasAccount, accountID == boundOwner else { return }
         cancelRetry()
         retryAfter = nil
         nextCloudRead = nil
         openDiskIfNeeded()
+        if retryRejected, cloudEnabled, !needsLogin, syncing == nil, let disk {
+            do {
+                try disk.retryRejectedUploads()
+                hasRejectedUploads = false
+            } catch {
+                storageFailed = true
+                return
+            }
+        }
         sync()
     }
 
@@ -1382,6 +1447,7 @@ final class FootprintRecorder: NSObject {
               let disk, hasAccount, accountID == boundOwner else { return }
         let canRead = foreground && (nextCloudRead.map { $0 <= Date() } ?? true)
         do {
+            hasRejectedUploads = try disk.hasRejectedUploads()
             if !canRead, try disk.outbox().isEmpty { return }
         } catch {
             storageFailed = true
@@ -1416,12 +1482,18 @@ final class FootprintRecorder: NSObject {
                 while !Task.isCancelled, self.syncID == id, self.cloudEnabled {
                     let batch = try disk.outbox()
                     if !batch.isEmpty {
-                        let response = try await self.upload(batch)
-                        try Self.validateAcknowledgement(response, expected: batch.count)
-                        try Task.checkCancellation()
-                        guard self.syncID == id, self.cloudEnabled else { return }
-                        try disk.acknowledge(batch)
-                        self.didSync()
+                        try await FootprintBatchUpload.send(batch, upload: { part in
+                            let response = try await self.upload(part)
+                            try Self.validateAcknowledgement(response, expected: part.count)
+                        }, acknowledge: { part in
+                            try self.checkSync(id)
+                            try disk.acknowledge(part)
+                            self.didSync(uploaded: true)
+                        }, reject: { entry in
+                            try self.checkSync(id)
+                            try disk.rejectUpload(entry)
+                            self.hasRejectedUploads = try disk.hasRejectedUploads()
+                        })
                     } else if canRead, !attemptedDownload {
                         attemptedDownload = true
                         try await self.restoreCloud(disk, syncID: id)
@@ -1430,6 +1502,10 @@ final class FootprintRecorder: NSObject {
                         break
                     }
                 }
+                try self.checkSync(id)
+                self.hasRejectedUploads = try disk.hasRejectedUploads()
+            } catch is CancellationError {
+                return
             } catch {
                 if !Task.isCancelled, self.syncID == id {
                     if (error as? URLError)?.code == .userAuthenticationRequired ||
@@ -1475,6 +1551,11 @@ final class FootprintRecorder: NSObject {
         }
     }
 
+    private func checkSync(_ id: UUID) throws {
+        try Task.checkCancellation()
+        guard syncID == id, cloudEnabled, isAccountReady else { throw CancellationError() }
+    }
+
     private struct CloudPage: Decodable {
         let records: [FootprintEntry]
         let next_cursor: String
@@ -1492,8 +1573,7 @@ final class FootprintRecorder: NSObject {
                   next >= previous, !page.has_more || next > previous else {
                 throw URLError(.badServerResponse)
             }
-            try Task.checkCancellation()
-            guard syncID == id, cloudEnabled else { throw CancellationError() }
+            try checkSync(id)
             try disk.mergeCloud(page.records, cursor: page.next_cursor)
             if !page.records.isEmpty {
                 let defaults = UserDefaults.standard
@@ -1503,16 +1583,23 @@ final class FootprintRecorder: NSObject {
                 }
                 revision += 1
             }
-            didSync()
-            if !page.has_more { return }
+            if !page.has_more {
+                didSync()
+                return
+            }
             cursor = page.next_cursor
         }
     }
 
-    private func didSync() {
+    private func didSync(uploaded: Bool = false) {
         confirmedCloudRoundTrip = true
-        lastSync = Date()
-        UserDefaults.standard.set(lastSync, forKey: pref + ".sync")
+        let now = Date()
+        lastSync = now
+        UserDefaults.standard.set(now, forKey: pref + ".sync")
+        if uploaded {
+            lastUpload = now
+            UserDefaults.standard.set(now, forKey: pref + ".upload")
+        }
         storageFailed = false
         syncFailed = false
         retryAfter = nil
@@ -1570,7 +1657,9 @@ final class FootprintRecorder: NSObject {
         guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         switch response.statusCode {
         case 200..<300: return data
-        case 400: throw URLError(.cannotParseResponse)
+        case 400:
+            if path == "sync", FootprintUploadRejection.matches(data) { throw FootprintUploadRejection.invalidRecord }
+            throw URLError(.cannotParseResponse)
         case 401: throw URLError(.userAuthenticationRequired)
         case 404: throw URLError(.resourceUnavailable)
         default: throw URLError(.badServerResponse)

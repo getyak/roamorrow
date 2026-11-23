@@ -114,6 +114,7 @@
 		25379A83B9EEEE54F21EBCF8 /* OstShareCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7FBBB5591547E793D2961D3 /* OstShareCard.swift */; };
 		254325B821AD2687B3E028DA /* AttachmentInputBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98A9885BEB8D9686F5384BEC /* AttachmentInputBar.swift */; };
 		259F1E0030F914782D632794 /* CompiledPlaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56AF27F0567AACEA9E6D916E /* CompiledPlaceTests.swift */; };
+		2643256A52E4CA1F2067F05E /* FootprintBatchUpload.swift in Sources */ = {isa = PBXBuildFile; fileRef = F898327A0C611CF345078A94 /* FootprintBatchUpload.swift */; };
 		2697F394EBC2AE007CF7610B /* TravelResearchLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFDA004BAD9E3BD426F8DB83 /* TravelResearchLibrary.swift */; };
 		26BDD8E9011EE16C9FB5931C /* Haptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = F336099C48E0B04CD7612E4C /* Haptics.swift */; };
 		26F73B1D7E8F66C7AA621CAA /* TasteProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E9F2060A566241FE97F7FD6 /* TasteProfile.swift */; };
@@ -1615,6 +1616,7 @@
 		F84EFBD4B7411D6D96BD6BC8 /* FriendsHubCodeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FriendsHubCodeTests.swift; sourceTree = "<group>"; };
 		F8547EB44AE47A5D653D3994 /* FavoritesBounceAvailabilityTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FavoritesBounceAvailabilityTest.swift; sourceTree = "<group>"; };
 		F8637BB3FD864525A633ADFD /* CompanionRouteSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionRouteSessionTests.swift; sourceTree = "<group>"; };
+		F898327A0C611CF345078A94 /* FootprintBatchUpload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FootprintBatchUpload.swift; sourceTree = "<group>"; };
 		F898D2DF7AC1987A220FB9CD /* CompanionHomeAgentSourceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionHomeAgentSourceTests.swift; sourceTree = "<group>"; };
 		F8A09052BA81B46EE372258E /* ArchiveView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveView.swift; sourceTree = "<group>"; };
 		F8E84778A6C646142DDE3841 /* VoiceButtonA11yTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceButtonA11yTests.swift; sourceTree = "<group>"; };
@@ -2379,6 +2381,7 @@
 				0684D544E51781C06721A8A5 /* ExperienceReportDraftStore.swift */,
 				12F087E4FA7161529378098C /* ExperienceService.swift */,
 				79B73212B8F704EABD27EF5B /* FeatureFlags.swift */,
+				F898327A0C611CF345078A94 /* FootprintBatchUpload.swift */,
 				A5165A1784A2413425DD91B7 /* FootprintRecorder.swift */,
 				FF401E3F554B9E2948A64ABC /* ForgetMeService.swift */,
 				67DAE302128E657E150C4B0D /* FoursquareService.swift */,
@@ -3721,6 +3724,7 @@
 				0016B35B4A23B3425A53DB10 /* FileAgentExecutionJournal.swift in Sources */,
 				297541149234668D12EAF272 /* FilterBarView.swift in Sources */,
 				DE7491E6540301BC07A37D10 /* FlowLayout.swift in Sources */,
+				2643256A52E4CA1F2067F05E /* FootprintBatchUpload.swift in Sources */,
 				D1B5D4EC01656C272DDA9AA3 /* FootprintConnectionView.swift in Sources */,
 				A2AE6A29E0557E9EB35CBBDE /* FootprintFilterSheet.swift in Sources */,
 				C18B1FF174CA3008020AE7EC /* FootprintHistory.swift in Sources */,

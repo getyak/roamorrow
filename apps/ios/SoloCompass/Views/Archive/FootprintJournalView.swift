@@ -1265,6 +1265,10 @@ private struct FootprintSyncDetail: View {
                                 Divider()
                                 detailRow(t("lastSync"), value: date.formatted(date: .abbreviated, time: .shortened))
                             }
+                            if let date = service.lastUpload {
+                                Divider()
+                                detailRow(t("lastLocalUpload"), value: date.formatted(date: .abbreviated, time: .shortened))
+                            }
                         }
                         .padding(16)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1345,6 +1349,7 @@ struct FootprintSettingsView: View {
         let storageFailed: Bool
         let revision: Int
         let lastSync: Date?
+        let syncing: Bool
     }
 
     private func t(_ key: String) -> String { FootprintText.text(key) }
@@ -1356,7 +1361,11 @@ struct FootprintSettingsView: View {
                     LabeledContent(t("cloudTrackPoints"), value: localStatus.trackPoints.formatted())
                     LabeledContent(t("cloudVisits"), value: localStatus.visits.formatted())
                     if recorder.hasAccount {
-                        LabeledContent(t("pendingUpload"), value: localStatus.pending.formatted())
+                        LabeledContent(t("pendingUpload"), value: (localStatus.pending - localStatus.rejected).formatted())
+                        if localStatus.rejected > 0 {
+                            LabeledContent(t("uploadsNeedAttention"), value: localStatus.rejected.formatted())
+                            Text(t("uploadsNeedAttentionDetail")).font(.footnote).foregroundStyle(.secondary)
+                        }
                     }
                 } else {
                     Text(t(localStatusUnavailable ? "localUnavailable" : "localLoading"))
@@ -1404,7 +1413,7 @@ struct FootprintSettingsView: View {
                     .accessibilityIdentifier("footprints.cloudSync")
                     if recorder.cloudEnabled {
                         Button(t("syncNow")) {
-                            recorder.syncNow()
+                            recorder.syncNow(retryRejected: true)
                             statusRefresh += 1
                         }
                         .disabled(recorder.isSyncing || recorder.syncIndicator == .needsLogin)
@@ -1463,7 +1472,7 @@ struct FootprintSettingsView: View {
             await refreshCloudStatus()
         }
         .task(id: LocalQuery(identity: recorder.journalIdentity, storageFailed: recorder.storageFailed,
-                             revision: recorder.revision, lastSync: recorder.lastSync)) {
+                             revision: recorder.revision, lastSync: recorder.lastSync, syncing: recorder.isSyncing)) {
             await refreshLocalStatus()
         }
         .tint(FootprintStyle.accent)

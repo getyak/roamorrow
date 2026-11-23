@@ -74,6 +74,76 @@ final class FootprintEntryTests: XCTestCase {
         XCTAssertThrowsError(try FootprintRecorder.validateAcknowledgement(Data(#"{"ok":true}"#.utf8), expected: 2))
     }
 
+    @MainActor
+    func testUploadSplitsExplicitRejectionAndPersistsSuccessfulPartsBeforeLaterFailure() async {
+        var attempted: [[Int]] = []
+        var accepted: [Int] = []
+        var rejected: [Int] = []
+        do {
+            try await FootprintBatchUpload.send([1, 2, 3, 4], upload: { batch in
+                attempted.append(batch)
+                if batch.contains(2) { throw FootprintUploadRejection.invalidRecord }
+                if batch.contains(3) { throw URLError(.notConnectedToInternet) }
+            }, acknowledge: { accepted.append(contentsOf: $0) }, reject: { rejected.append($0) })
+            XCTFail("The connection error must be retried")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .notConnectedToInternet)
+        }
+        XCTAssertEqual(attempted, [[1, 2, 3, 4], [1, 2], [1], [2], [3, 4]])
+        XCTAssertEqual(accepted, [1])
+        XCTAssertEqual(rejected, [2])
+    }
+
+    func testOnlyExplicitPerRecordResponseIsIsolated() {
+        XCTAssertTrue(FootprintUploadRejection.matches(Data(#"{"error":"invalid footprint"}"#.utf8)))
+        XCTAssertFalse(FootprintUploadRejection.matches(Data(#"{"error":"invalid batch"}"#.utf8)))
+        XCTAssertFalse(FootprintUploadRejection.matches(Data("proxy request rejected".utf8)))
+    }
+
+    @MainActor
+    func testValidRecordsAfterRejectedFirstRecordStillUpload() async throws {
+        var accepted: [Int] = []
+        var rejected: [Int] = []
+        try await FootprintBatchUpload.send([1, 2, 3], upload: { batch in
+            if batch.contains(1) { throw FootprintUploadRejection.invalidRecord }
+        }, acknowledge: { accepted.append(contentsOf: $0) }, reject: { rejected.append($0) })
+        XCTAssertEqual(accepted, [2, 3])
+        XCTAssertEqual(rejected, [1])
+    }
+
+    @MainActor
+    func testOutboxPrioritizesMovementAndRetainsRejectedRecordsAcrossReopen() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let journal = try FootprintDisk(scope: "account", directory: folder)
+        let photo = FootprintEntry(kind: .photo, at: 1, version: 1)
+        let firstVisit = FootprintEntry(kind: .visit, at: 2, version: 1)
+        let secondVisit = FootprintEntry(kind: .visit, at: 3, version: 1)
+        for entry in [photo, firstVisit, secondVisit] { try journal.save(entry) }
+        XCTAssertEqual(try journal.outbox(), [firstVisit, secondVisit])
+        try journal.rejectUpload(firstVisit)
+        try journal.acknowledge([secondVisit])
+        XCTAssertEqual(try journal.outbox(), [photo])
+        try journal.acknowledge([photo])
+
+        let reopened = try FootprintDisk(scope: "account", directory: folder)
+        XCTAssertTrue(try reopened.outbox().isEmpty)
+        XCTAssertEqual(try FootprintDisk.localSummary(at: reopened.url).rejected, 1)
+        XCTAssertEqual(try FootprintDisk.localSummary(at: reopened.url).pending, 1)
+        XCTAssertEqual(try reopened.visit(id: firstVisit.id), firstVisit)
+
+        try reopened.retryRejectedUploads()
+        XCTAssertEqual(try reopened.outbox(), [firstVisit])
+        try reopened.rejectUpload(firstVisit)
+        var edited = firstVisit
+        edited.version += 1
+        try reopened.save(edited)
+        try reopened.rejectUpload(firstVisit)
+        try reopened.acknowledge([firstVisit])
+        XCTAssertEqual(try reopened.outbox(), [edited])
+        XCTAssertEqual(try FootprintDisk.localSummary(at: reopened.url).rejected, 0)
+    }
+
     func testCaptureScopeRejectsPreviousOwnerCallbacksAndQueuedHistoricalLocations() {
         let oldScope = FootprintCaptureScope(since: Date(timeIntervalSince1970: 10))
         let newScope = FootprintCaptureScope(since: Date(timeIntervalSince1970: 20))
