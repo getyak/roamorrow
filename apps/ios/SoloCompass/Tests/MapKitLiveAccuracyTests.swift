@@ -37,9 +37,12 @@ final class MapKitLiveAccuracyTests: XCTestCase, MKMapViewDelegate {
         guard ProcessInfo.processInfo.environment["SOLO_MAP_LIVE_VERIFY"] == "1" else {
             throw XCTSkip("Opt in with SOLO_MAP_LIVE_VERIFY=1; live Apple Maps is not a deterministic CI dependency")
         }
-        guard #available(iOS 18.0, *), !MapKitCoordinateSpace.validatedStyles.isEmpty else {
-            throw XCTSkip("This runtime has no validated render compatibility receipt")
+        guard #available(iOS 18.0, *) else {
+            throw XCTSkip("Native map item annotations require iOS 18 or later")
         }
+        let validatedStyles = MapKitCoordinateSpace.validatedStyles
+        // Evaluate the standard map on a candidate runtime before it is enabled in the app.
+        let testStyles = validatedStyles.union([.standard])
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.windows.first { $0.isKeyWindow }
         let window = UIWindow(windowScene: scene)
@@ -54,7 +57,7 @@ final class MapKitLiveAccuracyTests: XCTestCase, MKMapViewDelegate {
         for region in [MapKitCoordinateSpace.Region.mainland, .hongKong, .macau] {
             let anchor = try XCTUnwrap(MapKitCoordinateSpace.anchors(for: region).first)
             print("PUBLIC_ANCHOR_STAGE region", region.rawValue, "area", String(describing: MapKitCoordinateSpace.area(for: anchor.coordinate)))
-            let space = MapKitCoordinateSpace(fetchSample: { publicAnchor in
+            let space = MapKitCoordinateSpace(renderStyles: testStyles, fetchSample: { publicAnchor in
                 print("PUBLIC_ANCHOR_STAGE fetching", publicAnchor.id)
                 do {
                     let sample = try await MapKitCoordinateSpace.fetchNativeSample(publicAnchor)
@@ -83,7 +86,7 @@ final class MapKitLiveAccuracyTests: XCTestCase, MKMapViewDelegate {
             let referenceResidual = CLLocation(latitude: canonical.latitude, longitude: canonical.longitude)
                 .distance(from: .init(latitude: anchor.latitude, longitude: anchor.longitude))
             XCTAssertLessThanOrEqual(referenceResidual, 120, "Independent reference classifies datum, not entrance precision")
-            for style in MapKitCoordinateSpace.validatedStyles.sorted(by: { $0.rawValue < $1.rawValue }) {
+            for style in testStyles.sorted(by: { $0.rawValue < $1.rawValue }) {
                 let previousRender = renderPasses
                 switch style {
                 case .standard: map.preferredConfiguration = MKStandardMapConfiguration(elevationStyle: .flat)
@@ -119,7 +122,8 @@ final class MapKitLiveAccuracyTests: XCTestCase, MKMapViewDelegate {
                     "reference":anchor.reference, "referenceResidualMeters":referenceResidual,
                     "searchOutput":profile.searchOutput.rawValue, "renderInput":profile.renderInput.rawValue,
                     "nativeCustomPhysicalPixels":physicalPixels, "screenScale":scale, "renderPasses":renderPasses, "fullyRenderedPasses":fullyRenderedPasses,
-                    "runtime":ProcessInfo.processInfo.operatingSystemVersionString, "api":"MKMapItemAnnotation/custom-MKAnnotation-flat-v1"])
+                    "runtime":ProcessInfo.processInfo.operatingSystemVersionString, "productionStyleEnabled":validatedStyles.contains(style),
+                    "api":"MKMapItemAnnotation/custom-MKAnnotation-flat-v1"])
                 let image = UIGraphicsImageRenderer(bounds: map.bounds).image { _ in map.drawHierarchy(in: map.bounds, afterScreenUpdates: true) }
                 let attachment = XCTAttachment(image: image)
                 attachment.name = "native-alignment-\(region.rawValue)-\(style.rawValue)"
