@@ -87,10 +87,10 @@ Use the following scorecard for the requested 95-point experience target.
 Award points only after an observed pass. A failure in account isolation,
 deletion, revocation or device installation blocks release at any score.
 
-| Points | Observe on the candidate build |
-| ---: | --- |
-| 20 | Invalid and expired codes recover in place. A successful verification returns to the same date or map without a setup detour. |
-| 25 | Pre-login visits remain on the device until cloud sync is enabled, then appear in the correct account. The cloud icon and detail agree after an interrupted upload, relaunch and Wi-Fi recovery. |
-| 25 | A fresh Codex client completes one authorization, reads the fixture, reads new data with the same grant, and loses access after revoke. Empty or partial data is labeled accurately. |
-| 15 | No stale records or location callbacks cross accounts. Limited photo visibility preserves hidden favorites. |
-| 15 | Light and dark appearance, large text and VoiceOver retain readable text and accessible controls. Default success shows a cloud icon without pushing the journal down. |
+| Points | Observe on the candidate build                                                                                                                                                                   |
+| -----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+|     20 | Invalid and expired codes recover in place. A successful verification returns to the same date or map without a setup detour.                                                                    |
+|     25 | Pre-login visits remain on the device until cloud sync is enabled, then appear in the correct account. The cloud icon and detail agree after an interrupted upload, relaunch and Wi-Fi recovery. |
+|     25 | A fresh Codex client completes one authorization, reads the fixture, reads new data with the same grant, and loses access after revoke. Empty or partial data is labeled accurately.             |
+|     15 | No stale records or location callbacks cross accounts. Limited photo visibility preserves hidden favorites.                                                                                      |
+|     15 | Light and dark appearance, large text and VoiceOver retain readable text and accessible controls. Default success shows a cloud icon without pushing the journal down.                           |

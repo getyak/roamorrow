@@ -169,9 +169,9 @@ export default function PrivacyEn() {
                 Your controls
               </h2>
               <p className="ds-body-lg mt-4 text-fg-muted">
-                Manage location, microphone, camera and photo permissions in system settings.
-                Manage cloud sync in Footprints settings. To request deletion of your email account
-                and its associated data, choose Delete account in Account Settings.
+                Manage location, microphone, camera and photo permissions in system settings. Manage
+                cloud sync in Footprints settings. To request deletion of your email account and its
+                associated data, choose Delete account in Account Settings.
               </p>
             </article>
           </Container>
