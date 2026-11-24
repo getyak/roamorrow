@@ -53,6 +53,41 @@ If the backend confirms some visits, the query reports partial coverage. If no
 visits are available, it reports unknown coverage. A receipt timestamp alone
 never establishes that the iPhone captured or uploaded a complete day.
 
+### Replay a day in Codex
+
+Select **Also share precise routes and stop names** on the Roamorrow consent
+page to enable `get_footprint_timeline`. Connections made without this
+selection can continue to use the city and district summary. To add replay
+to an existing connection, run `codex mcp logout roamorrow` and then
+`codex mcp login roamorrow`. Select the option when authorizing again.
+
+Ask Codex to show a specific date with its time zone, for example “Show my
+Roamorrow route and stops on November 24 in Asia/Shanghai.” The replay returns
+the following.
+
+- GeoJSON with recorded route segments and isolated samples. Each feature
+  includes the sample timestamps and available horizontal accuracy. Route
+  coordinates are in longitude, latitude order. Keep separate line features
+  separate when rendering. A continuation may repeat the previous page's
+  last sample to complete a line, while `track_point_count` counts new samples
+  on that page.
+- Recorded visits in arrival order, with the coordinates, optional name
+  saved in Roamorrow, estimated arrival and departure, and duration where
+  both times are known. `duration_in_day_seconds` counts only the part
+  within the requested local day.
+- Possible stops inferred from nearby samples. Use the first and last
+  observation and largest sampling gap to describe the evidence. The
+  observation span does not establish continuous presence or a store name.
+  On exceptionally dense days, `possible_stops_truncated` flags that the
+  fallback analyzed the first 5,000 samples. Route pagination can still
+  return the whole recorded route.
+
+Use the overview first. Follow `route_next_cursor` with `section: "route"`
+and `visit_next_cursor` with `section: "visits"`, keeping the date and time
+zone the same. `latest_received_at` is for synced routes and visits that
+overlap the selected date. A day with records still reports partial
+coverage because the server cannot tell what the phone missed.
+
 The backend advertises OAuth authorization server and protected resource
 metadata when `HARNESS_FOOTPRINT_OAUTH_ORIGIN` is configured. The release
 publisher supplies the canonical HTTPS backend origin. A network route to that
