@@ -364,6 +364,11 @@ func TestFootprintOAuthLiveChain(t *testing.T) {
 	if coords[0] != lon || coords[1] != lat {
 		t.Fatal("route uses incorrect GeoJSON coordinate order")
 	}
+	t.Run("GPX walk through the official MCP client", func(t *testing.T) {
+		assertFootprintWalkReplay(t, r, replayAccess, func(records []footprint) {
+			upload("account-owner", records)
+		})
+	})
 	closeAt := at.Add(20 * time.Minute).UnixMilli()
 	overlap := footprint{ID: "20240000-0000-4000-8000-000000000020", Kind: "visit",
 		At: at.UnixMilli(), End: &closeAt, Latitude: &farLat, Longitude: &lon, Version: 1}

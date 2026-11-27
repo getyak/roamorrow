@@ -38,6 +38,9 @@ func newFootprintBrowserView(c *gin.Context, attempt, email, stage string) footp
 }
 
 func renderFootprintBrowser(c *gin.Context, status int, view footprintBrowserView) {
+	// no-referrer makes browsers send Origin: null on a form POST. Preserve the
+	// exact same-origin check without including a referrer on the loopback redirect.
+	c.Header("Referrer-Policy", "same-origin")
 	c.Header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' http://127.0.0.1:* http://localhost:* http://[::1]:*; base-uri 'none'; frame-ancestors 'none'")
 	c.Header("X-Frame-Options", "DENY")
 	c.Header("X-Content-Type-Options", "nosniff")

@@ -66,11 +66,14 @@ Roamorrow route and stops on November 24 in Asia/Shanghai.” The replay returns
 the following.
 
 - GeoJSON with recorded route segments and isolated samples. Each feature
-  includes the sample timestamps and available horizontal accuracy. Route
-  coordinates are in longitude, latitude order. Keep separate line features
-  separate when rendering. A continuation may repeat the previous page's
-  last sample to complete a line, while `track_point_count` counts new samples
-  on that page.
+  includes aligned `sample_ids`, `sampled_at`, and `accuracy_meters` arrays.
+  Coordinates are in longitude, latitude order. A continuation may repeat
+  the previous page's last sample to complete a line. Use the sample ID to
+  deduplicate observations. `track_point_count` counts new samples on that page.
+- `route_gaps` includes the observations on each side of a break, the elapsed
+  seconds and its reason: `sampling_gap`, `implausible_speed`, or
+  `segment_change`. A gap can appear on the following page if it starts
+  between two pages. Draw each line feature independently and leave gaps blank.
 - Recorded visits in arrival order, with the coordinates, optional name
   saved in Roamorrow, estimated arrival and departure, and duration where
   both times are known. `duration_in_day_seconds` counts only the part
@@ -85,8 +88,10 @@ the following.
 Use the overview first. Follow `route_next_cursor` with `section: "route"`
 and `visit_next_cursor` with `section: "visits"`, keeping the date and time
 zone the same. `latest_received_at` is for synced routes and visits that
-overlap the selected date. A day with records still reports partial
-coverage because the server cannot tell what the phone missed.
+overlap the selected date. If that receipt changes while paging, restart
+the overview to include late uploads whose capture times precede the cursor.
+A day with records reports partial coverage because the server cannot tell
+what the phone missed.
 
 The backend advertises OAuth authorization server and protected resource
 metadata when `HARNESS_FOOTPRINT_OAUTH_ORIGIN` is configured. The release
@@ -107,6 +112,19 @@ service. The integration test exercises account isolation, duplicate uploads,
 yesterday queries, restoration and deletion markers using synthetic inputs.
 For local execution set `FOOTPRINTS_TEST_DATABASE_URL` only to a dedicated test
 database with the migrations applied.
+
+The OAuth regression reads a timestamped synthetic GPX walk with
+[gpxgo](https://github.com/tkrajina/gpxgo), uploads its samples out of order,
+and reads both pages through the
+[official MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk). It
+checks that the original points, timestamps and gap survive a retry and that
+the two walking segments remain separate. To run the focused regression
+against a migrated disposable database:
+
+```sh
+cd apps/api
+go test ./internal/harness -run TestFootprintOAuthLiveChain -v
+```
 
 For device acceptance, use the Roamorrow test account and a dedicated backend
 database. Capture or prepare a labeled set of test visits on the iPhone before

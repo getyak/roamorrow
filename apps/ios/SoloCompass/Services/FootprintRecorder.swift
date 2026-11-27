@@ -19,22 +19,40 @@ struct FootprintCaptureScope {
     func accepts(_ source: UUID, at timestamp: Date) -> Bool {
         id == source && timestamp >= since
     }
+
+    static func trackWindowStart(background: Bool, previousAlwaysStart: Date?, now: Date) -> Date {
+        background ? previousAlwaysStart ?? now : now
+    }
+
+    func acceptsTrack(_ source: UUID, sample: CLLocation, since activation: Date, now: Date) -> Bool {
+        accepts(source, at: sample.timestamp)
+            && sample.timestamp >= activation
+            && sample.timestamp.timeIntervalSince(now) < 10 * 60
+            && (0...100).contains(sample.horizontalAccuracy)
+            && CLLocationCoordinate2DIsValid(sample.coordinate)
+    }
 }
 
 private final class FootprintLocationCallbacks: NSObject, CLLocationManagerDelegate {
     let authorizationChanged: () -> Void
+    let updatesPaused: (Date) -> Void
     let locationsReceived: ([CLLocation]) -> Void
     let visitReceived: (FootprintVisitObservation) -> Void
 
-    init(authorizationChanged: @escaping () -> Void, locationsReceived: @escaping ([CLLocation]) -> Void,
-         visitReceived: @escaping (FootprintVisitObservation) -> Void) {
+    init(authorizationChanged: @escaping () -> Void, updatesPaused: @escaping (Date) -> Void,
+         locationsReceived: @escaping ([CLLocation]) -> Void, visitReceived: @escaping (FootprintVisitObservation) -> Void) {
         self.authorizationChanged = authorizationChanged
+        self.updatesPaused = updatesPaused
         self.locationsReceived = locationsReceived
         self.visitReceived = visitReceived
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         authorizationChanged()
+    }
+
+    func locationManagerDidPauseLocationUpdates(_ manager: CLLocationManager) {
+        updatesPaused(Date())
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
@@ -532,6 +550,49 @@ final class FootprintDisk {
             """) { _ in }.first
     }
 
+    /// A location callback may arrive after a newer callback was persisted.
+    /// Extend a recorded segment only when the adjacent evidence supports it.
+    func trackPointForInsertion(_ entry: FootprintEntry, followingIsolated isolated: FootprintEntry? = nil) throws
+        -> (entry: FootprintEntry, hasNewer: Bool, isIsolated: Bool)? {
+        let previous = try adjacentLocalTrackPoint(at: entry.at, newer: false)
+        guard previous?.at != entry.at else { return nil }
+        guard let next = try adjacentLocalTrackPoint(at: entry.at, newer: true) else { return (entry, false, false) }
+
+        func canJoin(_ neighbor: FootprintEntry) -> Bool {
+            guard let coordinate = entry.coordinate, let nearby = neighbor.coordinate else { return false }
+            let elapsed = abs(entry.date.timeIntervalSince(neighbor.date))
+            let distance = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+                .distance(from: CLLocation(latitude: nearby.latitude, longitude: nearby.longitude))
+            return elapsed > 0 && !FootprintEntry.startsNewSegment(elapsed: elapsed, distance: distance)
+        }
+
+        var delayed = entry
+        if canJoin(next), let nextSegment = next.segment,
+           previous == nil || (previous?.segment == nextSegment && previous.map(canJoin) == true) {
+            delayed.segment = nextSegment
+            return (delayed, true, false)
+        }
+        if let isolated, previous?.id == isolated.id, canJoin(isolated) {
+            delayed.segment = isolated.segment
+        } else {
+            delayed.segment = UUID()
+        }
+        return (delayed, true, true)
+    }
+
+    private func adjacentLocalTrackPoint(at: Int64, newer: Bool) throws -> FootprintEntry? {
+        let comparison = newer ? ">" : "<="
+        let direction = newer ? "ASC" : "DESC"
+        return try read("""
+            SELECT body FROM entries INDEXED BY entries_date
+            WHERE kind='point' AND deleted=0 AND at\(comparison)?
+            AND NOT EXISTS (SELECT 1 FROM remote_entries WHERE remote_entries.id=entries.id)
+            ORDER BY at \(direction) LIMIT 1
+            """) {
+            sqlite3_bind_int64($0, 1, at)
+        }.first
+    }
+
     func trackPoints(in range: Range<Int64>) throws -> [FootprintEntry] {
         try read("""
             SELECT body FROM entries INDEXED BY entries_date
@@ -679,6 +740,8 @@ final class FootprintRecorder: NSObject {
     private var retryAfter: Date?
     private var segment = UUID()
     private var lastPoint: CLLocation?
+    private var trackSince = Date.distantFuture
+    private var standardUpdatesPausedAt: Date?
     private var syncing: Task<Void, Never>?
     private var syncID: UUID?
     private var retryTask: Task<Void, Never>?
@@ -689,6 +752,7 @@ final class FootprintRecorder: NSObject {
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
 
     private var pref: String { "footprints.v1." + scope }
+    private var backgroundTrackSinceKey: String { pref + ".background-track-since" }
     var accountID: String? { account.identity?.userID }
     var hasAccount: Bool { accountID != nil }
     var isAccountReady: Bool {
@@ -766,8 +830,14 @@ final class FootprintRecorder: NSObject {
             authorizationChanged: { [weak self] in
                 Task { @MainActor in
                     guard let self, self.captureScope.id == id else { return }
-                    self.authorization = self.manager.authorizationStatus
+                    self.refreshLocationAuthorization()
                     self.reconcileLocation()
+                }
+            },
+            updatesPaused: { [weak self] at in
+                Task { @MainActor in
+                    guard let self, self.captureScope.id == id, self.isRunning, at >= self.trackSince else { return }
+                    self.standardUpdatesPausedAt = at
                 }
             },
             locationsReceived: { [weak self] locations in
@@ -817,12 +887,13 @@ final class FootprintRecorder: NSObject {
             retryAfter = nil
             nextCloudRead = nil
         }
-        authorization = manager.authorizationStatus
+        refreshLocationAuthorization()
         photosAuthorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         openDiskIfNeeded()
         reconcileLocation()
         if foreground {
             if becameActive {
+                resumeStandardUpdatesIfPaused(at: Date())
                 retryAfter = nil
                 nextCloudRead = nil
             }
@@ -842,6 +913,7 @@ final class FootprintRecorder: NSObject {
     func enable(favorites: Bool, cloud _: Bool) {
         guard accountID == boundOwner, !scope.isEmpty else { return }
         deferSetup()
+        if !isEnabled { UserDefaults.standard.removeObject(forKey: backgroundTrackSinceKey) }
         isEnabled = true
         hasStarted = true
         UserDefaults.standard.set(true, forKey: pref + ".started")
@@ -859,6 +931,7 @@ final class FootprintRecorder: NSObject {
     func pause() {
         isEnabled = false
         UserDefaults.standard.set(false, forKey: pref + ".enabled")
+        UserDefaults.standard.removeObject(forKey: backgroundTrackSinceKey)
         stop()
         cancelPhotoScan()
     }
@@ -1029,14 +1102,35 @@ final class FootprintRecorder: NSObject {
         }
     }
 
+    private func refreshLocationAuthorization() {
+        authorization = manager.authorizationStatus
+        if authorization != .authorizedAlways {
+            UserDefaults.standard.removeObject(forKey: backgroundTrackSinceKey)
+        }
+    }
+
     private func reconcileLocation() {
         guard isEnabled, disk != nil, authorization == .authorizedAlways ||
                 (foreground && authorization == .authorizedWhenInUse) else { stop(); return }
         let background = authorization == .authorizedAlways
         if manager.allowsBackgroundLocationUpdates != background { manager.allowsBackgroundLocationUpdates = background }
-        if !isRunning {
-            isRunning = true
-            manager.startUpdatingLocation()
+        if !isRunning || background != monitoringBackground {
+            let defaults = UserDefaults.standard
+            let previous = defaults.object(forKey: backgroundTrackSinceKey) as? Date
+            let now = Date()
+            trackSince = FootprintCaptureScope.trackWindowStart(background: background, previousAlwaysStart: previous, now: now)
+            if background { defaults.set(trackSince, forKey: backgroundTrackSinceKey) }
+            if isRunning {
+                if standardUpdatesPausedAt != nil {
+                    resumeStandardUpdatesIfPaused(at: now)
+                } else {
+                    segment = UUID()
+                    lastPoint = nil
+                }
+            } else {
+                isRunning = true
+                manager.startUpdatingLocation()
+            }
         }
         if background != monitoringBackground {
             monitoringBackground = background
@@ -1048,6 +1142,15 @@ final class FootprintRecorder: NSObject {
                 manager.stopMonitoringSignificantLocationChanges()
             }
         }
+    }
+
+    private func resumeStandardUpdatesIfPaused(at signal: Date) {
+        guard isRunning, let paused = standardUpdatesPausedAt, signal >= paused else { return }
+        standardUpdatesPausedAt = nil
+        segment = UUID()
+        lastPoint = nil
+        manager.stopUpdatingLocation()
+        manager.startUpdatingLocation()
     }
 
     private func stop() {
@@ -1063,6 +1166,8 @@ final class FootprintRecorder: NSObject {
         monitoringBackground = false
         segment = UUID()
         lastPoint = nil
+        trackSince = .distantFuture
+        standardUpdatesPausedAt = nil
     }
 
     private func save(_ entry: FootprintEntry) -> Bool {
@@ -1079,23 +1184,36 @@ final class FootprintRecorder: NSObject {
     }
 
     private func record(samples: [CLLocation], from captureID: UUID) {
-        guard isEnabled, isRunning, account.identity?.userID == boundOwner else { return }
+        let permission = manager.authorizationStatus
+        guard captureScope.id == captureID, isEnabled, isRunning, let disk, account.identity?.userID == boundOwner,
+              permission == .authorizedAlways || (foreground && permission == .authorizedWhenInUse) else { return }
         let now = Date()
+        var precedingIsolated: FootprintEntry?
         for point in samples.sorted(by: { $0.timestamp < $1.timestamp }) {
-            let age = now.timeIntervalSince(point.timestamp)
-            guard captureScope.accepts(captureID, at: point.timestamp),
-                  point.horizontalAccuracy >= 0, point.horizontalAccuracy <= 100,
-                  CLLocationCoordinate2DIsValid(point.coordinate),
-                  age > -10 * 60, age < 15 * 60 else { continue }
-            if let lastPoint {
-                let elapsed = point.timestamp.timeIntervalSince(lastPoint.timestamp)
-                let distance = point.distance(from: lastPoint)
-                guard elapsed > 0, elapsed >= 60 || distance >= 18 else { continue }
-                if FootprintEntry.startsNewSegment(elapsed: elapsed, distance: distance) { segment = UUID() }
+            if point.timestamp >= trackSince && point.timestamp <= now {
+                resumeStandardUpdatesIfPaused(at: point.timestamp)
             }
-            if save(.init(kind: .point, at: FootprintEntry.timestamp(point.timestamp), latitude: point.coordinate.latitude,
-                          longitude: point.coordinate.longitude, accuracy: point.horizontalAccuracy, segment: segment)) {
-                lastPoint = point
+            guard captureScope.acceptsTrack(captureID, sample: point, since: trackSince, now: now) else { continue }
+            var entry = FootprintEntry(kind: .point, at: FootprintEntry.timestamp(point.timestamp),
+                                       latitude: point.coordinate.latitude, longitude: point.coordinate.longitude,
+                                       accuracy: point.horizontalAccuracy, segment: segment)
+            let elapsed = lastPoint.map { point.timestamp.timeIntervalSince($0.timestamp) }
+            if let lastPoint, let elapsed, elapsed > 0 {
+                let distance = point.distance(from: lastPoint)
+                // Disk timestamps are milliseconds. Two callbacks in that same tick are one observation.
+                guard entry.at > FootprintEntry.timestamp(lastPoint.timestamp), elapsed >= 60 || distance >= 18 else { continue }
+                if FootprintEntry.startsNewSegment(elapsed: elapsed, distance: distance) { entry.segment = UUID() }
+                if save(entry) {
+                    segment = entry.segment ?? segment
+                    self.lastPoint = point
+                }
+            } else {
+                do {
+                    guard let prepared = try disk.trackPointForInsertion(entry, followingIsolated: precedingIsolated),
+                          save(prepared.entry) else { continue }
+                    precedingIsolated = prepared.isIsolated ? prepared.entry : nil
+                    if !prepared.hasNewer && lastPoint == nil { lastPoint = point }
+                } catch { storageFailed = true }
             }
         }
         sync()
@@ -1144,8 +1262,9 @@ final class FootprintRecorder: NSObject {
     }
 
     private func record(visit: FootprintVisitObservation, from captureID: UUID) {
-        guard captureScope.id == captureID, isEnabled, account.identity?.userID == boundOwner,
-              authorization == .authorizedAlways, CLLocationCoordinate2DIsValid(visit.coordinate) else { return }
+        guard captureScope.id == captureID, isEnabled, isRunning, account.identity?.userID == boundOwner,
+              manager.authorizationStatus == .authorizedAlways, CLLocationCoordinate2DIsValid(visit.coordinate) else { return }
+        if visit.departureDate <= Date() { resumeStandardUpdatesIfPaused(at: visit.departureDate) }
         let hasArrival = visit.arrivalDate != .distantPast
         if hasArrival && !captureScope.accepts(captureID, at: visit.arrivalDate) { return }
         let previous = hasArrival ? try? disk?.visit(arriving: FootprintEntry.timestamp(visit.arrivalDate)) : try? disk?.openVisit()
@@ -1153,9 +1272,9 @@ final class FootprintRecorder: NSObject {
             .distance(from: CLLocation(latitude: visit.coordinate.latitude, longitude: visit.coordinate.longitude)) < 150 } ?? false
         let arrived = hasArrival ? FootprintEntry.timestamp(visit.arrivalDate) :
             (closeBy && previous?.end == nil ? previous?.at : nil)
-        guard let arrived, captureScope.accepts(captureID, at: Date(timeIntervalSince1970: Double(arrived) / 1_000)) else {
-            return
-        }
+        guard let arrived else { return }
+        let arrival = Date(timeIntervalSince1970: Double(arrived) / 1_000)
+        guard arrival >= trackSince, captureScope.accepts(captureID, at: arrival) else { return }
         let departed = visit.departureDate == .distantFuture ? nil : FootprintEntry.timestamp(visit.departureDate)
         guard departed.map({ $0 >= arrived }) ?? true else { return }
         let same = previous?.at == arrived && (hasArrival || closeBy)

@@ -19,7 +19,7 @@ const (
 )
 
 var footprintTimelineTool = footprintTool(footprintTimelineToolName,
-	"Replay one calendar day of synced footprints. Use the GeoJSON route and visit coordinates to draw the recorded route and label the stops. Possible stops are sparse observations, never a continuous dwell, and missing samples are gaps. Follow both route and visit cursors to finish the day.",
+	"Replay one calendar day of synced footprints. Use the GeoJSON route and visit coordinates to draw the recorded route and label the stops. Use route_gaps to identify where the line is unsupported by observations. Possible stops are sparse observations, never a continuous dwell. Follow both route and visit cursors to finish the day.",
 	gin.H{
 		"date":      footprintDaySchema["date"],
 		"time_zone": footprintDaySchema["time_zone"],
@@ -44,6 +44,13 @@ type footprintRouteFeature struct {
 	Type       string `json:"type"`
 	Geometry   gin.H  `json:"geometry"`
 	Properties gin.H  `json:"properties"`
+}
+
+type footprintRouteGap struct {
+	After   time.Time `json:"after"`
+	Before  time.Time `json:"before"`
+	Seconds int64     `json:"seconds"`
+	Reason  string    `json:"reason"`
 }
 
 type footprintPossibleStop struct {
@@ -98,7 +105,9 @@ func (s *Server) readFootprintTimeline(ctx context.Context, db *sql.DB, owner st
 			cursor := last.at.Format(time.RFC3339Nano) + "/" + last.id
 			next = &cursor
 		}
-		result["route"] = gin.H{"type": "FeatureCollection", "features": footprintRoute(points, prior)}
+		features, gaps := footprintRoute(points, prior)
+		result["route"] = gin.H{"type": "FeatureCollection", "features": features}
+		result["route_gaps"] = gaps
 		result["route_next_cursor"], result["track_point_count"] = next, len(points)
 	}
 	if input.Section == "overview" {
@@ -174,39 +183,65 @@ func queryFootprintTimelinePoints(ctx context.Context, db *sql.DB, owner string,
 	return points, prior, nil
 }
 
-func footprintRoute(points []footprintTimelinePoint, prior *footprintTimelinePoint) []footprintRouteFeature {
+// Keep the gap and implausible-speed checks consistent with the iOS footprint map.
+func footprintRouteBreak(a, b footprintTimelinePoint) string {
+	elapsed := b.at.Sub(a.at)
+	switch {
+	case elapsed > 10*time.Minute:
+		return "sampling_gap"
+	case elapsed > 0 && footprintDistanceMeters(a.position, b.position)/elapsed.Seconds() > 175:
+		return "implausible_speed"
+	case a.segment != b.segment:
+		return "segment_change"
+	default:
+		return ""
+	}
+}
+
+func footprintRoute(points []footprintTimelinePoint, prior *footprintTimelinePoint) ([]footprintRouteFeature, []footprintRouteGap) {
 	features := make([]footprintRouteFeature, 0)
+	gaps := make([]footprintRouteGap, 0)
 	if len(points) == 0 {
-		return features
+		return features, gaps
 	}
-	connected := func(a, b footprintTimelinePoint) bool {
-		return a.segment == b.segment && b.at.Sub(a.at) <= 10*time.Minute
+	recordGap := func(a, b footprintTimelinePoint, reason string) {
+		gaps = append(gaps, footprintRouteGap{After: a.at, Before: b.at, Seconds: int64(b.at.Sub(a.at) / time.Second), Reason: reason})
 	}
-	if prior != nil && connected(*prior, points[0]) {
-		points = append([]footprintTimelinePoint{*prior}, points...)
+	if prior != nil {
+		if reason := footprintRouteBreak(*prior, points[0]); reason != "" {
+			recordGap(*prior, points[0], reason)
+		} else {
+			points = append([]footprintTimelinePoint{*prior}, points...)
+		}
 	}
 	for start := 0; start < len(points); {
 		end := start + 1
-		for end < len(points) && connected(points[end-1], points[end]) {
+		for end < len(points) {
+			if reason := footprintRouteBreak(points[end-1], points[end]); reason != "" {
+				recordGap(points[end-1], points[end], reason)
+				break
+			}
 			end++
 		}
 		coordinates := make([][2]float64, 0, end-start)
 		sampledAt := make([]time.Time, 0, end-start)
 		accuracy := make([]*float64, 0, end-start)
+		sampleIDs := make([]string, 0, end-start)
 		for _, point := range points[start:end] {
 			coordinates = append(coordinates, point.position)
 			sampledAt = append(sampledAt, point.at)
 			accuracy = append(accuracy, point.accuracy)
+			sampleIDs = append(sampleIDs, point.id)
 		}
 		geometry := gin.H{"type": "LineString", "coordinates": coordinates}
 		if len(coordinates) == 1 {
 			geometry = gin.H{"type": "Point", "coordinates": coordinates[0]}
 		}
 		features = append(features, footprintRouteFeature{Type: "Feature", Geometry: geometry,
-			Properties: gin.H{"sampled_at": sampledAt, "accuracy_meters": accuracy, "segment": points[start].segment}})
+			Properties: gin.H{"sampled_at": sampledAt, "accuracy_meters": accuracy, "sample_ids": sampleIDs, "segment": points[start].segment}})
 		start = end
 	}
-	return features
+	return features, gaps
 }
 
 func footprintPossibleStops(points []footprintTimelinePoint) []footprintPossibleStop {
