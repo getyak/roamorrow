@@ -778,6 +778,7 @@
 "locationPicker.tab.map" = "地图";
 "locationPicker.cities.searchPrompt" = "搜索城市";
 "locationPicker.search.prompt" = "城市、地点或地址";
+"locationPicker.search.locating" = "正在定位此地点…";
 "locationPicker.search.error.title" = "搜索失败";
 "locationPicker.map.lat" = "纬度";
 "locationPicker.map.lon" = "经度";

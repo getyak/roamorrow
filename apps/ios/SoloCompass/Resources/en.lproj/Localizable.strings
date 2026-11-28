@@ -1262,6 +1262,7 @@
 "locationPicker.tab.map" = "Map";
 "locationPicker.cities.searchPrompt" = "Search cities";
 "locationPicker.search.prompt" = "City, place, or address";
+"locationPicker.search.locating" = "Locating this place…";
 "locationPicker.search.error.title" = "Search failed";
 "locationPicker.map.lat" = "Latitude";
 "locationPicker.map.lon" = "Longitude";

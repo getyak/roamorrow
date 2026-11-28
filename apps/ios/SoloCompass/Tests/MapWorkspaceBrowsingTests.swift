@@ -362,6 +362,44 @@ final class MapWorkspaceBrowsingTests: XCTestCase {
         XCTAssertEqual(vm.selectedCity, "cmi", "Browsing another area must not change the trip city")
     }
 
+    func testExplicitSearchFocusesUniqueResultAtStreetLevel() async throws {
+        let (vm, _) = makeViewModel([])
+        let poi = OverpassService.POI(osmId: 815_000_011, name: "Tokyo bookstore", nameEn: nil,
+            lat: tokyo.latitude, lon: tokyo.longitude, tags: ["source": "mapkit", "shop": "books"])
+        vm.searchPOIsOverride = { _, _ in [poi] }
+
+        await vm.webSearchPOIs(query: "Tokyo bookstore", near: tokyo, constrainWorkspaceResults: true)
+
+        let result = try XCTUnwrap(vm.visibleExperiences.first)
+        XCTAssertEqual(vm.selectedExperience?.id, result.id)
+        let camera = try XCTUnwrap(vm.cameraPosition.region)
+        XCTAssertEqual(camera.center.longitude, tokyo.longitude, accuracy: 0.00001)
+        XCTAssertLessThan(abs(camera.center.latitude - tokyo.latitude), MapViewModel.MapZoom.streetLevel / 2)
+        XCTAssertLessThanOrEqual(camera.span.latitudeDelta, MapViewModel.MapZoom.streetLevel)
+        XCTAssertEqual(vm.selectedCity, "cmi")
+    }
+
+    func testExplicitSearchFramesMultipleResultsWithoutChoosingOne() async throws {
+        let (vm, _) = makeViewModel([])
+        let longitudeOffset = 0.04
+        let eastLongitude = tokyo.longitude + longitudeOffset
+        let hits = [
+            OverpassService.POI(osmId: 815_000_012, name: "West bookstore", nameEn: nil,
+                lat: tokyo.latitude, lon: tokyo.longitude, tags: ["source": "mapkit", "shop": "books"]),
+            OverpassService.POI(osmId: 815_000_013, name: "East bookstore", nameEn: nil,
+                lat: tokyo.latitude, lon: eastLongitude, tags: ["source": "mapkit", "shop": "books"]),
+        ]
+        vm.searchPOIsOverride = { _, _ in hits }
+
+        await vm.webSearchPOIs(query: "bookstore", near: tokyo, constrainWorkspaceResults: true)
+
+        XCTAssertEqual(vm.visibleExperiences.count, 2)
+        XCTAssertNil(vm.selectedExperience)
+        let camera = try XCTUnwrap(vm.cameraPosition.region)
+        XCTAssertEqual(camera.center.longitude, tokyo.longitude + longitudeOffset / 2, accuracy: 0.00001)
+        XCTAssertGreaterThanOrEqual(camera.span.longitudeDelta, longitudeOffset)
+    }
+
     func testExplicitEmptySearchDoesNotLeaveGenericNearbyResults() async {
         let (vm, _) = makeViewModel([fixture("old-coffee")])
         vm.searchPOIsOverride = { _, _ in [] }

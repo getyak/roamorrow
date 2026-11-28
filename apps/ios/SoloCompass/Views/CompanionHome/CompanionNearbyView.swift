@@ -1025,6 +1025,7 @@ private struct CompanionNearbyMap: View {
     private func performSearch() {
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty, let origin = model.agentSearchOrigin else { return }
+        pendingLocationCenter = nil
         model.searchThisArea()
         #if DEBUG
         traceGlobalResign("search-submit", phase: "before")
@@ -1384,8 +1385,10 @@ private struct CompanionNearbyMap: View {
         routeSession.acknowledgeReveal()
     }
     private func choose(_ experience: Experience) {
+        pendingLocationCenter = nil
+        searchTask?.cancel()
         model.selectWorkspaceExperience(experience)
-        model.focusOnExperience(experience)
+        model.focusOnExperience(experience, maximumSpan: MapViewModel.MapZoom.streetLevel)
         selectedPlaceID = experience.id; page = .place; expand()
     }
     private func expand() {
