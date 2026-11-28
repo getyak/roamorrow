@@ -20,7 +20,12 @@ concurrency:
 jobs:
   schema-parity:
     name: TS↔Swift Schema Parity
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ github.repository == 'getyak/roamorrow' && github.event.repository.private &&
+          ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+            (vars.GETYAK_LINUX_CI == 'enabled' || vars.GETYAK_LINUX_CI == github.event.pull_request.head.sha)) ||
+           ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.GETYAK_LINUX_CI == 'enabled')) &&
+          format('getyak-linux-{0}-{1}-schema-parity', github.run_id, github.run_attempt) || 'ubuntu-latest' }}
 
     steps:
       - name: Checkout
