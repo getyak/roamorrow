@@ -550,6 +550,15 @@ final class CompanionMapPanelUITests: XCTestCase {
 
 @MainActor
 final class FootprintMapCameraUITests: XCTestCase {
+    private func dismissInitialFootprintSetup(in app: XCUIApplication) {
+        let setupButtons = [app.navigationBars["足迹"].buttons["完成"], app.buttons["稍后"]]
+        let setupIsVisible = NSPredicate { _, _ in setupButtons.contains(where: \.isHittable) }
+        let setupAppeared = XCTNSPredicateExpectation(predicate: setupIsVisible, object: nil)
+        if XCTWaiter.wait(for: [setupAppeared], timeout: 3) == .completed {
+            setupButtons.first(where: \.isHittable)?.tap()
+        }
+    }
+
     func testMainlandFootprintOverviewAndSingleDayDrawCalibratedRoutesOnBasemap() throws {
         guard ProcessInfo.processInfo.environment["SOLO_MAP_LIVE_VERIFY"] == "1" else {
             throw XCTSkip("Opt in with SOLO_MAP_LIVE_VERIFY=1 for live MapKit calibration")
@@ -568,9 +577,8 @@ final class FootprintMapCameraUITests: XCTestCase {
         let nearby = item("companion.surface.nearby")
         let footprints = item("companion.map.footprints")
         XCTAssertTrue(nearby.waitForExistence(timeout: 20))
-        let deferSetup = app.buttons["稍后"]
         for _ in 0..<2 {
-            if deferSetup.waitForExistence(timeout: 3) { deferSetup.tap() }
+            dismissInitialFootprintSetup(in: app)
             if footprints.exists { break }
             nearby.tap()
             if footprints.waitForExistence(timeout: 3) { break }
@@ -636,9 +644,8 @@ final class FootprintMapCameraUITests: XCTestCase {
         let nearby = item("companion.surface.nearby")
         XCTAssertTrue(nearby.waitForExistence(timeout: 20))
         let footprints = item("companion.map.footprints")
-        let deferSetup = app.buttons["稍后"]
         for _ in 0..<2 {
-            if deferSetup.waitForExistence(timeout: 3) { deferSetup.tap() }
+            dismissInitialFootprintSetup(in: app)
             if footprints.exists { break }
             nearby.tap()
             if footprints.waitForExistence(timeout: 3) { break }
@@ -741,6 +748,7 @@ final class FootprintMapCameraUITests: XCTestCase {
         }
         let nearby = item("companion.surface.nearby")
         XCTAssertTrue(nearby.waitForExistence(timeout: 20))
+        dismissInitialFootprintSetup(in: app)
         nearby.tap()
         let map = item("companion.nearby.map")
         let dot = item("companion.map.currentPosition")
