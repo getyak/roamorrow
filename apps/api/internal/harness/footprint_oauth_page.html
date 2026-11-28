@@ -21,8 +21,11 @@
   .account{overflow-wrap:anywhere;margin-top:22px;border-block:1px solid var(--line);padding-block:12px}
   .account p:first-child,.scope p+p,label{font-size:.875rem}
   .field{display:grid;gap:8px;margin:22px 0}
-  input:not([type=hidden]),button{font:inherit;border-radius:12px;min-block-size:48px}
-  input:not([type=hidden]){padding-inline:12px;border:1px solid var(--line);background:var(--paper);color:var(--ink);inline-size:100%}
+  input:not([type=hidden]):not([type=checkbox]),button{font:inherit;border-radius:12px;min-block-size:48px}
+  input:not([type=hidden]):not([type=checkbox]){padding-inline:12px;border:1px solid var(--line);background:var(--paper);color:var(--ink);inline-size:100%}
+  .option{display:flex;align-items:flex-start;gap:10px;margin:0 0 20px}
+  .option input{margin-top:4px;inline-size:18px;block-size:18px;flex:none;accent-color:var(--accent)}
+  .option small{display:block;color:var(--muted);margin-top:4px}
   input#code{font-variant-numeric:tabular-nums;letter-spacing:.18em}
   button{border:1px solid transparent;cursor:pointer;padding:8px 14px;color:var(--ink);background:transparent}
   button.primary{background:var(--accent);color:var(--on-accent);font-weight:600;inline-size:100%}
@@ -62,6 +65,11 @@
     {{if eq .Stage "consent"}}
       <form method="post" action="/oauth/footprints/authorize">
         <input type="hidden" name="attempt" value="{{.Attempt}}">
+        <label class="option">
+          <input type="checkbox" name="share_day_replay" value="yes">
+          <span><strong>{{if .Chinese}}同时允许读取精确轨迹和停留名称{{else}}Also share precise routes and stop names{{end}}</strong>
+            <small>{{if .Chinese}}此应用可按日期读取已同步的定位点和你填写的停留名称，包括可能标记为家的地点。{{else}}The requesting app can read your synced location points and any stop names you entered, including places you may have named home.{{end}}</small></span>
+        </label>
         <button class="primary" name="action" value="allow">{{if .Chinese}}授权并返回应用{{else}}Authorize and return{{end}}</button>
         <div class="actions">
           <button class="secondary" name="action" value="reset">{{if .Chinese}}切换账号{{else}}Switch account{{end}}</button>

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="Roamorrow regression fixture" xmlns="http://www.topografix.com/GPX/1/1">
+  <trk>
+    <name>Synthetic neighborhood walk</name>
+    <trkseg>
+      <trkpt lat="31.23000" lon="121.47000"><time>2024-04-21T00:00:00Z</time></trkpt>
+      <trkpt lat="31.23025" lon="121.47020"><time>2024-04-21T00:00:30Z</time></trkpt>
+      <trkpt lat="31.23050" lon="121.47045"><time>2024-04-21T00:01:00Z</time></trkpt>
+    </trkseg>
+    <trkseg>
+      <trkpt lat="31.23100" lon="121.47100"><time>2024-04-21T00:23:00Z</time></trkpt>
+      <trkpt lat="31.23125" lon="121.47120"><time>2024-04-21T00:23:30Z</time></trkpt>
+    </trkseg>
+  </trk>
+</gpx>

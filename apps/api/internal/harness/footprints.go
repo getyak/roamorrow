@@ -294,8 +294,8 @@ var footprintTools = []gin.H{
 
 func (s *Server) footprintMCP(c *gin.Context) {
 	token, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
-	oauthToken, summaryOnly := strings.CutPrefix(token, footprintAccessPrefix)
-	if !ok || !footprintFlowIDPattern.MatchString(oauthToken) || summaryOnly && !s.footprintOAuthReady() {
+	oauthToken, oauthAccess := strings.CutPrefix(token, footprintAccessPrefix)
+	if !ok || !footprintFlowIDPattern.MatchString(oauthToken) || oauthAccess && !s.footprintOAuthReady() {
 		s.footprintOAuthChallenge(c)
 		return
 	}
@@ -306,12 +306,12 @@ func (s *Server) footprintMCP(c *gin.Context) {
 	ctx := c.Request.Context()
 	digest := sha256.Sum256([]byte(token))
 	var owner string
-	var raw, previews bool
+	var raw, previews, dayReplay bool
 	var err error
-	if summaryOnly {
-		err = db.QueryRowContext(ctx, `SELECT user_id::text FROM harness.footprint_oauth_sessions
+	if oauthAccess {
+		err = db.QueryRowContext(ctx, `SELECT user_id::text,day_replay FROM harness.footprint_oauth_sessions
 			WHERE access_digest=$1 AND resource=$2 AND access_expires_at>$3 AND revoked_at IS NULL`,
-			digest[:], s.footprintResource(), s.now()).Scan(&owner)
+			digest[:], s.footprintResource(), s.now()).Scan(&owner, &dayReplay)
 	} else {
 		err = db.QueryRowContext(ctx, `SELECT user_id::text,raw_tracks,photo_previews FROM harness.footprint_grants
 			WHERE digest=$1 AND (expires_at IS NULL OR expires_at>$2)`, digest[:], s.now()).Scan(&owner, &raw, &previews)
@@ -351,11 +351,14 @@ func (s *Server) footprintMCP(c *gin.Context) {
 	case "tools/list":
 		tools := make([]gin.H, 0, len(footprintTools))
 		for _, tool := range footprintTools {
-			if summaryOnly && tool["name"] != "get_footprint_day" ||
+			if oauthAccess && tool["name"] != "get_footprint_day" ||
 				tool["name"] == "list_track_points" && !raw || tool["name"] == "get_photo_preview" && !previews {
 				continue
 			}
 			tools = append(tools, tool)
+		}
+		if dayReplay {
+			tools = append(tools, footprintTimelineTool)
 		}
 		result = gin.H{"tools": tools}
 	case "tools/call":
@@ -370,7 +373,13 @@ func (s *Server) footprintMCP(c *gin.Context) {
 		var value any
 		var image []byte
 		var err error
-		if summaryOnly && input.Name != "get_footprint_day" {
+		if input.Name == footprintTimelineToolName {
+			if dayReplay {
+				value, err = s.readFootprintTimeline(ctx, db, owner, input.Args)
+			} else {
+				err = errors.New("day replay requires explicit authorization")
+			}
+		} else if oauthAccess && input.Name != "get_footprint_day" {
 			err = errors.New("tool is outside the authorized footprint summary scope")
 		} else if input.Name == "list_footprint_changes" {
 			value, err = s.readFootprintChanges(c, db, owner, digest, raw, input.Args)
