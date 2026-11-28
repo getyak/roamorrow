@@ -38,6 +38,9 @@ func newFootprintBrowserView(c *gin.Context, attempt, email, stage string) footp
 }
 
 func renderFootprintBrowser(c *gin.Context, status int, view footprintBrowserView) {
+	// no-referrer makes browsers send Origin: null on a form POST. Preserve the
+	// exact same-origin check without including a referrer on the loopback redirect.
+	c.Header("Referrer-Policy", "same-origin")
 	c.Header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' http://127.0.0.1:* http://localhost:* http://[::1]:*; base-uri 'none'; frame-ancestors 'none'")
 	c.Header("X-Frame-Options", "DENY")
 	c.Header("X-Content-Type-Options", "nosniff")
@@ -169,7 +172,7 @@ func (s *Server) footprintOAuthAuthorizeForm(c *gin.Context) {
 		if a.owner == "" {
 			break
 		}
-		if code, ok := s.footprintOAuthAllow(c, db, a); ok {
+		if code, ok := s.footprintOAuthAllow(c, db, a, form.Get("share_day_replay") == "yes"); ok {
 			s.footprintOAuthRedirectResult(c, a, "code", code)
 			return
 		}
@@ -328,7 +331,7 @@ func (s *Server) footprintOAuthDeny(ctx context.Context, db *sql.DB, a footprint
 	return err == nil && footprintChangedOne(result)
 }
 
-func (s *Server) footprintOAuthAllow(c *gin.Context, db *sql.DB, a footprintAttempt) (string, bool) {
+func (s *Server) footprintOAuthAllow(c *gin.Context, db *sql.DB, a footprintAttempt, dayReplay bool) (string, bool) {
 	ctx := c.Request.Context()
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -344,8 +347,8 @@ func (s *Server) footprintOAuthAllow(c *gin.Context, db *sql.DB, a footprintAtte
 	session := footprintOAuthDigest(footprintOAuthSecret(""))
 	code := footprintOAuthSecret("")
 	if _, err := tx.ExecContext(ctx, `INSERT INTO harness.footprint_oauth_sessions
-		(id,client_id,resource,user_id,refresh_expires_at) VALUES ($1,$2,$3,$4,$5)`,
-		session, a.client, s.footprintResource(), a.owner, now.Add(footprintAttemptTTL)); err != nil {
+		(id,client_id,resource,user_id,refresh_expires_at,day_replay) VALUES ($1,$2,$3,$4,$5,$6)`,
+		session, a.client, s.footprintResource(), a.owner, now.Add(footprintAttemptTTL), dayReplay); err != nil {
 		return "", false
 	}
 	result, err := tx.ExecContext(ctx, `UPDATE harness.footprint_oauth_attempts SET code_digest=$4,code_expires_at=$5,session_id=$6

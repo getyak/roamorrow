@@ -82,6 +82,70 @@ final class FootprintEntryTests: XCTestCase {
         XCTAssertTrue(newScope.accepts(newScope.id, at: Date(timeIntervalSince1970: 20)))
     }
 
+    func testDelayedSamplesKeepTheirOriginalTimeAndDoNotBridgeSeparateSegments() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let disk = try FootprintDisk(scope: "test", directory: folder)
+        let walkingSegment = UUID()
+        let laterSegment = UUID()
+        func point(_ at: Int64, _ longitude: Double, segment: UUID = UUID()) -> FootprintEntry {
+            FootprintEntry(kind: .point, at: at, latitude: 31.23, longitude: longitude,
+                           accuracy: 10, segment: segment)
+        }
+        try disk.save(point(1_000, 121.4700, segment: walkingSegment))
+        try disk.save(point(61_000, 121.4706, segment: walkingSegment))
+        try disk.save(point(721_000, 121.4710, segment: laterSegment))
+
+        let delayed = point(31_000, 121.4703)
+        let prepared = try XCTUnwrap(disk.trackPointForInsertion(delayed))
+        XCTAssertTrue(prepared.hasNewer)
+        try disk.save(prepared.entry)
+        XCTAssertNil(try disk.trackPointForInsertion(point(31_000, 121.4703)))
+        let gapPoint = try XCTUnwrap(disk.trackPointForInsertion(point(391_000, 121.4708)))
+        try disk.save(gapPoint.entry)
+        XCTAssertNotEqual(gapPoint.entry.segment, walkingSegment)
+        XCTAssertNotEqual(gapPoint.entry.segment, laterSegment)
+        XCTAssertTrue(gapPoint.isIsolated)
+        let nextDelayed = try XCTUnwrap(disk.trackPointForInsertion(
+            point(421_000, 121.4709), followingIsolated: gapPoint.entry))
+        try disk.save(nextDelayed.entry)
+        XCTAssertEqual(nextDelayed.entry.segment, gapPoint.entry.segment)
+
+        let entries = try FootprintDisk.history(at: disk.url, includePhotos: false)
+        XCTAssertEqual(entries.map(\.at), [1_000, 31_000, 61_000, 391_000, 421_000, 721_000])
+        let expectedSegments: [UUID?] = [walkingSegment, walkingSegment, walkingSegment,
+                                         gapPoint.entry.segment, gapPoint.entry.segment, laterSegment]
+        XCTAssertEqual(entries.map(\.segment), expectedSegments)
+        XCTAssertEqual(try FootprintDisk.localSummary(at: disk.url).pending, 6)
+        let map = FootprintMapDay(entries: entries)
+        XCTAssertEqual(map.routes.map(\.count), [3, 2])
+        XCTAssertEqual(map.isolatedPoints.count, 1)
+    }
+
+    func testAValidDelayedLocationMustBelongToTheCurrentCapturePeriod() {
+        let capture = FootprintCaptureScope(since: Date(timeIntervalSince1970: 50))
+        let activation = Date(timeIntervalSince1970: 100)
+        let now = Date(timeIntervalSince1970: 2_000)
+        func sample(_ time: TimeInterval, accuracy: Double = 10) -> CLLocation {
+            CLLocation(coordinate: .init(latitude: 31.23, longitude: 121.47), altitude: 0,
+                       horizontalAccuracy: accuracy, verticalAccuracy: -1,
+                       timestamp: Date(timeIntervalSince1970: time))
+        }
+        XCTAssertTrue(capture.acceptsTrack(capture.id, sample: sample(200), since: activation, now: now))
+        XCTAssertFalse(capture.acceptsTrack(capture.id, sample: sample(99), since: activation, now: now))
+        XCTAssertFalse(capture.acceptsTrack(UUID(), sample: sample(200), since: activation, now: now))
+        XCTAssertFalse(capture.acceptsTrack(capture.id, sample: sample(2_601), since: activation, now: now))
+        XCTAssertFalse(capture.acceptsTrack(capture.id, sample: sample(200, accuracy: 150), since: activation, now: now))
+    }
+
+    func testBackgroundTrackWindowOnlyReusesAnEarlierAlwaysCapture() {
+        let previous = Date(timeIntervalSince1970: 100)
+        let now = Date(timeIntervalSince1970: 200)
+        XCTAssertEqual(FootprintCaptureScope.trackWindowStart(background: false, previousAlwaysStart: previous, now: now), now)
+        XCTAssertEqual(FootprintCaptureScope.trackWindowStart(background: true, previousAlwaysStart: nil, now: now), now)
+        XCTAssertEqual(FootprintCaptureScope.trackWindowStart(background: true, previousAlwaysStart: previous, now: now), previous)
+    }
+
     func testLimitedPhotoAuthorizationDoesNotReconcileMissingAssets() {
         XCTAssertTrue(FootprintRecorder.canRemoveMissingFavorites(startedWith: .authorized, current: .authorized))
         XCTAssertFalse(FootprintRecorder.canRemoveMissingFavorites(startedWith: .limited, current: .authorized))

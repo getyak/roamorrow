@@ -29,11 +29,15 @@ type footprintDayQuery struct {
 }
 
 type footprintDayVisit struct {
-	Arrival     time.Time  `json:"arrival"`
-	Departure   *time.Time `json:"departure,omitempty"`
-	City        string     `json:"city,omitempty"`
-	District    string     `json:"district,omitempty"`
-	TimeQuality string     `json:"time_quality"`
+	Arrival              time.Time   `json:"arrival"`
+	Departure            *time.Time  `json:"departure,omitempty"`
+	City                 string      `json:"city,omitempty"`
+	District             string      `json:"district,omitempty"`
+	TimeQuality          string      `json:"time_quality"`
+	Label                string      `json:"label,omitempty"`
+	Coordinates          *[2]float64 `json:"coordinates,omitempty"`
+	DurationSeconds      *int64      `json:"duration_seconds,omitempty"`
+	DurationInDaySeconds *int64      `json:"duration_in_day_seconds,omitempty"`
 }
 
 func (q footprintDayQuery) interval() (time.Time, time.Time, error) {
@@ -85,6 +89,21 @@ func (s *Server) readFootprintDay(ctx context.Context, db *sql.DB, owner string,
 	if err != nil {
 		return nil, err
 	}
+	items, latestReceived, nextCursor, err := queryFootprintDayVisits(ctx, db, owner, input, start, end, false)
+	if err != nil {
+		return nil, err
+	}
+	coverage := "unknown"
+	if len(items) > 0 {
+		coverage = "partial"
+	}
+	// A server receipt does not prove that the phone recorded or uploaded an entire day.
+	return gin.H{"date": input.Date, "time_zone": input.TimeZone, "visits": items,
+		"coverage": coverage, "latest_received_at": latestReceived, "next_cursor": nextCursor}, nil
+}
+
+func queryFootprintDayVisits(ctx context.Context, db *sql.DB, owner string, input footprintDayQuery,
+	start, end time.Time, detailed bool) ([]footprintDayVisit, *time.Time, *string, error) {
 	if input.Limit == 0 {
 		input.Limit = 50
 	}
@@ -94,21 +113,24 @@ func (s *Server) readFootprintDay(ctx context.Context, db *sql.DB, owner string,
 		rawTime, id, ok := strings.Cut(input.Cursor, "/")
 		at, err := time.Parse(time.RFC3339Nano, rawTime)
 		if !ok || err != nil || !footprintUUID.MatchString(id) || !at.Before(end) {
-			return nil, errors.New("invalid footprint day cursor")
+			return nil, nil, nil, errors.New("invalid footprint day cursor")
 		}
 		cursorAt, cursorID = &at, id
 	}
 	rows, err := db.QueryContext(ctx, `SELECT id::text, captured_at, (payload->>'end')::bigint,
 		COALESCE(payload->>'city', ''), COALESCE(payload->>'district', ''),
+		CASE WHEN $8 THEN COALESCE(payload->>'label', '') ELSE '' END,
+		CASE WHEN $8 THEN (payload->>'longitude')::double precision END,
+		CASE WHEN $8 THEN (payload->>'latitude')::double precision END,
 		max(received_at) OVER ()
 		FROM harness.footprints
 		WHERE user_id=$1 AND kind='visit' AND captured_at<$3 AND NOT (payload ? 'deleted')
 		AND (captured_at >= $2 OR (payload->>'end')::bigint > $4)
 		AND ($5::timestamptz IS NULL OR (captured_at,id)>($5,$6::uuid))
 		ORDER BY captured_at,id LIMIT $7`,
-		owner, start, end, start.UnixMilli(), cursorAt, cursorID, input.Limit+1)
+		owner, start, end, start.UnixMilli(), cursorAt, cursorID, input.Limit+1, detailed)
 	if err != nil {
-		return nil, errors.New("footprint day unavailable")
+		return nil, nil, nil, errors.New("footprint day unavailable")
 	}
 	defer rows.Close()
 	items := make([]footprintDayVisit, 0, input.Limit)
@@ -125,15 +147,25 @@ func (s *Server) readFootprintDay(ctx context.Context, db *sql.DB, owner string,
 		var id string
 		var item footprintDayVisit
 		var departure sql.NullInt64
+		var longitude, latitude sql.NullFloat64
 		var received time.Time
-		if rows.Scan(&id, &item.Arrival, &departure, &item.City, &item.District, &received) != nil {
-			return nil, errors.New("footprint day unavailable")
+		if rows.Scan(&id, &item.Arrival, &departure, &item.City, &item.District, &item.Label, &longitude, &latitude, &received) != nil {
+			return nil, nil, nil, errors.New("footprint day unavailable")
 		}
 		item.Arrival = item.Arrival.UTC()
 		item.TimeQuality = "estimated"
+		if longitude.Valid && latitude.Valid {
+			item.Coordinates = &[2]float64{longitude.Float64, latitude.Float64}
+		}
 		if departure.Valid {
-			end := time.UnixMilli(departure.Int64).UTC()
-			item.Departure = &end
+			left := time.UnixMilli(departure.Int64).UTC()
+			item.Departure = &left
+			if detailed {
+				duration := (left.UnixMilli() - item.Arrival.UnixMilli()) / 1000
+				dayArrival, dayDeparture := max(start.UnixMilli(), item.Arrival.UnixMilli()), min(end.UnixMilli(), left.UnixMilli())
+				dayDuration := (dayDeparture - dayArrival) / 1000
+				item.DurationSeconds, item.DurationInDaySeconds = &duration, &dayDuration
+			}
 		}
 		lastID, lastArrival = id, item.Arrival
 		receivedUTC := received.UTC()
@@ -141,16 +173,9 @@ func (s *Server) readFootprintDay(ctx context.Context, db *sql.DB, owner string,
 		items = append(items, item)
 	}
 	if rows.Err() != nil {
-		return nil, errors.New("footprint day unavailable")
+		return nil, nil, nil, errors.New("footprint day unavailable")
 	}
-	coverage := "unknown"
-	if len(items) > 0 {
-		coverage = "partial"
-	}
-	// A server receipt proves arrival of an individual record. It cannot prove
-	// that the phone recorded or uploaded an entire day.
-	return gin.H{"date": input.Date, "time_zone": input.TimeZone, "visits": items,
-		"coverage": coverage, "latest_received_at": latestReceived, "next_cursor": nextCursor}, nil
+	return items, latestReceived, nextCursor, nil
 }
 
 func (s *Server) restoreFootprints(c *gin.Context) {

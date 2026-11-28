@@ -196,7 +196,7 @@ func TestFootprintOAuthLiveChain(t *testing.T) {
 		fields.Set("attempt", attempt)
 		return status(request("POST", footprintOAuthPath+"/authorize", fields.Encode(), "application/x-www-form-urlencoded", "", cookie), want)
 	}
-	allow := func() string {
+	allow := func(detailed bool) string {
 		t.Helper()
 		attempt, cookie := start()
 		browser(attempt, cookie, url.Values{"action": {"allow"}}, 400)
@@ -206,7 +206,14 @@ func TestFootprintOAuthLiveChain(t *testing.T) {
 		if !strings.Contains(consent.Body.String(), "Read footprint summaries") || !strings.Contains(consent.Body.String(), email) {
 			t.Fatal("consent must show verified identity and scope")
 		}
-		approved := browser(attempt, cookie, url.Values{"action": {"allow"}}, 303)
+		fields := url.Values{"action": {"allow"}}
+		if detailed {
+			if !strings.Contains(consent.Body.String(), `type="checkbox" name="share_day_replay" value="yes"`) {
+				t.Fatal("detailed replay must be offered as an explicit, unchecked consent")
+			}
+			fields.Set("share_day_replay", "yes")
+		}
+		approved := browser(attempt, cookie, fields, 303)
 		location, err := url.Parse(approved.Header().Get("Location"))
 		if err != nil || !strings.HasPrefix(location.String(), callback+"?") ||
 			location.Query().Get("state") != "/oauth-test" || location.Query().Get("iss") != issuer ||
@@ -223,7 +230,7 @@ func TestFootprintOAuthLiveChain(t *testing.T) {
 		return url.Values{"grant_type": {"authorization_code"}, "code": {code}, "code_verifier": {verifier},
 			"client_id": {clientID}, "redirect_uri": {callback}, "resource": {resource}}
 	}
-	firstCode := allow()
+	firstCode := allow(false)
 	exchangeForm := exchange(firstCode)
 	exchangeForm.Set("code_verifier", footprintOAuthSecret(""))
 	token(exchangeForm, 400)
@@ -252,6 +259,134 @@ func TestFootprintOAuthLiveChain(t *testing.T) {
 	if jsonMap(denied)["result"].(map[string]any)["isError"] != true {
 		t.Fatal("summary token bypassed catalog scope")
 	}
+	const replay = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_footprint_timeline","arguments":{"date":"2024-04-20","time_zone":"Asia/Shanghai"}}}`
+	readReplay := func(access string, allowed bool) map[string]any {
+		t.Helper()
+		result := jsonMap(mcp(access, replay, 200))["result"].(map[string]any)
+		if (result["isError"] != true) != allowed {
+			t.Fatalf("detailed replay permission did not match browser consent (allowed=%t)", allowed)
+		}
+		if !allowed {
+			return nil
+		}
+		return result["structuredContent"].(map[string]any)
+	}
+	readReplay(access, false)
+	detailed := token(exchange(allow(true)), 200)
+	replayAccess := detailed["access_token"].(string)
+	detailCatalog := jsonMap(mcp(replayAccess, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, 200))
+	catalogJSON, _ := json.Marshal(detailCatalog)
+	if !strings.Contains(string(catalogJSON), "get_footprint_timeline") || strings.Contains(string(catalogJSON), "list_track_points") {
+		t.Fatal("detailed consent must expose the day-specific tool only")
+	}
+	result := readReplay(replayAccess, true)
+	if result["coverage"] != "unknown" {
+		t.Fatal("an empty day cannot establish coverage")
+	}
+	readReplay(access, false)
+
+	upload := func(bearer string, records []footprint) {
+		t.Helper()
+		payload, err := json.Marshal(gin.H{"records": records})
+		if err != nil {
+			t.Fatal(err)
+		}
+		status(request("POST", "/v1/footprints/sync", string(payload), "application/json", bearer), 200)
+	}
+	at := time.Date(2024, 4, 19, 16, 30, 0, 0, time.UTC)
+	departure := at.Add(-15 * time.Minute).UnixMilli()
+	lat, lon, farLat, accuracy := 31.23, 121.47, 31.24, 10.0
+	const segment = "20240000-0000-4000-8000-000000000001"
+	const otherSegment = "20240000-0000-4000-8000-000000000002"
+	records := []footprint{{ID: "20240000-0000-4000-8000-000000000010", Kind: "visit",
+		At: at.Add(-45 * time.Minute).UnixMilli(), End: &departure, Latitude: &lat, Longitude: &lon,
+		Label: "Example Coffee · Riverside", City: "上海", Version: 1}}
+	for i, elapsed := range []time.Duration{0, 6, 12, 13} {
+		point := footprint{ID: fmt.Sprintf("20240000-0000-4000-8000-%012d", i+11), Kind: "point",
+			At: at.Add(elapsed * time.Minute).UnixMilli(), Latitude: &lat, Longitude: &lon, Accuracy: &accuracy,
+			Segment: segment, Version: 1}
+		if i == 3 {
+			point.Latitude, point.Segment = &farLat, otherSegment
+		}
+		records = append(records, point)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Exec(`DELETE FROM harness.footprints WHERE user_id IN ($1,$2)`, owner, alternate)
+	})
+	upload("account-owner", records)
+	upload("account-alternate", []footprint{records[4]})
+	latestUpload := now.Add(time.Minute).Truncate(time.Microsecond)
+	if _, err := db.Exec(`UPDATE harness.footprints SET received_at=$1 WHERE user_id=$2 AND id=$3`,
+		latestUpload, owner, records[4].ID); err != nil {
+		t.Fatal(err)
+	}
+	summaryCall := strings.Replace(replay, "get_footprint_timeline", "get_footprint_day", 1)
+	summaryBody := mcp(access, summaryCall, 200).Body.String()
+	if strings.Contains(summaryBody, records[0].Label) || strings.Contains(summaryBody, "coordinates") {
+		t.Fatal("existing summary exposed precise fields")
+	}
+	result = readReplay(replayAccess, true)
+	visits := result["visits"].([]any)
+	if len(visits) != 1 {
+		t.Fatal("replay must show the cross-midnight visit")
+	}
+	visit := visits[0].(map[string]any)
+	pin := visit["coordinates"].([]any)
+	if visit["label"] != records[0].Label || visit["duration_seconds"] != float64(1800) ||
+		visit["duration_in_day_seconds"] != float64(900) || pin[0] != lon || pin[1] != lat {
+		t.Fatal("named visit must provide a map pin and compute the full and in-day durations")
+	}
+	possible := result["possible_stops"].([]any)
+	if len(possible) != 1 || possible[0].(map[string]any)["observation_span_seconds"] != float64(720) {
+		t.Fatal("sparse points need a possible stop with an observation span")
+	}
+	replayRequest := func(args gin.H) map[string]any {
+		t.Helper()
+		args["date"], args["time_zone"] = "2024-04-20", "Asia/Shanghai"
+		req, _ := json.Marshal(gin.H{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": gin.H{"name": "get_footprint_timeline", "arguments": args}})
+		return jsonMap(mcp(replayAccess, string(req), 200))["result"].(map[string]any)["structuredContent"].(map[string]any)
+	}
+	page := replayRequest(gin.H{"section": "route", "limit": 2})
+	if receipt := page["latest_received_at"]; receipt != latestUpload.Format(time.RFC3339Nano) {
+		t.Fatal("day receipt must include records beyond the current page")
+	}
+	nextPage := replayRequest(gin.H{"section": "route", "limit": 2, "cursor": page["route_next_cursor"]})
+	if nextPage["route_next_cursor"] != nil {
+		t.Fatal("route pagination included another owner's point")
+	}
+	features := nextPage["route"].(map[string]any)["features"].([]any)
+	if len(features) != 2 || features[0].(map[string]any)["geometry"].(map[string]any)["type"] != "LineString" ||
+		features[1].(map[string]any)["geometry"].(map[string]any)["type"] != "Point" {
+		t.Fatal("route must preserve the connection across pages and break at a new segment")
+	}
+	coords := features[0].(map[string]any)["geometry"].(map[string]any)["coordinates"].([]any)[0].([]any)
+	if coords[0] != lon || coords[1] != lat {
+		t.Fatal("route uses incorrect GeoJSON coordinate order")
+	}
+	t.Run("GPX walk through the official MCP client", func(t *testing.T) {
+		assertFootprintWalkReplay(t, r, replayAccess, func(records []footprint) {
+			upload("account-owner", records)
+		})
+	})
+	closeAt := at.Add(20 * time.Minute).UnixMilli()
+	overlap := footprint{ID: "20240000-0000-4000-8000-000000000020", Kind: "visit",
+		At: at.UnixMilli(), End: &closeAt, Latitude: &farLat, Longitude: &lon, Version: 1}
+	upload("account-owner", []footprint{overlap})
+	if len(readReplay(replayAccess, true)["possible_stops"].([]any)) != 1 {
+		t.Fatal("a faraway concurrent visit must not hide the possible stop")
+	}
+	instant := at.Add(6 * time.Minute).UnixMilli()
+	overlap.At, overlap.End, overlap.Latitude, overlap.Version = instant, &instant, &lat, 2
+	upload("account-owner", []footprint{overlap})
+	if len(readReplay(replayAccess, true)["possible_stops"].([]any)) != 1 {
+		t.Fatal("an instantaneous visit must not erase the observation window")
+	}
+	overlap.End, overlap.Version = &closeAt, 3
+	upload("account-owner", []footprint{overlap})
+	if len(readReplay(replayAccess, true)["possible_stops"].([]any)) != 0 {
+		t.Fatal("a nearby completed visit supersedes the overlapping possible stop")
+	}
 	mcp(refresh, ping, 401)
 	ownerStatus := jsonMap(status(request("GET", "/v1/footprints/status", "", "", "account-owner"), 200))
 	otherStatus := jsonMap(status(request("GET", "/v1/footprints/status", "", "", "account-alternate"), 200))
@@ -263,7 +398,11 @@ func TestFootprintOAuthLiveChain(t *testing.T) {
 	mcp(access, ping, 401)
 	refreshForm := url.Values{"grant_type": {"refresh_token"}, "client_id": {clientID}, "refresh_token": {refresh}}
 	pair = token(refreshForm, 200) // The sole resource is also bound when omitted by the client.
+	detailRefresh := url.Values{"grant_type": {"refresh_token"}, "client_id": {clientID}, "refresh_token": {detailed["refresh_token"].(string)}}
+	refreshedDetail := token(detailRefresh, 200)["access_token"].(string)
+	readReplay(refreshedDetail, true)
 	newAccess, newRefresh := pair["access_token"].(string), pair["refresh_token"].(string)
+	readReplay(newAccess, false)
 	if newRefresh == refresh || newAccess == access {
 		t.Fatal("refresh did not rotate both credentials")
 	}
@@ -271,12 +410,13 @@ func TestFootprintOAuthLiveChain(t *testing.T) {
 	token(refreshForm, 400)
 	mcp(newAccess, ping, 401) // Replay invalidates the token family.
 
-	pair = token(exchange(allow()), 200)
+	pair = token(exchange(allow(false)), 200)
 	access = pair["access_token"].(string)
 	refreshForm.Set("refresh_token", pair["refresh_token"].(string))
 	status(request("DELETE", "/v1/footprints/oauth", "", "", "account-alternate"), 200)
 	mcp(access, ping, 200)
 	status(request("DELETE", "/v1/footprints/oauth", "", "", "account-owner"), 200)
 	mcp(access, ping, 401)
+	mcp(refreshedDetail, ping, 401)
 	token(refreshForm, 400)
 }
