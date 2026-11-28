@@ -550,6 +550,86 @@ final class CompanionMapPanelUITests: XCTestCase {
 
 @MainActor
 final class FootprintMapCameraUITests: XCTestCase {
+    private func dismissInitialFootprintSetup(in app: XCUIApplication) {
+        let setupButtons = [app.navigationBars["足迹"].buttons["完成"], app.buttons["稍后"]]
+        let setupIsVisible = NSPredicate { _, _ in setupButtons.contains(where: \.isHittable) }
+        let setupAppeared = XCTNSPredicateExpectation(predicate: setupIsVisible, object: nil)
+        if XCTWaiter.wait(for: [setupAppeared], timeout: 3) == .completed {
+            setupButtons.first(where: \.isHittable)?.tap()
+        }
+    }
+
+    func testMainlandFootprintOverviewAndSingleDayDrawCalibratedRoutesOnBasemap() throws {
+        guard ProcessInfo.processInfo.environment["SOLO_MAP_LIVE_VERIFY"] == "1" else {
+            throw XCTSkip("Opt in with SOLO_MAP_LIVE_VERIFY=1 for live MapKit calibration")
+        }
+        let app = XCUIApplication(bundleIdentifier: "com.solocompass.app")
+        app.launchArguments = [
+            "-devSkipOnboarding", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+            "-uiTestBypassLocationPrompt", "-uiTestFootprintLiveAlignment", "-startCity", "cmi",
+        ]
+        app.launchEnvironment = ["FF_CONTINUOUS_COMPANION": "1"]
+        app.launch()
+
+        func item(_ id: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(identifier: id).firstMatch
+        }
+        let nearby = item("companion.surface.nearby")
+        let footprints = item("companion.map.footprints")
+        XCTAssertTrue(nearby.waitForExistence(timeout: 20))
+        for _ in 0..<2 {
+            dismissInitialFootprintSetup(in: app)
+            if footprints.exists { break }
+            nearby.tap()
+            if footprints.waitForExistence(timeout: 3) { break }
+        }
+        XCTAssertTrue(footprints.waitForExistence(timeout: 8))
+        footprints.tap()
+
+        let basemap = item("companion.map.footprintLayer")
+        let fit = item("companion.map.footprints.fullDay")
+        XCTAssertTrue(fit.waitForExistence(timeout: 15))
+        fit.tap()
+        func waitForVisibleRoutes(_ count: Int, on map: XCUIElement, timeout: TimeInterval) -> XCTWaiter.Result {
+            let routesVisible = NSPredicate { _, _ in
+                map.isHittable && (map.value as? String) == String(count)
+            }
+            return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: routesVisible, object: nil)], timeout: timeout)
+        }
+        XCTAssertEqual(waitForVisibleRoutes(2, on: basemap, timeout: 55), .completed)
+        XCTAssertFalse(item("footprints.preview.toggle").exists)
+        XCTAssertFalse(item("footprints.routePreview").exists)
+
+        let recent = item("companion.map.footprints.recent")
+        XCTAssertTrue(recent.waitForExistence(timeout: 5))
+        recent.tap()
+        XCTAssertEqual(waitForVisibleRoutes(1, on: basemap, timeout: 12), .completed)
+        XCTAssertFalse(item("footprints.preview.toggle").exists)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "mainland-footprint-overview-recent-route-on-standard-basemap"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+
+        let journal = item("companion.map.footprints.journal")
+        XCTAssertTrue(journal.waitForExistence(timeout: 5))
+        journal.tap()
+        XCTAssertTrue(app.navigationBars["足迹日志"].waitForExistence(timeout: 5))
+        let dayRows = app.descendants(matching: .any).matching(identifier: "footprints.history.day")
+        XCTAssertTrue(dayRows.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(dayRows.count, 2)
+        dayRows.firstMatch.tap()
+
+        XCTAssertTrue(app.navigationBars["足迹"].waitForExistence(timeout: 8))
+        let dailyMap = item("footprints.journal.basemap")
+        XCTAssertEqual(waitForVisibleRoutes(1, on: dailyMap, timeout: 20), .completed)
+        XCTAssertFalse(item("footprints.journal.preview.toggle").exists)
+        XCTAssertFalse(item("footprints.journal.routePreview").exists)
+        let dayAttachment = XCTAttachment(screenshot: app.screenshot())
+        dayAttachment.name = "mainland-footprint-single-day-route-on-standard-basemap"
+        dayAttachment.lifetime = .keepAlways
+        add(dayAttachment)
+    }
+
     func testMultiDayFootprintsKeepBasemapAndOfferInteractivePreview() throws {
         let app = XCUIApplication(bundleIdentifier: "com.solocompass.app")
         app.launchArguments = [
@@ -564,9 +644,8 @@ final class FootprintMapCameraUITests: XCTestCase {
         let nearby = item("companion.surface.nearby")
         XCTAssertTrue(nearby.waitForExistence(timeout: 20))
         let footprints = item("companion.map.footprints")
-        let deferSetup = app.buttons["稍后"]
         for _ in 0..<2 {
-            if deferSetup.waitForExistence(timeout: 3) { deferSetup.tap() }
+            dismissInitialFootprintSetup(in: app)
             if footprints.exists { break }
             nearby.tap()
             if footprints.waitForExistence(timeout: 3) { break }
@@ -669,6 +748,7 @@ final class FootprintMapCameraUITests: XCTestCase {
         }
         let nearby = item("companion.surface.nearby")
         XCTAssertTrue(nearby.waitForExistence(timeout: 20))
+        dismissInitialFootprintSetup(in: app)
         nearby.tap()
         let map = item("companion.nearby.map")
         let dot = item("companion.map.currentPosition")

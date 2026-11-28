@@ -182,8 +182,20 @@ struct FootprintRoutePreviewControl: View {
 
 enum FootprintRoutePreviewFixture {
     static var isEnabled: Bool {
+        skipsCalibration || usesLiveCalibration
+    }
+
+    static var skipsCalibration: Bool {
         #if DEBUG
         ProcessInfo.processInfo.arguments.contains("-uiTestFootprintPreview")
+        #else
+        false
+        #endif
+    }
+
+    private static var usesLiveCalibration: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("-uiTestFootprintLiveAlignment")
         #else
         false
         #endif
@@ -192,8 +204,9 @@ enum FootprintRoutePreviewFixture {
     #if DEBUG
     static func entries(today: Date) -> [FootprintEntry] {
         let cities: [(latitude: Double, longitude: Double)] = [(31.231, 121.475), (32.145, 114.083), (35.680, 139.750)]
+        let routeCities = usesLiveCalibration ? cities.prefix(2) : cities[...]
         var entries: [FootprintEntry] = []
-        for (index, center) in cities.enumerated() {
+        for (index, center) in routeCities.enumerated() {
             guard let date = Calendar.current.date(byAdding: .day, value: index - 2, to: today) else { continue }
             let segment = UUID()
             let start = FootprintEntry.timestamp(date)

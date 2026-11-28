@@ -755,7 +755,7 @@ struct FootprintJournalView: View {
     }
 
     private var calibrationTargets: [MapCalibrationTarget] {
-        guard scenePhase == .active, !FootprintRoutePreviewFixture.isEnabled else { return [] }
+        guard scenePhase == .active, !FootprintRoutePreviewFixture.skipsCalibration else { return [] }
         return MapCalibrationTarget.targets(for: day.calibrationCoordinates)
     }
 
@@ -768,6 +768,9 @@ struct FootprintJournalView: View {
         }
         .mapStyle(MapStyleChoice.standard.mapStyle)
         .accessibilityIdentifier("footprints.journal.basemap")
+        #if DEBUG
+        .accessibilityValue(Text(verbatim: String(renderedDrawing.trails.count)))
+        #endif
         .allowsHitTesting(routePreview == nil || !showPreview)
         .accessibilityHidden(routePreview != nil && showPreview)
         .overlay {
