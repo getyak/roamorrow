@@ -768,6 +768,9 @@ struct FootprintJournalView: View {
         }
         .mapStyle(MapStyleChoice.standard.mapStyle)
         .accessibilityIdentifier("footprints.journal.basemap")
+        #if DEBUG
+        .accessibilityValue(Text(verbatim: String(renderedDrawing.trails.count)))
+        #endif
         .allowsHitTesting(routePreview == nil || !showPreview)
         .accessibilityHidden(routePreview != nil && showPreview)
         .overlay {
