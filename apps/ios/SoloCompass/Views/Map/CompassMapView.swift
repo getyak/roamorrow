@@ -2791,6 +2791,11 @@ struct CompassMapContentView: View {
             let exploreSessionIsActive = viewModel.exploreSession.isActive
 
             Map(position: bindingCamera) {
+                if viewModel.isCustomLocation, let label = viewModel.customLocationLabel,
+                   let location = viewModel.customCoordinates, let point = renderedCoordinate(location) {
+                    Marker(label, systemImage: "mappin", coordinate: point)
+                        .tint(Color.accentColor)
+                }
                 // The traveler's own location. The built-in `UserAnnotation()`
                 // blue dot is too small to find among the POI markers, so we
                 // draw two composed layers instead (decision: "两者结合"):

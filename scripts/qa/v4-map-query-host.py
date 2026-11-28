@@ -86,6 +86,8 @@ enum HostPanelLevel: Equatable { case collapsed, expanded }
     var searchQuery = ""
     var searchTask: Task<Void, Never>?
     var isActive = false
+    var footprintsActive = true
+    var pendingLocationCenter: Bool? = true
     var messageRevealToken = 0
     var consumedMessageRevealToken = 0
     var showsSearch = false
@@ -123,6 +125,7 @@ POSTAMBLE = r'''
             ("second request started", secondIndex != nil),
             ("second query owns the final result", caller.model.lastResult == "second"),
             ("no stale first result was applied", !events.contains("result:first")),
+            ("explicit search superseded the pending GPS recenter", caller.pendingLocationCenter == nil),
             ("searching state cleaned up", !caller.model.isSearchingWeb),
         ]
         for event in events { print("EVENT \(event)") }
