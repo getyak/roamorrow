@@ -16,9 +16,12 @@ import Foundation
         precondition(CompanionNearbySearch.boundedArguments(#"{"query":"food","latitude":20,"longitude":30}"#) == nil)
         precondition(CompanionNearbySearch.boundedArguments(#"{"query":" ","radius_meters":2000}"#) == nil)
         let walk = CompanionNearbySearch.Constraints("周边步行十五分钟内，现在营业的清真餐厅")
-        precondition(walk.walkingMinutes == 15 && walk.asksForOpenNow && walk.asksForDietaryEvidence)
+        precondition(walk.walkingMinutes == 15 && walk.asksForOpenNow && walk.dietaryRequirements == ["halal"])
         precondition(CompanionNearbySearch.Constraints("find a 20 minute walk").walkingMinutes == 20)
         precondition(CompanionNearbySearch.Constraints("找一家离我最近的咖啡馆").walkingMinutes == nil)
+        precondition(CompanionNearbySearch.requestsPublicMapArea("地图上那片附近有什么好吃的"))
+        precondition(CompanionNearbySearch.requestsCurrentLocation("昨天没去过且步行十五分钟内的咖啡馆"))
+        precondition(!CompanionNearbySearch.requestsCurrentLocation("昨天没去过、从东京站步行十五分钟内的咖啡馆"))
         print("Companion nearby intent and coordinate-free search contracts passed")
     }
 }

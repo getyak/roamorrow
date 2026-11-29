@@ -577,8 +577,10 @@ public final class VoiceAgentToolRouter {
     /// Live web search backing the `web_search` tool. Defaults to the shared
     /// instance; injectable so tests can stub the network.
     private let webSearchService: WebSearchService
-    lazy var searchNearbyPlaces: @MainActor (String, CLLocationCoordinate2D, Int) async throws -> [OverpassService.POI] =
-        MapKitPOIService().search(query:near:radiusMeters:)
+    lazy var searchNearbyPlaces: @MainActor (String, CLLocationCoordinate2D, Int) async throws -> [OverpassService.POI] = {
+        query, coordinate, radius in
+        try await MapKitPOIService().search(query: query, near: coordinate, radiusMeters: radius)
+    }
     private var activePlaceSearch: (id: UUID, isCurrent: @MainActor () -> Bool)?
 
     public convenience init(
