@@ -2,7 +2,9 @@ FROM node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde6
 
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --ignore-scripts --omit=dev --no-audit --no-fund && npm cache clean --force
+RUN npm ci --ignore-scripts --include=optional --omit=dev --no-audit --no-fund \
+    && node -e "require('node-addon-require-builtin').getBindingInfo()" \
+    && npm cache clean --force
 
 COPY main.mjs server.mjs dsh-selector.mjs ./
 ENV NODE_ENV=production
