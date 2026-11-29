@@ -40,6 +40,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
     ) {
         Task { @MainActor in
+            if userInfo["type"] as? String == "daily_travel_brief" {
+                completionHandler(.noData)
+                return
+            }
             NotificationService.shared.handleRemotePayload(userInfo)
             completionHandler(.newData)
         }
@@ -52,6 +56,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationDelegate()
 
+    @MainActor
+    static func routeDailyBriefTap(action: String, payload: [AnyHashable: Any]) -> Bool {
+        guard payload["type"] as? String == "daily_travel_brief" else { return false }
+        if action == UNNotificationDefaultActionIdentifier {
+            NotificationService.shared.handleRemotePayload(payload)
+        }
+        return true
+    }
+
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse,
@@ -63,11 +76,12 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
             // US-026: a quick-action tap ("我已出发 / 查看路线 / 接受 / 查看申请")
             // routes through handleActionResponse; a plain banner tap
             // (UNNotificationDefaultActionIdentifier) keeps the prior behavior.
-            if actionId == UNNotificationDefaultActionIdentifier
-                || actionId == UNNotificationDismissActionIdentifier {
-                NotificationService.shared.handleRemotePayload(userInfo)
-            } else {
-                NotificationService.shared.handleActionResponse(actionIdentifier: actionId, userInfo: userInfo)
+            if !Self.routeDailyBriefTap(action: actionId, payload: userInfo) {
+                if actionId == UNNotificationDefaultActionIdentifier || actionId == UNNotificationDismissActionIdentifier {
+                    NotificationService.shared.handleRemotePayload(userInfo)
+                } else {
+                    NotificationService.shared.handleActionResponse(actionIdentifier: actionId, userInfo: userInfo)
+                }
             }
             completionHandler()
         }
@@ -85,6 +99,7 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
 @main
 struct SoloCompassApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         // #68: ExperienceCardView uses bare `AsyncImage(url:)`, which talks to
@@ -311,6 +326,11 @@ struct SoloCompassApp: App {
                     // onboarding skipped). Idempotent: each service inside
                     // runBootstrapIfConsented re-entry-safe.
                     if cover == nil { runBootstrapIfConsented() }
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    guard phase == .active, firstLaunchCover == nil,
+                          TermsConsentSheet.hasAccepted, preferences.hasCompletedOnboarding else { return }
+                    Task { await PushTokenService.shared.refreshDailyBriefRegistration() }
                 }
         }
         .modelContainer(SoloCompassModelContainer.shared)

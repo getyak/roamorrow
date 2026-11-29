@@ -24,6 +24,7 @@ struct CompanionHomeEntry: Identifiable, Codable, Equatable, Sendable {
     var placeID: String?
     /// Frozen candidate identities returned for this reply, separate from map browsing.
     var placeIDs: [String]? = nil
+    var requestsSearchArea: Bool? = nil
     /// One explicit user-selected question scope, persisted on this user entry.
     var placeScope: CompanionHomePlaceScope? = nil
     var searchArea: CompanionHomeAreaScope? = nil

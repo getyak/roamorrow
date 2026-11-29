@@ -499,13 +499,39 @@ public final class VoiceAgentToolRouter {
                                        interactionRevision: vm.agentSearchInteractionRevision)
     }
 
+    func companionForegroundOrigin(_ fix: CompanionNearbySearch.Fix) -> AgentToolOriginSnapshot? {
+        guard let vm = mapViewModel, vm.agentLocationAccessAuthorized, fix.isFresh() else { return nil }
+        return .init(source: "authorized_location", latitude: fix.latitude, longitude: fix.longitude,
+                     interactionRevision: vm.agentSearchInteractionRevision, foregroundExpiresAt: fix.expiresAt)
+    }
+
+    var companionPublicMapOrigin: AgentToolOriginSnapshot? {
+        guard let vm = mapViewModel, let origin = vm.explicitCompanionMapSearchOrigin else { return nil }
+        return .init(source: origin.source, latitude: origin.coordinate.latitude, longitude: origin.coordinate.longitude,
+                     selectedCity: vm.selectedCity, interactionRevision: vm.agentSearchInteractionRevision)
+    }
+
+    func isCompanionPublicMapOriginCurrent(_ origin: AgentToolOriginSnapshot) -> Bool {
+        companionPublicMapOrigin == origin
+    }
+
+    func isCompanionForegroundOriginCurrent(_ origin: AgentToolOriginSnapshot) -> Bool {
+        guard let vm = mapViewModel, origin.foregroundExpiresAt != nil else { return false }
+        return isOriginCurrent(origin, vm: vm)
+    }
+
     private func isOriginCurrent(_ origin: AgentToolOriginSnapshot, vm: MapViewModel) -> Bool {
         if let revision = origin.interactionRevision, revision != vm.agentSearchInteractionRevision { return false }
+        if let expiresAt = origin.foregroundExpiresAt {
+            return origin.source == "authorized_location" && expiresAt > Date() && vm.agentLocationAccessAuthorized
+                && CLLocationCoordinate2DIsValid(.init(latitude: origin.latitude, longitude: origin.longitude))
+        }
+        let current = origin.source == "authorized_location" ? vm.agentSearchOrigin : vm.publicAgentSearchOrigin
         guard ["map_viewport", "map_selection", "selected_city", "authorized_location"].contains(origin.source),
               origin.latitude.isFinite, origin.longitude.isFinite,
               CLLocationCoordinate2DIsValid(.init(latitude: origin.latitude, longitude: origin.longitude)),
               vm.selectedCity == origin.selectedCity,
-              let current = vm.agentSearchOrigin else { return false }
+              let current else { return false }
         return current.source == origin.source && current.coordinate.latitude == origin.latitude
             && current.coordinate.longitude == origin.longitude
     }
@@ -551,8 +577,11 @@ public final class VoiceAgentToolRouter {
     /// Live web search backing the `web_search` tool. Defaults to the shared
     /// instance; injectable so tests can stub the network.
     private let webSearchService: WebSearchService
-    private lazy var placeSearchService = MapKitPOIService()
-    private var isSearchingPlaces = false
+    lazy var searchNearbyPlaces: @MainActor (String, CLLocationCoordinate2D, Int) async throws -> [OverpassService.POI] = {
+        query, coordinate, radius in
+        try await MapKitPOIService().search(query: query, near: coordinate, radiusMeters: radius)
+    }
+    private var activePlaceSearch: (id: UUID, isCurrent: @MainActor () -> Bool)?
 
     public convenience init(
         mapViewModel: MapViewModel,
@@ -1018,7 +1047,9 @@ public final class VoiceAgentToolRouter {
             case "dismiss_recommendation":
                 return try executeDismissRecommendation(args: call.argumentsJSON)
             case "search_places":
-                return try await executeSearchPlaces(args: call.argumentsJSON, isCurrent: isCurrent, origin: origin)
+                let result = try await executeSearchPlaces(args: call.argumentsJSON, isCurrent: isCurrent, origin: origin)
+                lastEffect = result.effect
+                return result.raw
             case "web_search":
                 return try await executeWebSearch(args: call.argumentsJSON, isCurrent: isCurrent)
             case "navigate_to":
@@ -1257,7 +1288,26 @@ public final class VoiceAgentToolRouter {
         let progressive: Bool?
     }
 
-    private func executeSearchPlaces(args: String, isCurrent: @escaping @MainActor () -> Bool, origin trustedOrigin: AgentToolOriginSnapshot? = nil) async throws -> String {
+    struct CompanionPlaceSearchResult {
+        let raw: String
+        var effect: ToolEffect?
+        var evidence: [String: CompanionNearbySearch.VenueEvidence] = [:]
+    }
+
+    func executeCompanionPlaceSearch(_ call: VoiceAgentSession.ToolCall,
+                                     isCurrent: @escaping @MainActor () -> Bool,
+                                     origin: AgentToolOriginSnapshot?) async -> CompanionPlaceSearchResult {
+        do {
+            return try await executeSearchPlaces(args: call.argumentsJSON, isCurrent: isCurrent, origin: origin)
+        } catch is CancellationError {
+            return .init(raw: Self.cancelledJSON)
+        } catch {
+            return .init(raw: errorJSON(error))
+        }
+    }
+
+    private func executeSearchPlaces(args: String, isCurrent: @escaping @MainActor () -> Bool,
+                                      origin trustedOrigin: AgentToolOriginSnapshot? = nil) async throws -> CompanionPlaceSearchResult {
         let parsed: SearchPlacesArgs = try Self.decode(args, tool: "search_places")
         let vm = try requireMapVM(tool: "search_places")
         let query = parsed.query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1277,14 +1327,17 @@ public final class VoiceAgentToolRouter {
         guard (500...100_000).contains(radius) else {
             throw RouterError.invalidArguments(tool: "search_places", reason: "radius_meters must be between 500 and 100000")
         }
-        guard !isSearchingPlaces, !vm.isSearchingWeb else {
+        guard activePlaceSearch?.isCurrent() != true, !vm.isSearchingWeb else {
             throw RouterError.dependencyUnavailable(
                 tool: "search_places", dependency: "place search",
                 hint: "A place search is already running. Wait for it to finish before searching again."
             )
         }
-        isSearchingPlaces = true
-        defer { isSearchingPlaces = false }
+        let searchID = UUID()
+        activePlaceSearch = (searchID, dispatchIsCurrent)
+        defer {
+            if activePlaceSearch?.id == searchID { activePlaceSearch = nil }
+        }
         let searchCity = vm.selectedCity
         let filter = Self.buildFilter(from: parsed)
         let radii = [radius] + (useProgressive ? EnrichmentAgent.progressiveRadii.filter { $0 > radius } : [])
@@ -1294,9 +1347,7 @@ public final class VoiceAgentToolRouter {
             try Self.checkCurrent(dispatchIsCurrent)
             let pois: [OverpassService.POI]
             do {
-                pois = try await placeSearchService.search(
-                    query: query, near: origin.coordinate, radiusMeters: searchRadius
-                )
+                pois = try await searchNearbyPlaces(query, origin.coordinate, searchRadius)
                 try Self.checkCurrent(dispatchIsCurrent)
             } catch is CancellationError {
                 throw CancellationError()
@@ -1304,11 +1355,12 @@ public final class VoiceAgentToolRouter {
                 try Self.checkCurrent(dispatchIsCurrent)
                 throw RouterError.underlying(tool: "search_places", message: "Apple Maps place search failed; no completed search results are available.")
             }
-            if origin.source != "explicit_coordinates" {
+            if origin.source != "explicit_coordinates" && trustedOrigin?.foregroundExpiresAt == nil {
                 guard vm.selectedCity == searchCity else {
                     throw RouterError.underlying(tool: "search_places", message: "The map city changed while searching. Old search results were discarded.")
                 }
-                guard let current = vm.agentSearchOrigin,
+                let current = origin.source == "authorized_location" ? vm.agentSearchOrigin : vm.publicAgentSearchOrigin
+                guard let current,
                       current.source == origin.source,
                       current.coordinate.latitude == origin.coordinate.latitude,
                       current.coordinate.longitude == origin.coordinate.longitude else {
@@ -1334,8 +1386,12 @@ public final class VoiceAgentToolRouter {
             guard !matches.isEmpty || stage == radii.count - 1 else { continue }
             let cards = Array(matches.prefix(Self.maxCardExperiences))
             try Self.checkCurrent(dispatchIsCurrent)
-            if !cards.isEmpty { lastEffect = .experiences(cards) }
-            return Self.successJSON([
+            let cardIDs = Set(cards.map(\.id))
+            var evidence: [String: CompanionNearbySearch.VenueEvidence] = [:]
+            for (poi, candidate) in zip(pois, discovered) where cardIDs.contains(candidate.id) && evidence[candidate.id] == nil {
+                evidence[candidate.id] = CompanionNearbySearch.VenueEvidence(tags: poi.tags)
+            }
+            let raw = Self.successJSON([
                 "query": query,
                 "provider": "apple_maps",
                 "origin_source": origin.source,
@@ -1349,6 +1405,7 @@ public final class VoiceAgentToolRouter {
                 "quality_note": "New Apple Maps places have unassessed solo quality and may have no rating; quality constraints are never inferred.",
                 "results": cards.map { ["experience_id": $0.id, "title": $0.title] },
             ])
+            return .init(raw: raw, effect: cards.isEmpty ? nil : .experiences(cards), evidence: evidence)
         }
         throw RouterError.underlying(tool: "search_places", message: "No search radius was available.")
     }

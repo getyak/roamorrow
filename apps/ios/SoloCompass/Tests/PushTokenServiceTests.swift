@@ -94,4 +94,20 @@ final class PushTokenServiceTests: XCTestCase {
         XCTAssertNil(service.currentToken)
         XCTAssertFalse(service.isRegistered)
     }
+
+    func testEvalP02SystemPermissionChangeDisablesPreviouslyAuthorizedDelivery() async {
+        let service = makeService(SpySupabaseClient())
+        var revoked: [String] = []
+        let revoke: (String) async -> Void = { revoked.append($0) }
+
+        let initiallyAllowed = await service.reconcileDailyBriefAuthorization(.authorized, owner: "test-owner", revoke: revoke)
+        XCTAssertTrue(initiallyAllowed)
+        XCTAssertEqual(service.dailyBriefDelivery, .waitingForDevice)
+        XCTAssertTrue(revoked.isEmpty)
+
+        let allowedAfterSystemChange = await service.reconcileDailyBriefAuthorization(.denied, owner: "test-owner", revoke: revoke)
+        XCTAssertFalse(allowedAfterSystemChange)
+        XCTAssertEqual(service.dailyBriefDelivery, .denied)
+        XCTAssertEqual(revoked, ["test-owner"])
+    }
 }

@@ -19,6 +19,10 @@ swiftc -O -swift-version 5 -strict-concurrency=complete -warnings-as-errors -par
   "${SOURCES[@]}" \
   -o "$OUT/companion-chat-host" > "$OUT/compile.log" 2>&1 || { cat "$OUT/compile.log"; exit 1; }
 "$OUT/companion-chat-host" "$OUT" 2>&1 | tee "$OUT/run.log"
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors -parse-as-library \
+  "$IOS/Services/CompanionNearbySearch.swift" "$ROOT/scripts/qa/companion-nearby-host.swift" \
+  -o "$OUT/companion-nearby-host" > "$OUT/nearby-compile.log" 2>&1 || { cat "$OUT/nearby-compile.log"; exit 1; }
+"$OUT/companion-nearby-host" 2>&1 | tee "$OUT/nearby-run.log"
 if [[ "${COMPANION_CHAT_TYPECHECK_TESTS:-0}" == 1 ]]; then
   swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors -parse-as-library \
     -emit-module -enable-testing -module-name SoloCompass "${SOURCES[@]}" \

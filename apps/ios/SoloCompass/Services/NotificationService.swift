@@ -34,6 +34,14 @@ public final class NotificationService {
     /// after routing, so a re-observation does not re-navigate.
     public var pendingDeepLink: DeepLink?
 
+    /// Companion consumes this ID and fetches the report using its current verified account.
+    private(set) var pendingDailyBriefReportID: UUID?
+
+    func takeDailyBriefReportID() -> UUID? {
+        defer { pendingDailyBriefReportID = nil }
+        return pendingDailyBriefReportID
+    }
+
     private let center = UNUserNotificationCenter.current()
 
     private init() {}
@@ -95,6 +103,9 @@ public final class NotificationService {
             guard let conversationId = userInfo["conversationId"] as? String,
                   !conversationId.isEmpty else { return }
             pendingDeepLink = .chatConversation(conversationId: conversationId)
+        case "daily_travel_brief":
+            guard let value = userInfo["reportId"] as? String, let id = UUID(uuidString: value) else { return }
+            pendingDailyBriefReportID = id
         default:
             break
         }

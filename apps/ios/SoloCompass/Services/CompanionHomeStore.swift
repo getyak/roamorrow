@@ -187,6 +187,10 @@ final class CompanionHomeStore: AgentExecutionJournal {
         productionAgent?.toolRouter = toolRouter
     }
 
+    func invalidateForegroundNearbySearch() {
+        productionAgent?.invalidateForegroundNearbySearch()
+    }
+
     /// The provider must return only a selected public map/city center, never device GPS.
     func configure(searchArea: @escaping () -> CompanionHomeSearchArea?) {
         searchAreaProvider = searchArea
@@ -1024,11 +1028,13 @@ final class CompanionHomeStore: AgentExecutionJournal {
                 entries[responseIndex].sourceTitles = result.sourceTitles
                 entries[responseIndex].placeID = result.placeID
                 entries[responseIndex].placeIDs = result.placeIDs.isEmpty ? nil : result.placeIDs
+                entries[responseIndex].requestsSearchArea = result.requestsSearchArea ? true : nil
                 entries[responseIndex].status = .delivered
             } else {
                 let response = CompanionHomeEntry(role: .companion, text: result.text, status: .delivered,
                                                   sourceTitles: result.sourceTitles, researchReference: result.researchReference, placeID: result.placeID,
-                                                  placeIDs: result.placeIDs.isEmpty ? nil : result.placeIDs, replyToID: id)
+                                                  placeIDs: result.placeIDs.isEmpty ? nil : result.placeIDs,
+                                                  requestsSearchArea: result.requestsSearchArea ? true : nil, replyToID: id)
                 entries.insert(response, at: index + 1)
             }
             if !readingState.followsLatest { readingState.hasUnread = true }

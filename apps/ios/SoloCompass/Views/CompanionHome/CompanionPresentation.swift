@@ -8,6 +8,7 @@ enum CompanionHomePresentation: Identifiable {
     case sources(CompanionHomeEntry)
     case place(Experience, distanceOrigin: CLLocationCoordinate2D?, usesGPS: Bool)
     case cities(MapViewModel, onSelect: () -> Void)
+    case dailyBrief(DailyBriefPresentation)
 
     var id: String {
         switch self {
@@ -20,6 +21,7 @@ enum CompanionHomePresentation: Identifiable {
         case .sources(let entry): return "sources-\(entry.id)"
         case .place(let place, _, _): return "place-\(place.id)"
         case .cities: return "cities"
+        case .dailyBrief(let presentation): return "dailyBrief-\(presentation.id)"
         }
     }
 

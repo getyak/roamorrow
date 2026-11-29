@@ -31,6 +31,7 @@ members = [
     "    private func executeExploreNearby(",
     "    private func recordAddedEffect(",
     "    private struct SearchPlacesArgs:",
+    "    struct CompanionPlaceSearchResult {",
     "    private func executeSearchPlaces(",
     "    private static func buildFilter<",
     "    private static func decode<",
@@ -43,7 +44,8 @@ optional_members = [
 ]
 extracted = "\n".join(block(router, member) for member in members)
 extracted += "\n" + "\n".join(block(router, member) for member in optional_members if member in router)
-origin = block(model, "    var agentSearchOrigin:") if "    var agentSearchOrigin:" in model else "    var agentSearchOrigin: (coordinate: CLLocationCoordinate2D, source: String)? { nil }"
+origin = "\n".join(block(model, member) for member in ["    var agentSearchOrigin:", "    var publicAgentSearchOrigin:"])
+router_properties = router[router.index("    lazy var searchNearbyPlaces:"):router.index("\n\n    public convenience init(")]
 runtime_models = (APP / "Services/AgentRuntime/AgentRuntimeModels.swift").read_text()
 origin_model = block(runtime_models, "struct AgentToolOriginSnapshot:")
 session_source = (APP / "Services/VoiceAgentSession.swift").read_text()
@@ -83,8 +85,18 @@ enum OverpassService {
 // ENRICHMENT_RADII
 enum Authorization { case notDetermined, denied, authorizedWhenInUse, authorizedAlways }
 @MainActor final class LocationService {
+    struct ForegroundFix {
+        enum Quality { case reliable }
+        var location: CLLocation
+        let quality: Quality = .reliable
+    }
     var authorizationStatus = Authorization.notDetermined
     var currentLocation: CLLocation?
+    func foregroundFix() -> ForegroundFix? {
+        guard [.authorizedWhenInUse, .authorizedAlways].contains(authorizationStatus),
+              let currentLocation, CLLocationCoordinate2DIsValid(currentLocation.coordinate) else { return nil }
+        return ForegroundFix(location: currentLocation)
+    }
 }
 @MainActor final class MapKitPOIService {
     struct Request { let query: String; let coordinate: CLLocationCoordinate2D; let radius: Int }
@@ -105,6 +117,7 @@ enum Authorization { case notDetermined, denied, authorizedWhenInUse, authorized
     var selectedCity: String? = nil
     var cityPickedExplicitlyThisSession = false
     var lastVisibleMapCenter: CLLocationCoordinate2D? = nil
+    var workspaceViewportUnverified = false
     var customCoordinates: CLLocationCoordinate2D? = nil
     var availableCities: [(code: String, name: String, center: CLLocationCoordinate2D)] = []
     let locationService = LocationService()
@@ -138,8 +151,8 @@ wrapper = r'''
     enum RouterError: Error { case invalidArguments(tool: String, reason: String); case dependencyUnavailable(tool: String, dependency: String, hint: String); case underlying(tool: String, message: String) }
     enum ToolEffect { case experiences([Experience]) }
     var lastEffect: ToolEffect?
-    var isSearchingPlaces = false
-    private lazy var placeSearchService = MapKitPOIService()
+    var placeEvidence: [String: CompanionNearbySearch.VenueEvidence] = [:]
+    // ROUTER_SEARCH_PROPERTIES
     let vm: MapViewModel
     private var mapViewModel: MapViewModel? { vm }
     init(vm: MapViewModel) { self.vm = vm }
@@ -150,8 +163,15 @@ wrapper = r'''
 '''
 cases = r'''
     func search(_ args: String) async throws -> [String: Any] {
-        let json = try await executeSearchPlaces(args: args, isCurrent: { true })
-        return try JSONSerialization.jsonObject(with: Data(json.utf8)) as! [String: Any]
+        try await searchResult(args)
+    }
+    private func searchResult(_ args: String, origin: AgentToolOriginSnapshot? = nil) async throws -> [String: Any] {
+        lastEffect = nil
+        placeEvidence = [:]
+        let result = try await executeSearchPlaces(args: args, isCurrent: { true }, origin: origin)
+        lastEffect = result.effect
+        placeEvidence = result.evidence
+        return try JSONSerialization.jsonObject(with: Data(result.raw.utf8)) as! [String: Any]
     }
     func explore(_ args: String = "{}") async throws -> [String: Any] {
         let json = try await executeExploreNearby(args: args, isCurrent: { true })
@@ -161,8 +181,10 @@ cases = r'''
         let original = VoiceAgentSession.ToolCall(id: "prepared", name: "search_places", argumentsJSON: args)
         let savedOrigin = originForExecution(original)
         let resolved = prepareForExecution(original)
-        let json = try await executeSearchPlaces(args: resolved.argumentsJSON, isCurrent: { true }, origin: savedOrigin)
-        return try JSONSerialization.jsonObject(with: Data(json.utf8)) as! [String: Any]
+        return try await searchResult(resolved.argumentsJSON, origin: savedOrigin)
+    }
+    func foregroundSearch(_ args: String, origin: AgentToolOriginSnapshot) async throws -> [String: Any] {
+        try await searchResult(args, origin: origin)
     }
 }
 @MainActor var failures = 0
@@ -174,7 +196,9 @@ cases = r'''
 @main struct Regression {
     @MainActor static func main() async throws {
         let tokyo = CLLocationCoordinate2D(latitude: 35.6817, longitude: 139.7708)
-        let poi = OverpassService.POI(osmId: 101, name: "Ramen fixture", lat: tokyo.latitude, lon: tokyo.longitude, tags: ["source": "mapkit"])
+        let poi = OverpassService.POI(osmId: 101, name: "Ramen fixture", lat: tokyo.latitude, lon: tokyo.longitude, tags: [
+            "source": "mapkit", "condition_source": "Synthetic opening notice", "open_now": "yes"
+        ])
         let skeleton = AIService.skeletonExperience(from: poi, cityCode: "tokyo")
         check(skeleton.sources.first?.attribution == "Apple Maps", "MapKit result retains Apple Maps provenance")
         check(skeleton.sources.first?.url == nil, "MapKit synthetic id never generates fake OSM node URL")
@@ -200,7 +224,10 @@ cases = r'''
             check(json["found_count"] as? Int == 1 && json["added_count"] as? Int == 1, "found and inserted counts are separate")
             check(json["origin_source"] as? String == "map_viewport", "map scope is labelled, never called current location")
             check(vm.allExperiences.first?.location.coordinates == [tokyo.longitude, tokyo.latitude], "stored coordinates stay GeoJSON longitude/latitude")
-            if case .experiences(let cards) = router.lastEffect { check(cards.first?.title == poi.name, "query result becomes inline card") }
+            if case .experiences(let cards) = router.lastEffect {
+                check(cards.first?.title == poi.name && router.placeEvidence["exp_osm_101"]?.openNow == .yes
+                    && json["condition_source"] == nil, "query result becomes inline card with separate scoped condition evidence")
+            }
             else { check(false, "query result has inline card") }
         }
         do {
@@ -348,7 +375,8 @@ cases = r'''
             vm.locationService.currentLocation = CLLocation(latitude: tokyo.latitude, longitude: tokyo.longitude)
             check(vm.agentSearchOrigin == nil, "unauthorized cached location is not used")
             vm.locationService.authorizationStatus = .authorizedWhenInUse
-            check(vm.agentSearchOrigin?.source == "authorized_location", "authorized valid GPS is a distinct source")
+            check(vm.agentSearchOrigin?.source == "authorized_location" && vm.publicAgentSearchOrigin == nil,
+                "authorized valid GPS is a distinct source, excluded from public map origins")
             vm.locationService.currentLocation = CLLocation(latitude: 91, longitude: 139)
             check(vm.agentSearchOrigin == nil, "invalid GPS coordinate is rejected")
         }
@@ -357,6 +385,32 @@ cases = r'''
             MapKitPOIService.responses = [[poi]]
             let result = try await router.preparedSearch(#"{"query":"ramen","progressive":false}"#)
             check(result["origin_source"] as? String == "map_viewport", "prepared implicit query retains original viewport provenance")
+        }
+        do {
+            let (vm, router) = fixture()
+            let latitude = 22.5431, longitude = 114.0579
+            let origin = AgentToolOriginSnapshot(source: "authorized_location", latitude: latitude, longitude: longitude,
+                interactionRevision: vm.agentSearchInteractionRevision, foregroundExpiresAt: Date().addingTimeInterval(60))
+            vm.selectedCity = "tokyo"
+            vm.locationService.authorizationStatus = .authorizedWhenInUse
+            MapKitPOIService.responses = [[poi]]
+            let result = try await router.foregroundSearch(#"{"query":"restaurant","progressive":false}"#, origin: origin)
+            let request = MapKitPOIService.requests.first
+            check(request?.coordinate.latitude == latitude && request?.coordinate.longitude == longitude, "explicit foreground scope reaches search despite the selected map city")
+            check(result["origin_source"] as? String == "authorized_location", "foreground search reports device provenance")
+        }
+        do {
+            let (vm, router) = fixture()
+            let origin = AgentToolOriginSnapshot(source: "authorized_location", latitude: 22.5431, longitude: 114.0579,
+                interactionRevision: vm.agentSearchInteractionRevision, foregroundExpiresAt: Date().addingTimeInterval(60))
+            vm.locationService.authorizationStatus = .authorizedWhenInUse
+            MapKitPOIService.responses = [[poi]]
+            MapKitPOIService.onRequest = { vm.locationService.authorizationStatus = .denied }
+            do {
+                _ = try await router.foregroundSearch(#"{"query":"restaurant","progressive":false}"#, origin: origin)
+                check(false, "revocation must reject foreground provider results")
+            } catch { check(true, "revocation rejects foreground provider results") }
+            check(vm.allExperiences.isEmpty && router.lastEffect == nil, "revoked foreground results never reach map or cards")
         }
         do {
             let (vm, router) = fixture()
@@ -409,7 +463,8 @@ extension Experience {
 '''
 stubs = stubs.replace("enum ExperienceCategory: String, Sendable { case culture, nature, food, coffee, work, wellness, nightlife, hidden }", "")
 stubs = stubs.replace("// ENRICHMENT_RADII", "enum EnrichmentAgent { " + progressive_radii + " }")
+wrapper = wrapper.replace("    // ROUTER_SEARCH_PROPERTIES", router_properties)
 source.write_text(origin_model + "\n" + tool_call_model + experience_source + fixture_extension + skeleton + "\n}\n" + policy + badge + stubs + origin + "\n}\n" + quality_protocol + filter_source + wrapper[wrapper.index("@MainActor final class VoiceAgentToolRouter"):] + extracted + cases)
-command = ["xcrun", "swiftc", "-parse-as-library", "-strict-concurrency=complete", "-warnings-as-errors", "-module-cache-path", str(artifact / "ModuleCache"), str(source), "-o", str(artifact / "agent-place-search")]
+command = ["xcrun", "swiftc", "-parse-as-library", "-strict-concurrency=complete", "-warnings-as-errors", "-module-cache-path", str(artifact / "ModuleCache"), str(source), str(APP / "Services/CompanionNearbySearch.swift"), "-o", str(artifact / "agent-place-search")]
 subprocess.run(command, check=True)
 subprocess.run([str(artifact / "agent-place-search")], check=True)

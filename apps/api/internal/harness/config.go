@@ -55,6 +55,15 @@ type Config struct {
 	MaxConcurrentUser    int
 	MaxConcurrentTotal   int
 
+	DailyBriefEnabled     bool
+	DailyBriefOverpassURL string
+	DailyBriefWorkerURL   string
+	DailyBriefWorkerToken string
+	DailyBriefAPNsTeam    string
+	DailyBriefAPNsKeyID   string
+	DailyBriefAPNsTopic   string
+	DailyBriefAPNsKey     string
+
 	// Upstream endpoints (overridable in tests; fixed in production).
 	GoogleAuthURL     string
 	GoogleTokenURL    string
@@ -83,6 +92,15 @@ func LoadConfig() (Config, error) {
 		RatePerMin:           getenvInt("HARNESS_RATE_LIMIT_PER_MIN", 6),
 		MaxConcurrentUser:    getenvInt("HARNESS_MAX_CONCURRENT_PER_USER", 2),
 		MaxConcurrentTotal:   getenvInt("HARNESS_MAX_CONCURRENT_TOTAL", 8),
+
+		DailyBriefEnabled:     strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_ENABLED")) == "true",
+		DailyBriefOverpassURL: strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_OVERPASS_URL")),
+		DailyBriefWorkerURL:   strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_WORKER_URL")),
+		DailyBriefWorkerToken: strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_WORKER_TOKEN")),
+		DailyBriefAPNsTeam:    strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_APNS_TEAM")),
+		DailyBriefAPNsKeyID:   strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_APNS_KEY_ID")),
+		DailyBriefAPNsTopic:   strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_APNS_TOPIC")),
+		DailyBriefAPNsKey:     strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_APNS_KEY_BASE64")),
 
 		GoogleAuthURL:     googleAuthURL,
 		GoogleTokenURL:    googleTokenURL,
