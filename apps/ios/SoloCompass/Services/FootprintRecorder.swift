@@ -1178,6 +1178,7 @@ final class FootprintRecorder: NSObject {
     }
 
     private func routesDidClear() {
+        companionVisitAccessRevision &+= 1
         segment = UUID()
         lastPoint = nil
         revision += 1

@@ -1829,7 +1829,8 @@ public final class MapViewModel {
               region.span.latitudeDelta > 0, region.span.longitudeDelta > 0 else { return }
         workspaceViewportUnverified = false
         if userInteraction,
-           lastVisibleMapCenter?.latitude != region.center.latitude || lastVisibleMapCenter?.longitude != region.center.longitude {
+           lastVisibleMapCenter?.latitude != region.center.latitude || lastVisibleMapCenter?.longitude != region.center.longitude
+            || currentSpanLatitudeDelta != region.span.latitudeDelta {
             agentSearchInteractionRevision &+= 1
         }
         if userInteraction { companionSelectedViewport = region.center }

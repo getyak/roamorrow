@@ -221,6 +221,10 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
         fixture.installModel(query: "restaurants", onContinuation: { XCTFail("A superseded map turn must not contact the model again") })
         let old = Task { await fixture.store.send(text: "地图上那片附近有什么好吃的？") }
         await fulfillment(of: [started], timeout: 5)
+        let previousRevision = fixture.map.agentSearchInteractionRevision
+        fixture.map.noteWorkspaceViewport(.init(center: EvaluationFixture.selected,
+            span: .init(latitudeDelta: 0.018, longitudeDelta: 0.018)), userInteraction: true)
+        XCTAssertGreaterThan(fixture.map.agentSearchInteractionRevision, previousRevision)
         fixture.map.noteWorkspaceViewport(.init(center: .init(latitude: 38.7443, longitude: -9.1467),
             span: .init(latitudeDelta: 0.03, longitudeDelta: 0.03)), userInteraction: true)
         let pending = try XCTUnwrap(release)
