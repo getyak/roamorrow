@@ -201,6 +201,8 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: SoloCompass/Tests
+      - path: ../agent-worker/x03-scenarios.json
+        buildPhase: resources
     resources:
       - path: SoloCompass/Resources/Configuration.storekit
         buildPhase: resources
@@ -234,6 +236,7 @@ targets:
       - path: SoloCompass/Tests/CompanionRouteSessionTests.swift
       - path: SoloCompass/Tests/CompanionHomeCommitmentTests.swift
       - path: SoloCompass/Tests/CompanionHomeAgentSourceTests.swift
+      - path: SoloCompass/Tests/DailyBriefRuntimeComparisonTests.swift
       - path: SoloCompass/Tests/CompanionHomeV4ContinuityTests.swift
       - path: SoloCompass/Tests/MapWorkspaceBrowsingTests.swift
       - path: SoloCompass/Tests/AIServiceStreamingTests.swift
@@ -261,6 +264,8 @@ targets:
       - path: SoloCompass/Tests/RecallMemoryToolTests.swift
       - path: SoloCompass/Tests/WebSearchServiceTests.swift
       - path: SoloCompass/Tests/WebSearchOutcomeTests.swift
+      - path: ../agent-worker/x03-scenarios.json
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.solocompass.companion-regression-tests

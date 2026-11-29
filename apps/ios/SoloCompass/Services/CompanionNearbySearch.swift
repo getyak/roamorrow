@@ -9,6 +9,12 @@ enum CompanionNearbySearch {
         let longitude: Double
         let expiresAt: Date
         let isApproximate: Bool
+        var horizontalAccuracy: Double?
+
+        var minimumSearchRadius: Int {
+            guard isApproximate, let horizontalAccuracy, horizontalAccuracy.isFinite, horizontalAccuracy > 0 else { return 500 }
+            return Int(min(5_000, max(500, horizontalAccuracy.rounded(.up))))
+        }
 
         func isFresh(at now: Date = Date()) -> Bool {
             latitude.isFinite && (-90...90).contains(latitude)
@@ -20,16 +26,32 @@ enum CompanionNearbySearch {
     struct Constraints {
         let walkingMinutes: Int?
         let asksForOpenNow: Bool
-        let asksForDietaryEvidence: Bool
+        let dietaryRequirements: [String]
+        let excludesYesterdayVisits: Bool
+
+        var hasVenueConditions: Bool { asksForOpenNow || !dietaryRequirements.isEmpty }
+        var needsAssessment: Bool { walkingMinutes != nil || hasVenueConditions || excludesYesterdayVisits }
 
         init(_ text: String) {
             let query = text.lowercased()
             walkingMinutes = Self.minutes(in: query)
             asksForOpenNow = ["现在开门", "现在营业", "还开着", "open now", "currently open"].contains(where: query.contains)
-            asksForDietaryEvidence = ["素食", "纯素", "清真", "无麸质", "vegetarian", "vegan", "halal", "gluten-free"].contains(where: query.contains)
+            var diets: [String] = []
+            if ["纯素", "vegan"].contains(where: query.contains) { diets.append("vegan") }
+            let vegetarianText = query.replacingOccurrences(of: "纯素食", with: "")
+            if ["素食", "vegetarian"].contains(where: vegetarianText.contains) { diets.append("vegetarian") }
+            if ["清真", "halal"].contains(where: query.contains) { diets.append("halal") }
+            if ["无麸质", "gluten-free", "gluten free"].contains(where: query.contains) { diets.append("gluten_free") }
+            dietaryRequirements = diets
+            excludesYesterdayVisits = Self.excludesYesterdayVisits(in: query)
         }
 
-        var needsUnavailableEvidence: Bool { asksForOpenNow || asksForDietaryEvidence }
+        static func excludesYesterdayVisits(in query: String) -> Bool {
+            let chinese = #"昨天(?:我)?(?:没(?:有)?|未)(?:去过|到访过)(?!的不是)"#
+            let english = #"\b(?:didn['’]t visit|did not visit|haven['’]t visited|have not visited|not visited|didn['’]t go to) yesterday\b"#
+            return query.range(of: chinese, options: .regularExpression) != nil
+                || query.range(of: english, options: .regularExpression) != nil
+        }
 
         private static func minutes(in query: String) -> Int? {
             let patterns = [
@@ -58,6 +80,40 @@ enum CompanionNearbySearch {
         }
     }
 
+    enum ConditionStatus: String {
+        case yes, no, unknown
+    }
+
+    struct VenueEvidence {
+        let source: String
+        let openNow: ConditionStatus
+        let dietary: [String: ConditionStatus]
+
+        init?(tags: [String: String]) {
+            guard let source = tags["condition_source"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !source.isEmpty, source.count <= 200 else { return nil }
+            self.source = source
+            self.openNow = tags["open_now"].flatMap(ConditionStatus.init(rawValue:)) ?? .unknown
+            self.dietary = ["vegan", "vegetarian", "halal", "gluten_free"].reduce(into: [:]) { evidence, requirement in
+                evidence[requirement] = tags["diet:\(requirement)"].flatMap(ConditionStatus.init(rawValue:))
+            }
+        }
+    }
+
+    static func requestsPublicMapArea(_ text: String) -> Bool {
+        let query = text.lowercased()
+        let chinese = ["地图上那", "地图上的那", "地图这片", "地图上这", "地图选区", "地图上选的", "选中的区域"]
+        let english = #"\b(?:on (?:the|this) map|(?:map|selected) (?:area|viewport|region)|map selection)\b"#
+        return chinese.contains(where: query.contains) || query.range(of: english, options: .regularExpression) != nil
+    }
+
+    static func namesWalkingOrigin(_ query: String) -> Bool {
+        let chinese = #"(?:从|由)\s*(?!(?:我(?:这里|的位置)|这里)(?:出发|步行|走路))[^，。！？；,.!?;]{1,50}?(?:步行|走路)"#
+        let english = #"\b(?:walk(?:ing)?\s+(?:of|from|starting (?:at|from))|walk\s+of)\s+(?!(?:me|here|my (?:current )?location)\b)(?=\p{L})"#
+        return query.range(of: chinese, options: .regularExpression) != nil
+            || query.range(of: english, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     static func requestsCurrentLocation(_ text: String) -> Bool {
         var query = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty, !["地图", "选区"].contains(where: query.contains),
@@ -70,7 +126,13 @@ enum CompanionNearbySearch {
         let placeQuery = placeWords.contains(where: query.contains)
             || query.range(of: #"\b(?:what|where|find|look for|recommend|search|food|eat|restaurant|cafe|coffee|shop|park|bookstore)s?\b"#,
                            options: .regularExpression) != nil
-        guard placeQuery else { return false }
+        guard placeQuery, !namesWalkingOrigin(query) else { return false }
+        let constraints = Constraints(query)
+        if constraints.excludesYesterdayVisits, constraints.walkingMinutes != nil,
+           query.range(of: #"^(?:(?:我)?昨天|(?:find |recommend )?(?:nearby )?(?:cafés?|cafes?|restaurants?) (?:i|that i)\b)"#,
+                       options: .regularExpression) != nil {
+            return true
+        }
         let politePrefixes = ["请问", "请", "帮我", "我想知道", "给我推荐", "推荐", "找找", "找", "看看", "查一下"]
         while let prefix = politePrefixes.first(where: query.hasPrefix) {
             query.removeFirst(prefix.count)
@@ -84,7 +146,7 @@ enum CompanionNearbySearch {
         return query.range(of: #"\b(?:near me|around me|around here|nearby)\b"#, options: .regularExpression) != nil
     }
 
-    static func boundedArguments(_ raw: String) -> String? {
+    static func boundedArguments(_ raw: String, minimumRadius: Int = 500) -> String? {
         guard var arguments = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
               let query = arguments["query"] as? String,
               !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -94,7 +156,7 @@ enum CompanionNearbySearch {
               CFGetTypeID(numericRadius) != CFBooleanGetTypeID(),
               numericRadius.doubleValue.isFinite,
               numericRadius.doubleValue.rounded() == numericRadius.doubleValue else { return nil }
-        arguments["radius_meters"] = Int(min(5_000, max(500, numericRadius.doubleValue)))
+        arguments["radius_meters"] = Int(min(5_000, max(Double(minimumRadius), numericRadius.doubleValue)))
         arguments["progressive"] = false
         guard let encoded = try? JSONSerialization.data(withJSONObject: arguments, options: [.sortedKeys]) else { return nil }
         return String(decoding: encoded, as: UTF8.self)

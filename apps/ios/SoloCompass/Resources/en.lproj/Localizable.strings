@@ -3758,6 +3758,12 @@
 "companion.nearby.walkUnverified" = "I couldn’t verify a place within your walking limit. Try a longer walk or choose an area on the map.";
 "companion.nearby.unverifiedCandidates" = "These are potential options from the map. Check with the venue to confirm opening hours or dietary requirements.";
 "companion.nearby.walkingWithin" = "Map routes estimate these places are within a %d-minute walk. Tap a card to see it on the map.";
+"companion.nearby.mapUnavailable" = "Choose an area on the map so I can search it.";
+"companion.nearby.selectedMap" = "These results come from the selected map area.";
+"companion.nearby.conditionsUnverified" = "I couldn’t verify a place that meets your requirements. Try another area or check opening and dietary details with the venue.";
+"companion.nearby.conditionsVerified" = "Venue information indicates these places meet your requirements.";
+"companion.nearby.footprintUnavailable" = "I couldn’t read yesterday’s footprints to check which places you visited.";
+"companion.nearby.footprintPartial" = "I excluded places confirmed by yesterday’s footprints. The record has limited coverage, so you may have visited other places too.";
 
 /* Daily travel brief */
 "dailyBrief.title" = "Travel Brief";
@@ -3815,6 +3821,9 @@
 "dailyBrief.deleteTitle" = "Delete this daily task?";
 "dailyBrief.deleteDetail" = "Previously generated briefs stay in history.";
 "dailyBrief.coverageNoSyncedVisits" = "No synced stops were available for yesterday. This can include unsynced activity.";
+"dailyBrief.coverageNoServerEvidence" = "The server has no recorded stops or sync confirmation for yesterday.";
+"dailyBrief.coverageSyncPending" = "A device reported that its Footprints for this day are still syncing.";
+"dailyBrief.coverageSyncedEmpty" = "A device reported its journal synced. The server has no recorded stops for this day.";
 "dailyBrief.cafeSourceUnavailable" = "The café source was unavailable for this brief.";
 "dailyBrief.cafeNeedsDestination" = "Choose a recommendation city to get café options.";
 "dailyBrief.cafeDestinationNeedsDetail" = "Specify the city and region to find matching cafés.";

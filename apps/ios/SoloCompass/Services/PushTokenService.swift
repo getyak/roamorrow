@@ -87,16 +87,31 @@ public final class PushTokenService {
     /// (e.g. on a warm launch). No prompt is shown if the user previously
     /// granted permission. Does nothing when push is not authorized.
     public func registerIfAuthorized() async {
-        let settings = await center.notificationSettings()
-        guard settings.authorizationStatus == .authorized else {
-            if let owner = dailyBriefOptedInOwner {
-                dailyBriefDelivery = .denied
-                await removeDailyBriefDevice(owner)
-            }
-            return
+        let status = await center.notificationSettings().authorizationStatus
+        isRegistered = status == .authorized
+        if let owner = dailyBriefOptedInOwner {
+            guard await reconcileDailyBriefAuthorization(status, owner: owner, revoke: removeDailyBriefDevice),
+                  dailyBriefOptedInOwner == owner else { return }
         }
-        isRegistered = true
+        guard isRegistered else { return }
         registerForRemoteNotifications()
+    }
+
+    /// Refresh the OS setting and renew the server lease through a fresh APNs callback.
+    func refreshDailyBriefRegistration() async {
+        guard dailyBriefOptedInOwner != nil else { return }
+        await registerIfAuthorized()
+    }
+
+    func reconcileDailyBriefAuthorization(_ status: UNAuthorizationStatus, owner: String,
+                                          revoke: (String) async -> Void) async -> Bool {
+        guard status == .authorized else {
+            dailyBriefDelivery = .denied
+            await revoke(owner)
+            return false
+        }
+        dailyBriefDelivery = .waitingForDevice
+        return true
     }
 
     /// Triggers the APNs handshake. The OS responds asynchronously via the

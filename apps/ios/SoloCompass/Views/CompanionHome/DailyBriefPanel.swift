@@ -453,8 +453,9 @@ private struct DailyBriefReportScreen: View {
             if !report.destination.isEmpty { Text(report.destination) }
         }
         Section(dailyBriefText("yesterday") + " " + report.content.yesterday.date) {
-            Text(dailyBriefText(coverageKey(report.content)))
-                .font(.subheadline).foregroundStyle(.secondary)
+            ForEach(report.content.footprintCoverageKeys, id: \.self) { key in
+                Text(dailyBriefText(key)).font(.subheadline).foregroundStyle(.secondary)
+            }
             ForEach(Array(report.content.yesterday.visits.enumerated()), id: \.offset) { _, visit in
                 visitRow(visit, timeZone: report.timeZone)
             }
@@ -501,16 +502,6 @@ private struct DailyBriefReportScreen: View {
                 Text(times.joined(separator: " – ") + " · " + dailyBriefText("estimated"))
                     .font(.footnote).foregroundStyle(.secondary)
             }
-        }
-    }
-
-    private func coverageKey(_ content: DailyBriefReport.Content) -> String {
-        if content.missing.contains("footprints_opt_out") { return "coverageNotRequested" }
-        if content.missing.contains("footprints_no_synced_visits") { return "coverageNoSyncedVisits" }
-        switch content.yesterday.coverage {
-        case "complete": return "coverageComplete"
-        case "partial": return "coveragePartial"
-        default: return "coverageUnknown"
         }
     }
 

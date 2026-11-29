@@ -17,7 +17,21 @@ import (
 	"github.com/getyak/solo-compass/api/migrate"
 )
 
-func TestPostgresDailyBriefS01S04RunsFromAuthenticatedSchedule(t *testing.T) {
+const (
+	dailyBriefFixtureToken = "daily-brief-fixture"
+	dailyBriefOtherToken   = "daily-brief-other"
+)
+
+type dailyBriefPostgresFixture struct {
+	t            *testing.T
+	db           *sql.DB
+	h            *testHarness
+	owner, other string
+	clock        time.Time
+}
+
+func newDailyBriefPostgresFixture(t *testing.T) *dailyBriefPostgresFixture {
+	t.Helper()
 	dsn := os.Getenv("DAILY_BRIEF_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("requires dedicated Daily Brief PostgreSQL")
@@ -32,38 +46,66 @@ func TestPostgresDailyBriefS01S04RunsFromAuthenticatedSchedule(t *testing.T) {
 		t.Fatal("could not open dedicated database")
 	}
 	t.Cleanup(func() { _ = db.Close() })
+	var database string
+	if err := db.QueryRow("SELECT current_database()").Scan(&database); err != nil ||
+		"/"+database != parsed.Path {
+		t.Fatal("could not verify dedicated database identity")
+	}
 	if err := migrate.Run(db, "../../migrations/harness"); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	owner := fmt.Sprintf("daily-brief-eval-api-%d", time.Now().UnixNano())
-	t.Cleanup(func() {
-		tx, err := db.BeginTx(context.Background(), nil)
-		if err == nil {
-			defer tx.Rollback()
-			err = dailybrief.ClearOwner(context.Background(), tx, owner, time.Now())
+	other := owner + "-other"
+	for _, id := range []string{owner, other} {
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			tx, err := db.BeginTx(ctx, nil)
 			if err == nil {
-				_, err = tx.Exec("DELETE FROM harness.daily_brief_privacy WHERE owner_id=$1", owner)
+				defer tx.Rollback()
+				err = dailybrief.ClearOwner(ctx, tx, id, time.Now())
+				if err == nil {
+					_, err = tx.ExecContext(ctx, "DELETE FROM harness.daily_brief_privacy WHERE owner_id=$1", id)
+				}
+				if err == nil {
+					err = tx.Commit()
+				}
 			}
-			if err == nil {
-				err = tx.Commit()
+			if err != nil {
+				t.Error("could not clean test owner")
 			}
-		}
-		if err != nil {
-			t.Error("could not clean test owner")
-		}
-	})
+		})
+	}
 
 	h := newTestHarness(t)
-	h.auth("daily-brief-fixture", owner, "fixture@example.test")
-	h.auth("daily-brief-other", owner+"-other", "other@example.test")
-	clock := time.Date(2026, 11, 29, 0, 59, 59, 0, time.UTC)
-	h.srv.now = func() time.Time { return clock }
+	h.auth(dailyBriefFixtureToken, owner, "fixture@example.test")
+	h.auth(dailyBriefOtherToken, other, "other@example.test")
+	fixture := &dailyBriefPostgresFixture{
+		t: t, db: db, h: h, owner: owner, other: other,
+		clock: time.Date(2026, 11, 29, 0, 59, 59, 0, time.UTC),
+	}
+	h.srv.now = func() time.Time { return fixture.clock }
 	h.srv.cfg.DailyBriefEnabled = true
 	h.srv.store = NewPostgresStore(db)
 	h.srv.initDailyBrief()
 	h.srv.dailyBriefCafes = dailyBriefCafeFunc(func(context.Context, string) ([]dailyBriefCafe, error) {
 		return nil, errDailyBriefOverpass
 	})
+	return fixture
+}
+
+func (f *dailyBriefPostgresFixture) request(method, suffix, token string, body any, status int) string {
+	f.t.Helper()
+	response := doJSON(f.t, f.h, method, dailyBriefPath+suffix, token, body)
+	if response.Code != status {
+		f.t.Fatalf("%s %s = %d, expected %d (%s)", method, suffix, response.Code, status, response.Body)
+	}
+	return response.Body.String()
+}
+
+func TestPostgresDailyBriefS01S04RunsFromAuthenticatedSchedule(t *testing.T) {
+	f := newDailyBriefPostgresFixture(t)
+	h, db, owner := f.h, f.db, f.owner
 	var notifications int
 	h.srv.dailyBrief.push = func(ctx context.Context, delivery dailybrief.Delivery) briefPushOutcome {
 		report, err := h.srv.dailyBrief.store.GetReport(ctx, owner, delivery.ReportID)
@@ -76,11 +118,7 @@ func TestPostgresDailyBriefS01S04RunsFromAuthenticatedSchedule(t *testing.T) {
 
 	send := func(method, suffix string, body any, status int) string {
 		t.Helper()
-		response := doJSON(t, h, method, dailyBriefPath+suffix, "daily-brief-fixture", body)
-		if response.Code != status {
-			t.Fatalf("%s %s = %d, expected %d (%s)", method, suffix, response.Code, status, response.Body)
-		}
-		return response.Body.String()
+		return f.request(method, suffix, dailyBriefFixtureToken, body, status)
 	}
 	send(http.MethodPut, "/schedules/"+dailyBriefTestID, map[string]any{
 		"expectedRevision": 0, "localTime": "09:00", "timeZone": "Asia/Shanghai",
@@ -97,7 +135,7 @@ func TestPostgresDailyBriefS01S04RunsFromAuthenticatedSchedule(t *testing.T) {
 	if got := send(http.MethodGet, "/reports", nil, http.StatusOK); got != `{"reports":[]}` {
 		t.Fatalf("report ran early: %s", got)
 	}
-	clock = clock.Add(time.Second)
+	f.clock = f.clock.Add(time.Second)
 	for range 2 {
 		if err := h.srv.dailyBrief.generate(ctx); err != nil {
 			t.Fatal(err)
@@ -117,9 +155,7 @@ func TestPostgresDailyBriefS01S04RunsFromAuthenticatedSchedule(t *testing.T) {
 		!strings.Contains(string(report.Content), "cafe_provider_unavailable") {
 		t.Fatalf("provider outage was not reflected in the committed report: %v", err)
 	}
-	if got := doJSON(t, h, http.MethodGet, dailyBriefPath+"/reports/"+report.ID, "daily-brief-other", nil).Code; got != 404 {
-		t.Fatalf("foreign read status = %d", got)
-	}
+	f.request(http.MethodGet, "/reports/"+report.ID, dailyBriefOtherToken, nil, http.StatusNotFound)
 	send(http.MethodGet, "/reports/"+report.ID, nil, http.StatusOK)
 
 	manualID := "23EDB67D-A5DA-4E51-8907-552C19DEE22C"
@@ -134,7 +170,7 @@ func TestPostgresDailyBriefS01S04RunsFromAuthenticatedSchedule(t *testing.T) {
 	manualInput["destination"] = "Tokyo"
 	send(http.MethodPost, "/reports", manualInput, http.StatusConflict)
 
-	clock = clock.AddDate(0, 0, 1)
+	f.clock = f.clock.AddDate(0, 0, 1)
 	temporaryError := errors.New("synthetic generation interruption")
 	h.srv.dailyBrief.build = func(context.Context, string, string, string, string, bool) (json.RawMessage, error) {
 		return nil, temporaryError

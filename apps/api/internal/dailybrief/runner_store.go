@@ -167,9 +167,10 @@ func (s Store) Complete(ctx context.Context, occurrence Occurrence, content json
 	}
 	if occurrence.Notify {
 		_, err = tx.ExecContext(ctx, `INSERT INTO harness.daily_brief_outbox
-			(owner_id,report_id,device_id,schedule_revision,status,available_at,expires_at)
-			SELECT $1,$2,d.id,$3,'pending',$4,$5 FROM harness.daily_brief_devices d
-			WHERE d.owner_id=$1 AND d.enabled ORDER BY d.updated_at DESC,d.id LIMIT $6`,
+			(owner_id,report_id,device_id,device_binding_id,schedule_revision,status,available_at,expires_at)
+			SELECT $1,$2,d.id,d.binding_id,$3,'pending',$4,$5 FROM harness.daily_brief_devices d
+			WHERE d.owner_id=$1 AND d.enabled AND d.binding_expires_at>$4
+			ORDER BY d.updated_at DESC,d.id LIMIT $6`,
 			occurrence.OwnerID, report.ID, occurrence.Revision, now, occurrence.DueAt.Add(LateWindow), deviceLimit)
 		if err != nil {
 			return Report{}, err

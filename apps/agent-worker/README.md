@@ -19,5 +19,15 @@ must be an owner-only directory.
 `npm test` checks the HTTP contract and the SDK launch policy with fixtures. `npm run test:runtime`
 boots the pinned SDK and runtime against a synthetic Messages API stream.
 
+`npm run test:x03` starts a fresh pinned DSH subprocess for each paired nearby, morning café brief,
+and constrained search fixture. Its only model-visible tool is the local MCP projection of
+`search_places`. Each result includes the observed tool calls and grounded card IDs. The
+scripted Messages provider has zero billing and no tokenizer. DSH first-card timing runs
+from the cold SDK call to the return of renderable IDs. The morning case exercises the café
+selection part of the brief. Set `X03_REPORT` to write the metric rows as JSON. To replay
+the native enhanced tool evidence through MCP, supply `X03_NATIVE_RECEIPTS` with the JSON
+array of the three synthetic `X03_RECEIPT` objects printed by the Swift pairing test. Replay
+rows count one MCP call and zero additional place, footprint and route provider reads.
+
 [Pinned SDK interface](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/sdk/client/README.md) ·
 [DeepSeek Messages API](https://api-docs.deepseek.com/guides/anthropic_api/)

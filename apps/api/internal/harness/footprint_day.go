@@ -104,7 +104,11 @@ func (s *Server) readFootprintDay(ctx context.Context, db *sql.DB, owner string,
 		"coverage": coverage, "latest_received_at": latestReceived, "next_cursor": nextCursor}, nil
 }
 
-func queryFootprintDayVisits(ctx context.Context, db *sql.DB, owner string, input footprintDayQuery,
+type footprintDayQuerier interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func queryFootprintDayVisits(ctx context.Context, db footprintDayQuerier, owner string, input footprintDayQuery,
 	start, end time.Time, detailed bool) ([]footprintDayVisit, *time.Time, *string, error) {
 	if input.Limit == 0 {
 		input.Limit = 50

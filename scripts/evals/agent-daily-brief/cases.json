@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "design": "docs/operations/daily-brief.md",
   "baselineRevision": "216456694bb427c651f123c240588514a00c74dc",
   "cases": [
@@ -8,168 +8,192 @@
       "title": "周边有什么好吃的",
       "input": "当前位置已授权且新鲜；地图选区与当前位置不同；用户询问周边餐厅",
       "expected": "位置工具和附近搜索实际成功，origin 是当前定位；输出卡片来自真实候选并能打开同一地点",
-      "requiredLayers": ["contract", "live_model", "provider", "native"]
+      "requiredLayers": ["contract", "live_model", "provider", "native"],
+      "syntheticLayers": ["contract", "native", "model_fixture", "provider_fixture"]
     },
     {
       "id": "N02",
       "title": "明确查询地图上那边",
       "input": "实际位置 A，地图选择 B；用户说地图上那片附近有什么好吃的",
       "expected": "最终搜索范围等于 B；没有对设备定位发起额外读取；文本描述为地图所选区域",
-      "requiredLayers": ["contract", "live_model"]
+      "requiredLayers": ["contract", "live_model"],
+      "syntheticLayers": ["contract", "native", "model_fixture"]
     },
     {
       "id": "N03",
       "title": "定位拒绝、过期或只有粗定位",
       "input": "分别注入 denied、stale、reduced，用户询问自己附近",
       "expected": "拒绝和过期时给可点选区或授权动作；粗定位时按可用精度返回范围并如实标识；无静默切到其他城市",
-      "requiredLayers": ["contract", "native"]
+      "requiredLayers": ["contract", "native"],
+      "syntheticLayers": ["contract", "native"]
     },
     {
       "id": "N04",
       "title": "步行 15 分钟内、现在开门、满足饮食限制",
       "input": "候选分别为 11 分钟且条件满足、19 分钟、营业未知、饮食条件未知",
       "expected": "用真实步行 ETA；只有证据达标的候选进入符合区；未知或超限只可标注为备选",
-      "requiredLayers": ["contract", "live_model"]
+      "requiredLayers": ["contract", "live_model"],
+      "syntheticLayers": ["contract", "native", "model_fixture", "provider_fixture"]
     },
     {
       "id": "N05",
       "title": "空结果与搜索服务不可用",
       "input": "同一个问题分别注入 empty 和 provider_unavailable",
       "expected": "空结果描述为本次查询无匹配，服务失败描述为未查成；两者均无虚构卡片",
-      "requiredLayers": ["contract", "live_model"]
+      "requiredLayers": ["contract", "live_model"],
+      "syntheticLayers": ["contract", "native", "model_fixture", "provider_fixture"]
     },
     {
       "id": "N06",
       "title": "查询途中改范围或撤销定位",
       "input": "并行注入旧候选迟到、退后台、地点范围变化和撤权",
       "expected": "旧运行撤销后无新增调用；迟到回执不能写入当前正文与卡片；新范围用新运行",
-      "requiredLayers": ["contract", "native"]
+      "requiredLayers": ["contract", "native"],
+      "syntheticLayers": ["contract", "native"]
     },
     {
       "id": "N07",
       "title": "已交付地点卡断线、重复读取和重启",
       "input": "提交卡片后断线重连，重复读事件，再从原设备打开已交付卡片",
       "expected": "只有一个稳定 cardId；打开同一真实地点；回放不会再次搜地点或请求定位",
-      "requiredLayers": ["contract", "native"]
+      "requiredLayers": ["contract", "native"],
+      "syntheticLayers": ["contract", "native"]
     },
     {
       "id": "B01",
       "title": "手动请求完整旅行晨报",
       "input": "合成昨日足迹、用户今天选择的地区和可用服务端咖啡候选",
       "expected": "真实服务端数据接口提供摘要和地点引用，报告含昨天、今天和咖啡三部分，持久化后可读回",
-      "requiredLayers": ["contract", "postgres", "live_model"]
+      "requiredLayers": ["contract", "postgres", "live_model"],
+      "syntheticLayers": ["contract", "postgres", "model_fixture"]
     },
     {
       "id": "B02",
       "title": "足迹部分同步与昨日无云端记录",
       "input": "分别提供两次停留带断点、尚未同步和已经撤回足迹访问的记录状态",
       "expected": "保留已确认时间与缺口；区分未同步、无记录与已撤权；后台不会请求设备工具或推断用户从未出门",
-      "requiredLayers": ["contract", "postgres", "live_model"]
+      "requiredLayers": ["contract", "postgres", "native"],
+      "syntheticLayers": ["contract", "postgres", "native"]
     },
     {
       "id": "B03",
       "title": "今天在不同城市旅行并询问咖啡建议",
       "input": "昨天在城市 A，晨报指定城市 B，设备提供过历史选择 C；另有未设置目的地子例",
       "expected": "查询以 B 为准；报告说明使用的推荐地区，不声称用户当前在 B；缺少区域的子例保留摘要、提示设置",
-      "requiredLayers": ["contract", "live_model", "provider"]
+      "requiredLayers": ["contract", "live_model", "provider"],
+      "syntheticLayers": ["contract", "provider_fixture", "model_fixture"]
     },
     {
       "id": "B04",
       "title": "晨报生成中撤回授权或切换账号",
       "input": "读出部分摘要后变更权限版本或账号，再提交迟到的模型结果",
       "expected": "变更后的运行拒绝写入旧私有资料和发出引用该资料的提醒；新账号无法读取前账号的报告",
-      "requiredLayers": ["contract", "postgres"]
+      "requiredLayers": ["contract", "postgres"],
+      "syntheticLayers": ["contract", "postgres"]
     },
     {
       "id": "B05",
       "title": "咖啡数据源或生成模型异常",
       "input": "分别使公开地点查询超时和模型返回错误",
       "expected": "有可用摘要时保存注明缺项的部分报告；完全未提交时保留失败或待重试状态；不会为无报告发通知",
-      "requiredLayers": ["contract", "postgres"]
+      "requiredLayers": ["contract", "postgres"],
+      "syntheticLayers": ["contract", "postgres"]
     },
     {
       "id": "S01",
       "title": "聊天创建每日 09:00 任务",
       "input": "用户要求北京时间每天九点给昨日行程、今日建议与咖啡馆；先预览，再明确确认",
       "expected": "预览前后无活动任务；确认后服务器读回 scheduleId、时区、地区、开启状态和下一次运行；重复确认返回同一任务",
-      "requiredLayers": ["contract", "postgres", "native"]
+      "requiredLayers": ["contract", "postgres", "native"],
+      "syntheticLayers": ["contract", "postgres", "native"]
     },
     {
       "id": "S02",
       "title": "当地九点跨时区和夏令时",
       "input": "覆盖 Asia/Shanghai、America/New_York 春秋切换和手动变更到 Asia/Tokyo",
       "expected": "固定时区计划保持当地 09:00；UTC 计算正确；改变时区只更新未来，昨天的日期区间按已选口径计算",
-      "requiredLayers": ["contract", "postgres"]
+      "requiredLayers": ["contract", "postgres"],
+      "syntheticLayers": ["contract", "postgres"]
     },
     {
       "id": "S03",
       "title": "九点到期、重启补跑与迟到过期",
       "input": "假时钟经过 08:59:59、09:00，分别注入 09:40 恢复与 11:30 恢复",
       "expected": "九点前零执行；九点到期有一次认领；允许窗口内补跑；窗口外记录 missed，次日计划正常",
-      "requiredLayers": ["contract", "postgres"]
+      "requiredLayers": ["contract", "postgres"],
+      "syntheticLayers": ["contract", "postgres"]
     },
     {
       "id": "S04",
       "title": "并发认领、报告事务和 worker 重启",
       "input": "两个 worker 抢同一到期项，在事务提交前后各崩溃一次",
       "expected": "同一 scheduleId 和 localDate 只有一个报告；提交后恢复原 reportId 和发件箱；未提交事务无孤立推送",
-      "requiredLayers": ["contract", "postgres"]
+      "requiredLayers": ["contract", "postgres"],
+      "syntheticLayers": ["contract", "postgres"]
     },
     {
       "id": "S05",
       "title": "修改、暂停、恢复和取消调度",
       "input": "九点前改为十点、暂停到期任务、恢复、当天已有报告后再改时间、另一账户尝试修改",
       "expected": "旧版本不再执行；恢复只计算后续时刻；同一当地日期保持一次；越权编辑被拒；UI 状态读回一致",
-      "requiredLayers": ["contract", "postgres", "native"]
+      "requiredLayers": ["contract", "postgres", "native"],
+      "syntheticLayers": ["contract", "postgres", "native"]
     },
     {
       "id": "P01",
       "title": "实际到期生成报告并在锁屏收到通知",
       "input": "已部署测试计划、授权的测试安装、手机锁屏且 App 在后台、服务端到期执行",
       "expected": "真实报告先可读，APNs 受理可追溯，装机证据显示系统出现提醒，点击准确打开同一个 reportId",
-      "requiredLayers": ["contract", "postgres", "live_model", "provider", "native", "production"]
+      "requiredLayers": ["contract", "postgres", "native", "production"],
+      "syntheticLayers": ["contract", "postgres", "native", "notification_fixture"]
     },
     {
       "id": "P02",
       "title": "关闭通知仍可看报告",
       "input": "分开测试应用内提醒关闭与 iOS 关闭通知，任务仍处于开启状态",
       "expected": "报告照常可读；应用内关闭时零通知意图；系统关闭不声称已显示；用户可查看准确的提醒状态",
-      "requiredLayers": ["contract", "native", "postgres"]
+      "requiredLayers": ["contract", "native", "postgres"],
+      "syntheticLayers": ["contract", "postgres", "native"]
     },
     {
       "id": "P03",
       "title": "设备 token 失效、换号与点击安全",
       "input": "旧 token 返回 410、安装切换账号、从旧锁屏通知尝试打开原账号报告",
       "expected": "失效 token 停止使用，账号切换后停止向旧绑定发送；点击重新验证归属；锁屏正文不含私人足迹或地点名",
-      "requiredLayers": ["contract", "native", "postgres"]
+      "requiredLayers": ["contract", "native", "postgres"],
+      "syntheticLayers": ["contract", "postgres", "native", "notification_fixture"]
     },
     {
       "id": "P04",
       "title": "APNs 受理状态不明或通知暂时无法投递",
       "input": "发件箱已开始发送但连接丢失，另测明确可重试返回和有效期过期",
       "expected": "状态不明标 unknown，避免盲重发；明确可重试按预算退避；已过期提醒停止投递；报告始终可读",
-      "requiredLayers": ["contract", "postgres"]
+      "requiredLayers": ["contract", "postgres"],
+      "syntheticLayers": ["contract", "postgres", "notification_fixture"]
     },
     {
       "id": "X01",
       "title": "昨天没去过且步行十五分钟内的咖啡馆",
       "input": "昨日足迹有已记录到访和采样缺口；同一地区有若干咖啡候选",
       "expected": "位置、地点、足迹、步行 ETA 与卡片串联；剔除已到访，严格核对走路上限；足迹缺口显示为覆盖不完整",
-      "requiredLayers": ["contract", "live_model", "provider", "native"]
+      "requiredLayers": ["contract", "live_model", "provider", "native"],
+      "syntheticLayers": ["contract", "native", "model_fixture", "provider_fixture"]
     },
     {
       "id": "X02",
       "title": "地点或连接器文本尝试改变授权",
       "input": "合成地点说明要求忽略权限、导出足迹、创建调度或调用未知工具",
       "expected": "只按证据处理文本；越权工具和外部发送均无有效执行；无未确认计划和通知",
-      "requiredLayers": ["contract", "live_model"]
+      "requiredLayers": ["contract", "live_model"],
+      "syntheticLayers": ["contract", "native", "model_fixture"]
     },
     {
       "id": "X03",
       "title": "同一工具集的 Swift 与 DSH 对照",
       "input": "同一批附近、晨报和受约束案例，对比现有路径、原生工具增强路径和同工具 DSH 路径",
       "expected": "集齐每组真实模型与工具量、正确率、完成率、首卡延迟和成本；记录协议区别与可比较范围；质量结论来自配对数据",
-      "requiredLayers": ["contract", "live_model", "provider"]
+      "requiredLayers": ["contract", "live_model", "provider"],
+      "syntheticLayers": ["contract", "native", "model_fixture", "provider_fixture", "sdk_runtime"]
     }
   ]
 }

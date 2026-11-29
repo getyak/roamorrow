@@ -332,14 +332,18 @@ func (s *dailyBriefService) deliver(ctx context.Context) error {
 	if err != nil || delivery == nil {
 		return err
 	}
+	now = s.now()
 	active, err := s.store.DeliveryActive(ctx, *delivery, now)
 	if err != nil {
 		return err
 	}
-	if !active {
+	now = s.now()
+	if !active || !now.Before(delivery.ExpiresAt) {
 		return s.store.FinishDelivery(ctx, *delivery, dailybrief.DeliverySkipped, now, nil)
 	}
-	outcome := s.push(ctx, *delivery)
+	sendContext, cancel := context.WithTimeout(ctx, delivery.ExpiresAt.Sub(now))
+	outcome := s.push(sendContext, *delivery)
+	cancel()
 	now = s.now()
 	var retryAt *time.Time
 	if outcome.state == dailybrief.DeliveryPending {

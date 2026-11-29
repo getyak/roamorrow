@@ -3769,6 +3769,12 @@
 "companion.nearby.walkUnverified" = "这次没能核实符合步行时限的地点。可以放宽时间或在地图上换一个搜索范围。";
 "companion.nearby.unverifiedCandidates" = "这些是地图上的备选地点。营业状态或饮食条件还没核实，去之前请向店家确认。";
 "companion.nearby.walkingWithin" = "这些地点的地图路线估计在步行 %d 分钟内。点开卡片可以在地图上查看。";
+"companion.nearby.mapUnavailable" = "请先在地图上选个范围，我就能查询那片区域。";
+"companion.nearby.selectedMap" = "这些结果来自地图所选区域。";
+"companion.nearby.conditionsUnverified" = "这次没能核实有地点满足你要求的条件。可以换个范围，或向店家确认营业与饮食信息。";
+"companion.nearby.conditionsVerified" = "地点资料显示这些地点符合你要求的条件。";
+"companion.nearby.footprintUnavailable" = "暂时读不到昨天的足迹，无法核对你是否去过这些地点。";
+"companion.nearby.footprintPartial" = "已排除昨天足迹里确认到访的地点。足迹可能有缺口，其他地点也可能去过。";
 
 /* Daily travel brief */
 "dailyBrief.title" = "旅行晨报";
@@ -3826,6 +3832,9 @@
 "dailyBrief.deleteTitle" = "删除这个每日任务？";
 "dailyBrief.deleteDetail" = "已生成的晨报仍可在历史中查看。";
 "dailyBrief.coverageNoSyncedVisits" = "昨天没有可读的已同步停留。这一天可能仍有尚未同步的活动。";
+"dailyBrief.coverageNoServerEvidence" = "服务端没有收到昨天的停留记录或同步确认。";
+"dailyBrief.coverageSyncPending" = "有一台设备报告这一天的足迹还在同步。";
+"dailyBrief.coverageSyncedEmpty" = "有一台设备已确认当天的足迹日志同步。服务端没有收到当天的停留记录。";
 "dailyBrief.cafeSourceUnavailable" = "本次晨报无法查询咖啡馆数据。";
 "dailyBrief.cafeNeedsDestination" = "选择推荐城市后可查询咖啡馆。";
 "dailyBrief.cafeDestinationNeedsDetail" = "请补充城市和地区，以便核对咖啡馆。";

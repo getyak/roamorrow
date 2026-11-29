@@ -63,7 +63,14 @@ type dailyBriefRequest struct {
 	cutoff            time.Time
 }
 
-type dailyBriefFootprintReader func(context.Context, footprintDayQuery) ([]footprintDayVisit, bool, error)
+type dailyBriefFootprintEvidence struct {
+	visits          []footprintDayVisit
+	truncated       bool
+	syncState       string
+	observedThrough *time.Time
+}
+
+type dailyBriefFootprintReader func(context.Context, footprintDayQuery, time.Time, time.Time) (dailyBriefFootprintEvidence, error)
 
 type dailyBriefCafeProvider interface {
 	FindDailyBriefCafes(context.Context, string) ([]dailyBriefCafe, error)
@@ -91,13 +98,27 @@ func (s *Server) buildDailyBrief(ctx context.Context, db *sql.DB, owner, localDa
 	}
 	var read dailyBriefFootprintReader
 	if db != nil {
-		read = func(ctx context.Context, query footprintDayQuery) ([]footprintDayVisit, bool, error) {
-			start, end, err := query.interval()
+		read = func(ctx context.Context, query footprintDayQuery, start, end time.Time) (dailyBriefFootprintEvidence, error) {
+			tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 			if err != nil {
-				return nil, false, err
+				return dailyBriefFootprintEvidence{}, err
 			}
-			items, _, cursor, err := queryFootprintDayVisits(ctx, db, owner, query, start, end, false)
-			return items, cursor != nil, err
+			defer tx.Rollback()
+			items, lastVisit, cursor, err := queryFootprintDayVisits(ctx, tx, owner, query, start, end, false)
+			if err != nil {
+				return dailyBriefFootprintEvidence{}, err
+			}
+			state, lastReceipt, err := queryFootprintDayReceipt(ctx, tx, owner, start, end, input.cutoff)
+			if err != nil {
+				return dailyBriefFootprintEvidence{}, err
+			}
+			observed := lastVisit
+			if lastReceipt != nil && (observed == nil || lastReceipt.After(*observed)) {
+				observed = lastReceipt
+			}
+			return dailyBriefFootprintEvidence{
+				visits: items, truncated: cursor != nil, syncState: state, observedThrough: observed,
+			}, tx.Commit()
 		}
 	}
 	content, err := composeDailyBrief(ctx, input, read, s.dailyBriefCafes, s.dailyBriefRanker)
@@ -151,14 +172,12 @@ func loadDailyBriefFootprints(ctx context.Context, input dailyBriefRequest, read
 	}
 	cutoff := input.cutoff.UTC()
 	query.receivedThrough = &cutoff
-	visits, truncated, err := read(ctx, query)
+	evidence, err := read(ctx, query, start, end)
 	if err != nil {
 		content.Missing = append(content.Missing, "footprints_unavailable")
 		return
 	}
-	content.Yesterday.Source = "synced_footprints"
-	content.Yesterday.ObservedThrough = &cutoff
-	for _, visit := range visits {
+	for _, visit := range evidence.visits {
 		if !visit.Arrival.Before(end) || (visit.Arrival.Before(start) && (visit.Departure == nil || !visit.Departure.After(start))) {
 			continue
 		}
@@ -181,12 +200,29 @@ func loadDailyBriefFootprints(ctx context.Context, input dailyBriefRequest, read
 		content.Yesterday.Visits = append(content.Yesterday.Visits, projected)
 	}
 	if len(content.Yesterday.Visits) == 0 {
-		content.Missing = append(content.Missing, "footprints_no_synced_visits")
+		switch evidence.syncState {
+		case footprintDayPending:
+			content.Yesterday.Source = "footprint_sync_receipt"
+			content.Missing = append(content.Missing, "footprints_sync_pending")
+		case footprintDaySynced:
+			content.Yesterday.Source = "synced_footprints"
+			content.Missing = append(content.Missing, "footprints_synced_empty")
+		default:
+			content.Missing = append(content.Missing, "footprints_no_server_evidence")
+		}
+		if content.Yesterday.Source != "" {
+			content.Yesterday.ObservedThrough = evidence.observedThrough
+		}
 		return
 	}
 	content.Yesterday.Coverage = "partial"
+	content.Yesterday.Source = "synced_footprints"
+	content.Yesterday.ObservedThrough = evidence.observedThrough
 	content.Missing = append(content.Missing, "footprints_coverage_partial")
-	if truncated {
+	if evidence.syncState == footprintDayPending {
+		content.Missing = append(content.Missing, "footprints_sync_pending")
+	}
+	if evidence.truncated {
 		content.Missing = append(content.Missing, "footprints_truncated")
 	}
 }

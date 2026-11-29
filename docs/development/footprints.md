@@ -105,6 +105,21 @@ using `next_cursor`, including favorite-photo tombstones. Call once without a
 cursor to start at the current position, or use `"0"` for existing history.
 Drain `has_more`, persist the new cursor, and upsert by record ID and version.
 
+## Daily Brief sync receipts
+
+With Footprints cloud sync enabled, the app can send a device-scoped receipt
+for its previous local calendar day. The receipt describes the upload queue for
+that journal. Daily Brief matches the exact day boundaries in its selected time
+zone and reads the latest state from each device that arrived by the report
+cutoff. A device still reporting pending uploads keeps the sync status pending.
+The report keeps known visits and labels their coverage as partial.
+
+The server accepts receipts for the previous seven days. Each write prunes
+older receipts for that account and keeps at most 64 state changes per device
+and day. Repeated observations of the same state keep the original receipt
+time. Deleting cloud Footprints history or requesting account deletion removes
+the account's receipt history.
+
 ## Acceptance
 
 The hosted Go job applies the real migrations to a disposable PostgreSQL

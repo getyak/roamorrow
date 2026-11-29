@@ -18,7 +18,7 @@ The API calculates wall-clock times using IANA rules and stores UTC due instants
 
 Footprint deletion revokes that portion of saved schedules, invalidates in-flight snapshots and removes dependent reports. Account deletion cancels the account's schedules and removes its brief data and push bindings. Push alerts use a generic message and a report id, which the app looks up again with the active account after a tap.
 
-Sign-out attempts to revoke the device binding while its previous access token is still available. When that attempt cannot reach the server, the remote binding can survive until token retirement or rebinding. Report readback still requires the original account. Verify device revocation and switching on the intended deployment before enabling push.
+Sign-out attempts to revoke the device binding using the departing account. Each successful registration renews the binding for 48 hours. When sign-out cannot reach the server, delivery stops at lease expiry or earlier if the installation rebinds or APNs retires the token. APNs expiration is capped by the binding lease. Registrations created before the lease migration need a fresh registration. Already displayed alerts still require the original account to read the report.
 
 ## Acceptance
 
@@ -28,3 +28,11 @@ The [24-case manifest](../../scripts/evals/agent-daily-brief/cases.json) orders 
 - Run the host nearby checks and the `DailyBriefTests` and `CompanionHomeAgentSourceTests` XCTest classes on the project simulator.
 - Run the worker's dependency-free tests and its pinned SDK transport test. The transport test uses synthetic responses. A real DeepSeek result is a separate acceptance run.
 - Release push acceptance requires a signed app, real APNs registration, a reviewed service configuration, an observed system notification and a correct authenticated report readback.
+
+### Synthetic acceptance
+
+The synthetic profile runs the same 24 behaviors with synthetic travelers, places, model responses and notification delivery. It uses Go with a task-owned PostgreSQL database, XCTest on an iOS simulator, and the pinned DSH process with one loopback MCP search tool. The X03 dataset covers nearby food, the coffee lookup step of the brief, and a constrained nearby query. Its selected-area Swift baseline, enhanced Swift path and DSH harness use the same prompts, tool contract and data. Differences in startup and first-card boundaries are recorded alongside the timings.
+
+Apply migrations in the isolated database and run the Go suite once with both test database URLs pointed to it. Run `CompanionHomeAgentSourceTests`, `DailyBriefTests`, `DailyBriefRuntimeComparisonTests`, `FootprintEntryTests`, and `PushTokenServiceTests` on the simulator. Run `npm run test:x03` in `apps/agent-worker` with `X03_REPORT` set to an output file. Use `record_run.py` in the eval directory to record each command, writing Go JSON, XCTest logs and test results, and DSH TAP plus JSON to task-owned output paths. Run `synthetic_receipts.py --help` for the required inputs to assemble the score. The live profile remains the default. To recheck the scoped result with the preserved receipts, run `python3 scripts/evals/agent-daily-brief/gate.py --profile synthetic --evidence <receipts.json> --output <score.json>`.
+
+Synthetic notification acceptance verifies ordering, payload privacy, the tap route and authenticated report readback. It does not exercise a signed device receiving a real APNs alert on the lock screen. Public place coverage and comparative live-model quality also remain separate from this score.

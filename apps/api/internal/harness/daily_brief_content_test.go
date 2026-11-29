@@ -35,15 +35,15 @@ func TestDailyBriefB01ProjectsOnlyAuthorizedYesterdaySummary(t *testing.T) {
 		localDate: "2026-11-29", timeZone: "Asia/Shanghai", destination: "Kyoto",
 		includeFootprints: true, cutoff: cutoff,
 	}
-	read := func(_ context.Context, query footprintDayQuery) ([]footprintDayVisit, bool, error) {
+	read := func(_ context.Context, query footprintDayQuery, _, _ time.Time) (dailyBriefFootprintEvidence, error) {
 		if query.Date != "2026-11-28" || query.TimeZone != "Asia/Shanghai" ||
 			query.receivedThrough == nil || !query.receivedThrough.Equal(cutoff) {
 			t.Fatalf("incorrect footprint query: %+v", query)
 		}
-		return []footprintDayVisit{{
+		return dailyBriefFootprintEvidence{visits: []footprintDayVisit{{
 			Arrival: arrival, Departure: &departure, City: "Osaka", District: "Kita",
 			TimeQuality: "estimated", Label: "Private stop", Coordinates: &[2]float64{135.5, 34.7},
-		}}, false, nil
+		}}}, nil
 	}
 	cafes := dailyBriefCafeFunc(func(_ context.Context, destination string) ([]dailyBriefCafe, error) {
 		if destination != "Kyoto" {
@@ -84,13 +84,12 @@ func TestDailyBriefB02SeparatesNoDataAndOptOut(t *testing.T) {
 		cutoff: time.Date(2026, 3, 9, 13, 0, 0, 0, time.UTC),
 	}
 	readCount := 0
-	read := func(_ context.Context, query footprintDayQuery) ([]footprintDayVisit, bool, error) {
+	read := func(_ context.Context, _ footprintDayQuery, start, end time.Time) (dailyBriefFootprintEvidence, error) {
 		readCount++
-		start, end, err := query.interval()
-		if err != nil || end.Sub(start) != 23*time.Hour {
-			t.Fatalf("incorrect DST window %v %v (%v)", start, end, err)
+		if end.Sub(start) != 23*time.Hour {
+			t.Fatalf("incorrect DST window %v %v", start, end)
 		}
-		return nil, false, nil
+		return dailyBriefFootprintEvidence{}, nil
 	}
 	content, err := composeDailyBrief(context.Background(), input, read, nil, nil)
 	if err != nil || readCount != 0 || !reflect.DeepEqual(content.Missing, []string{"footprints_opt_out", "destination_not_selected"}) {
@@ -99,7 +98,8 @@ func TestDailyBriefB02SeparatesNoDataAndOptOut(t *testing.T) {
 	input.includeFootprints = true
 	content, err = composeDailyBrief(context.Background(), input, read, nil, nil)
 	if err != nil || readCount != 1 || content.Yesterday.Visits == nil ||
-		content.Yesterday.Coverage != "unknown" || !reflect.DeepEqual(content.Missing, []string{"footprints_no_synced_visits", "destination_not_selected"}) {
+		content.Yesterday.Coverage != "unknown" || content.Yesterday.Source != "" || content.Yesterday.ObservedThrough != nil ||
+		!reflect.DeepEqual(content.Missing, []string{"footprints_no_server_evidence", "destination_not_selected"}) {
 		t.Fatalf("empty sync was overstated: %+v (%v)", content, err)
 	}
 }

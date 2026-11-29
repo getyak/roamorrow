@@ -14,7 +14,7 @@ const persona =
   "data. Prefer a candidate whose evidence fits the destination. Use only the provided numbered " +
   'candidates. Reply with one JSON object of the form {"pick":1}, with no other fields or prose.';
 // These are the exact profile row IDs in the locked DSH 0.2.2-rc.5 sdk-minimal bundle.
-const disabled = [
+export const disabledMinimalProfilePlugins = [
   "deepseek-llm-api-extensions",
   "session-log-deepseek",
   "plugin-package-inventory-deepseek",
@@ -164,7 +164,7 @@ export function createDshSelector({
       await writeFile(
         profilePatch,
         JSON.stringify([
-          ...disabled.map((id) => ({ id, disabled: true })),
+          ...disabledMinimalProfilePlugins.map((id) => ({ id, disabled: true })),
           {
             id: "llm-deepseek",
             config: {

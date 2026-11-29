@@ -1,0 +1,178 @@
+{
+  "tool": {
+    "name": "search_places",
+    "description": "Search Apple Maps for a specific type or named place (e.g. 'ramen', '7-Eleven', 'rooftop bar'). Each radius uses the same query; results are real provider POIs with unassessed quality, without AI enrichment. Omit both coordinates to use the current map area or an authorized location. Respect origin_source: a map area or selected city is not the user's current location. Returns found_count, eligible_count, added_count and grounded result ids; provider failure is distinct from no matches.",
+    "parameters": {
+      "type": "object",
+      "required": ["query"],
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Name or category to search for, e.g. 'ramen', 'convenience store', 'rooftop bar'"
+        },
+        "latitude": {
+          "type": "number"
+        },
+        "longitude": {
+          "type": "number"
+        },
+        "radius_meters": {
+          "type": "integer",
+          "minimum": 500,
+          "maximum": 100000,
+          "description": "Overrides the progressive starting ring when provided"
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "culture",
+              "nature",
+              "food",
+              "coffee",
+              "work",
+              "wellness",
+              "nightlife",
+              "hidden"
+            ]
+          },
+          "description": "Optional category filter list"
+        },
+        "solo_score_min": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "Minimum solo-traveler score"
+        },
+        "rating_min": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "Minimum provider rating"
+        },
+        "ambiance_min": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "Minimum ambiance fit score"
+        },
+        "progressive": {
+          "type": "boolean",
+          "default": true,
+          "description": "When true, use progressive multi-ring explore (recommended)"
+        }
+      }
+    }
+  },
+  "scenarios": [
+    {
+      "id": "nearby",
+      "prompt": "帮我找附近的咖啡馆。",
+      "arguments": {
+        "query": "cafe"
+      },
+      "origin": {
+        "latitude": 31.2,
+        "longitude": 121.4
+      },
+      "candidates": [
+        {
+          "id": "exp_osm_230001",
+          "name": "Fixture Canal Cafe",
+          "latitude": 31.2003,
+          "longitude": 121.4,
+          "walkingSeconds": 240,
+          "visitedYesterday": false
+        },
+        {
+          "id": "exp_osm_230002",
+          "name": "Fixture Pine Cafe",
+          "latitude": 31.201,
+          "longitude": 121.4,
+          "walkingSeconds": 420,
+          "visitedYesterday": false
+        }
+      ],
+      "expectedIds": ["exp_osm_230001", "exp_osm_230002"],
+      "expectedBaselineIds": ["exp_osm_230001", "exp_osm_230002"]
+    },
+    {
+      "id": "daily-brief",
+      "prompt": "帮我找附近咖啡馆，给我一份早晨简报。",
+      "arguments": {
+        "query": "cafe"
+      },
+      "origin": {
+        "latitude": 31.2,
+        "longitude": 121.4
+      },
+      "candidates": [
+        {
+          "id": "exp_osm_230003",
+          "name": "Fixture Morning Cafe",
+          "latitude": 31.2003,
+          "longitude": 121.4,
+          "walkingSeconds": 360,
+          "visitedYesterday": false
+        }
+      ],
+      "expectedIds": ["exp_osm_230003"],
+      "expectedBaselineIds": ["exp_osm_230003"]
+    },
+    {
+      "id": "constrained-nearby",
+      "coverage": "partial",
+      "constraints": { "excludeVisitedYesterday": true, "maxWalkingSeconds": 900 },
+      "prompt": "帮我找附近昨天没去过且步行十五分钟内的咖啡馆。",
+      "arguments": {
+        "query": "cafe"
+      },
+      "origin": {
+        "latitude": 31.2,
+        "longitude": 121.4
+      },
+      "candidates": [
+        {
+          "id": "exp_osm_230004",
+          "name": "Fixture Yesterday Cafe",
+          "latitude": 31.2002,
+          "longitude": 121.4,
+          "walkingSeconds": 180,
+          "visitedYesterday": true
+        },
+        {
+          "id": "exp_osm_230005",
+          "name": "Fixture Over Budget Cafe",
+          "latitude": 31.2004,
+          "longitude": 121.4,
+          "walkingSeconds": 901,
+          "visitedYesterday": false
+        },
+        {
+          "id": "exp_osm_230006",
+          "name": "Fixture Missing ETA Cafe",
+          "latitude": 31.2006,
+          "longitude": 121.4,
+          "walkingSeconds": null,
+          "visitedYesterday": false
+        },
+        {
+          "id": "exp_osm_230007",
+          "name": "Fixture Fifteen Minute Cafe",
+          "latitude": 31.2008,
+          "longitude": 121.4,
+          "walkingSeconds": 900,
+          "visitedYesterday": false
+        }
+      ],
+      "expectedIds": ["exp_osm_230007"],
+      "expectedBaselineIds": [
+        "exp_osm_230004",
+        "exp_osm_230005",
+        "exp_osm_230006",
+        "exp_osm_230007"
+      ]
+    }
+  ]
+}

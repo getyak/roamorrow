@@ -112,6 +112,19 @@ struct DailyBriefReport: Decodable, Identifiable, Sendable {
         let cafes: [Cafe]
         let missing: [String]
 
+        var footprintCoverageKeys: [String] {
+            if missing.contains("footprints_opt_out") { return ["coverageNotRequested"] }
+            if missing.contains("footprints_synced_empty") { return ["coverageSyncedEmpty"] }
+            let pending = missing.contains("footprints_sync_pending")
+            if yesterday.coverage == "partial" {
+                return pending ? ["coveragePartial", "coverageSyncPending"] : ["coveragePartial"]
+            }
+            if pending { return ["coverageSyncPending"] }
+            if missing.contains("footprints_no_server_evidence") { return ["coverageNoServerEvidence"] }
+            if missing.contains("footprints_no_synced_visits") { return ["coverageNoSyncedVisits"] }
+            return [yesterday.coverage == "complete" ? "coverageComplete" : "coverageUnknown"]
+        }
+
         private enum CodingKeys: String, CodingKey { case yesterday, suggestions, cafes, missing }
 
         init(from decoder: Decoder) throws {

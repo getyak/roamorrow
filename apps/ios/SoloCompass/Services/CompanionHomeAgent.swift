@@ -38,12 +38,14 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
     private let executor = AgentToolExecutor()
     private var invocationID: UUID?
     private var nearbySearch: NearbySearch?
+    private var mapSearch: MapSearch?
     private var nearbyGeneration = UUID()
     var currentNearbyFix: @MainActor () -> CompanionNearbySearch.Fix? = {
         guard UIApplication.shared.applicationState == .active,
               let fix = LocationService.shared.foregroundFix() else { return nil }
         return .init(latitude: fix.location.coordinate.latitude, longitude: fix.location.coordinate.longitude,
-                     expiresAt: fix.expiresAt, isApproximate: fix.quality == .approximate)
+                     expiresAt: fix.expiresAt, isApproximate: fix.quality == .approximate,
+                     horizontalAccuracy: fix.location.horizontalAccuracy)
     }
     var nearbyLocationAuthorized: @MainActor () -> Bool = {
         guard UIApplication.shared.applicationState == .active else { return false }
@@ -55,6 +57,12 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
     }
     var nearbyWalkingTime: @MainActor (CompanionNearbySearch.Fix, Experience) async throws -> TimeInterval? = {
         try await CompanionHomeAgent.estimateWalkingTime(from: $0, to: $1)
+    }
+    var nearbyFootprintEvidenceScope: @MainActor () -> CompanionVisitEvidenceScope? = {
+        FootprintRecorder.shared.companionVisitEvidenceScope
+    }
+    var nearbyYesterdayVisits: @MainActor (DateInterval) async throws -> [FootprintEntry]? = { day in
+        try await FootprintRecorder.shared.companionVisitHistory(on: day)
     }
     /// Deterministic transport seam for tests; production always uses the existing AIService.
     var messageSender: (([VoiceAgentSession.Message], [AIService.AgentTool]) async throws -> AIService.AgentResponse)?
@@ -109,10 +117,15 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         await contextProvider(for: nil).snapshot(for: session)
     }
 
-    private func contextProvider(for entry: CompanionHomeEntry?, nearby: NearbySearch? = nil) -> TurnContextProvider {
+    private func contextProvider(for entry: CompanionHomeEntry?, nearby: NearbySearch? = nil,
+                                 map: MapSearch? = nil) -> TurnContextProvider {
         if let nearby {
             let precision = nearby.fix.isApproximate ? "approximate" : "reliable"
             let fact = "The user requested a search around their authorized foreground location. Its device-only location is \(precision). The host binds search_places to it. Omit latitude and longitude, and use search_places before recommending a venue."
+            return TurnContextProvider(agent: self, selectedAreaFact: fact, candidates: [], totalCandidates: 0)
+        }
+        if map != nil {
+            let fact = "The user explicitly requested the selected public map area. The host binds search_places to the selected viewport. Omit latitude and longitude. This area is not their current location."
             return TurnContextProvider(agent: self, selectedAreaFact: fact, candidates: [], totalCandidates: 0)
         }
         let placeScope = entry?.searchArea == nil ? entry?.placeScope.flatMap { $0.isValid ? $0 : nil } : nil
@@ -205,23 +218,35 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         let frozenSearchCenter = Self.frozenSearchCenter(for: currentUser)
         let placeScope = currentUser.searchArea == nil ? currentUser.placeScope.flatMap { $0.isValid ? $0 : nil } : nil
         let areaScope = currentUser.placeScope == nil ? currentUser.searchArea.flatMap { $0.isValid ? $0 : nil } : nil
+        let requestsMap = currentUser.quotedMessage == nil && CompanionNearbySearch.requestsPublicMapArea(currentUser.text)
         let session = journalStore?.agentSession ?? AgentSessionDescriptor(id: "companion-home", scope: "global")
         let turn = AgentTurnIdentity(session: session, turnID: currentUser.id)
         let journal = journalStore?.toolBatches(for: turn) ?? []
+        let addressStartsWalking = CompanionNearbySearch.Constraints(currentUser.text).excludesYesterdayVisits
+            && CompanionNearbySearch.namesWalkingOrigin(currentUser.text)
+        if addressStartsWalking && frozenSearchCenter == nil { return Self.mapLocationUnavailable }
+        let requestsImplicitMap = requestsMap && frozenSearchCenter == nil
+        let map = requestsImplicitMap ? captureMapSearch(for: turn, mayAcquire: journal.isEmpty) : nil
+        if requestsImplicitMap && map == nil { return Self.mapLocationUnavailable }
         let isNearby = frozenSearchCenter == nil && currentUser.quotedMessage == nil
             && CompanionNearbySearch.requestsCurrentLocation(currentUser.text)
         let nearby = isNearby ? try await captureNearbySearch(for: turn, text: currentUser.text,
             mayAcquire: journal.isEmpty, invocation: invocation) : nil
         if isNearby && nearby == nil { return Self.nearbyLocationUnavailable }
-        let contextSource = contextProvider(for: currentUser, nearby: nearby)
+        let contextSource = contextProvider(for: currentUser, nearby: nearby, map: map)
         let turnContext = await contextSource.snapshot(for: session)
         try Task.checkCancellation()
         guard invocationID == invocation else { throw CancellationError() }
         let selectedAreaContext = turnContext.selectedAreaFact ?? Self.searchAreaContext(nil)
         let candidates = contextSource.candidates
-        let areaDirections = nearby == nil
-            ? "This is a USER-SELECTED PUBLIC CITY/MAP CENTER, not device GPS or the user's current physical location. For searches near this selected city, pass the selected coordinates to search_places. An explicitly requested destination takes priority."
-            : "Use search_places with no latitude or longitude. Location comes from the device for this turn only. Report approximate distance when the device says the location is approximate. Do not invent opening status, dietary compatibility or walking time."
+        let areaDirections: String
+        if nearby != nil {
+            areaDirections = "Use search_places with no latitude or longitude. Location comes from the device for this turn only. Report approximate distance when the device says the location is approximate. Do not invent opening status, dietary compatibility or walking time."
+        } else if map != nil {
+            areaDirections = "Use search_places with no latitude or longitude. The host uses only the selected map area. Say the results refer to that map area."
+        } else {
+            areaDirections = "This is a USER-SELECTED PUBLIC CITY/MAP CENTER, not device GPS or the user's current physical location. For searches near this selected city, pass the selected coordinates to search_places. An explicitly requested destination takes priority."
+        }
         let prompt = """
         You are the travel companion in Roamorrow. Reply briefly in the user's language.
         In casual conversation, answer like a thoughtful travel companion with one to three short natural paragraphs, usually one or two sentences total.
@@ -282,9 +307,10 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             }
             messages.append(.init(id: entry.id, role: entry.role == .user ? .user : .assistant, content: Self.messageContent(entry)))
         }
-        let allowedNames: Set<String> = nearby == nil ? ["search_places", "web_search", "show_details", "manage_follow_up"] : ["search_places"]
+        let allowedNames: Set<String> = nearby != nil || requestsMap
+            ? ["search_places"] : ["search_places", "web_search", "show_details", "manage_follow_up"]
         var tools = toolRouter == nil && toolExecutor == nil ? [] : VoiceAgentToolRouter.allTools.filter { allowedNames.contains($0.name) }
-        if journalStore != nil, nearby == nil { tools.append(Self.followUpTool) }
+        if journalStore != nil, allowedNames.contains(Self.followUpTool.name) { tools.append(Self.followUpTool) }
         // Once a mutation plan exists, recovery finishes that exact plan and requests
         // only a final response. A failed continuation cannot replan a renamed create.
         let recoveringMutation = journal.flatMap(\.calls).contains {
@@ -303,27 +329,44 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         var placeIDs: [String] = []
         for batch in journal {
             let restored = try await finishBatch(batch, turn: turn, invocation: invocation, messages: &messages,
-                reportProgress: reportProgress, frozenSearchCenter: frozenSearchCenter, nearby: nearby)
+                reportProgress: reportProgress, frozenSearchCenter: frozenSearchCenter, nearby: nearby, map: map, allowedNames: allowedNames)
             sourceTitles += restored.0
             placeID = placeID ?? restored.1.first
             placeIDs += restored.1
         }
         for _ in 0..<VoiceAgentSession.recursionDepthMax {
             try Task.checkCancellation()
-            guard isNearbyCurrent(nearby) else { return Self.nearbyLocationUnavailable }
-            let requestTools = recoveringMutation ? [] : tools
+            guard invocationID == invocation else { throw CancellationError() }
+            guard isSearchCurrent(nearby, map: map) else {
+                if map != nil { throw CancellationError() }
+                return Self.nearbyLocationUnavailable
+            }
+            let hasScopedReceipt = (nearby != nil || requestsMap) && messages.contains { $0.role == .tool }
+            let canCallTools = !recoveringMutation && !hasScopedReceipt
+            let requestTools = canCallTools ? tools : []
             let response: AIService.AgentResponse
             reportProgress?(.thinking)
             if let messageSender { response = try await messageSender(messages, requestTools) }
             else { response = try await aiService.sendAgentMessage(messages: messages, tools: requestTools) }
             try Task.checkCancellation()
-            guard isNearbyCurrent(nearby) else { return Self.nearbyLocationUnavailable }
+            guard invocationID == invocation else { throw CancellationError() }
+            guard isSearchCurrent(nearby, map: map) else {
+                if map != nil { throw CancellationError() }
+                return Self.nearbyLocationUnavailable
+            }
             if response.toolCalls.isEmpty {
                 if nearby != nil && placeIDs.isEmpty {
                     return Self.nearbyWithoutResults(messages: messages, search: nearby)
                 }
+                if requestsMap && placeIDs.isEmpty { return Self.mapLocationUnavailable }
                 guard let text = response.content, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure.emptyResponse }
                 var answer = Self.nearbyConstraintSummary(nearby) ?? Self.userFacingResponse(text)
+                if requestsMap && placeScope == nil && !placeIDs.isEmpty {
+                    let note = NSLocalizedString("companion.nearby.selectedMap",
+                        value: "这些结果来自地图所选区域。",
+                        comment: "Public map area nearby search notice")
+                    answer = note + "\n\n" + answer
+                }
                 if nearby?.fix.isApproximate == true {
                     let note = NSLocalizedString("companion.nearby.approximate",
                         value: "这些结果按你当前的大致位置查询。",
@@ -332,13 +375,14 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                 }
                 return .init(text: answer, sourceTitles: Array(Set(sourceTitles)).sorted(), placeID: placeID, placeIDs: Self.uniquePlaceIDs(placeIDs))
             }
-            guard !recoveringMutation, response.toolCalls.count <= VoiceAgentSession.toolCallsMaxPerTurn,
+            let maxCalls = nearby != nil || requestsMap ? 1 : VoiceAgentSession.toolCallsMaxPerTurn
+            guard canCallTools, response.toolCalls.count <= maxCalls,
                   response.toolCalls.allSatisfy({ allowedNames.contains($0.name) }) else { throw Failure.toolLimit }
             let batch = CompanionHomeToolBatch(assistantContent: response.content, calls: response.toolCalls.map {
-                checkpoint(for: $0, frozenSearchCenter: frozenSearchCenter, nearby: nearby)
+                checkpoint(for: $0, frozenSearchCenter: frozenSearchCenter, nearby: nearby, map: map)
             }, context: turnContext)
             let completed = try await finishBatch(batch, turn: turn, invocation: invocation, messages: &messages,
-                reportProgress: reportProgress, frozenSearchCenter: frozenSearchCenter, nearby: nearby)
+                reportProgress: reportProgress, frozenSearchCenter: frozenSearchCenter, nearby: nearby, map: map, allowedNames: allowedNames)
             sourceTitles += completed.0
             placeID = placeID ?? completed.1.first
             placeIDs += completed.1
@@ -351,12 +395,30 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         let fix: CompanionNearbySearch.Fix
         let origin: AgentToolOriginSnapshot
         let constraints: CompanionNearbySearch.Constraints
+        let yesterday: DateInterval?
+        let yesterdayVisits: [FootprintEntry]?
+        let footprintScope: CompanionVisitEvidenceScope?
+        let generation: UUID
+    }
+
+    private struct MapSearch {
+        let turn: AgentTurnIdentity
+        let origin: AgentToolOriginSnapshot
         let generation: UUID
     }
 
     func invalidateForegroundNearbySearch() {
         nearbyGeneration = UUID()
         nearbySearch = nil
+        mapSearch = nil
+    }
+
+    private func captureMapSearch(for turn: AgentTurnIdentity, mayAcquire: Bool) -> MapSearch? {
+        if let mapSearch, mapSearch.turn == turn { return isSearchCurrent(nil, map: mapSearch) ? mapSearch : nil }
+        guard mayAcquire, let origin = toolRouter?.companionPublicMapOrigin else { return nil }
+        let search = MapSearch(turn: turn, origin: origin, generation: nearbyGeneration)
+        mapSearch = search
+        return search
     }
 
     private func captureNearbySearch(for turn: AgentTurnIdentity, text: String, mayAcquire: Bool,
@@ -386,7 +448,20 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         } else {
             origin = .init(source: "authorized_location", latitude: fix.latitude, longitude: fix.longitude, foregroundExpiresAt: fix.expiresAt)
         }
-        let search = NearbySearch(turn: turn, fix: fix, origin: origin, constraints: .init(text), generation: generation)
+        let constraints = CompanionNearbySearch.Constraints(text)
+        let calendar = Calendar.current
+        let footprintScope = constraints.excludesYesterdayVisits ? nearbyFootprintEvidenceScope() : nil
+        let yesterday = constraints.excludesYesterdayVisits
+            ? calendar.date(byAdding: .day, value: -1, to: Date()).flatMap { calendar.dateInterval(of: .day, for: $0) }
+            : nil
+        let yesterdayVisits: [FootprintEntry]?
+        if let yesterday, footprintScope != nil { yesterdayVisits = try? await nearbyYesterdayVisits(yesterday) }
+        else { yesterdayVisits = nil }
+        try Task.checkCancellation()
+        guard invocationID == invocation else { throw CancellationError() }
+        let search = NearbySearch(turn: turn, fix: fix, origin: origin, constraints: constraints, yesterday: yesterday,
+                                  yesterdayVisits: yesterdayVisits, footprintScope: footprintScope, generation: generation)
+        guard isNearbyCurrent(search) else { return nil }
         nearbySearch = search
         return search
     }
@@ -395,7 +470,21 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         guard let nearby else { return true }
         guard nearby.generation == nearbyGeneration, nearby.fix.isFresh(), nearbyLocationAuthorized(), let latest = currentNearbyFix(),
               latest.isFresh(), latest.isApproximate == nearby.fix.isApproximate else { return false }
+        if let footprintScope = nearby.footprintScope, nearbyFootprintEvidenceScope() != footprintScope { return false }
         return toolRouter?.isCompanionForegroundOriginCurrent(nearby.origin) ?? true
+    }
+
+    private func isSearchCurrent(_ nearby: NearbySearch?, map: MapSearch?) -> Bool {
+        if let map {
+            return map.generation == nearbyGeneration && toolRouter?.isCompanionPublicMapOriginCurrent(map.origin) == true
+        }
+        return isNearbyCurrent(nearby)
+    }
+
+    private static var mapLocationUnavailable: CompanionHomeAgentResult {
+        .init(text: NSLocalizedString("companion.nearby.mapUnavailable",
+            value: "请先在地图上选个范围，我就能查询那片区域。",
+            comment: "Map-only nearby search needs a selected public area"), requestsSearchArea: true)
     }
 
     private static var nearbyLocationUnavailable: CompanionHomeAgentResult {
@@ -410,33 +499,58 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                   let outcome = try? JSONSerialization.jsonObject(with: Data(content.utf8)) as? [String: Any] else { return false }
             return outcome["nearby_provider_completed"] as? Bool == true
         }
+        var result: CompanionHomeAgentResult
         if searched {
-            if search?.constraints.walkingMinutes != nil {
-                return .init(text: NSLocalizedString("companion.nearby.walkUnverified",
+            if search?.constraints.hasVenueConditions == true {
+                result = .init(text: NSLocalizedString("companion.nearby.conditionsUnverified",
+                    value: "这次没能核实有地点满足你要求的条件。可以换个范围，或向店家确认营业与饮食信息。",
+                    comment: "No nearby places with verified venue conditions"), requestsSearchArea: true)
+            } else if search?.constraints.walkingMinutes != nil {
+                result = .init(text: NSLocalizedString("companion.nearby.walkUnverified",
                     value: "这次没能核实符合步行时限的地点。可以放宽时间或在地图上换一个搜索范围。",
                     comment: "No verified nearby walking itinerary"), requestsSearchArea: true)
+            } else {
+                result = .init(text: NSLocalizedString("companion.nearby.noMatches",
+                    value: "这次在你附近没有查到符合条件的地点。可以换个关键词或在地图上选另一片区域。",
+                    comment: "Companion nearby search returned no matching results"), requestsSearchArea: true)
             }
-            return .init(text: NSLocalizedString("companion.nearby.noMatches",
-                value: "这次在你附近没有查到符合条件的地点。可以换个关键词或在地图上选另一片区域。",
-                comment: "Companion nearby search returned no matching results"), requestsSearchArea: true)
+        } else {
+            result = .init(text: NSLocalizedString("companion.nearby.searchUnavailable",
+                value: "这次附近查询没能完成。你可以稍后再试，也可以在地图上直接搜索。",
+                comment: "Companion nearby search was unavailable"), requestsSearchArea: true)
         }
-        return .init(text: NSLocalizedString("companion.nearby.searchUnavailable",
-            value: "这次附近查询没能完成。你可以稍后再试，也可以在地图上直接搜索。",
-            comment: "Companion nearby search was unavailable"), requestsSearchArea: true)
+        if let search, let caution = footprintCaution(search) { result.text += "\n\n" + caution }
+        return result
     }
 
     private static func nearbyConstraintSummary(_ search: NearbySearch?) -> String? {
         guard let search else { return nil }
-        if search.constraints.needsUnavailableEvidence {
-            return NSLocalizedString("companion.nearby.unverifiedCandidates",
-                value: "这些是地图上的备选地点。营业状态或饮食条件还没核实，去之前请向店家确认。",
-                comment: "Nearby candidates with unverified constraints")
+        var notes: [String] = []
+        if search.constraints.hasVenueConditions {
+            notes.append(NSLocalizedString("companion.nearby.conditionsVerified",
+                value: "地点资料显示这些地点符合你要求的条件。",
+                comment: "Nearby venues meet requested conditions according to venue evidence"))
         }
-        guard let minutes = search.constraints.walkingMinutes else { return nil }
-        let format = NSLocalizedString("companion.nearby.walkingWithin",
-            value: "这些地点的地图路线估计在步行 %d 分钟内。点开卡片可以在地图上查看。",
-            comment: "Nearby results with verified walking estimates")
-        return String(format: format, minutes)
+        if let minutes = search.constraints.walkingMinutes {
+            let format = NSLocalizedString("companion.nearby.walkingWithin",
+                value: "这些地点的地图路线估计在步行 %d 分钟内。点开卡片可以在地图上查看。",
+                comment: "Nearby results with verified walking estimates")
+            notes.append(String(format: format, minutes))
+        }
+        if let note = footprintCaution(search) { notes.append(note) }
+        return notes.isEmpty ? nil : notes.joined(separator: "\n\n")
+    }
+
+    private static func footprintCaution(_ search: NearbySearch) -> String? {
+        guard search.constraints.excludesYesterdayVisits else { return nil }
+        if search.yesterdayVisits == nil {
+            return NSLocalizedString("companion.nearby.footprintUnavailable",
+                value: "暂时读不到昨天的足迹，无法核对你是否去过这些地点。",
+                comment: "Yesterday's footprint history could not be read")
+        }
+        return NSLocalizedString("companion.nearby.footprintPartial",
+            value: "已排除昨天足迹里确认到访的地点。足迹可能有缺口，其他地点也可能去过。",
+            comment: "Yesterday's recorded visits were excluded, but footprint coverage is partial")
     }
 
     private static func estimateWalkingTime(from fix: CompanionNearbySearch.Fix, to experience: Experience) async throws -> TimeInterval? {
@@ -454,32 +568,85 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         return try await MKDirections(request: request).calculateETA().expectedTravelTime
     }
 
-    private func groundedNearbyExecution(_ execution: (raw: String, effect: VoiceAgentToolRouter.ToolEffect?),
-                                         search: NearbySearch) async throws -> (raw: String, effect: VoiceAgentToolRouter.ToolEffect?) {
+    private func groundedNearbyExecution(_ execution: VoiceAgentToolRouter.CompanionPlaceSearchResult,
+                                         search: NearbySearch) async throws -> VoiceAgentToolRouter.CompanionPlaceSearchResult {
+        try Task.checkCancellation()
+        guard isNearbyCurrent(search) else { throw CancellationError() }
         guard var payload = try? JSONSerialization.jsonObject(with: Data(execution.raw.utf8)) as? [String: Any],
               payload["ok"] as? Bool == true,
-              payload["origin_source"] as? String == "authorized_location" else { return (execution.raw, nil) }
-        guard let limit = search.constraints.walkingMinutes, case .experiences(let candidates) = execution.effect else { return execution }
+              payload["origin_source"] as? String == "authorized_location" else { return .init(raw: execution.raw) }
+        let constraints = search.constraints
+        guard constraints.needsAssessment else { return execution }
+        let candidates: [Experience]
+        if case .experiences(let returned) = execution.effect { candidates = returned }
+        else { candidates = [] }
+        if constraints.excludesYesterdayVisits {
+            payload["footprint_coverage"] = search.yesterdayVisits == nil ? "unavailable" : "partial"
+        }
         var eligible: [Experience] = []
         var estimates: [String: Double] = [:]
-        if !search.fix.isApproximate {
-            for candidate in candidates.prefix(3) {
-                try Task.checkCancellation()
-                guard isNearbyCurrent(search) else { throw CancellationError() }
-                let estimate = try? await nearbyWalkingTime(search.fix, candidate)
-                try Task.checkCancellation()
-                guard isNearbyCurrent(search) else { throw CancellationError() }
-                if let estimate, estimate.isFinite, estimate >= 0, estimate <= Double(limit * 60) {
-                    estimates[candidate.id] = estimate
-                    eligible.append(candidate)
+        var assessments: [[String: Any]] = []
+        var walkingLookupsRemaining = 3
+        for candidate in candidates {
+            if Self.confirmedVisit(to: candidate, in: search.yesterdayVisits ?? [], day: search.yesterday) { continue }
+            let evidence = execution.evidence[candidate.id]
+            let openNow = evidence?.openNow ?? .unknown
+            let dietary = Dictionary(uniqueKeysWithValues: constraints.dietaryRequirements.map {
+                ($0, evidence?.dietary[$0] ?? .unknown)
+            })
+            let venueMatches = (!constraints.asksForOpenNow || openNow == .yes) && dietary.values.allSatisfy { $0 == .yes }
+            var matches = venueMatches
+            var record: [String: Any] = ["experience_id": candidate.id]
+            if constraints.asksForOpenNow { record["open_now"] = openNow.rawValue }
+            if !dietary.isEmpty { record["dietary"] = dietary.mapValues(\.rawValue) }
+            if constraints.hasVenueConditions { record["source"] = evidence?.source }
+            if let limit = constraints.walkingMinutes, venueMatches {
+                matches = false
+                if !search.fix.isApproximate, walkingLookupsRemaining > 0 {
+                    walkingLookupsRemaining -= 1
+                    try Task.checkCancellation()
+                    guard isNearbyCurrent(search) else { throw CancellationError() }
+                    let estimate = try? await nearbyWalkingTime(search.fix, candidate)
+                    try Task.checkCancellation()
+                    guard isNearbyCurrent(search) else { throw CancellationError() }
+                    if let estimate, estimate.isFinite, estimate >= 0 {
+                        estimates[candidate.id] = estimate
+                        record["walking_seconds"] = estimate
+                        matches = estimate <= Double(limit * 60)
+                    }
                 }
             }
+            record["matches"] = matches
+            assessments.append(record)
+            if matches { eligible.append(candidate) }
         }
-        payload["walking_eta_seconds_from_apple_maps"] = estimates
+        if constraints.walkingMinutes != nil { payload["walking_eta_seconds_from_apple_maps"] = estimates }
+        payload["constraint_assessment"] = assessments
         payload["eligible_count"] = eligible.count
         payload["results"] = eligible.map { ["experience_id": $0.id, "title": $0.title] }
         let receipt = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
-        return (String(decoding: receipt, as: UTF8.self), eligible.isEmpty ? nil : .experiences(eligible))
+        return .init(raw: String(decoding: receipt, as: UTF8.self), effect: eligible.isEmpty ? nil : .experiences(eligible))
+    }
+
+    private static func confirmedVisit(to candidate: Experience, in entries: [FootprintEntry], day: DateInterval?) -> Bool {
+        guard let coordinate = candidate.coordinate, let day else { return false }
+        let startsAt = FootprintEntry.timestamp(day.start)
+        let endsAt = FootprintEntry.timestamp(day.end)
+        let destination = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        let candidateNames = [candidate.title, candidate.shortName].map(normalizedVisitName)
+        return entries.contains { entry in
+            guard entry.kind == .visit, entry.deleted != true, let end = entry.end,
+                  entry.at < endsAt, end > startsAt, min(end, endsAt) - max(entry.at, startsAt) >= 600_000,
+                  let accuracy = entry.accuracy, (0...35).contains(accuracy),
+                  let name = entry.label.map(normalizedVisitName), !name.isEmpty, candidateNames.contains(name),
+                  let coordinate = entry.coordinate else { return false }
+            return destination.distance(from: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)) <= 40
+        }
+    }
+
+    private static func normalizedVisitName(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     private static func legacySearchNeedsConfirmation(_ call: AgentToolCheckpoint, frozenSearchCenter: FrozenSearchCenter?) -> Bool {
@@ -494,9 +661,10 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
     }
 
     private func checkpoint(for original: VoiceAgentSession.ToolCall, frozenSearchCenter: FrozenSearchCenter?,
-                            nearby: NearbySearch?) -> AgentToolCheckpoint {
-        if nearby != nil && original.name == "search_places" {
-            let bounded = CompanionNearbySearch.boundedArguments(original.argumentsJSON)
+                            nearby: NearbySearch?, map: MapSearch?) -> AgentToolCheckpoint {
+        if (nearby != nil || map != nil) && original.name == "search_places" {
+            let bounded = CompanionNearbySearch.boundedArguments(original.argumentsJSON,
+                minimumRadius: nearby?.fix.minimumSearchRadius ?? 500)
             return .init(id: original.id, name: original.name, argumentsJSON: original.argumentsJSON,
                          resolvedArgumentsJSON: bounded ?? original.argumentsJSON)
         }
@@ -529,7 +697,8 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
 
     private func finishBatch(_ batch: CompanionHomeToolBatch, turn: AgentTurnIdentity, invocation: UUID,
                              messages: inout [VoiceAgentSession.Message], reportProgress: (@MainActor @Sendable (Progress) -> Void)?,
-                             frozenSearchCenter: FrozenSearchCenter?, nearby: NearbySearch?) async throws -> ([String], [String]) {
+                             frozenSearchCenter: FrozenSearchCenter?, nearby: NearbySearch?, map: MapSearch?,
+                             allowedNames: Set<String>) async throws -> ([String], [String]) {
         guard let journalStore else { throw Failure.checkpointUnavailable }
         try Task.checkCancellation()
         guard invocationID == invocation, journalStore.agentSession == turn.session else { throw CancellationError() }
@@ -552,9 +721,9 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                 throw Failure.checkpointUnavailable
             }
         }
-        let allowed: Set<String> = ["search_places", "show_details", "web_search", "manage_follow_up"]
-        let results = try await executor.execute(batch, for: turn, journal: journalStore, allowedTools: allowed,
-            isCurrent: { self.invocationID == invocation && journalStore.agentSession == turn.session && !Task.isCancelled && self.isNearbyCurrent(nearby) }) { planned in
+        let results = try await executor.execute(batch, for: turn, journal: journalStore, allowedTools: allowedNames,
+            isCurrent: { self.invocationID == invocation && journalStore.agentSession == turn.session && !Task.isCancelled
+                && self.isSearchCurrent(nearby, map: map) }) { planned in
             reportProgress?(.tool(planned.name))
             if planned.name == "manage_follow_up" {
                 guard let completed = journalStore.executeFollowUpCheckpoint(entryID: turn.turnID, callID: planned.id) else {
@@ -564,11 +733,11 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             }
             let requested = VoiceAgentSession.ToolCall(id: planned.id, name: planned.name, argumentsJSON: planned.argumentsJSON)
             let preparation: SearchExecution
-            if nearby != nil && planned.name == "search_places" {
+            if (nearby != nil || map != nil) && planned.name == "search_places" {
                 if CompanionNearbySearch.boundedArguments(planned.argumentsJSON) != nil { preparation = .request(requested) }
                 else {
                     preparation = .blocked(Self.searchScopeProblem("invalid_search_coordinates", outcome: "retryable",
-                        message: "This search uses the device's authorized location. Provide a place query and omit latitude and longitude."))
+                        message: "The host is selecting the search area for this turn. Provide a place query and omit latitude and longitude."))
                 }
             } else if planned.name == "search_places", toolRouter != nil,
                       planned.resolvedOrigin?.source == "authorized_location" ||
@@ -585,20 +754,35 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             case .request:
                 let call = VoiceAgentSession.ToolCall(id: planned.id, name: planned.name,
                                                       argumentsJSON: planned.resolvedArgumentsJSON ?? planned.argumentsJSON)
-                let execution: (raw: String, effect: VoiceAgentToolRouter.ToolEffect?)
-                if let toolExecutor = self.toolExecutor { execution = await toolExecutor(call) }
+                let execution: VoiceAgentToolRouter.CompanionPlaceSearchResult
+                if let toolExecutor = self.toolExecutor {
+                    let response = await toolExecutor(call)
+                    execution = .init(raw: response.raw, effect: response.effect)
+                }
                 else if let toolRouter = self.toolRouter {
                     toolRouter.memoryScope = turn.session.scope
-                    let raw = await toolRouter.execute(call, isCurrent: {
+                    let isCurrent: @MainActor () -> Bool = {
                         self.invocationID == invocation && journalStore.agentSession == turn.session && !Task.isCancelled
-                            && self.isNearbyCurrent(nearby)
-                    }, origin: nearby?.origin ?? planned.resolvedOrigin)
-                    execution = (raw, toolRouter.lastEffect)
+                            && self.isSearchCurrent(nearby, map: map)
+                    }
+                    let origin = nearby?.origin ?? map?.origin ?? planned.resolvedOrigin
+                    if planned.name == "search_places" {
+                        execution = await toolRouter.executeCompanionPlaceSearch(call, isCurrent: isCurrent, origin: origin)
+                    } else {
+                        let raw = await toolRouter.execute(call, isCurrent: isCurrent, origin: origin)
+                        execution = .init(raw: raw, effect: toolRouter.lastEffect)
+                    }
                 } else { throw Failure.toolLimit }
                 // Preserve observed effects under their original identity even after cancellation.
-                let grounded: (raw: String, effect: VoiceAgentToolRouter.ToolEffect?)
+                let grounded: VoiceAgentToolRouter.CompanionPlaceSearchResult
                 if let nearby { grounded = try await self.groundedNearbyExecution(execution, search: nearby) }
-                else { grounded = execution }
+                else {
+                    if map != nil {
+                        try Task.checkCancellation()
+                        guard self.isSearchCurrent(nil, map: map) else { throw CancellationError() }
+                    }
+                    grounded = execution
+                }
                 return try Self.groundedResult(for: planned, raw: grounded.raw, effect: grounded.effect)
             }
         }
@@ -726,6 +910,8 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             payload["origin_source"] = origin
             payload["search_area_basis"] = origin
             payload["nearby_provider_completed"] = (envelope?["ok"] as? Bool) == true && origin == "authorized_location"
+            payload["constraint_assessment"] = result?["constraint_assessment"]
+            payload["footprint_coverage"] = result?["footprint_coverage"]
             payload["location_caution"] = origin == "authorized_location"
                 ? "This is an authorized location snapshot; it does not prove the user is still there."
                 : "This is a map/search area or an unknown origin, not proof of the user's physical location. Ask if the intended area is unknown."

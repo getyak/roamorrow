@@ -47,6 +47,13 @@ func (s *PostgresStore) RequestAccountDeletion(ctx context.Context, owner Identi
 		return time.Time{}, err
 	}
 	defer tx.Rollback()
+	// Use the same journal lock as receipt writes and history deletion.
+	hasFootprintIdentity := footprintUUID.MatchString(owner.ID)
+	if hasFootprintIdentity {
+		if err = lockFootprintJournal(ctx, tx, owner.ID); err != nil {
+			return time.Time{}, err
+		}
+	}
 	var requestedAt time.Time
 	err = tx.QueryRowContext(ctx, `
 		INSERT INTO harness.account_deletion_requests (user_id, email, requested_at)
@@ -58,6 +65,11 @@ func (s *PostgresStore) RequestAccountDeletion(ctx context.Context, owner Identi
 	}
 	if err = dailybrief.ClearOwner(ctx, tx, owner.ID, now); err != nil {
 		return time.Time{}, err
+	}
+	if hasFootprintIdentity {
+		if _, err = tx.ExecContext(ctx, `DELETE FROM harness.footprint_day_receipt_transitions WHERE user_id=$1`, owner.ID); err != nil {
+			return time.Time{}, err
+		}
 	}
 	return requestedAt, tx.Commit()
 }
