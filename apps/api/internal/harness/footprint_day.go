@@ -202,7 +202,19 @@ func (s *Server) restoreFootprints(c *gin.Context) {
 		return
 	}
 	owner, _ := IdentityFrom(c)
-	rows, err := db.QueryContext(c.Request.Context(), `SELECT change_id, payload FROM harness.footprints
+	ctx := c.Request.Context()
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		failJSON(c, http.StatusServiceUnavailable, "history unavailable")
+		return
+	}
+	defer tx.Rollback()
+	clearedThrough, err := footprintRoutesClearedThrough(ctx, tx, owner.ID)
+	if err != nil {
+		failJSON(c, http.StatusServiceUnavailable, "history unavailable")
+		return
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT change_id, payload FROM harness.footprints
 		WHERE user_id=$1 AND change_id>$2 ORDER BY change_id LIMIT $3`, owner.ID, cursor, limit+1)
 	if err != nil {
 		failJSON(c, http.StatusServiceUnavailable, "history unavailable")
@@ -223,9 +235,13 @@ func (s *Server) restoreFootprints(c *gin.Context) {
 		}
 		records = append(records, data)
 	}
-	if rows.Err() != nil {
+	if err := rows.Close(); err != nil || rows.Err() != nil || tx.Commit() != nil {
 		failJSON(c, http.StatusServiceUnavailable, "history unavailable")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"records": records, "next_cursor": strconv.FormatInt(cursor, 10), "has_more": more})
+	page := gin.H{"records": records, "next_cursor": strconv.FormatInt(cursor, 10), "has_more": more}
+	if clearedThrough > 0 {
+		page["routes_cleared_through_ms"] = clearedThrough
+	}
+	c.JSON(http.StatusOK, page)
 }
