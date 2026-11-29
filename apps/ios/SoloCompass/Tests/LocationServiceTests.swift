@@ -21,6 +21,35 @@ private final class MockHeading: CLHeading {
 
 @MainActor
 final class LocationServiceTests: XCTestCase {
+    private final class ChatLocationManager: CLLocationManager {
+        var oneShotRequests = 0
+        var standardStarts = 0
+        var stops = 0
+
+        override var authorizationStatus: CLAuthorizationStatus { .authorizedWhenInUse }
+        override var accuracyAuthorization: CLAccuracyAuthorization { .fullAccuracy }
+        override func requestLocation() { oneShotRequests += 1 }
+        override func startUpdatingLocation() { standardStarts += 1 }
+        override func stopUpdatingLocation() { stops += 1 }
+        override func startUpdatingHeading() {}
+    }
+
+    func testChatRequestsOneFixAndLeavesAnActiveMapStreamRunning() {
+        let manager = ChatLocationManager()
+        let service = LocationService(manager: manager)
+        service.requestChatForegroundFix()
+        service.cancelChatForegroundFix()
+        XCTAssertEqual(manager.oneShotRequests, 1)
+        XCTAssertEqual(manager.standardStarts, 0)
+        XCTAssertEqual(manager.stops, 1)
+
+        service.startUpdating()
+        service.requestChatForegroundFix()
+        service.cancelChatForegroundFix()
+        XCTAssertEqual(manager.oneShotRequests, 1)
+        XCTAssertEqual(manager.standardStarts, 2)
+        XCTAssertEqual(manager.stops, 2, "Chat must leave the map's location stream running.")
+    }
 
     // Tokyo Station as the "current" location, Senso-ji as the target.
     // Great-circle bearing Tokyo Station → Senso-ji ≈ 13.8° (roughly north-northeast).

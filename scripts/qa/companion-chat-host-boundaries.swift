@@ -1,4 +1,5 @@
 import Foundation
+import CoreLocation
 
 // Only platform/model transport boundaries are replaced. The complete production
 // store, timeline, runtime records and file persistence execute in this host.
@@ -10,9 +11,25 @@ struct Experience {
     var location = Location()
     var coordinate: Coordinate?
 }
-@MainActor final class AIService {}
+@MainActor final class AIService {
+    struct AgentTool {
+        let name: String
+        let description: String
+        let parametersJSON: String
+    }
+}
 @MainActor final class ExperienceService {}
 @MainActor final class VoiceAgentToolRouter {}
+@MainActor final class LocationService {
+    static let shared = LocationService()
+    var accuracyAuthorization: CLAccuracyAuthorization { .fullAccuracy }
+    func cancelChatForegroundFix() {}
+}
+@MainActor final class MapKitCoordinateSpace {
+    static let shared = MapKitCoordinateSpace()
+    func prepare(near coordinate: CLLocationCoordinate2D) async throws {}
+    func searchCoordinate(_ coordinate: CLLocationCoordinate2D) -> CLLocationCoordinate2D? { nil }
+}
 @MainActor protocol CompanionHomeResponding {
     func respond(to entries: [CompanionHomeEntry]) async throws -> CompanionHomeAgentResult
 }
@@ -23,19 +40,36 @@ struct CompanionHomeAgentResult: Sendable {
     var placeID: String?
     var placeIDs: [String] = []
     var requestsSearchArea = false
+    var locationProblem: CompanionLocationProblem?
 }
 @MainActor final class CompanionHomeAgent: CompanionHomeResponding {
+    static let journalToolNames: Set<String> = [
+        "search_places", "web_search", "show_details", "manage_follow_up",
+        CompanionCurrentLocationRoute.tool.name,
+    ]
+
     var researchResponder: (([CompanionHomeEntry], CompanionHomeSearchArea?) async throws -> TravelResearchReference?)?
 
-    enum Progress: Equatable, Sendable { case thinking, tool(String) }
+    enum Progress: Equatable, Sendable {
+        case thinking, locating, tool(String), nearbyActivity(CompanionAGUIActivitySnapshot)
+    }
+    enum NearbyRouteActionError: Error { case locationUnavailable, permissionRequired }
     weak var journalStore: CompanionHomeStore?
     var memory: (any AgentMemoryProviding)?
     var toolRouter: VoiceAgentToolRouter?
     var searchArea: (() -> CompanionHomeSearchArea?)?
     var activeCommitments: (() -> [CompanionHomeCommitment])?
     var onProgress: (@MainActor @Sendable (Progress) -> Void)?
+    var requestNearbyPermission: @MainActor () async throws -> CLAuthorizationStatus? = { nil }
+    var nearbyAccuracyAuthorization: @MainActor () -> CLAccuracyAuthorization? = { nil }
+    var cancelPendingNearbyFix: @MainActor () -> Void = {}
     init(aiService: AIService, experienceService: ExperienceService) {}
+    static func authorizeChatLocation() async throws -> CLAuthorizationStatus? { nil }
     func invalidateForegroundNearbySearch() {}
+    func replanNearbyRoute(turnID: UUID, placeID: String, mode: String, onRouting: () -> Void) async throws
+        -> CompanionCurrentLocationRoute.Receipt {
+        throw NearbyRouteActionError.locationUnavailable
+    }
     func respond(to entries: [CompanionHomeEntry]) async throws -> CompanionHomeAgentResult {
         throw URLError(.notConnectedToInternet)
     }

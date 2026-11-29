@@ -20,6 +20,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     private(set) var nextTurnResearchReference: TravelResearchReference?
     private(set) var nextTurnPlace: CompanionHomePlaceScope?
     private(set) var nextTurnArea: CompanionHomeAreaScope?
+    var nextTurnUsesCurrentLocation = false
     // A viewport checkpoint, not display state. Reading this to initialize a
     // child view must not subscribe its whole parent to every native scroll row.
     // Explicit restoration is published through presentationRestoreToken.
@@ -30,6 +31,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     private(set) var isWorking = false
     private(set) var activity: CompanionActivity = .idle
     private(set) var workingProgress: CompanionHomeAgent.Progress = .thinking
+    private(set) var liveNearbyCard: CompanionNearbyCardState?
     private(set) var errorMessage: String?
     private var storedPeople: [CompanionHomePerson] = []
     var people: [CompanionHomePerson] {
@@ -51,6 +53,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
     @ObservationIgnored private var productionAgent: CompanionHomeAgent?
     @ObservationIgnored private var searchAreaProvider: (() -> CompanionHomeSearchArea?)?
     @ObservationIgnored private var activeTask: Task<CompanionHomeAgentResult, Error>?
+    @ObservationIgnored private var nearbyRouteTask: Task<CompanionCurrentLocationRoute.Receipt, Error>?
+    @ObservationIgnored private var nearbyRouteAttempt: UUID?
     @ObservationIgnored private var activeID: UUID?
     @ObservationIgnored private var activeAttemptID: UUID?
     @ObservationIgnored private var isLoading = true
@@ -150,6 +154,9 @@ final class CompanionHomeStore: AgentExecutionJournal {
         production.memory = memory
         production.searchArea = searchAreaProvider
         production.activeCommitments = { [weak self] in self?.activeCommitments ?? [] }
+        production.requestNearbyPermission = CompanionHomeAgent.authorizeChatLocation
+        production.nearbyAccuracyAuthorization = { LocationService.shared.accuracyAuthorization }
+        production.cancelPendingNearbyFix = { LocationService.shared.cancelChatForegroundFix() }
         productionAgent = production
         agent = production
     }
@@ -188,7 +195,75 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     func invalidateForegroundNearbySearch() {
-        productionAgent?.invalidateForegroundNearbySearch()
+        (agent as? CompanionHomeAgent)?.invalidateForegroundNearbySearch()
+        if nearbyRouteAttempt != nil { cancelNearbyReplan() }
+    }
+
+    func nearbyReply(for turnID: UUID) -> CompanionHomeEntry? {
+        entries.first { $0.replyToID == turnID && $0.nearbyRouteCard != nil }
+    }
+
+    func nearbyCard(for turnID: UUID) -> CompanionNearbyCardState? {
+        liveNearbyCard?.id == turnID ? liveNearbyCard : nearbyReply(for: turnID)?.nearbyRouteCard
+    }
+
+    private func consumeNearbyActivity(_ event: CompanionAGUIActivitySnapshot) {
+        guard event.messageId == event.content.activityMessageID else { return }
+        liveNearbyCard = event.content
+    }
+
+    func replanNearbyRoute(turnID: UUID, placeID: String) async {
+        guard !isWorking, let agent = agent as? CompanionHomeAgent,
+              let reply = nearbyReply(for: turnID), var card = reply.nearbyRouteCard,
+              card.candidates.contains(where: { $0.id == placeID }) else { return }
+        if card.selectedPlaceID == placeID, card.phase == .ready, nearbyRouteAttempt == nil { return }
+        let previous = nearbyRouteTask
+        previous?.cancel()
+        let attempt = UUID()
+        let session = agentSession
+        nearbyRouteAttempt = attempt
+        let mode = card.preferredMode
+        card.beginRoute(to: placeID, mode: mode)
+        card.phase = .locating
+        consumeNearbyActivity(.init(card))
+        let task = Task { [weak self] in
+            _ = await previous?.result
+            try Task.checkCancellation()
+            return try await agent.replanNearbyRoute(turnID: turnID, placeID: placeID, mode: mode) {
+                guard let self, self.nearbyRouteAttempt == attempt, self.agentSession == session,
+                      var locating = self.liveNearbyCard else { return }
+                locating.phase = .routing
+                self.consumeNearbyActivity(.init(locating))
+            }
+        }
+        nearbyRouteTask = task
+        do {
+            let receipt = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+            card.completeRoute(receipt)
+        } catch CompanionHomeAgent.NearbyRouteActionError.permissionRequired {
+            card.phase = .needsPermission
+        } catch CompanionHomeAgent.NearbyRouteActionError.locationUnavailable {
+            card.phase = .needsLocation
+        } catch is CancellationError {
+            card.phase = .needsLocation
+        } catch {
+            card.phase = .routeUnavailable
+        }
+        guard nearbyRouteAttempt == attempt, agentSession == session else { return }
+        nearbyRouteAttempt = nil
+        nearbyRouteTask = nil
+        if let index = entries.firstIndex(where: { $0.id == reply.id }) {
+            let old = entries[index].nearbyRouteCard
+            entries[index].nearbyRouteCard = card
+            if !persist() { entries[index].nearbyRouteCard = old }
+        }
+        liveNearbyCard = nil
+    }
+
+    private func cancelNearbyReplan() {
+        nearbyRouteAttempt = nil
+        nearbyRouteTask?.cancel()
+        liveNearbyCard = nil
     }
 
     /// The provider must return only a selected public map/city center, never device GPS.
@@ -444,11 +519,15 @@ final class CompanionHomeStore: AgentExecutionJournal {
         await submit(text: text, attachments: [], quote: nil, consumesDraft: text == composerDraft)
     }
 
-    private func submit(text: String, attachments: [CompanionMediaAttachment], quote: CompanionQuotedMessage?, consumesDraft: Bool) async {
+    private func submit(text: String, attachments: [CompanionMediaAttachment], quote: CompanionQuotedMessage?,
+                        consumesDraft: Bool, retryingLocationFor original: CompanionHomeEntry? = nil) async {
         guard !isWorking, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty else { return }
         guard attachments.allSatisfy(\.isValid) else { return }
         let entry = CompanionHomeEntry(
-            role: .user, text: text, researchReference: nextTurnResearchReference, placeScope: nextTurnPlace, searchArea: nextTurnArea,
+            role: .user, text: text, researchReference: original == nil ? nextTurnResearchReference : nil,
+            usesCurrentLocation: original == nil ? (nextTurnUsesCurrentLocation ? true : nil) : original?.usesCurrentLocation,
+            placeScope: original == nil ? nextTurnPlace : original?.placeScope,
+            searchArea: original == nil ? nextTurnArea : original?.searchArea,
             attachments: attachments.isEmpty ? nil : attachments, quotedMessage: quote,
             memoryEpoch: memory.context(for: agentSession).epoch
         )
@@ -461,9 +540,12 @@ final class CompanionHomeStore: AgentExecutionJournal {
             composerDraft = ""; draftAttachments = []; draftQuote = nil
             draftRevision &+= 1
         }
-        nextTurnResearchReference = nil
-        nextTurnPlace = nil
-        nextTurnArea = nil
+        if original == nil {
+            nextTurnResearchReference = nil
+            nextTurnPlace = nil
+            nextTurnArea = nil
+            nextTurnUsesCurrentLocation = false
+        }
         readingState = CompanionConversationReadingState()
         isLoading = false
         let admissionID = UUID()
@@ -508,6 +590,18 @@ final class CompanionHomeStore: AgentExecutionJournal {
         await run(id: id)
     }
 
+    func retryLocation(replyID: UUID) async {
+        guard !isWorking, let reply = entries.first(where: { $0.id == replyID && $0.locationProblem != nil }),
+              let input = entries.first(where: { $0.id == reply.replyToID && $0.role == .user }) else { return }
+        invalidateForegroundNearbySearch()
+        if toolJournal(for: input.id).isEmpty {
+            await run(id: input.id)
+        } else {
+            await submit(text: input.text, attachments: input.attachments ?? [], quote: input.quotedMessage,
+                         consumesDraft: false, retryingLocationFor: input)
+        }
+    }
+
     private var pendingVoiceIDs: Set<UUID> {
         guard transcribeAudio != nil else { return transcribingAudioIDs }
         let input = activeID.flatMap { id in entries.first { $0.id == id } }
@@ -521,6 +615,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     func cancel() {
+        cancelNearbyReplan()
         let voiceIDs = pendingVoiceIDs
         for index in entries.indices where !voiceIDs.isEmpty {
             for mediaIndex in entries[index].attachments?.indices ?? 0..<0 {
@@ -700,7 +795,6 @@ final class CompanionHomeStore: AgentExecutionJournal {
         guard !Task.isCancelled, entries.contains(where: { $0.id == entryID && $0.role == .user }) else { return false }
         let previous = toolJournal(for: entryID)
         let existingCalls = previous.flatMap(\.calls)
-        let allowed: Set<String> = ["manage_follow_up", "search_places", "show_details", "web_search"]
         guard batch.context == nil || batch.context?.scope == agentSession.scope,
               !batch.calls.isEmpty, batch.calls.count <= 5,
               batch.calls.allSatisfy({ $0.implementationVersion == AgentToolCheckpoint.currentImplementationVersion }),
@@ -717,7 +811,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         var accepted = batch
         for index in accepted.calls.indices {
             let call = accepted.calls[index]
-            guard !call.id.isEmpty, call.id.count <= 128, allowed.contains(call.name),
+            guard !call.id.isEmpty, call.id.count <= 128, CompanionHomeAgent.journalToolNames.contains(call.name),
                   call.argumentsJSON.utf8.count <= 12_000, call.implementationVersion == 1,
                   (try? AgentToolCheckpoint.canonicalArguments(call.argumentsJSON)) != nil else { return false }
             if let existing = existingCalls.first(where: { $0.id == call.id }) {
@@ -890,6 +984,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
             nextTurnResearchReference = nil
             nextTurnPlace = nil
             nextTurnArea = nil
+            nextTurnUsesCurrentLocation = false
             readingState = CompanionConversationReadingState()
             mapSource = nil
             presentationRestoreToken &+= 1
@@ -952,6 +1047,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
         }
         let attemptID = UUID()
         let session = agentSession
+        let interruptedRoute = nearbyRouteTask
+        cancelNearbyReplan()
         let memoryEpoch = entries[index].memoryEpoch
         activeAttemptID = attemptID
         isWorking = true
@@ -971,11 +1068,17 @@ final class CompanionHomeStore: AgentExecutionJournal {
             // The agent snapshots this callback per attempt. A canceled older
             // request cannot publish progress into a retry or a different turn.
             production.onProgress = { [weak self] progress in
-                guard let self, self.activeID == id, self.activeAttemptID == attemptID else { return }
-                self.workingProgress = progress
+                guard let self, self.activeID == id, self.activeAttemptID == attemptID,
+                      self.agentSession == session else { return }
+                if case .nearbyActivity(let snapshot) = progress {
+                    self.consumeNearbyActivity(snapshot)
+                } else {
+                    self.workingProgress = progress
+                }
             }
         }
         let task = Task { [weak self] in
+            _ = await interruptedRoute?.result
             guard let self else { throw CancellationError() }
             try Task.checkCancellation()
             guard self.activeID == id, self.activeAttemptID == attemptID, self.agentSession == session,
@@ -1013,55 +1116,81 @@ final class CompanionHomeStore: AgentExecutionJournal {
             return try await agent.respond(to: context)
         }
         activeTask = task
-        var responded = false
+        let result: CompanionHomeAgentResult?
         do {
-            let result = try await withTaskCancellationHandler {
+            result = try await withTaskCancellationHandler {
                 try await task.value
             } onCancel: { task.cancel() }
-            guard activeID == id, activeAttemptID == attemptID, agentSession == session else { return }
-            try Task.checkCancellation()
-            guard !task.isCancelled else { throw CancellationError() }
-            entries[index].status = .delivered
-            if let responseIndex = entries.firstIndex(where: { $0.replyToID == id }) {
-                entries[responseIndex].researchReference = result.researchReference
-                entries[responseIndex].text = result.text
-                entries[responseIndex].sourceTitles = result.sourceTitles
-                entries[responseIndex].placeID = result.placeID
-                entries[responseIndex].placeIDs = result.placeIDs.isEmpty ? nil : result.placeIDs
-                entries[responseIndex].requestsSearchArea = result.requestsSearchArea ? true : nil
-                entries[responseIndex].status = .delivered
-            } else {
-                let response = CompanionHomeEntry(role: .companion, text: result.text, status: .delivered,
-                                                  sourceTitles: result.sourceTitles, researchReference: result.researchReference, placeID: result.placeID,
-                                                  placeIDs: result.placeIDs.isEmpty ? nil : result.placeIDs,
-                                                  requestsSearchArea: result.requestsSearchArea ? true : nil, replyToID: id)
-                entries.insert(response, at: index + 1)
-            }
-            if !readingState.followsLatest { readingState.hasUnread = true }
-            responded = true
         } catch {
             guard activeID == id, activeAttemptID == attemptID, agentSession == session else { return }
-            entries[index].status = .failed
-            // Never surface raw network response bodies, credentials, or model diagnostics.
-            if errorMessage == nil {
-                errorMessage = NSLocalizedString("companion.response_failed", value: "这次没有完成，原话已保留，可以重试。", comment: "Companion failed")
+            if !Task.isCancelled, var card = liveNearbyCard, card.id == id, !card.candidates.isEmpty {
+                if card.phase.isWorking {
+                    card.phase = error is CancellationError ? .needsLocation : .routeUnavailable
+                    consumeNearbyActivity(.init(card))
+                }
+                // Nearby results already passed the receipt checks. Keep those
+                // places actionable when the route or final prose cannot finish.
+                result = .init(text: "", placeIDs: card.candidates.map(\.id))
+            } else {
+                result = nil
+                if errorMessage == nil {
+                    errorMessage = NSLocalizedString("companion.response_failed", value: "这次没有完成，原话已保留，可以重试。", comment: "Companion failed")
+                }
             }
         }
+        guard activeID == id, activeAttemptID == attemptID, agentSession == session else { return }
+        let responded = result != nil && !Task.isCancelled
+        if let result, responded { applyResponse(result, to: id, inputIndex: index) }
+        else { entries[index].status = .failed }
         let saved = await persistAsynchronously()
         guard activeID == id, activeAttemptID == attemptID, agentSession == session else { return }
         activeTask = nil
         activeID = nil
         activeAttemptID = nil
+        liveNearbyCard = nil
         isWorking = false
         if !saved { entries[index].status = .failed }
         activity = responded && saved ? .completed(id) : .failed(id)
         if responded && saved { recordCompletedTurn(id: id, memoryEpoch: memoryEpoch) }
     }
 
+    private func applyResponse(_ result: CompanionHomeAgentResult, to id: UUID, inputIndex: Int) {
+        var card = liveNearbyCard.flatMap { $0.id == id && !$0.candidates.isEmpty ? $0 : nil }
+        if let problem = result.locationProblem, card != nil {
+            card?.route = nil
+            switch problem {
+            case .permission: card?.phase = .needsPermission
+            case .accuracy: card?.phase = .needsAccuracy
+            case .unavailable: card?.phase = .needsLocation
+            }
+        }
+        var placeIDs = result.placeIDs
+        for candidate in card?.candidates ?? [] where !placeIDs.contains(candidate.id) {
+            placeIDs.append(candidate.id)
+        }
+        entries[inputIndex].status = .delivered
+        let responseIndex = entries.firstIndex { $0.replyToID == id }
+        var response = responseIndex.map { entries[$0] }
+            ?? .init(role: .companion, text: "", replyToID: id)
+        response.researchReference = result.researchReference
+        response.text = result.text
+        response.sourceTitles = result.sourceTitles
+        response.placeID = result.placeID
+        response.placeIDs = placeIDs.isEmpty ? nil : placeIDs
+        response.requestsSearchArea = result.requestsSearchArea ? true : nil
+        response.locationProblem = result.locationProblem
+        response.nearbyRouteCard = card
+        response.status = .delivered
+        if let responseIndex { entries[responseIndex] = response }
+        else { entries.insert(response, at: inputIndex + 1) }
+        if !readingState.followsLatest { readingState.hasUnread = true }
+    }
+
     private func recordCompletedTurn(id: UUID, memoryEpoch: UUID?) {
         guard let user = entries.first(where: { $0.id == id && $0.role == .user && $0.status == .delivered }),
               let reply = entries.first(where: { $0.replyToID == id && $0.role == .companion && $0.status == .delivered }) else { return }
-        guard reply.researchReference == nil else { return }
+        guard reply.researchReference == nil, reply.locationProblem == nil,
+              reply.nearbyRouteCard?.replacesRouteText != true else { return }
         // Deliberately exclude attachments, selected people, tool blobs and private account data.
         _ = memory.recordCompletedTurn(.init(identity: .init(session: agentSession, turnID: id),
                                              userText: user.text, assistantText: reply.text, memoryEpoch: memoryEpoch))

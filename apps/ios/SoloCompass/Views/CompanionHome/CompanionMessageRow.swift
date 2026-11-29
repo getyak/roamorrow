@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @MainActor
 struct CompanionMessageRow: View {
@@ -9,14 +10,17 @@ struct CompanionMessageRow: View {
     let onSources: () -> Void
     let onPlace: (String) -> Void
     var onChooseSearchArea: () -> Void = {}
+    var onRetryLocation: () -> Void = {}
     let onMedia: (CompanionMediaAttachment) -> Void
     let onQuote: (CompanionQuotedMessage) -> Void
     let onReaction: (Int, String) -> Void
     let onTranscript: (UUID, String?) -> Bool
     @Environment(ExperienceService.self) private var experiences
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.openURL) private var openURL
     private var isUser: Bool { entry.role == .user }
     private var parts: [String] {
+        if !isUser, entry.nearbyRouteCard?.replacesRouteText == true { return [] }
         let response = isUser ? entry.text : CompanionHomeAgent.userFacingResponse(entry.text)
         guard !isUser, (entry.attachments ?? []).isEmpty, entry.quotedMessage == nil,
               replyContext == nil, entry.placeID == nil else { return response.isEmpty ? [] : [response] }
@@ -95,6 +99,24 @@ struct CompanionMessageRow: View {
         if !isUser, let reference = entry.researchReference {
             TravelResearchCard(reference: reference).companionMessageControl()
         }
+        if !isUser, entry.nearbyRouteCard == nil, let problem = entry.locationProblem {
+            if problem == .permission || problem == .accuracy {
+                Button {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                } label: {
+                    Label(companionText("companion.location.settings", "打开定位设置"), systemImage: "gear")
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).companionMessageControl()
+                .accessibilityIdentifier("companion.location.settings")
+            }
+            Button(action: onRetryLocation) {
+                Label(companionText("companion.location.retry", "重新定位"), systemImage: "location")
+                    .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).companionMessageControl()
+            .accessibilityIdentifier("companion.location.retry")
+        }
         if !isUser, entry.requestsSearchArea == true {
             Button(action: onChooseSearchArea) {
                 Label(companionText("companion.nearby.chooseArea", "在地图上选范围"), systemImage: "map")
@@ -103,7 +125,7 @@ struct CompanionMessageRow: View {
             .buttonStyle(.plain).companionMessageControl()
             .accessibilityIdentifier("companion.nearby.chooseArea.\(entry.id)")
         }
-        ForEach(entry.mapPlaceIDs.prefix(3), id: \.self) { id in
+        ForEach(entry.nearbyRouteCard == nil ? Array(entry.mapPlaceIDs.prefix(3)) : [], id: \.self) { id in
             if let experience = experiences.getExperience(id: id) {
                 Button { onPlace(id) } label: {
                     HStack(spacing: 10) {

@@ -11,6 +11,10 @@ enum CompanionActivity: Equatable, Sendable {
 
 struct TravelResearchReference: Codable, Equatable, Sendable { var taskID: UUID; var scopeRef: String }
 
+enum CompanionLocationProblem: String, Codable, Sendable {
+    case permission, accuracy, unavailable
+}
+
 struct CompanionHomeEntry: Identifiable, Codable, Equatable, Sendable {
     enum Role: String, Codable, Sendable { case user, companion }
     enum Status: String, Codable, Sendable { case queued, working, delivered, failed }
@@ -25,6 +29,10 @@ struct CompanionHomeEntry: Identifiable, Codable, Equatable, Sendable {
     /// Frozen candidate identities returned for this reply, separate from map browsing.
     var placeIDs: [String]? = nil
     var requestsSearchArea: Bool? = nil
+    var locationProblem: CompanionLocationProblem? = nil
+    var nearbyRouteCard: CompanionNearbyCardState? = nil
+    /// Only the user's intent is saved. The foreground fix belongs to the running turn.
+    var usesCurrentLocation: Bool? = nil
     /// One explicit user-selected question scope, persisted on this user entry.
     var placeScope: CompanionHomePlaceScope? = nil
     var searchArea: CompanionHomeAreaScope? = nil

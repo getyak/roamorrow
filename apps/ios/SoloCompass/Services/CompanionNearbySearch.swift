@@ -114,9 +114,32 @@ enum CompanionNearbySearch {
             || query.range(of: english, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
+    static func declinesLocation(_ text: String) -> Bool {
+        let query = text.lowercased()
+        let chinese = #"(?:不要|不用|别|不使用|不想|不能|为什么(?:要|会|需要)?)\s*(?:使用|用|读取|获取)?\s*(?:我(?:的)?)?(?:当前位置|实时位置|现在的位置|定位|gps)|(?:不要|别|不(?:是)?)\s*从(?:我(?:这里|这儿|这边|这|的位置|的当前位置)|这里|当前位置)"#
+        let english = #"\b(?:(?:do not|don't|never|without)\s+(?:(?:use|using|read|share)\s+)?(?:my (?:current )?location|gps)|not\s+from (?:here|where i am|my (?:current )?location))\b"#
+        return query.range(of: chinese, options: .regularExpression) != nil
+            || query.range(of: english, options: .regularExpression) != nil
+    }
+
+    static func requestsTurnLocation(_ text: String) -> Bool {
+        let query = text.lowercased()
+        let chinese = #"从(?:我(?:现在)?(?:这里|这儿|这边|这|的位置|的当前位置)|这里|当前位置)(?:\s*(?:出发|开始|步行|走路|坐车|去|到)|[，,]|$)|(?:用|使用|以|根据|基于)\s*(?:我(?:的)?)?(?:当前位置|实时位置|现在的位置)"#
+        let english = #"\b(?:from (?:here|where i am|my (?:current )?location)|(?:use|using|based on) my (?:current )?location)\b"#
+        guard !declinesLocation(query) else { return false }
+        return query.range(of: chinese, options: .regularExpression) != nil
+            || query.range(of: english, options: .regularExpression) != nil
+    }
+
+    static func requestsDirections(_ text: String) -> Bool {
+        let chinese = ["路线", "怎么走", "怎么去", "步行去", "走路去", "开车去", "坐车去", "导航", "行程"]
+        let english = #"\b(?:directions|routes?|itinerary|how to get|walk to|drive to)\b"#
+        return chinese.contains(where: text.contains) || text.range(of: english, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     static func requestsCurrentLocation(_ text: String) -> Bool {
         var query = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty, !["地图", "选区"].contains(where: query.contains),
+        guard !query.isEmpty, !declinesLocation(query), !["地图", "选区"].contains(where: query.contains),
               query.range(of: #"\b(?:map|viewport)\b"#, options: .regularExpression) == nil else { return false }
         if query.range(of: #"\b(?:not\s+(?:near me|around here)|(?:nearby|around here)\s+(?:in|at|near|by))\b"#, options: .regularExpression) != nil {
             return false
