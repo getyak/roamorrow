@@ -40,7 +40,7 @@ final class MapKitLiveAccuracyTests: XCTestCase, MKMapViewDelegate {
         guard #available(iOS 18.0, *) else {
             throw XCTSkip("Native map item annotations require iOS 18 or later")
         }
-        let validatedStyles = MapKitCoordinateSpace.validatedStyles
+        let validatedStyles = MapKitCoordinateSpace.supportedStyles
         // Evaluate the standard map on a candidate runtime before it is enabled in the app.
         let testStyles = validatedStyles.union([.standard])
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
