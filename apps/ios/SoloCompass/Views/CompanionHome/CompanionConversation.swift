@@ -69,6 +69,7 @@ struct CompanionConversation: View {
                                         onSources: { onSources(entry) },
                                         onPlace: { id in onPlace(entry, id) },
                                         onChooseSearchArea: { onPlace(entry, nil) },
+                                        onRetryLocation: { Task { await store.retryLocation(replyID: entry.id) } },
                                         onMedia: onMedia, onQuote: onQuote,
                                         onReaction: { part, emoji in store.toggleReaction(entryID: entry.id, partIndex: part, emoji: emoji) },
                                         onTranscript: { attachmentID, text in
@@ -347,9 +348,11 @@ private struct CompanionWorkingIndicator: View {
     private var progressText: String {
         switch store.workingProgress {
         case .thinking: return companionText("companion.progress.thinking", "正在整理回复…")
+        case .locating: return companionText("companion.location.progress", "正在获取当前位置…")
         case .tool(let name):
             switch name {
             case "search_places": return companionText("companion.progress.search", "正在查找地点…")
+            case "plan_route_from_current_location": return companionText("companion.location.planningRoute", "正在规划路线…")
             case "manage_follow_up": return companionText("companion.progress.followup", "正在记录待办…")
             default: return companionText("companion.progress.sources", "正在核对资料…")
             }

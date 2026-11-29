@@ -20,6 +20,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     private(set) var nextTurnResearchReference: TravelResearchReference?
     private(set) var nextTurnPlace: CompanionHomePlaceScope?
     private(set) var nextTurnArea: CompanionHomeAreaScope?
+    var nextTurnUsesCurrentLocation = false
     // A viewport checkpoint, not display state. Reading this to initialize a
     // child view must not subscribe its whole parent to every native scroll row.
     // Explicit restoration is published through presentationRestoreToken.
@@ -150,6 +151,9 @@ final class CompanionHomeStore: AgentExecutionJournal {
         production.memory = memory
         production.searchArea = searchAreaProvider
         production.activeCommitments = { [weak self] in self?.activeCommitments ?? [] }
+        production.requestNearbyPermission = CompanionHomeAgent.authorizeChatLocation
+        production.nearbyAccuracyAuthorization = { LocationService.shared.accuracyAuthorization }
+        production.cancelPendingNearbyFix = { LocationService.shared.cancelChatForegroundFix() }
         productionAgent = production
         agent = production
     }
@@ -444,11 +448,15 @@ final class CompanionHomeStore: AgentExecutionJournal {
         await submit(text: text, attachments: [], quote: nil, consumesDraft: text == composerDraft)
     }
 
-    private func submit(text: String, attachments: [CompanionMediaAttachment], quote: CompanionQuotedMessage?, consumesDraft: Bool) async {
+    private func submit(text: String, attachments: [CompanionMediaAttachment], quote: CompanionQuotedMessage?,
+                        consumesDraft: Bool, retryingLocationFor original: CompanionHomeEntry? = nil) async {
         guard !isWorking, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty else { return }
         guard attachments.allSatisfy(\.isValid) else { return }
         let entry = CompanionHomeEntry(
-            role: .user, text: text, researchReference: nextTurnResearchReference, placeScope: nextTurnPlace, searchArea: nextTurnArea,
+            role: .user, text: text, researchReference: original == nil ? nextTurnResearchReference : nil,
+            usesCurrentLocation: original == nil ? (nextTurnUsesCurrentLocation ? true : nil) : original?.usesCurrentLocation,
+            placeScope: original == nil ? nextTurnPlace : original?.placeScope,
+            searchArea: original == nil ? nextTurnArea : original?.searchArea,
             attachments: attachments.isEmpty ? nil : attachments, quotedMessage: quote,
             memoryEpoch: memory.context(for: agentSession).epoch
         )
@@ -461,9 +469,12 @@ final class CompanionHomeStore: AgentExecutionJournal {
             composerDraft = ""; draftAttachments = []; draftQuote = nil
             draftRevision &+= 1
         }
-        nextTurnResearchReference = nil
-        nextTurnPlace = nil
-        nextTurnArea = nil
+        if original == nil {
+            nextTurnResearchReference = nil
+            nextTurnPlace = nil
+            nextTurnArea = nil
+            nextTurnUsesCurrentLocation = false
+        }
         readingState = CompanionConversationReadingState()
         isLoading = false
         let admissionID = UUID()
@@ -506,6 +517,18 @@ final class CompanionHomeStore: AgentExecutionJournal {
             return
         }
         await run(id: id)
+    }
+
+    func retryLocation(replyID: UUID) async {
+        guard !isWorking, let reply = entries.first(where: { $0.id == replyID && $0.locationProblem != nil }),
+              let input = entries.first(where: { $0.id == reply.replyToID && $0.role == .user }) else { return }
+        invalidateForegroundNearbySearch()
+        if toolJournal(for: input.id).isEmpty {
+            await run(id: input.id)
+        } else {
+            await submit(text: input.text, attachments: input.attachments ?? [], quote: input.quotedMessage,
+                         consumesDraft: false, retryingLocationFor: input)
+        }
     }
 
     private var pendingVoiceIDs: Set<UUID> {
@@ -700,7 +723,6 @@ final class CompanionHomeStore: AgentExecutionJournal {
         guard !Task.isCancelled, entries.contains(where: { $0.id == entryID && $0.role == .user }) else { return false }
         let previous = toolJournal(for: entryID)
         let existingCalls = previous.flatMap(\.calls)
-        let allowed: Set<String> = ["manage_follow_up", "search_places", "show_details", "web_search"]
         guard batch.context == nil || batch.context?.scope == agentSession.scope,
               !batch.calls.isEmpty, batch.calls.count <= 5,
               batch.calls.allSatisfy({ $0.implementationVersion == AgentToolCheckpoint.currentImplementationVersion }),
@@ -717,7 +739,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         var accepted = batch
         for index in accepted.calls.indices {
             let call = accepted.calls[index]
-            guard !call.id.isEmpty, call.id.count <= 128, allowed.contains(call.name),
+            guard !call.id.isEmpty, call.id.count <= 128, CompanionHomeAgent.journalToolNames.contains(call.name),
                   call.argumentsJSON.utf8.count <= 12_000, call.implementationVersion == 1,
                   (try? AgentToolCheckpoint.canonicalArguments(call.argumentsJSON)) != nil else { return false }
             if let existing = existingCalls.first(where: { $0.id == call.id }) {
@@ -890,6 +912,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
             nextTurnResearchReference = nil
             nextTurnPlace = nil
             nextTurnArea = nil
+            nextTurnUsesCurrentLocation = false
             readingState = CompanionConversationReadingState()
             mapSource = nil
             presentationRestoreToken &+= 1
@@ -1029,12 +1052,14 @@ final class CompanionHomeStore: AgentExecutionJournal {
                 entries[responseIndex].placeID = result.placeID
                 entries[responseIndex].placeIDs = result.placeIDs.isEmpty ? nil : result.placeIDs
                 entries[responseIndex].requestsSearchArea = result.requestsSearchArea ? true : nil
+                entries[responseIndex].locationProblem = result.locationProblem
                 entries[responseIndex].status = .delivered
             } else {
                 let response = CompanionHomeEntry(role: .companion, text: result.text, status: .delivered,
                                                   sourceTitles: result.sourceTitles, researchReference: result.researchReference, placeID: result.placeID,
                                                   placeIDs: result.placeIDs.isEmpty ? nil : result.placeIDs,
-                                                  requestsSearchArea: result.requestsSearchArea ? true : nil, replyToID: id)
+                                                  requestsSearchArea: result.requestsSearchArea ? true : nil,
+                                                  locationProblem: result.locationProblem, replyToID: id)
                 entries.insert(response, at: index + 1)
             }
             if !readingState.followsLatest { readingState.hasUnread = true }
@@ -1061,7 +1086,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     private func recordCompletedTurn(id: UUID, memoryEpoch: UUID?) {
         guard let user = entries.first(where: { $0.id == id && $0.role == .user && $0.status == .delivered }),
               let reply = entries.first(where: { $0.replyToID == id && $0.role == .companion && $0.status == .delivered }) else { return }
-        guard reply.researchReference == nil else { return }
+        guard reply.researchReference == nil, reply.locationProblem == nil else { return }
         // Deliberately exclude attachments, selected people, tool blobs and private account data.
         _ = memory.recordCompletedTurn(.init(identity: .init(session: agentSession, turnID: id),
                                              userText: user.text, assistantText: reply.text, memoryEpoch: memoryEpoch))

@@ -67,7 +67,7 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         CFBundleIconName: AppIcon
         ITSAppUsesNonExemptEncryption: false
-        NSLocationWhenInUseUsageDescription: "Roamorrow uses your location to show experiences near you on the map."
+        NSLocationWhenInUseUsageDescription: "Roamorrow uses your location to find nearby places and plan routes from your current location."
         NSLocationAlwaysAndWhenInUseUsageDescription: "Roamorrow uses background location to record your routes and stops when you turn on Footprints, and to notify you near saved experiences."
         UIBackgroundModes:
           - location

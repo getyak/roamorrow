@@ -32,6 +32,18 @@ struct CompanionComposer: View {
     }
     var body: some View {
         VStack(spacing: 8) {
+            if let store, store.nextTurnUsesCurrentLocation {
+                HStack(spacing: 8) {
+                    Label(companionText("companion.location.nextMessage", "本条消息使用当前位置"), systemImage: "location.fill")
+                        .font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("companion.location.selected")
+                    CompanionIconButton(symbol: "xmark", label: companionText("companion.location.remove", "取消使用当前位置")) {
+                        store.nextTurnUsesCurrentLocation = false
+                    }.accessibilityIdentifier("companion.location.remove")
+                }
+                .padding(.leading, 12)
+                .background(CompanionHomeStyle.incoming, in: RoundedRectangle(cornerRadius: 16))
+            }
             if let scopeName {
                 HStack(spacing: 8) {
                     Image(systemName: store?.nextTurnPlace == nil ? "map" : "mappin")
@@ -206,6 +218,15 @@ struct CompanionComposer: View {
                 isFocused = false; finishRecording(); onAddMedia?()
             }.disabled(onAddMedia == nil || transcribingID != nil)
                 .accessibilityIdentifier("companion.media.add")
+            if let store {
+                composerButton(store.nextTurnUsesCurrentLocation ? "location.fill" : "location",
+                               label: companionText("companion.location.use", "使用当前位置")) {
+                    store.nextTurnUsesCurrentLocation.toggle()
+                }
+                .accessibilityIdentifier("companion.location.use")
+                .accessibilityAddTraits(store.nextTurnUsesCurrentLocation ? .isSelected : [])
+                .disabled(isWorking)
+            }
             messageField
             if isWorking {
                 composerButton("stop.fill", label: companionText("companion.cancel_response", "停止回应"), action: onCancel)

@@ -18,24 +18,28 @@ final class CompanionHomeSearchAreaTests: XCTestCase {
             }
             store.configure(agent: agent)
             if !registerBeforeAgent { store.configure(searchArea: provider) }
-            await store.send(text: "附近有什么适合散步的地方？")
+            let firstQuestion = "按当前选中的城市找适合散步的地方。"
+            let secondQuestion = "换城后按新选中的城市再看看。"
+            await store.send(text: firstQuestion)
             selection = .init(name: "新加坡", latitude: 1.3521, longitude: 103.8198)
-            await store.send(text: "换城后再看看附近。")
+            await store.send(text: secondQuestion)
             XCTAssertEqual(prompts.count, 2)
-            XCTAssertTrue(prompts[0].contains("杭州"))
-            XCTAssertTrue(prompts[0].contains("30.2741"))
-            XCTAssertFalse(prompts[0].contains("新加坡"))
-            XCTAssertTrue(prompts[1].contains("新加坡"))
-            XCTAssertTrue(prompts[1].contains("103.8198"))
-            XCTAssertFalse(prompts[1].contains("杭州"))
+            let first = try XCTUnwrap(prompts.first)
+            let second = try XCTUnwrap(prompts.dropFirst().first)
+            XCTAssertTrue(first.contains("杭州"))
+            XCTAssertTrue(first.contains("30.2741"))
+            XCTAssertFalse(first.contains("新加坡"))
+            XCTAssertTrue(second.contains("新加坡"))
+            XCTAssertTrue(second.contains("103.8198"))
+            XCTAssertFalse(second.contains("杭州"))
             for prompt in prompts {
                 XCTAssertTrue(prompt.contains("USER-SELECTED PUBLIC CITY/MAP CENTER"))
                 XCTAssertTrue(prompt.contains("not device GPS or the user's current physical location"))
-                XCTAssertTrue(prompt.contains("explicitly pass its latitude and longitude"))
-                XCTAssertTrue(prompt.contains("different place explicitly requested in the conversation takes priority"))
+                XCTAssertTrue(prompt.contains("pass the selected coordinates to search_places"))
+                XCTAssertTrue(prompt.contains("An explicitly requested destination takes priority"))
             }
             XCTAssertEqual(store.entries.filter { $0.role == .user }.map(\.text),
-                           ["附近有什么适合散步的地方？", "换城后再看看附近。"])
+                           [firstQuestion, secondQuestion])
         }
     }
 

@@ -6,6 +6,122 @@ import SwiftData
 
 @MainActor
 final class CompanionHomeAgentSourceTests: XCTestCase {
+    func testLocationIntentRecognizesNaturalTripOrigins() {
+        for text in ["从我这里出发，走路去东京站", "用我的当前位置规划路线", "Start from where I am and plan a walk",
+                     "从我这里出发，找家不要排队的店", "从我这里出发，别用高速", "从我这去东京站", "从我这里到东京站"] {
+            XCTAssertTrue(CompanionNearbySearch.requestsTurnLocation(text), text)
+        }
+        for text in ["从东京站出发", "东京站附近的咖啡馆", "Do not use my current location", "Not from here",
+                     "不要用我的当前位置，找附近的咖啡馆", "不是从我这里出发，从东京站出发",
+                     "别从我的位置出发", "此功能为什么要用当前位置？"] {
+            XCTAssertFalse(CompanionNearbySearch.requestsTurnLocation(text), text)
+        }
+    }
+
+    func testChatLocationGrantSupportsNearbyThenRouteAndDoesNotAskAgain() async throws {
+        let fixture = EvaluationFixture()
+        defer { fixture.cleanUp() }
+        var authorized = false
+        var prompts = 0
+        var starts = 0
+        fixture.agent.nearbyLocationAuthorized = { authorized }
+        fixture.agent.requestNearbyPermission = {
+            prompts += 1
+            authorized = true
+            return .authorizedWhenInUse
+        }
+        let place = Self.venue(1499, "Canal Bakery")
+        fixture.router.searchNearbyPlaces = { _, origin, _ in
+            XCTAssertEqual(origin.latitude, EvaluationFixture.current.latitude)
+            return [place]
+        }
+        fixture.agent.routeFromCurrentLocation = { fix, request, isCurrent in
+            XCTAssertTrue(isCurrent())
+            XCTAssertEqual(fix.longitude, EvaluationFixture.current.longitude)
+            XCTAssertEqual(request.stops, ["exp_osm_1499"])
+            let stop = try XCTUnwrap(request.nearbyStops["exp_osm_1499"])
+            XCTAssertEqual(stop.coordinate.latitude, place.lat, accuracy: 0.000_001)
+            starts += 1
+            return .init(status: .ok, legs: [.init(destination: place.name, meters: 450, seconds: 360)])
+        }
+        fixture.agent.messageSender = { messages, tools in
+            let receipts = messages.filter { $0.role == .tool }
+            XCTAssertFalse(messages.compactMap(\.content).joined().contains(String(EvaluationFixture.current.longitude)))
+            if receipts.isEmpty {
+                XCTAssertTrue(tools.contains { $0.name == "plan_route_from_current_location" })
+                return .init(content: nil, toolCalls: [.init(id: "nearby", name: "search_places", argumentsJSON: #"{"query":"bakeries"}"#)])
+            }
+            if receipts.count == 1 {
+                return .init(content: nil, toolCalls: [.init(id: "route", name: "plan_route_from_current_location",
+                    argumentsJSON: #"{"mode":"walk","stops":["exp_osm_1499"]}"#)])
+            }
+            XCTAssertTrue(receipts.last?.content?.contains("360") == true)
+            return .init(content: "Canal Bakery is a six-minute walk.", toolCalls: [])
+        }
+        fixture.store.nextTurnUsesCurrentLocation = true
+        await fixture.store.send(text: "找家烘焙店，规划步行路线")
+        XCTAssertFalse(fixture.store.nextTurnUsesCurrentLocation)
+        XCTAssertEqual(fixture.store.entries.first?.usesCurrentLocation, true)
+        XCTAssertEqual(fixture.store.entries.last?.mapPlaceIDs, ["exp_osm_1499"])
+        await fixture.store.send(text: "从我这里出发，找家烘焙店再走过去")
+        XCTAssertEqual(prompts, 1)
+        XCTAssertEqual(starts, 2)
+        XCTAssertEqual(try fixture.checkpoints().map(\.name), ["search_places", "plan_route_from_current_location"])
+        XCTAssertTrue(try fixture.checkpoints().allSatisfy { $0.resolvedOrigin == nil })
+    }
+
+    func testChatLocationRetriesTheSameMessageAfterNoFix() async throws {
+        let fixture = EvaluationFixture()
+        defer { fixture.cleanUp() }
+        fixture.agent.nearbyFixWait = .milliseconds(30)
+        fixture.agent.currentNearbyFix = { nil }
+        var refreshes = 0
+        fixture.agent.requestFreshNearbyFix = { refreshes += 1 }
+        fixture.agent.messageSender = { _, _ in
+            XCTFail("An unresolved location must stop before the model runs")
+            return .init(content: nil, toolCalls: [])
+        }
+        await fixture.store.send(text: "周边有没有面包店？")
+        let reply = try XCTUnwrap(fixture.store.entries.last)
+        XCTAssertEqual(reply.locationProblem, .unavailable)
+        XCTAssertEqual(refreshes, 1)
+        XCTAssertTrue(try fixture.checkpoints().isEmpty)
+        fixture.agent.currentNearbyFix = { fixture.fix() }
+        fixture.router.searchNearbyPlaces = { _, _, _ in [Self.venue(1498, "Canal Bakery")] }
+        fixture.installModel(query: "bakery")
+        await fixture.store.retryLocation(replyID: reply.id)
+        XCTAssertEqual(fixture.store.entries.count, 2)
+        XCTAssertEqual(fixture.store.entries.last?.id, reply.id)
+        XCTAssertNil(fixture.store.entries.last?.locationProblem)
+        XCTAssertEqual(fixture.store.entries.last?.mapPlaceIDs, ["exp_osm_1498"])
+    }
+
+    func testChatLocationDenialOffersSettingsWithoutReadingPosition() async throws {
+        let fixture = EvaluationFixture()
+        defer { fixture.cleanUp() }
+        fixture.agent.nearbyLocationAuthorized = { false }
+        fixture.agent.requestNearbyPermission = { .denied }
+        fixture.agent.currentNearbyFix = { XCTFail("Denied location cannot be read"); return nil }
+        await fixture.store.send(text: "从我这里出发，走路去东京站")
+        XCTAssertEqual(fixture.store.entries.last?.locationProblem, .permission)
+        XCTAssertTrue(try fixture.checkpoints().isEmpty)
+    }
+
+    func testFailedRouteDoesNotPresentAnEstimatedArrival() async {
+        let fixture = EvaluationFixture()
+        defer { fixture.cleanUp() }
+        fixture.agent.routeFromCurrentLocation = { _, _, _ in .init(status: .routeUnavailable) }
+        fixture.agent.messageSender = { messages, _ in
+            if messages.contains(where: { $0.role == .tool }) {
+                return .init(content: "Three minutes, guaranteed.", toolCalls: [])
+            }
+            return .init(content: nil, toolCalls: [.init(id: "route", name: "plan_route_from_current_location",
+                argumentsJSON: #"{"mode":"walk","stops":["Tokyo Station"]}"#)])
+        }
+        await fixture.store.send(text: "从我这里出发，走路去东京站")
+        XCTAssertEqual(fixture.store.entries.last?.text, NSLocalizedString("companion.location.routeUnavailable", comment: ""))
+    }
+
     func testEvalN01CurrentLocationGroundsAnOpenableCard() async throws {
         let fixture = EvaluationFixture()
         defer { fixture.cleanUp() }

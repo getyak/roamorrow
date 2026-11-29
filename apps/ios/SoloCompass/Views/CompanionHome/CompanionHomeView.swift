@@ -456,7 +456,10 @@ struct CompanionHomeView: View {
         TravelResearchService.shared.configure(aiService: aiService)
         store.configureResearch(responder: { [weak store] entries, area in
             guard let store, let input = entries.last(where: { $0.role == .user }), let admission = store.researchAdmission(for: input.id) else { throw CancellationError() }
-            return try await TravelResearchService.shared.respond(entries: entries, area: area, progress: { _ in }, locationHint: { authorizedResearchCityHint() },
+            return try await TravelResearchService.shared.respond(entries: entries, area: area, progress: { _ in }, locationHint: {
+                guard !CompanionNearbySearch.declinesLocation(CompanionHomeAgent.locationIntentText(input)) else { return nil }
+                return authorizedResearchCityHint()
+            },
                 isAdmitted: { [weak store] in store?.researchAdmission(for: input.id) == admission },
                 onAccepted: { [weak store] reference in
                     guard await store?.retainResearchCard(reference, replyTo: input.id, admission: admission) == true else { throw CancellationError() }
