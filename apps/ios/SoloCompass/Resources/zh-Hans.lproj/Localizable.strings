@@ -3688,6 +3688,14 @@
 "footprints.routePreviewGestures" = "可拖动查看路线，也可用双指缩放。";
 "footprints.showBasemap" = "查看底图";
 "footprints.routesUnaligned" = "有路线暂未与底图对齐";
+"footprints.clearRoutes" = "清理全部路线";
+"footprints.clearRoutesDetail" = "停留地点和照片会保留。开启记录时，新路线会继续加入。";
+"footprints.clearRoutesDeviceConfirm" = "永久删除此设备上截至确认时的路线轨迹点。停留地点和照片会保留。此操作无法撤销。";
+"footprints.clearRoutesAccountConfirm" = "永久删除此设备和账号云端截至确认时的路线轨迹点。其他设备使用支持清理的版本同步后也会移除这些路线。停留地点和照片会保留。此操作无法撤销。";
+"footprints.clearingRoutes" = "正在清理路线…";
+"footprints.routesCleared" = "已有的路线已清理。";
+"footprints.clearRoutesAccountFailed" = "无法确认清理完成。请确认已联网并登录当前账号，再试一次。";
+"footprints.clearRoutesDeviceFailed" = "无法清理路线。请稍后再试。";
 "footprints.showRoutePreview" = "查看路线预览";
 "footprints.syncNow" = "立即同步";
 "footprints.cloudHistory" = "账号里的足迹";

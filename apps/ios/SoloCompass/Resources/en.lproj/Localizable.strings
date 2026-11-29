@@ -3677,6 +3677,14 @@
 "footprints.routePreviewGestures" = "Drag to move around and pinch to zoom.";
 "footprints.showBasemap" = "Show basemap";
 "footprints.routesUnaligned" = "Some routes could not be aligned";
+"footprints.clearRoutes" = "Clear All Routes";
+"footprints.clearRoutesDetail" = "Your stops and photos stay in Footprints. New routes will appear when recording is on.";
+"footprints.clearRoutesDeviceConfirm" = "Permanently delete route points recorded on this device through the time you confirm. Your stops and photos are kept. This action cannot be undone.";
+"footprints.clearRoutesAccountConfirm" = "Permanently delete route points recorded through the time you confirm, on this device and in your account. Other devices with a version that supports route cleanup remove them when they sync. Your stops and photos are kept. This action cannot be undone.";
+"footprints.clearingRoutes" = "Clearing routes…";
+"footprints.routesCleared" = "Your existing routes were cleared.";
+"footprints.clearRoutesAccountFailed" = "Could not confirm that routes were cleared. Check your connection and sign in to the same account before trying again.";
+"footprints.clearRoutesDeviceFailed" = "Could not clear routes. Try again shortly.";
 "footprints.showRoutePreview" = "Show route preview";
 "footprints.syncNow" = "Sync now";
 "footprints.cloudHistory" = "Footprints in your account";

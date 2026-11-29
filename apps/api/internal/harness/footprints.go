@@ -2,6 +2,7 @@ package harness
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -83,6 +84,7 @@ func (s *Server) registerFootprints(r *gin.Engine) {
 	group.POST("/sync", s.syncFootprints)
 	group.GET("/status", s.footprintStatus)
 	group.GET("/history", s.restoreFootprints)
+	group.DELETE("/routes", s.clearFootprintRoutes)
 	group.POST("/grant", s.grantFootprints)
 	group.DELETE("/grant", s.revokeFootprints)
 	group.DELETE("/oauth", s.revokeFootprintOAuth)
@@ -165,11 +167,20 @@ func (s *Server) syncFootprints(c *gin.Context) {
 	defer tx.Rollback()
 	// Serialize sequence assignment and commit per owner, so a reader can
 	// advance its cursor without missing an earlier concurrent upload.
-	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 623718))`, owner.ID); err != nil {
+	if err := lockFootprintJournal(ctx, tx, owner.ID); err != nil {
+		failJSON(c, 503, "sync unavailable")
+		return
+	}
+	clearedThrough, err := footprintRoutesClearedThrough(ctx, tx, owner.ID)
+	if err != nil {
 		failJSON(c, 503, "sync unavailable")
 		return
 	}
 	for _, p := range input.Records {
+		// Acknowledge old points so an offline device can drain its outbox.
+		if p.Kind == "point" && p.At <= clearedThrough {
+			continue
+		}
 		data, _ := json.Marshal(p)
 		_, err = tx.ExecContext(ctx, `INSERT INTO harness.footprints AS f
 			(user_id,id,kind,captured_at,version,payload,change_id)
@@ -188,6 +199,63 @@ func (s *Server) syncFootprints(c *gin.Context) {
 		return
 	}
 	c.JSON(200, gin.H{"received": len(input.Records)})
+}
+
+func lockFootprintJournal(ctx context.Context, tx *sql.Tx, owner string) error {
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 623718))`, owner)
+	return err
+}
+
+func footprintRoutesClearedThrough(ctx context.Context, tx *sql.Tx, owner string) (int64, error) {
+	var through int64
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT through_ms
+		FROM harness.footprint_route_clearances WHERE user_id=$1), 0)`, owner).Scan(&through)
+	return through, err
+}
+
+func (s *Server) clearFootprintRoutes(c *gin.Context) {
+	var input struct {
+		Through int64 `json:"through_ms"`
+	}
+	if decodeStrict(c, &input, 2048) != nil || input.Through <= 0 || input.Through > s.now().Add(10*time.Minute).UnixMilli() {
+		failJSON(c, http.StatusBadRequest, "invalid route cleanup boundary")
+		return
+	}
+	db := s.footprintDB(c)
+	if db == nil {
+		return
+	}
+	owner, _ := IdentityFrom(c)
+	ctx := c.Request.Context()
+	const unavailable = "route cleanup unavailable"
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		failJSON(c, http.StatusServiceUnavailable, unavailable)
+		return
+	}
+	defer tx.Rollback()
+	if err := lockFootprintJournal(ctx, tx, owner.ID); err != nil {
+		failJSON(c, http.StatusServiceUnavailable, unavailable)
+		return
+	}
+	var through int64
+	err = tx.QueryRowContext(ctx, `INSERT INTO harness.footprint_route_clearances AS clearance (user_id, through_ms)
+		VALUES ($1,$2) ON CONFLICT (user_id) DO UPDATE SET through_ms=GREATEST(clearance.through_ms, EXCLUDED.through_ms)
+		RETURNING through_ms`, owner.ID, input.Through).Scan(&through)
+	if err != nil {
+		failJSON(c, http.StatusServiceUnavailable, unavailable)
+		return
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM harness.footprints
+		WHERE user_id=$1 AND kind='point' AND captured_at<=$2`, owner.ID, time.UnixMilli(through)); err != nil {
+		failJSON(c, http.StatusServiceUnavailable, unavailable)
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		failJSON(c, http.StatusServiceUnavailable, unavailable)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"routes_cleared_through_ms": through})
 }
 
 func (s *Server) grantFootprints(c *gin.Context) {
