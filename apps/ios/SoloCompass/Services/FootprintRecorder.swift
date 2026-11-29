@@ -212,6 +212,7 @@ extension FootprintEntry {
 final class FootprintDisk {
     private let db: OpaquePointer
     let url: URL
+    private static let routeClearanceKey = "routes_cleared_through_ms"
 
     private static let entriesSchema = """
         CREATE TABLE IF NOT EXISTS entries(id TEXT PRIMARY KEY, kind TEXT, at INTEGER,
@@ -280,20 +281,26 @@ final class FootprintDisk {
 
     private var transient: sqlite3_destructor_type { unsafeBitCast(-1, to: sqlite3_destructor_type.self) }
 
-    func save(_ entry: FootprintEntry) throws {
-        if try write(entry, pending: true), entry.kind == .photo {
+    @discardableResult
+    func save(_ entry: FootprintEntry) throws -> Bool {
+        let written = try write(entry, pending: true)
+        if written, entry.kind == .photo {
             let query = try prepare("DELETE FROM remote_entries WHERE id=?")
             defer { sqlite3_finalize(query) }
             sqlite3_bind_text(query, 1, entry.id.uuidString, -1, transient)
             guard sqlite3_step(query) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
         }
+        return written
     }
 
     @discardableResult
     private func write(_ entry: FootprintEntry, pending: Bool) throws -> Bool {
         let data = try JSONEncoder().encode(entry)
         let q = try prepare("""
-            INSERT INTO entries(id,kind,at,version,pending,deleted,body) VALUES(?,?,?,?,?,?,?)
+            INSERT INTO entries(id,kind,at,version,pending,deleted,body)
+            SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE ?2<>'point' OR NOT EXISTS (
+                SELECT 1 FROM journal_meta WHERE key='\(Self.routeClearanceKey)' AND CAST(value AS INTEGER)>=?3
+            )
             ON CONFLICT(id) DO UPDATE SET at=excluded.at, version=excluded.version, pending=excluded.pending,
                 deleted=excluded.deleted, body=excluded.body
             WHERE entries.kind=excluded.kind AND excluded.version>=entries.version
@@ -406,7 +413,10 @@ final class FootprintDisk {
                 try transaction {
                     try exec("""
                         INSERT INTO entries(id,kind,at,version,pending,deleted,body)
-                        SELECT id,kind,at,version,1,deleted,body FROM guest_journal.guest_archive WHERE true
+                        SELECT id,kind,at,version,1,deleted,body FROM guest_journal.guest_archive AS archived
+                        WHERE archived.kind<>'point' OR NOT EXISTS (
+                            SELECT 1 FROM journal_meta WHERE key='\(Self.routeClearanceKey)' AND CAST(value AS INTEGER)>=archived.at
+                        )
                         ON CONFLICT(id) DO UPDATE SET at=excluded.at,version=excluded.version,pending=1,
                             deleted=excluded.deleted,body=excluded.body
                         WHERE entries.kind=excluded.kind AND excluded.version>entries.version
@@ -451,8 +461,34 @@ final class FootprintDisk {
         try metadata("cloud_cursor") ?? "0"
     }
 
-    func mergeCloud(_ entries: [FootprintEntry], cursor: String) throws {
+    @discardableResult
+    func clearRoutes(through cutoff: Int64) throws -> Bool {
+        var advanced = false
+        try transaction { advanced = try applyRouteClearance(through: cutoff) }
+        return advanced
+    }
+
+    private func applyRouteClearance(through cutoff: Int64) throws -> Bool {
+        guard cutoff > 0 else { throw CocoaError(.fileReadCorruptFile) }
+        if let value = try metadata(Self.routeClearanceKey) {
+            guard let previous = Int64(value) else { throw CocoaError(.fileReadCorruptFile) }
+            if cutoff <= previous { return false }
+        }
+        let points = "SELECT id FROM entries WHERE kind='point' AND at<=\(cutoff)"
+        try exec("""
+            DELETE FROM rejected_uploads WHERE id IN (\(points));
+            DELETE FROM remote_entries WHERE id IN (\(points));
+            DELETE FROM entries WHERE kind='point' AND at<=\(cutoff);
+            """)
+        try setMetadata(Self.routeClearanceKey, value: String(cutoff))
+        return true
+    }
+
+    @discardableResult
+    func mergeCloud(_ entries: [FootprintEntry], cursor: String, routesClearedThrough: Int64? = nil) throws -> Bool {
+        var advanced = false
         try transaction {
+            if let routesClearedThrough { advanced = try applyRouteClearance(through: routesClearedThrough) }
             let existing = try prepare("SELECT version FROM entries WHERE id=?")
             defer { sqlite3_finalize(existing) }
             let remote = try prepare("INSERT OR IGNORE INTO remote_entries(id) VALUES(?)")
@@ -467,7 +503,7 @@ final class FootprintDisk {
                 let isNewer = !existed || sqlite3_column_int64(existing, 0) < entry.version
                 sqlite3_reset(existing)
                 guard isNewer else { continue }
-                try write(entry, pending: false)
+                guard try write(entry, pending: false) else { continue }
                 if !existed {
                     sqlite3_reset(remote)
                     sqlite3_bind_text(remote, 1, id, -1, transient)
@@ -476,6 +512,7 @@ final class FootprintDisk {
             }
             try setMetadata("cloud_cursor", value: cursor)
         }
+        return advanced
     }
 
     private nonisolated static func reading<Value>(at url: URL, _ body: (OpaquePointer) throws -> Value) throws -> Value {
@@ -761,6 +798,7 @@ final class FootprintRecorder: NSObject {
     private(set) var authorization = CLAuthorizationStatus.notDetermined
     private(set) var photosAuthorization = PHAuthorizationStatus.notDetermined
     private(set) var isSyncing = false
+    private(set) var isClearingRoutes = false
     private(set) var syncFailed = false
     private(set) var storageFailed = false
     private(set) var lastSync: Date?
@@ -1026,7 +1064,53 @@ final class FootprintRecorder: NSObject {
         return FootprintJournalIdentity(scope: scope, generation: boundGeneration)
     }
 
-    var canClearDownloadedCopies: Bool { hasAccount && journalIdentity != nil && !isSyncing }
+    var canClearDownloadedCopies: Bool { hasAccount && journalIdentity != nil && !isSyncing && !isClearingRoutes }
+
+    func clearRoutes(for journal: FootprintJournalIdentity) async throws {
+        guard journalIdentity == journal, let disk, !isClearingRoutes else { throw CancellationError() }
+        let directory = disk.url.deletingLastPathComponent()
+        let requested = FootprintEntry.timestamp(Date())
+        let signedIn = hasAccount
+        isClearingRoutes = true
+        cancelSync()
+        defer {
+            isClearingRoutes = false
+            if journalIdentity == journal { nextCloudRead = nil }
+            sync()
+        }
+
+        let cutoff: Int64
+        if signedIn {
+            struct Receipt: Decodable { let routes_cleared_through_ms: Int64 }
+            let body = try JSONEncoder().encode(["through_ms": requested])
+            let data = try await request("routes", method: "DELETE", body: body)
+            cutoff = try JSONDecoder().decode(Receipt.self, from: data).routes_cleared_through_ms
+            guard cutoff >= requested else { throw URLError(.badServerResponse) }
+        } else {
+            cutoff = requested
+        }
+        guard journalIdentity == journal else { throw CancellationError() }
+        let advanced: Bool
+        if signedIn {
+            let scope = journal.scope
+            advanced = try await Task.detached(priority: .userInitiated) {
+                try FootprintDisk(scope: scope, directory: directory).clearRoutes(through: cutoff)
+            }.value
+        } else {
+            // Finish before yielding so sign-in cannot seal a pre-cleanup guest archive.
+            advanced = try disk.clearRoutes(through: cutoff)
+        }
+        guard journalIdentity == journal else { throw CancellationError() }
+        if advanced { routesDidClear() }
+        hasRejectedUploads = try disk.hasRejectedUploads()
+        if !hasAccount && hasUnownedPendingFootprints { hasUnownedPendingFootprints = try disk.hasEntries() }
+    }
+
+    private func routesDidClear() {
+        segment = UUID()
+        lastPoint = nil
+        revision += 1
+    }
 
     func clearDownloadedCopies(for expectedJournal: FootprintJournalIdentity) throws -> Int {
         guard canClearDownloadedCopies, journalIdentity == expectedJournal, let disk else {
@@ -1229,7 +1313,7 @@ final class FootprintRecorder: NSObject {
     private func save(_ entry: FootprintEntry) -> Bool {
         guard let disk else { return false }
         do {
-            try disk.save(entry)
+            guard try disk.save(entry) else { return false }
             revision += 1
             if !hasAccount, !hasUnownedPendingFootprints, try disk.metadata("guest_owner") == nil {
                 hasUnownedPendingFootprints = !disk.hasPriorAccountJournal
@@ -1562,7 +1646,7 @@ final class FootprintRecorder: NSObject {
     }
 
     private func sync() {
-        guard cloudEnabled, !needsLogin, NetworkMonitor.shared.isConnected, syncing == nil,
+        guard cloudEnabled, !isClearingRoutes, !needsLogin, NetworkMonitor.shared.isConnected, syncing == nil,
               let disk, hasAccount, accountID == boundOwner else { return }
         let canRead = foreground && (nextCloudRead.map { $0 <= Date() } ?? true)
         do {
@@ -1679,6 +1763,7 @@ final class FootprintRecorder: NSObject {
         let records: [FootprintEntry]
         let next_cursor: String
         let has_more: Bool
+        let routes_cleared_through_ms: Int64?
     }
 
     private func restoreCloud(_ disk: FootprintDisk, syncID id: UUID) async throws {
@@ -1693,7 +1778,9 @@ final class FootprintRecorder: NSObject {
                 throw URLError(.badServerResponse)
             }
             try checkSync(id)
-            try disk.mergeCloud(page.records, cursor: page.next_cursor)
+            if try disk.mergeCloud(page.records, cursor: page.next_cursor, routesClearedThrough: page.routes_cleared_through_ms) {
+                routesDidClear()
+            }
             if !page.records.isEmpty {
                 let defaults = UserDefaults.standard
                 if !hasStarted {
