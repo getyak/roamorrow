@@ -31,6 +31,51 @@ final class MapKitCoordinateSpaceTests: XCTestCase {
         XCTAssertEqual(canonical.latitude, haodian.latitude, accuracy: 0.000001)
     }
 
+    func testRenderingRetriesWhenSearchIsAlreadyVerified() async throws {
+        var clock = Date()
+        var hasRenderSample = false
+        var requests = 0
+        let space = MapKitCoordinateSpace(now: { clock }, renderStyles: [.standard], fetchSample: { anchor in
+            requests += 1
+            return self.sample(anchor, search: hasRenderSample ? .unknown : .gcj02,
+                               render: hasRenderSample ? .gcj02 : .unknown)
+        })
+        do {
+            try await space.prepare(near: haodian, for: .rendering)
+            XCTFail("Search agreement alone cannot complete a renderer calibration")
+        } catch MapKitCoordinateSpace.CalibrationError.unavailable { }
+        try await space.prepare(near: haodian)
+        XCTAssertNotNil(space.searchCoordinate(haodian))
+        XCTAssertNil(space.mapCoordinate(haodian))
+
+        hasRenderSample = true
+        do {
+            try await space.prepare(near: haodian, for: .rendering)
+            XCTFail("The failed renderer probe should respect its backoff")
+        } catch MapKitCoordinateSpace.CalibrationError.unavailable { }
+        XCTAssertEqual(requests, 2)
+
+        clock = clock.addingTimeInterval(31)
+        try await space.prepare(near: haodian, for: .rendering)
+        XCTAssertEqual(requests, 4)
+        XCTAssertNotNil(space.mapCoordinate(haodian))
+        XCTAssertNotNil(space.searchCoordinate(haodian), "Missing search evidence cannot erase a fresh search calibration")
+
+        clock = clock.addingTimeInterval(270)
+        XCTAssertNil(space.searchCoordinate(haodian), "A render-only probe cannot extend the old search timestamp")
+        XCTAssertNotNil(space.mapCoordinate(haodian))
+    }
+
+    func testStandardMapEligibilityFollowsNativeAnnotationAvailability() {
+        let space = MapKitCoordinateSpace()
+        if #available(iOS 18.0, *) {
+            XCTAssertTrue(space.supportsRenderStyle(.standard, at: haodian))
+            XCTAssertNil(space.mapCoordinate(haodian), "API availability alone cannot verify the drawing datum")
+        } else {
+            XCTAssertFalse(space.supportsRenderStyle(.standard, at: haodian))
+        }
+    }
+
     func testSearchAndRendererCanUseDifferentDatums() async throws {
         let space = MapKitCoordinateSpace(renderStyles: [.standard], fetchSample: { self.sample($0, render: .wgs84) })
         try await space.prepare(near: haodian)

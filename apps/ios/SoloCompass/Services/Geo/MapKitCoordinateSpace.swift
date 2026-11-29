@@ -11,6 +11,7 @@ final class MapKitCoordinateSpace {
     enum Region: String, Sendable { case mainland, hongKong, macau }
     enum Style: String, CaseIterable, Sendable { case standard, imagery, hybrid }
     enum Area: Equatable, Sendable { case calibrated(Region), wgs84, unresolved }
+    enum CalibrationUse { case search, rendering }
 
     struct RenderProjection: Sendable {
         fileprivate let datums: [Region: Datum]
@@ -46,7 +47,22 @@ final class MapKitCoordinateSpace {
     struct Profile: Sendable {
         let searchOutput: Datum
         let renderInput: Datum
-        let verifiedAt: Date
+        fileprivate let searchVerifiedAt: Date
+        fileprivate let renderVerifiedAt: Date
+
+        func datum(for use: CalibrationUse) -> Datum {
+            use == .rendering ? renderInput : searchOutput
+        }
+
+        func verifiedAt(for use: CalibrationUse) -> Date {
+            use == .rendering ? renderVerifiedAt : searchVerifiedAt
+        }
+
+        fileprivate func fresh(at date: Date) -> Self {
+            .init(searchOutput: (0..<MapKitCoordinateSpace.lifetime).contains(date.timeIntervalSince(searchVerifiedAt)) ? searchOutput : .unknown,
+                  renderInput: (0..<MapKitCoordinateSpace.lifetime).contains(date.timeIntervalSince(renderVerifiedAt)) ? renderInput : .unknown,
+                  searchVerifiedAt: searchVerifiedAt, renderVerifiedAt: renderVerifiedAt)
+        }
     }
     enum CalibrationError: Error, LocalizedError {
         case unavailable, identityUnverified
@@ -56,23 +72,15 @@ final class MapKitCoordinateSpace {
     }
 
     static let shared = MapKitCoordinateSpace()
-    static let lifetime: TimeInterval = 300
+    nonisolated static let lifetime: TimeInterval = 300
     private(set) var profiles: [Region: Profile] = [:]
     private(set) var generation: UInt = 0
     private(set) var revision: UInt = 0
-    /// The compatibility receipt is scoped to the runtime, public annotation
-    /// API and flat map styles actually exercised in the native acceptance run.
-    /// Other runtimes retain search/list/navigation and fail closed for pins.
-    static var validatedStyles: Set<Style> {
-        #if os(iOS)
-        let os = ProcessInfo.processInfo.operatingSystemVersion
-        switch (os.majorVersion, os.minorVersion) {
-        case (26, 5), (27, 2): return [.standard]
-        default: return []
-        }
-        #else
+    /// The standard map can attempt renderer calibration wherever the native
+    /// annotation API exists. A successful live probe is still required.
+    static var supportedStyles: Set<Style> {
+        if #available(iOS 18.0, macOS 15.0, *) { return [.standard] }
         return []
-        #endif
     }
     @ObservationIgnored private let renderStyles: Set<Style>
     @ObservationIgnored private var inFlight: [Region: Task<Profile, Error>] = [:]
@@ -87,7 +95,7 @@ final class MapKitCoordinateSpace {
          resolveCountry: (@MainActor (CLLocationCoordinate2D) async throws -> String?)? = nil,
          fetchSample: (@MainActor (Anchor) async throws -> Sample)? = nil) {
         self.now = now
-        self.renderStyles = renderStyles ?? Self.validatedStyles
+        self.renderStyles = renderStyles ?? Self.supportedStyles
         self.fetchSample = fetchSample ?? Self.fetchNativeSample
         self.resolveCountry = resolveCountry ?? { c in
             let geocoder = CLGeocoder()
@@ -133,19 +141,19 @@ final class MapKitCoordinateSpace {
         return geographical
     }
     func profile(for c: CLLocationCoordinate2D, countryCode: String? = nil) -> Profile {
-        let unknown = Profile(searchOutput: .unknown, renderInput: .unknown, verifiedAt: now())
+        let date = now()
+        let unknown = Profile(searchOutput: .unknown, renderInput: .unknown, searchVerifiedAt: date, renderVerifiedAt: date)
         switch area(for: c, countryCode: countryCode) {
-        case .wgs84: return .init(searchOutput: .wgs84, renderInput: .wgs84, verifiedAt: now())
+        case .wgs84: return .init(searchOutput: .wgs84, renderInput: .wgs84, searchVerifiedAt: date, renderVerifiedAt: date)
         case .unresolved: return unknown
-        case .calibrated(let region):
-            guard let p = profiles[region], (0..<Self.lifetime).contains(now().timeIntervalSince(p.verifiedAt)) else { return unknown }
-            return p
+        case .calibrated(let region): return profiles[region]?.fresh(at: date) ?? unknown
         }
     }
 
     /// Shared producer owns publication/backoff. Cancelling one caller cannot
     /// cancel another caller's calibration or erase a successfully loaded profile.
-    func prepare(near c: CLLocationCoordinate2D, countryCode: String? = nil) async throws {
+    func prepare(near c: CLLocationCoordinate2D, countryCode: String? = nil,
+                 for use: CalibrationUse = .search) async throws {
         try Task.checkCancellation()
         guard Self.valid(c) else { throw CalibrationError.unavailable }
         var target = area(for: c, countryCode: countryCode)
@@ -161,7 +169,9 @@ final class MapKitCoordinateSpace {
             routingHints[Self.key(c)] = target
         }
         guard case .calibrated(let region) = target else { return }
-        if profile(for: c, countryCode: countryCode).searchOutput != .unknown { return }
+        let canRender = renderStyles.contains(.standard)
+        if use == .rendering, !canRender { throw CalibrationError.unavailable }
+        if profile(for: c, countryCode: countryCode).datum(for: use) != .unknown { return }
         if let retry = retryAfter[region], now() < retry { throw CalibrationError.unavailable }
         let task: Task<Profile, Error>
         if let existing = inFlight[region] { task = existing }
@@ -178,10 +188,11 @@ final class MapKitCoordinateSpace {
                     }
                     try Task.checkCancellation()
                     guard self.generation == epoch else { throw CancellationError() }
-                    let result = Self.classify(anchors: anchors, samples: samples, at: now())
+                    let result = Self.classify(anchors: anchors, samples: samples, at: now(), previous: self.profiles[region])
                     self.profiles[region] = result // Search may be known on iOS 17 without a render witness.
                     self.inFlight[region] = nil
-                    self.retryAfter[region] = result.searchOutput == .unknown ? now().addingTimeInterval(30) : nil
+                    let needsRetry = result.searchOutput == .unknown || (canRender && result.renderInput == .unknown)
+                    self.retryAfter[region] = needsRetry ? now().addingTimeInterval(30) : nil
                     self.revision &+= 1
                     return result
                 } catch {
@@ -189,9 +200,12 @@ final class MapKitCoordinateSpace {
                         self.inFlight[region] = nil
                         if !(error is CancellationError) {
                             self.retryAfter[region] = now().addingTimeInterval(30)
-                            if let profile = self.profiles[region], now().timeIntervalSince(profile.verifiedAt) >= Self.lifetime {
-                                self.profiles[region] = nil
-                                self.revision &+= 1
+                            if let profile = self.profiles[region] {
+                                let fresh = profile.fresh(at: now())
+                                if fresh.searchOutput != profile.searchOutput || fresh.renderInput != profile.renderInput {
+                                    self.profiles[region] = fresh
+                                    self.revision &+= 1
+                                }
                             }
                         }
                     }
@@ -201,7 +215,7 @@ final class MapKitCoordinateSpace {
             inFlight[region] = task
         }
         let waiter = MapKitCalibrationWaiter()
-        let result = try await withTaskCancellationHandler {
+        _ = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 waiter.install(continuation)
                 // An unstructured observer forwards the shared producer's result.
@@ -213,7 +227,9 @@ final class MapKitCoordinateSpace {
             waiter.resolve(.failure(CancellationError()))
         }
         try Task.checkCancellation()
-        guard result.searchOutput != .unknown else { throw CalibrationError.unavailable }
+        guard profile(for: c, countryCode: countryCode).datum(for: use) != .unknown else {
+            throw CalibrationError.unavailable
+        }
     }
 
     func invalidate() {
@@ -250,8 +266,9 @@ final class MapKitCoordinateSpace {
 
     func renderProjection(style: Style = .standard) -> RenderProjection {
         let time = now()
-        let datums = renderStyles.contains(style) ? profiles.compactMapValues {
-            (0..<Self.lifetime).contains(time.timeIntervalSince($0.verifiedAt)) ? $0.renderInput : nil
+        let datums: [Region: Datum] = renderStyles.contains(style) ? profiles.compactMapValues {
+            let datum = $0.fresh(at: time).renderInput
+            return datum == .unknown ? nil : datum
         } : [:]
         return RenderProjection(datums: datums, hints: routingHints)
     }
@@ -294,20 +311,32 @@ final class MapKitCoordinateSpace {
         guard min(wgs, gcj) <= 120, abs(wgs - gcj) > 250 else { return .unknown }
         return wgs < gcj ? .wgs84 : .gcj02
     }
-    static func classify(anchors: [Anchor], samples: [Sample], at date: Date) -> Profile {
-        func agreement(_ values: [Datum]) -> Datum {
-            guard let first = values.first, first != .unknown, values.allSatisfy({ $0 == first }) else { return .unknown }
-            return first
+    static func classify(anchors: [Anchor], samples: [Sample], at date: Date, previous: Profile? = nil) -> Profile {
+        func reading(_ values: [Datum], previous: Datum?, verifiedAt: Date?) -> (datum: Datum, date: Date) {
+            if let first = values.first, first != .unknown, values.allSatisfy({ $0 == first }) {
+                return (first, date)
+            }
+            // A missing sample cannot renew an observation. Contrary evidence
+            // invalidates it even if the previous observation is still fresh.
+            if let previous, previous != .unknown, let verifiedAt,
+               values.allSatisfy({ $0 == .unknown || $0 == previous }) {
+                return (previous, verifiedAt)
+            }
+            return (.unknown, date)
         }
         guard anchors.count >= 2, samples.count == anchors.count,
               Set(samples.map(\.anchorID)).count == anchors.count,
               Set(anchors.map(\.id)) == Set(samples.map(\.anchorID)) else {
-            return .init(searchOutput: .unknown, renderInput: .unknown, verifiedAt: date)
+            return .init(searchOutput: .unknown, renderInput: .unknown, searchVerifiedAt: date, renderVerifiedAt: date)
         }
         let pairs = anchors.compactMap { anchor in samples.first(where: { $0.anchorID == anchor.id }).map { (anchor, $0) } }
-        return .init(searchOutput: agreement(pairs.map { classify($0.1.search, against: $0.0.coordinate) }),
-                     renderInput: agreement(pairs.map { pair in pair.1.nativeAnnotation.map { classify($0, against: pair.0.coordinate) } ?? .unknown }),
-                     verifiedAt: date)
+        let previous = previous?.fresh(at: date)
+        let search = reading(pairs.map { classify($0.1.search, against: $0.0.coordinate) },
+                             previous: previous?.searchOutput, verifiedAt: previous?.searchVerifiedAt)
+        let renderer = reading(pairs.map { pair in pair.1.nativeAnnotation.map { classify($0, against: pair.0.coordinate) } ?? .unknown },
+                               previous: previous?.renderInput, verifiedAt: previous?.renderVerifiedAt)
+        return .init(searchOutput: search.datum, renderInput: renderer.datum,
+                     searchVerifiedAt: search.date, renderVerifiedAt: renderer.date)
     }
 
     static func fetchNativeSample(_ anchor: Anchor) async throws -> Sample {

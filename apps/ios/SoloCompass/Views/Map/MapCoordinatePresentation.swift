@@ -75,11 +75,14 @@ struct MapCalibrationTarget: Equatable {
                 // point never leaves the device for datum discovery.
                 guard let anchor = MapKitCoordinateSpace.anchors(for: target.region).first else { continue }
                 do {
-                    try await space.prepare(near: anchor.coordinate)
-                    let verified = space.profile(for: anchor.coordinate).verifiedAt
-                    delay = min(delay, max(1, verified.addingTimeInterval(MapKitCoordinateSpace.lifetime).timeIntervalSinceNow))
+                    let use: MapKitCoordinateSpace.CalibrationUse =
+                        space.supportsRenderStyle(.standard, at: anchor.coordinate) ? .rendering : .search
+                    try await space.prepare(near: anchor.coordinate, for: use)
+                    let profile = space.profile(for: anchor.coordinate)
+                    let expiry = profile.verifiedAt(for: use).addingTimeInterval(MapKitCoordinateSpace.lifetime)
+                    delay = min(delay, profile.datum(for: use) == .unknown ? 30 : max(1, expiry.timeIntervalSinceNow))
                 }
-                catch is CancellationError { return }
+                catch is CancellationError where Task.isCancelled { return }
                 catch { delay = min(delay, 30) }
             }
             do { try await Task.sleep(for: .seconds(delay)) }
