@@ -22,6 +22,7 @@ struct CompanionHomeAgentResult: Sendable {
     var sourceTitles: [String] = []
     var placeID: String?
     var placeIDs: [String] = []
+    var requestsSearchArea = false
 }
 @MainActor final class CompanionHomeAgent: CompanionHomeResponding {
     var researchResponder: (([CompanionHomeEntry], CompanionHomeSearchArea?) async throws -> TravelResearchReference?)?
@@ -34,6 +35,7 @@ struct CompanionHomeAgentResult: Sendable {
     var activeCommitments: (() -> [CompanionHomeCommitment])?
     var onProgress: (@MainActor @Sendable (Progress) -> Void)?
     init(aiService: AIService, experienceService: ExperienceService) {}
+    func invalidateForegroundNearbySearch() {}
     func respond(to entries: [CompanionHomeEntry]) async throws -> CompanionHomeAgentResult {
         throw URLError(.notConnectedToInternet)
     }

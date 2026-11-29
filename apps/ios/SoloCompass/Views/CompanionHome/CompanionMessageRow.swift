@@ -8,6 +8,7 @@ struct CompanionMessageRow: View {
     let onRetry: () -> Void
     let onSources: () -> Void
     let onPlace: (String) -> Void
+    var onChooseSearchArea: () -> Void = {}
     let onMedia: (CompanionMediaAttachment) -> Void
     let onQuote: (CompanionQuotedMessage) -> Void
     let onReaction: (Int, String) -> Void
@@ -93,6 +94,14 @@ struct CompanionMessageRow: View {
     private var trailingContent: some View {
         if !isUser, let reference = entry.researchReference {
             TravelResearchCard(reference: reference).companionMessageControl()
+        }
+        if !isUser, entry.requestsSearchArea == true {
+            Button(action: onChooseSearchArea) {
+                Label(companionText("companion.nearby.chooseArea", "在地图上选范围"), systemImage: "map")
+                    .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).companionMessageControl()
+            .accessibilityIdentifier("companion.nearby.chooseArea.\(entry.id)")
         }
         ForEach(entry.mapPlaceIDs.prefix(3), id: \.self) { id in
             if let experience = experiences.getExperience(id: id) {

@@ -40,6 +40,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
     ) {
         Task { @MainActor in
+            if userInfo["type"] as? String == "daily_travel_brief" {
+                completionHandler(.noData)
+                return
+            }
             NotificationService.shared.handleRemotePayload(userInfo)
             completionHandler(.newData)
         }
@@ -63,7 +67,11 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
             // US-026: a quick-action tap ("我已出发 / 查看路线 / 接受 / 查看申请")
             // routes through handleActionResponse; a plain banner tap
             // (UNNotificationDefaultActionIdentifier) keeps the prior behavior.
-            if actionId == UNNotificationDefaultActionIdentifier
+            if userInfo["type"] as? String == "daily_travel_brief" {
+                if actionId == UNNotificationDefaultActionIdentifier {
+                    NotificationService.shared.handleRemotePayload(userInfo)
+                }
+            } else if actionId == UNNotificationDefaultActionIdentifier
                 || actionId == UNNotificationDismissActionIdentifier {
                 NotificationService.shared.handleRemotePayload(userInfo)
             } else {

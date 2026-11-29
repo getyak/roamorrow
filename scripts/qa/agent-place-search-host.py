@@ -83,8 +83,18 @@ enum OverpassService {
 // ENRICHMENT_RADII
 enum Authorization { case notDetermined, denied, authorizedWhenInUse, authorizedAlways }
 @MainActor final class LocationService {
+    struct ForegroundFix {
+        enum Quality { case reliable }
+        var location: CLLocation
+        let quality: Quality = .reliable
+    }
     var authorizationStatus = Authorization.notDetermined
     var currentLocation: CLLocation?
+    func foregroundFix() -> ForegroundFix? {
+        guard [.authorizedWhenInUse, .authorizedAlways].contains(authorizationStatus),
+              let currentLocation, CLLocationCoordinate2DIsValid(currentLocation.coordinate) else { return nil }
+        return ForegroundFix(location: currentLocation)
+    }
 }
 @MainActor final class MapKitPOIService {
     struct Request { let query: String; let coordinate: CLLocationCoordinate2D; let radius: Int }
@@ -105,6 +115,7 @@ enum Authorization { case notDetermined, denied, authorizedWhenInUse, authorized
     var selectedCity: String? = nil
     var cityPickedExplicitlyThisSession = false
     var lastVisibleMapCenter: CLLocationCoordinate2D? = nil
+    var workspaceViewportUnverified = false
     var customCoordinates: CLLocationCoordinate2D? = nil
     var availableCities: [(code: String, name: String, center: CLLocationCoordinate2D)] = []
     let locationService = LocationService()
@@ -162,6 +173,10 @@ cases = r'''
         let savedOrigin = originForExecution(original)
         let resolved = prepareForExecution(original)
         let json = try await executeSearchPlaces(args: resolved.argumentsJSON, isCurrent: { true }, origin: savedOrigin)
+        return try JSONSerialization.jsonObject(with: Data(json.utf8)) as! [String: Any]
+    }
+    func foregroundSearch(_ args: String, origin: AgentToolOriginSnapshot) async throws -> [String: Any] {
+        let json = try await executeSearchPlaces(args: args, isCurrent: { true }, origin: origin)
         return try JSONSerialization.jsonObject(with: Data(json.utf8)) as! [String: Any]
     }
 }
@@ -357,6 +372,32 @@ cases = r'''
             MapKitPOIService.responses = [[poi]]
             let result = try await router.preparedSearch(#"{"query":"ramen","progressive":false}"#)
             check(result["origin_source"] as? String == "map_viewport", "prepared implicit query retains original viewport provenance")
+        }
+        do {
+            let (vm, router) = fixture()
+            let latitude = 22.5431, longitude = 114.0579
+            let origin = AgentToolOriginSnapshot(source: "authorized_location", latitude: latitude, longitude: longitude,
+                interactionRevision: vm.agentSearchInteractionRevision, foregroundExpiresAt: Date().addingTimeInterval(60))
+            vm.selectedCity = "tokyo"
+            vm.locationService.authorizationStatus = .authorizedWhenInUse
+            MapKitPOIService.responses = [[poi]]
+            let result = try await router.foregroundSearch(#"{"query":"restaurant","progressive":false}"#, origin: origin)
+            let request = MapKitPOIService.requests.first
+            check(request?.coordinate.latitude == latitude && request?.coordinate.longitude == longitude, "explicit foreground scope reaches search despite the selected map city")
+            check(result["origin_source"] as? String == "authorized_location", "foreground search reports device provenance")
+        }
+        do {
+            let (vm, router) = fixture()
+            let origin = AgentToolOriginSnapshot(source: "authorized_location", latitude: 22.5431, longitude: 114.0579,
+                interactionRevision: vm.agentSearchInteractionRevision, foregroundExpiresAt: Date().addingTimeInterval(60))
+            vm.locationService.authorizationStatus = .authorizedWhenInUse
+            MapKitPOIService.responses = [[poi]]
+            MapKitPOIService.onRequest = { vm.locationService.authorizationStatus = .denied }
+            do {
+                _ = try await router.foregroundSearch(#"{"query":"restaurant","progressive":false}"#, origin: origin)
+                check(false, "revocation must reject foreground provider results")
+            } catch { check(true, "revocation rejects foreground provider results") }
+            check(vm.allExperiences.isEmpty && router.lastEffect == nil, "revoked foreground results never reach map or cards")
         }
         do {
             let (vm, router) = fixture()

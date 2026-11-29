@@ -3,6 +3,117 @@ import XCTest
 
 @MainActor
 final class CompanionHomeAgentSourceTests: XCTestCase {
+    func testNearbyFoodUsesDeviceScopeWithoutExposingCoordinates() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("companion-nearby-\(UUID())/v1.json")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let store = CompanionHomeStore(url: url)
+        let venue = try XCTUnwrap(ExperienceService.hardcodedSeed.first)
+        var toolCalls = 0
+        var modelCalls = 0
+        let agent = CompanionHomeAgent(aiService: AIService(useSharedCache: false), experienceService: ExperienceService(seed: []),
+                                       toolExecutor: { call in
+            toolCalls += 1
+            XCTAssertFalse(call.argumentsJSON.contains("latitude"))
+            XCTAssertFalse(call.argumentsJSON.contains("longitude"))
+            XCTAssertTrue(call.argumentsJSON.contains(#""progressive":false"#))
+            return (#"{"ok":true,"origin_source":"authorized_location","eligible_count":1}"#, .experiences([venue]))
+        })
+        store.configure(searchArea: { .init(name: "Singapore", latitude: 1.35, longitude: 103.82) })
+        store.configure(agent: agent)
+        agent.nearbyLocationAuthorized = { true }
+        agent.currentNearbyFix = { .init(latitude: 39.0123456, longitude: 116.0765432, expiresAt: Date().addingTimeInterval(60), isApproximate: true) }
+        agent.messageSender = { messages, tools in
+            modelCalls += 1
+            let context = messages.compactMap(\.content).joined(separator: "\n")
+            XCTAssertFalse(context.contains("39.0123456"))
+            XCTAssertFalse(context.contains("116.0765432"))
+            XCTAssertFalse(context.contains("Singapore"))
+            XCTAssertTrue(context.contains("approximate"))
+            if modelCalls == 1 {
+                XCTAssertEqual(tools.map(\.name), ["search_places"])
+                return .init(content: nil, toolCalls: [.init(id: "nearby-food", name: "search_places", argumentsJSON: #"{"query":"餐厅"}"#)])
+            }
+            return .init(content: "Nearby candidate", toolCalls: [])
+        }
+        await store.send(text: "周边有什么好吃的？")
+        XCTAssertEqual(toolCalls, 1)
+        XCTAssertEqual(store.entries.last?.mapPlaceIDs, [venue.id])
+        let persisted = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertFalse(persisted.contains("39.0123456"))
+        XCTAssertFalse(persisted.contains("116.0765432"))
+        XCTAssertEqual(CompanionHomeStore(url: url).entries.last?.mapPlaceIDs, [venue.id])
+    }
+
+    func testMissingOrStaleForegroundFixOffersMapWithoutCallingModel() async throws {
+        let agent = CompanionHomeAgent(aiService: AIService(useSharedCache: false), experienceService: ExperienceService(seed: []))
+        agent.messageSender = { _, _ in
+            XCTFail("A missing foreground fix cannot silently become a map or model lookup")
+            return .init(content: "Unexpected lookup", toolCalls: [])
+        }
+        agent.nearbyLocationAuthorized = { false }
+        let denied = try await agent.respond(to: [.init(role: .user, text: "周边有什么好吃的")])
+        XCTAssertTrue(denied.requestsSearchArea)
+        agent.nearbyLocationAuthorized = { true }
+        agent.requestFreshNearbyFix = {}
+        agent.currentNearbyFix = { .init(latitude: 30, longitude: 113, expiresAt: Date.distantPast, isApproximate: false) }
+        let stale = try await agent.respond(to: [.init(role: .user, text: "我附近有咖啡馆吗")])
+        XCTAssertTrue(stale.requestsSearchArea)
+    }
+
+    func testNearbyPermissionRevokedDuringModelPlanningPreventsDispatch() async throws {
+        let agent = CompanionHomeAgent(aiService: AIService(useSharedCache: false), experienceService: ExperienceService(seed: []), toolExecutor: { _ in
+            XCTFail("Revoked location authority cannot dispatch a provider request")
+            return ("", nil)
+        })
+        var authorized = true
+        agent.nearbyLocationAuthorized = { authorized }
+        agent.currentNearbyFix = { .init(latitude: 30, longitude: 113, expiresAt: Date().addingTimeInterval(60), isApproximate: false) }
+        agent.messageSender = { _, _ in
+            authorized = false
+            return .init(content: nil, toolCalls: [.init(id: "revoked-nearby", name: "search_places", argumentsJSON: #"{"query":"restaurants"}"#)])
+        }
+        let result = try await agent.respond(to: [.init(role: .user, text: "What can I eat near me?")])
+        XCTAssertTrue(result.requestsSearchArea)
+        XCTAssertTrue(result.placeIDs.isEmpty)
+    }
+
+    func testNearbyCompanionUsesActualWalkingETAAndKeepsOtherConstraintsUnverified() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("companion-walking-\(UUID())/v1.json")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let store = CompanionHomeStore(url: url)
+        let candidates = Array(ExperienceService.hardcodedSeed.prefix(3))
+        XCTAssertEqual(candidates.count, 3)
+        let close = try XCTUnwrap(candidates.first)
+        let agent = CompanionHomeAgent(aiService: AIService(useSharedCache: false), experienceService: ExperienceService(seed: []),
+                                       toolExecutor: { _ in
+            (#"{"ok":true,"origin_source":"authorized_location","eligible_count":3}"#, .experiences(candidates))
+        })
+        store.configure(agent: agent)
+        agent.nearbyLocationAuthorized = { true }
+        agent.currentNearbyFix = { .init(latitude: 30, longitude: 113, expiresAt: Date().addingTimeInterval(60), isApproximate: false) }
+        agent.nearbyWalkingTime = { _, candidate in
+            if candidate.id == close.id { return 11 * 60 }
+            if candidate.id == candidates.dropFirst().first?.id { return 19 * 60 }
+            return nil
+        }
+        var modelCalls = 0
+        agent.messageSender = { messages, _ in
+            modelCalls += 1
+            if modelCalls == 1 {
+                return .init(content: nil, toolCalls: [.init(id: "walking-search", name: "search_places", argumentsJSON: #"{"query":"restaurants"}"#)])
+            }
+            XCTAssertTrue((messages.last?.content ?? "").contains("walking_eta_seconds_from_apple_maps"))
+            return .init(content: "Three restaurants are definitely open now", toolCalls: [])
+        }
+        await store.send(text: "周边步行十五分钟内现在开门的地方")
+        let response = try XCTUnwrap(store.entries.last)
+        XCTAssertEqual(response.mapPlaceIDs, [close.id])
+        XCTAssertFalse(response.text.contains("definitely open"))
+        XCTAssertTrue(response.text == NSLocalizedString("companion.nearby.unverifiedCandidates",
+            value: "这些是地图上的备选地点。营业状态或饮食条件还没核实，去之前请向店家确认。",
+            comment: "Nearby candidates with unverified constraints"))
+    }
+
     func testLocalReferenceIncludesActualURLWithoutClaimingLiveLookup() {
         let label = CompanionHomeAgent.sourceLabel(kind: "本机参考", title: "本机地点 · 手工资料", url: "https://example.org/original")
         XCTAssertEqual(label, "本机参考 · 本机地点 · 手工资料\nhttps://example.org/original")

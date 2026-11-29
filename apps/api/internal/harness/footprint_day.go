@@ -26,6 +26,8 @@ type footprintDayQuery struct {
 	TimeZone string `json:"time_zone"`
 	Cursor   string `json:"cursor"`
 	Limit    int    `json:"limit"`
+
+	receivedThrough *time.Time
 }
 
 type footprintDayVisit struct {
@@ -127,8 +129,9 @@ func queryFootprintDayVisits(ctx context.Context, db *sql.DB, owner string, inpu
 		WHERE user_id=$1 AND kind='visit' AND captured_at<$3 AND NOT (payload ? 'deleted')
 		AND (captured_at >= $2 OR (payload->>'end')::bigint > $4)
 		AND ($5::timestamptz IS NULL OR (captured_at,id)>($5,$6::uuid))
+		AND ($9::timestamptz IS NULL OR received_at <= $9)
 		ORDER BY captured_at,id LIMIT $7`,
-		owner, start, end, start.UnixMilli(), cursorAt, cursorID, input.Limit+1, detailed)
+		owner, start, end, start.UnixMilli(), cursorAt, cursorID, input.Limit+1, detailed, input.receivedThrough)
 	if err != nil {
 		return nil, nil, nil, errors.New("footprint day unavailable")
 	}

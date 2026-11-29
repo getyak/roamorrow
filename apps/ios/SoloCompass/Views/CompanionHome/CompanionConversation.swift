@@ -68,6 +68,7 @@ struct CompanionConversation: View {
                                         onRetry: { Task { await store.retry(id: entry.id) } },
                                         onSources: { onSources(entry) },
                                         onPlace: { id in onPlace(entry, id) },
+                                        onChooseSearchArea: { onPlace(entry, nil) },
                                         onMedia: onMedia, onQuote: onQuote,
                                         onReaction: { part, emoji in store.toggleReaction(entryID: entry.id, partIndex: part, emoji: emoji) },
                                         onTranscript: { attachmentID, text in

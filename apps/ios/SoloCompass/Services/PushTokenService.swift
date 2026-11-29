@@ -22,9 +22,8 @@ import UserNotifications
 ///   4. `invalidate()` removes the local row when APNs reports the token is no
 ///      longer valid (`didFailToRegister` / feedback), so we stop targeting it.
 ///
-/// Every backend call is gated by `FeatureFlags.backendSync`; when the flag is
-/// off (default in beta) the whole service is a quiet no-op, preserving the
-/// local-first invariant.
+/// Social registration uses `FeatureFlags.backendSync`. Daily Brief uses the
+/// separately verified email account and explicit per-install opt-in.
 @MainActor
 @Observable
 public final class PushTokenService {
@@ -36,6 +35,15 @@ public final class PushTokenService {
 
     /// Whether the user granted push authorization in this process.
     public private(set) var isRegistered: Bool = false
+
+    enum DailyBriefDelivery: Equatable {
+        case off, waitingForDevice, ready, denied, unavailable
+    }
+
+    private(set) var dailyBriefDelivery: DailyBriefDelivery = .off
+    @ObservationIgnored private var dailyBriefUpload: Task<Void, Never>?
+    @ObservationIgnored private var dailyBriefUploadID: UUID?
+    private static let dailyBriefOwnerKey = "dailyBrief.notificationOwner"
 
     private let client: any SupabaseClientProtocol
     private let center: UNUserNotificationCenter
@@ -80,7 +88,13 @@ public final class PushTokenService {
     /// granted permission. Does nothing when push is not authorized.
     public func registerIfAuthorized() async {
         let settings = await center.notificationSettings()
-        guard settings.authorizationStatus == .authorized else { return }
+        guard settings.authorizationStatus == .authorized else {
+            if let owner = dailyBriefOptedInOwner {
+                dailyBriefDelivery = .denied
+                await removeDailyBriefDevice(owner)
+            }
+            return
+        }
         isRegistered = true
         registerForRemoteNotifications()
     }
@@ -99,6 +113,7 @@ public final class PushTokenService {
     public func handle(deviceToken: Data) async {
         let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
         currentToken = hex
+        await uploadDailyBriefToken(hex)
         await uploadToken(hex)
     }
 
@@ -108,6 +123,82 @@ public final class PushTokenService {
     /// transient failure shouldn't drop a still-valid token.
     public func handleRegistrationFailure(_ error: Error) {
         isRegistered = false
+        if dailyBriefOptedInOwner != nil { dailyBriefDelivery = .unavailable }
+    }
+
+    // MARK: - Daily Brief delivery
+
+    func enableDailyBriefNotifications() async {
+        guard let owner = EmailAccountService.shared.identity?.userID else { return }
+        UserDefaults.standard.set(owner, forKey: Self.dailyBriefOwnerKey)
+        dailyBriefDelivery = .waitingForDevice
+        let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) == true
+        guard dailyBriefOptedInOwner == owner else { return }
+        guard granted else {
+            dailyBriefDelivery = .denied
+            await removeDailyBriefDevice(owner)
+            return
+        }
+        registerForRemoteNotifications()
+    }
+
+    func disableDailyBriefForSignOut(accessToken: String, userID: String) async {
+        guard UserDefaults.standard.string(forKey: Self.dailyBriefOwnerKey) == userID else { return }
+        UserDefaults.standard.removeObject(forKey: Self.dailyBriefOwnerKey)
+        let currentOwnerID = EmailAccountService.shared.identity?.userID
+        if currentOwnerID == nil || currentOwnerID == userID { dailyBriefDelivery = .off }
+        await dailyBriefUpload?.value
+        guard dailyBriefOptedInOwner != userID,
+              let id = UUID(uuidString: DeviceIdentityService.shared.deviceID) else { return }
+        try? await DailyBriefClient().revokeDeviceAfterSignOut(id: id, accessToken: accessToken)
+    }
+
+    private var dailyBriefOptedInOwner: String? {
+        guard let userID = EmailAccountService.shared.identity?.userID,
+              UserDefaults.standard.string(forKey: Self.dailyBriefOwnerKey) == userID else { return nil }
+        return userID
+    }
+
+    private func uploadDailyBriefToken(_ token: String) async {
+        guard let owner = dailyBriefOptedInOwner,
+              let id = UUID(uuidString: DeviceIdentityService.shared.deviceID) else { return }
+        let previous = dailyBriefUpload
+        let uploadID = UUID()
+        let upload = Task {
+            await previous?.value
+            guard dailyBriefOptedInOwner == owner else { return }
+            let settings = await center.notificationSettings()
+            guard dailyBriefOptedInOwner == owner, settings.authorizationStatus == .authorized else { return }
+            do {
+                try await DailyBriefClient().setDevice(id: id, token: token,
+                    environment: Self.dailyBriefPushEnvironment, enabled: true)
+                if dailyBriefOptedInOwner == owner { dailyBriefDelivery = .ready }
+            } catch {
+                if dailyBriefOptedInOwner == owner { dailyBriefDelivery = .unavailable }
+            }
+        }
+        dailyBriefUploadID = uploadID
+        dailyBriefUpload = upload
+        await upload.value
+        if dailyBriefUploadID == uploadID {
+            dailyBriefUpload = nil
+            dailyBriefUploadID = nil
+        }
+    }
+
+    private func removeDailyBriefDevice(_ owner: String) async {
+        await dailyBriefUpload?.value
+        guard EmailAccountService.shared.identity?.userID == owner,
+              let id = UUID(uuidString: DeviceIdentityService.shared.deviceID) else { return }
+        try? await DailyBriefClient().setDevice(id: id, token: "", environment: "", enabled: false)
+    }
+
+    private static var dailyBriefPushEnvironment: String {
+        #if DEBUG
+        return "development"
+        #else
+        return "production"
+        #endif
     }
 
     // MARK: - Token persistence

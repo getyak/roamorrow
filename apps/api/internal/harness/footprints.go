@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/getyak/solo-compass/api/internal/dailybrief"
 	"github.com/gin-gonic/gin"
 )
 
@@ -318,6 +319,10 @@ func (s *Server) deleteFootprints(c *gin.Context) {
 	}
 	defer tx.Rollback()
 	if err = footprintOAuthOwnerLock(ctx, tx, owner.ID); err != nil {
+		failJSON(c, 503, "delete unavailable")
+		return
+	}
+	if err = dailybrief.ClearFootprintDerived(ctx, tx, owner.ID, s.now()); err != nil {
 		failJSON(c, 503, "delete unavailable")
 		return
 	}

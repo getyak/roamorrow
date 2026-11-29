@@ -41,6 +41,23 @@ class RuntimeConfigTests(unittest.TestCase):
         self.load(self.good);self.path.chmod(0o644)
         with self.assertRaises(ValueError):self.config.load_runtime(self.path)
 
+    def test_daily_brief_requires_narrow_optional_provider_configuration(self):
+        brief = (
+            "HARNESS_DAILY_BRIEF_ENABLED=true\n"
+            "HARNESS_DAILY_BRIEF_OVERPASS_URL=https://geography.example.test/api/interpreter\n"
+            "HARNESS_DAILY_BRIEF_WORKER_URL=http://agent-worker:4368\n"
+            "HARNESS_DAILY_BRIEF_WORKER_TOKEN=" + "A" * 48 + "\n"
+        )
+        self.assertEqual(self.load(self.good + brief)['HARNESS_DAILY_BRIEF_ENABLED'], 'true')
+        for value in (
+            brief.replace('true', 'yes'),
+            brief.replace('agent-worker', 'unknown-service'),
+            brief.replace('https://geography', 'http://geography'),
+            brief[:brief.index("HARNESS_DAILY_BRIEF_WORKER_TOKEN")],
+        ):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.load(self.good + value)
+
     def test_release_origin_rejects_credentials_and_insecure_urls(self):
         for raw in ['http://api.example.test','https://name:secret@api.example.test','https://api.example.test/path','https://api.example.test?token=private','https://localhost']:
             with self.assertRaises(ValueError):self.probe.validated_origin(raw)

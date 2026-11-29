@@ -499,8 +499,23 @@ public final class VoiceAgentToolRouter {
                                        interactionRevision: vm.agentSearchInteractionRevision)
     }
 
+    func companionForegroundOrigin(_ fix: CompanionNearbySearch.Fix) -> AgentToolOriginSnapshot? {
+        guard let vm = mapViewModel, vm.agentLocationAccessAuthorized, fix.isFresh() else { return nil }
+        return .init(source: "authorized_location", latitude: fix.latitude, longitude: fix.longitude,
+                     interactionRevision: vm.agentSearchInteractionRevision, foregroundExpiresAt: fix.expiresAt)
+    }
+
+    func isCompanionForegroundOriginCurrent(_ origin: AgentToolOriginSnapshot) -> Bool {
+        guard let vm = mapViewModel, origin.foregroundExpiresAt != nil else { return false }
+        return isOriginCurrent(origin, vm: vm)
+    }
+
     private func isOriginCurrent(_ origin: AgentToolOriginSnapshot, vm: MapViewModel) -> Bool {
         if let revision = origin.interactionRevision, revision != vm.agentSearchInteractionRevision { return false }
+        if let expiresAt = origin.foregroundExpiresAt {
+            return origin.source == "authorized_location" && expiresAt > Date() && vm.agentLocationAccessAuthorized
+                && CLLocationCoordinate2DIsValid(.init(latitude: origin.latitude, longitude: origin.longitude))
+        }
         guard ["map_viewport", "map_selection", "selected_city", "authorized_location"].contains(origin.source),
               origin.latitude.isFinite, origin.longitude.isFinite,
               CLLocationCoordinate2DIsValid(.init(latitude: origin.latitude, longitude: origin.longitude)),
@@ -1304,7 +1319,7 @@ public final class VoiceAgentToolRouter {
                 try Self.checkCurrent(dispatchIsCurrent)
                 throw RouterError.underlying(tool: "search_places", message: "Apple Maps place search failed; no completed search results are available.")
             }
-            if origin.source != "explicit_coordinates" {
+            if origin.source != "explicit_coordinates" && trustedOrigin?.foregroundExpiresAt == nil {
                 guard vm.selectedCity == searchCity else {
                     throw RouterError.underlying(tool: "search_places", message: "The map city changed while searching. Old search results were discarded.")
                 }
