@@ -30,6 +30,7 @@ struct CompanionHomeEntry: Identifiable, Codable, Equatable, Sendable {
     var placeIDs: [String]? = nil
     var requestsSearchArea: Bool? = nil
     var locationProblem: CompanionLocationProblem? = nil
+    var nearbyRouteCard: CompanionNearbyCardState? = nil
     /// Only the user's intent is saved. The foreground fix belongs to the running turn.
     var usesCurrentLocation: Bool? = nil
     /// One explicit user-selected question scope, persisted on this user entry.

@@ -20,6 +20,7 @@ struct CompanionMessageRow: View {
     @Environment(\.openURL) private var openURL
     private var isUser: Bool { entry.role == .user }
     private var parts: [String] {
+        if !isUser, entry.nearbyRouteCard?.replacesRouteText == true { return [] }
         let response = isUser ? entry.text : CompanionHomeAgent.userFacingResponse(entry.text)
         guard !isUser, (entry.attachments ?? []).isEmpty, entry.quotedMessage == nil,
               replyContext == nil, entry.placeID == nil else { return response.isEmpty ? [] : [response] }
@@ -98,7 +99,7 @@ struct CompanionMessageRow: View {
         if !isUser, let reference = entry.researchReference {
             TravelResearchCard(reference: reference).companionMessageControl()
         }
-        if !isUser, let problem = entry.locationProblem {
+        if !isUser, entry.nearbyRouteCard == nil, let problem = entry.locationProblem {
             if problem == .permission || problem == .accuracy {
                 Button {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
@@ -124,7 +125,7 @@ struct CompanionMessageRow: View {
             .buttonStyle(.plain).companionMessageControl()
             .accessibilityIdentifier("companion.nearby.chooseArea.\(entry.id)")
         }
-        ForEach(entry.mapPlaceIDs.prefix(3), id: \.self) { id in
+        ForEach(entry.nearbyRouteCard == nil ? Array(entry.mapPlaceIDs.prefix(3)) : [], id: \.self) { id in
             if let experience = experiences.getExperience(id: id) {
                 Button { onPlace(id) } label: {
                     HStack(spacing: 10) {

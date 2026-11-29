@@ -6,6 +6,67 @@ import SwiftData
 
 @MainActor
 final class CompanionHomeAgentSourceTests: XCTestCase {
+    func testNearbyCardShowsCandidatesBeforeRoutingAndRecalculatesInPlace() async throws {
+        let fixture = EvaluationFixture()
+        defer { fixture.cleanUp() }
+        let first = Self.venue(1491, "Canal Cafe", amenity: "cafe")
+        let second = Self.venue(1492, "Harbor Cafe", amenity: "cafe")
+        fixture.router.searchNearbyPlaces = { _, _, _ in [first, second] }
+        fixture.installModel(query: "cafes", answer: "Here are some nearby cafes.")
+        var routedIDs: [String] = []
+        fixture.agent.routeFromCurrentLocation = { _, request, _ in
+            let stop = try XCTUnwrap(request.stops.first)
+            routedIDs.append(stop)
+            let turnID = try XCTUnwrap(fixture.store.entries.first?.id)
+            let live = try XCTUnwrap(fixture.store.nearbyCard(for: turnID))
+            XCTAssertEqual(live.candidates.count, 2)
+            XCTAssertEqual(live.phase, .routing)
+            XCTAssertNil(live.route)
+            return .init(status: .ok, mode: "walk", legs: [
+                .init(destination: stop == "exp_osm_1491" ? first.name : second.name,
+                      meters: stop == "exp_osm_1491" ? 280 : 510, seconds: 300)
+            ])
+        }
+        await fixture.store.send(text: "从我这里出发，找家咖啡馆。")
+        let turnID = try XCTUnwrap(fixture.store.entries.first?.id)
+        let original = try XCTUnwrap(fixture.store.nearbyCard(for: turnID))
+        XCTAssertEqual(original.phase, .ready)
+        XCTAssertEqual(original.route?.meters, 280)
+        let responseID = try XCTUnwrap(fixture.store.entries.last?.id)
+        await fixture.store.replanNearbyRoute(turnID: turnID, placeID: "exp_osm_1492")
+        let updated = try XCTUnwrap(fixture.store.nearbyCard(for: turnID))
+        XCTAssertEqual(updated.id, original.id)
+        XCTAssertEqual(updated.selectedPlaceID, "exp_osm_1492")
+        XCTAssertEqual(updated.route?.meters, 510)
+        XCTAssertEqual(fixture.store.entries.last?.id, responseID)
+        XCTAssertEqual(fixture.store.entries.count, 2)
+        let currentReply = try XCTUnwrap(fixture.store.entries.last)
+        XCTAssertTrue(CompanionHomeAgent.messageContent(currentReply).contains("Harbor Cafe"))
+        XCTAssertFalse(CompanionHomeAgent.messageContent(currentReply).contains("Canal Cafe"))
+        XCTAssertEqual(routedIDs, ["exp_osm_1491", "exp_osm_1492"])
+        let restored = CompanionHomeStore(url: fixture.url)
+        XCTAssertEqual(restored.nearbyCard(for: turnID), updated)
+    }
+
+    func testNearbyCardKeepsVerifiedPlacesWhenAnswerTransportFails() async throws {
+        let fixture = EvaluationFixture()
+        defer { fixture.cleanUp() }
+        let cafe = Self.venue(1490, "Canal Cafe", amenity: "cafe")
+        fixture.router.searchNearbyPlaces = { _, _, _ in [cafe] }
+        fixture.agent.messageSender = { messages, _ in
+            if messages.contains(where: { $0.role == .tool }) { throw URLError(.timedOut) }
+            return .init(content: nil, toolCalls: [.init(id: "nearby", name: "search_places",
+                argumentsJSON: #"{"query":"cafes"}"#)])
+        }
+        await fixture.store.send(text: "从我这里出发，找家咖啡馆。")
+        let turnID = try XCTUnwrap(fixture.store.entries.first?.id)
+        let card = try XCTUnwrap(fixture.store.nearbyCard(for: turnID))
+        XCTAssertEqual(card.phase, .routeUnavailable)
+        XCTAssertEqual(card.candidates.map(\.id), ["exp_osm_1490"])
+        XCTAssertEqual(fixture.store.nearbyReply(for: turnID)?.mapPlaceIDs, ["exp_osm_1490"])
+        XCTAssertNil(fixture.store.errorMessage)
+    }
+
     func testLocationIntentRecognizesNaturalTripOrigins() {
         for text in ["从我这里出发，走路去东京站", "用我的当前位置规划路线", "Start from where I am and plan a walk",
                      "从我这里出发，找家不要排队的店", "从我这里出发，别用高速", "从我这去东京站", "从我这里到东京站"] {

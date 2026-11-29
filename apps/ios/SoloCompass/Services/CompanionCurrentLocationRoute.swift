@@ -33,13 +33,19 @@ enum CompanionCurrentLocationRoute {
             self.stops = stops
             self.mode = mode
         }
+
+        init(verifiedStopID: String, stop: VerifiedStop, mode: Mode) {
+            stops = [verifiedStopID]
+            self.mode = mode
+            nearbyStops = [verifiedStopID: stop]
+        }
     }
 
-    struct Receipt: Codable {
-        enum Status: String, Codable {
+    struct Receipt: Codable, Sendable {
+        enum Status: String, Codable, Sendable {
             case ok, invalidRequest, locationTooCoarse, destinationAmbiguous, destinationUnavailable, routeUnavailable
         }
-        struct Leg: Codable {
+        struct Leg: Codable, Sendable {
             let destination: String
             let meters: Int
             let seconds: Int
@@ -142,5 +148,20 @@ enum CompanionCurrentLocationRoute {
     private static func checkCurrent(_ isCurrent: @MainActor () -> Bool) throws {
         try Task.checkCancellation()
         guard isCurrent() else { throw CancellationError() }
+    }
+}
+
+extension CompanionNearbyCardState {
+    mutating func completeRoute(_ receipt: CompanionCurrentLocationRoute.Receipt) {
+        guard receipt.status == .ok, receipt.legs?.count == 1, let leg = receipt.legs?.first,
+              selection != nil, leg.meters >= 0, leg.seconds >= 0 else {
+            route = nil
+            phase = receipt.status == .locationTooCoarse ? .needsAccuracy : .routeUnavailable
+            return
+        }
+        route = .init(meters: leg.meters, seconds: leg.seconds, mode: receipt.mode ?? preferredMode,
+                      approximate: receipt.originApproximate == true)
+        replacesRouteText = true
+        phase = .ready
     }
 }

@@ -156,6 +156,7 @@ struct CompanionHomeView: View {
             if id != nil, let recording = mediaAudio.takeCompletedRecording() { _ = store.stageAttachment(recording) }
         }
         .onDisappear {
+            store.invalidateForegroundNearbySearch()
             store.cancelVoiceTranscription(); messageTranscriber.cancel()
             _ = store.savePresentation()
             TravelResearchService.shared.setForeground(false)

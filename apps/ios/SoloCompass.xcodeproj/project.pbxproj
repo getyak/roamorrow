@@ -201,6 +201,7 @@
 		3CB7E26BCF3339F2CE297528 /* ItineraryListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76D60D55727FB72C1C202C90 /* ItineraryListView.swift */; };
 		3CBA775B8C215CBAE3A73EA0 /* CardBottomInsetClearanceTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0674DC5D526883C657A63C38 /* CardBottomInsetClearanceTest.swift */; };
 		3CF8D0F2B2BB4A5B8D0430F3 /* FilterBarLabeledPillsTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E40C49968AC6150E89CC02F /* FilterBarLabeledPillsTest.swift */; };
+		3D0244FA26657875B8F691E0 /* CompanionNearbyRouteCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF79A4EED8793BA9DFD80135 /* CompanionNearbyRouteCard.swift */; };
 		3D35C6586201D0513FBE8C00 /* CompanionHomeInviteTimelineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0117AAC82FA7A257929657BA /* CompanionHomeInviteTimelineTests.swift */; };
 		3D393CD7ACFD865D7297FA5D /* AIProviderSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7295DF9392F0361C0B2E313D /* AIProviderSettingsView.swift */; };
 		3D7FE2F68B29C2E1D80DA460 /* UrgencyPulse.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AB6DC54C82CAD121880FE2D /* UrgencyPulse.swift */; };
@@ -572,6 +573,7 @@
 		B6BC1296A8228AFE3C4756FA /* GenerateTasteProfileTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B431F5042572370E6726FF82 /* GenerateTasteProfileTests.swift */; };
 		B6FA45D117293C3829DE99A9 /* RouteMapSnapshotter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8970A53A6D6C42A614F7B414 /* RouteMapSnapshotter.swift */; };
 		B7366111257111EC98F4A0C4 /* ChatSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9263FC2737FA209F3CD4B5E /* ChatSheet.swift */; };
+		B7911F177C820E6E56846AA7 /* CompanionNearbyCardState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EDE3863E69138EB49C0ED42 /* CompanionNearbyCardState.swift */; };
 		B80813E9E3CDD855C12F7D58 /* LockScreenLiveActivityView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A02DB2C9C0BC30785E0A80F3 /* LockScreenLiveActivityView.swift */; };
 		B86F7FB5B4BF77E2A127D394 /* BaseCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5ECD9C636BD77344AE8BFD79 /* BaseCard.swift */; };
 		B89002ECF766AA5D3F1D3172 /* TodayStatusHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D6EE32340E0A83362F440D7 /* TodayStatusHeader.swift */; };
@@ -970,6 +972,7 @@
 		1E68DE604B89070192A69118 /* VisitTrackingService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisitTrackingService.swift; sourceTree = "<group>"; };
 		1EA228DD5B2378433757999E /* SoonestUpcomingExperienceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoonestUpcomingExperienceTests.swift; sourceTree = "<group>"; };
 		1ECB7B66E1FB8473EC2E220C /* CompanionPeopleSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionPeopleSheet.swift; sourceTree = "<group>"; };
+		1EDE3863E69138EB49C0ED42 /* CompanionNearbyCardState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionNearbyCardState.swift; sourceTree = "<group>"; };
 		1F17344557DB9FC939301118 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		1F39081CF797874064A33814 /* seed_routes.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = seed_routes.json; sourceTree = "<group>"; };
 		1FA8C8BF234F3C74D0D8A9BD /* SecretsRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecretsRuntime.swift; sourceTree = "<group>"; };
@@ -1522,6 +1525,7 @@
 		CE5D1038FC8A6E75EFED2894 /* TravelAppleCalendarPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelAppleCalendarPreview.swift; sourceTree = "<group>"; };
 		CE95C3399C8616CBDE8B44BE /* NoProductionPrintTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoProductionPrintTests.swift; sourceTree = "<group>"; };
 		CEBDFBFDAADE068C7CF8BBE0 /* FriendsHubRenderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FriendsHubRenderTests.swift; sourceTree = "<group>"; };
+		CF79A4EED8793BA9DFD80135 /* CompanionNearbyRouteCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionNearbyRouteCard.swift; sourceTree = "<group>"; };
 		CF90C42465B4E989A6DB9D05 /* CompanionSafetyConsentSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionSafetyConsentSheet.swift; sourceTree = "<group>"; };
 		CF9D63763EFB0BE589EA0470 /* DeviceIdentityService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceIdentityService.swift; sourceTree = "<group>"; };
 		D0123E9112C29BF44DBF525B /* OnboardingVibeStep.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingVibeStep.swift; sourceTree = "<group>"; };
@@ -2395,6 +2399,7 @@
 				37B1B0DA32EEE504BBB7854E /* CompanionHomeAgent.swift */,
 				A9309D7C240C16F4B71D11A2 /* CompanionHomeStore.swift */,
 				386CD55C6E34566554CEC2F4 /* CompanionMediaService.swift */,
+				1EDE3863E69138EB49C0ED42 /* CompanionNearbyCardState.swift */,
 				ECF00C60E349754058596C55 /* CompanionNearbySearch.swift */,
 				0D79A243CD8812F4FC1E534F /* CompanionPhotoLibrary.swift */,
 				E11D738651C1750803D1D0B6 /* CompanionPhotoRequest.swift */,
@@ -2650,6 +2655,7 @@
 				6BC89D7BA4053C5131E0CB79 /* CompanionMessageActionsView.swift */,
 				3872B014B776BE87221B6642 /* CompanionMessageRow.swift */,
 				C6F998ECDF1AD7A5DEC44B10 /* CompanionNavigationBar.swift */,
+				CF79A4EED8793BA9DFD80135 /* CompanionNearbyRouteCard.swift */,
 				058D73E011F7117683489AE9 /* CompanionNearbyView.swift */,
 				1ECB7B66E1FB8473EC2E220C /* CompanionPeopleSheet.swift */,
 				8D722019223DA087FFCD811E /* CompanionPlacePresentation.swift */,
@@ -3687,6 +3693,8 @@
 				7C8F870CC2695AD630FE306C /* CompanionMessageActionsView.swift in Sources */,
 				BAF421D2E2481F3FB350C4BC /* CompanionMessageRow.swift in Sources */,
 				7243CEB5765EFA1EA415153D /* CompanionNavigationBar.swift in Sources */,
+				B7911F177C820E6E56846AA7 /* CompanionNearbyCardState.swift in Sources */,
+				3D0244FA26657875B8F691E0 /* CompanionNearbyRouteCard.swift in Sources */,
 				5D9E631AC00026169D91FA4C /* CompanionNearbySearch.swift in Sources */,
 				84C6483C1D135A8E5ADBBC5D /* CompanionNearbyView.swift in Sources */,
 				97B0985975A963C84941A298 /* CompanionPeopleSheet.swift in Sources */,

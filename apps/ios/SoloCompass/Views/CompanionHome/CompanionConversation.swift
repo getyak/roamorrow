@@ -75,13 +75,23 @@ struct CompanionConversation: View {
                                         onTranscript: { attachmentID, text in
                                             store.setMessageTranscript(entryID: entry.id, attachmentID: attachmentID, text: text)
                                         })
+                                    if entry.role == .user, let card = store.nearbyCard(for: entry.id) {
+                                        CompanionNearbyRouteCard(card: card, canChoose: isActive && !store.isWorking,
+                                            canOpenMap: store.nearbyReply(for: entry.id) != nil,
+                                            onChoose: { placeID in
+                                                Task { await store.replanNearbyRoute(turnID: entry.id, placeID: placeID) }
+                                            }, onMap: { placeID in
+                                                if let reply = store.nearbyReply(for: entry.id) { onPlace(reply, placeID) }
+                                            })
+                                            .padding(.top, 8)
+                                    }
                                 case .invite(let invite):
                                     CompanionInviteCard(invite: invite)
                                 }
                             }
                         }.id(id)
                     }
-                    if store.isWorking {
+                    if store.isWorking && store.liveNearbyCard == nil {
                         CompanionWorkingIndicator(store: store, scrolling: scrolling, isActive: isActive)
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("companion.activity.working")
@@ -167,6 +177,9 @@ struct CompanionConversation: View {
             }
             .onChange(of: store.isWorking) { _, _ in
                 if scrolling.intent.followsLatest && !scrolling.intent.isInteracting { requestLatest() }
+            }
+            .onChange(of: store.liveNearbyCard?.phase) { _, _ in
+                if store.isWorking && scrolling.intent.followsLatest && !scrolling.intent.isInteracting { requestLatest() }
             }
             .onChange(of: isActive) { _, active in if active { restoreReading() } }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { notification in restoreAfterKeyboardLayout(source: "did-show", notification: notification) }
@@ -349,6 +362,7 @@ private struct CompanionWorkingIndicator: View {
         switch store.workingProgress {
         case .thinking: return companionText("companion.progress.thinking", "正在整理回复…")
         case .locating: return companionText("companion.location.progress", "正在获取当前位置…")
+        case .nearbyActivity: return ""
         case .tool(let name):
             switch name {
             case "search_places": return companionText("companion.progress.search", "正在查找地点…")
