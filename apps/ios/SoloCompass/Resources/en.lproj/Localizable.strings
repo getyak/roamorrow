@@ -3854,3 +3854,6 @@
 "dailyBrief.cafeNeedsDestination" = "Choose a recommendation city to get café options.";
 "dailyBrief.cafeDestinationNeedsDetail" = "Specify the city and region to find matching cafés.";
 "dailyBrief.pushReady" = "Your travel brief is ready.";
+
+"companion.desktop.write" = "Write a message";
+"companion.desktop.closeSearch" = "Close search";

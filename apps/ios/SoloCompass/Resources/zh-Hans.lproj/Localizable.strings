@@ -3865,3 +3865,6 @@
 "dailyBrief.cafeNeedsDestination" = "选择推荐城市后可查询咖啡馆。";
 "dailyBrief.cafeDestinationNeedsDetail" = "请补充城市和地区，以便核对咖啡馆。";
 "dailyBrief.pushReady" = "你的旅行晨报已就绪。";
+
+"companion.desktop.write" = "写消息";
+"companion.desktop.closeSearch" = "关闭搜索";
