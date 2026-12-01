@@ -3868,3 +3868,4 @@
 
 "companion.desktop.write" = "写消息";
 "companion.desktop.closeSearch" = "关闭搜索";
+"companion.desktop.composerKeys" = "↩ 发送 · ⇧↩ 换行";
