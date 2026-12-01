@@ -1,7 +1,8 @@
+import CryptoKit
 import Foundation
 import Observation
 
-/// Email authentication is explicit and independent of optional background sync.
+/// Account authentication is explicit and independent of optional background sync.
 /// Source: https://github.com/supabase/auth/blob/master/README.md
 @Observable @MainActor
 final class EmailAccountService {
@@ -12,8 +13,14 @@ final class EmailAccountService {
         let email: String
     }
 
+    enum Provider: String, Sendable {
+        case google, apple
+    }
+
+    private static let socialCallback = URLComponents(string: "solocompass://account-sign-in")
+
     enum Failure: Error, LocalizedError {
-        case invalidEmail, invalidCode, unavailable, rejected, unverified, network, storage
+        case invalidEmail, invalidCode, unavailable, rejected, unverified, network, storage, providerUnavailable
         var errorDescription: String? {
             accountText("account.error.\(self)")
         }
@@ -114,6 +121,63 @@ final class EmailAccountService {
         try adopt(data, expectedEmail: email)
     }
 
+    func signIn(provider: Provider, reauthenticate: Bool = false, authenticate: @MainActor (URL) async throws -> URL) async throws {
+        let existingIdentity = identity
+        guard !isWorking, reauthenticate == (existingIdentity != nil), codeSentTo == nil else { throw Failure.rejected }
+        guard let configuration = config(), configuration.url.scheme == "https", configuration.url.host != nil,
+              configuration.url.user == nil, configuration.url.password == nil, configuration.url.query == nil,
+              configuration.url.fragment == nil, let redirect = Self.socialCallback?.url else {
+            throw Failure.unavailable
+        }
+        isWorking = true
+        defer { isWorking = false }
+        let generation = generation
+        let authURL = configuration.url.appendingPathComponent("auth/v1")
+        var settingsRequest = URLRequest(url: authURL.appendingPathComponent("settings"), timeoutInterval: 15)
+        settingsRequest.setValue(configuration.anonKey, forHTTPHeaderField: "apikey")
+        let settingsData = try await send(settingsRequest)
+        guard self.generation == generation else { throw Failure.rejected }
+        guard let settings = try? JSONDecoder().decode(SocialSettings.self, from: settingsData),
+              settings.external[provider.rawValue] == true else { throw Failure.providerUnavailable }
+
+        let randomBytes = Data((0..<32).map { _ in UInt8.random(in: 0...255) })
+        let verifier = Self.base64URL(randomBytes)
+        let challenge = Self.base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
+        let authorizationURL = authURL.appendingPathComponent("authorize").appending(queryItems: [
+            .init(name: "provider", value: provider.rawValue),
+            .init(name: "redirect_to", value: redirect.absoluteString),
+            .init(name: "code_challenge", value: challenge),
+            .init(name: "code_challenge_method", value: "s256")
+        ])
+        let callback = try await authenticate(authorizationURL)
+        try Task.checkCancellation()
+        guard self.generation == generation, let code = Self.socialAuthorizationCode(from: callback) else {
+            throw Failure.rejected
+        }
+        let data = try await request(path: "token", query: "pkce",
+            body: ["auth_code": code, "code_verifier": verifier], configuration: configuration)
+        guard self.generation == generation else { throw Failure.rejected }
+        try adopt(data, expectedEmail: existingIdentity?.email, expectedUserID: existingIdentity?.userID)
+    }
+
+    private struct SocialSettings: Decodable {
+        let external: [String: Bool]
+    }
+
+    private static func base64URL(_ bytes: Data) -> String {
+        bytes.base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").trimmingCharacters(in: CharacterSet(charactersIn: "="))
+    }
+
+    private static func socialAuthorizationCode(from url: URL) -> String? {
+        guard let callback = socialCallback,
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let parameters = components.queryItems, parameters.count == 1, let parameter = parameters.first,
+              parameter.name == "code", let code = parameter.value, (1...256).contains(code.utf8.count) else { return nil }
+        components.query = nil
+        return components == callback ? code : nil
+    }
+
     /// Refreshes only the same verified account. A different cached user cannot inherit it.
     func accessToken() async throws -> String {
         guard let identity, let session = readSession(), session.userId == identity.userID else {
@@ -123,7 +187,7 @@ final class EmailAccountService {
         let generation = generation
         let data = try await request(path: "token", query: "refresh_token", body: ["refresh_token": session.refreshToken])
         guard self.generation == generation, self.identity == identity, readSession()?.userId == identity.userID else { throw Failure.rejected }
-        try adopt(data, expectedEmail: identity.email, expectedUserID: identity.userID)
+        try adopt(data, expectedEmail: identity.email, expectedUserID: identity.userID, isRefresh: true)
         guard let refreshed = readSession(), refreshed.userId == identity.userID else { throw Failure.rejected }
         return refreshed.accessToken
     }
@@ -157,7 +221,7 @@ final class EmailAccountService {
         let user: User
     }
 
-    private func adopt(_ data: Data, expectedEmail: String, expectedUserID: String? = nil) throws {
+    private func adopt(_ data: Data, expectedEmail: String?, expectedUserID: String? = nil, isRefresh: Bool = false) throws {
         try Task.checkCancellation()
         let response: AuthResponse
         do { response = try JSONDecoder().decode(AuthResponse.self, from: data) }
@@ -165,11 +229,12 @@ final class EmailAccountService {
         guard UUID(uuidString: response.user.id) != nil,
               response.user.is_anonymous != true,
               response.user.email_confirmed_at?.isEmpty == false,
-              response.user.email?.lowercased() == expectedEmail,
+              let confirmedEmail = Self.normalizedEmail(response.user.email ?? ""),
+              expectedEmail == nil || confirmedEmail == expectedEmail,
               expectedUserID == nil || response.user.id == expectedUserID,
               !response.access_token.isEmpty, !response.refresh_token.isEmpty,
               (1...604_800).contains(response.expires_in) else { throw Failure.unverified }
-        let newIdentity = Identity(userID: response.user.id, email: expectedEmail)
+        let newIdentity = Identity(userID: response.user.id, email: confirmedEmail)
         let session = SupabaseClient.Session(userId: response.user.id, accessToken: response.access_token,
             refreshToken: response.refresh_token, expiresAt: Date().addingTimeInterval(Double(response.expires_in)))
         guard saveSession(session), saveIdentity(newIdentity) else {
@@ -180,12 +245,13 @@ final class EmailAccountService {
             throw Failure.storage
         }
         identity = newIdentity
-        if expectedUserID == nil { identityGeneration &+= 1 }
+        if !isRefresh { identityGeneration &+= 1 }
         generation &+= 1
     }
 
-    private func request(path: String, query: String? = nil, body: [String: Any], token: String? = nil) async throws -> Data {
-        guard let config = config(), config.url.scheme == "https", config.url.host != nil else { throw Failure.unavailable }
+    private func request(path: String, query: String? = nil, body: [String: Any], token: String? = nil,
+                         configuration: (url: URL, anonKey: String)? = nil) async throws -> Data {
+        guard let config = configuration ?? config(), config.url.scheme == "https", config.url.host != nil else { throw Failure.unavailable }
         var url = config.url.appendingPathComponent("auth/v1").appendingPathComponent(path)
         if let query { url = url.appending(queryItems: [.init(name: "grant_type", value: query)]) }
         if path == "logout" { url = url.appending(queryItems: [.init(name: "scope", value: "local")]) }
@@ -195,6 +261,10 @@ final class EmailAccountService {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return try await send(request)
+    }
+
+    private func send(_ request: URLRequest) async throws -> Data {
         let data: Data
         let response: URLResponse
         do { (data, response) = try await transport.data(for: request) }

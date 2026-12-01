@@ -507,7 +507,7 @@
 		9FDC9CE4E9D3B505758EDB7D /* AttachmentBubble.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9055347887EF473171916120 /* AttachmentBubble.swift */; };
 		A068F103E60F3CD258FA4EE0 /* VisitTrackingService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E68DE604B89070192A69118 /* VisitTrackingService.swift */; };
 		A0C1702CF2CB823849D31BE0 /* CityCodexView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A7E5C099EA3546AC77EB7F1 /* CityCodexView.swift */; };
-		A0D4D53189193DF90A387087 /* GoogleAccountAuthorization.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E43F8064BA1D841A52A1737 /* GoogleAccountAuthorization.swift */; };
+		A0D4D53189193DF90A387087 /* AccountBrowserAuthorization.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E43F8064BA1D841A52A1737 /* AccountBrowserAuthorization.swift */; };
 		A12DF78B6B05519D2177A519 /* RouteCompanionForceUnwrapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BF2CEF9FE62124F51460453 /* RouteCompanionForceUnwrapTests.swift */; };
 		A14A300F066F16643CCE7260 /* MapKitSearchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C7B9A4D4C5882C6C74B4AA6 /* MapKitSearchTests.swift */; };
 		A22FB250198EEB76EF91BFF5 /* CompanionConversation.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFB70F74C1915E6B9D3179E2 /* CompanionConversation.swift */; };
@@ -1062,7 +1062,7 @@
 		3DFAB38A4600C667B8D7CD2B /* ChatHistoryListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatHistoryListView.swift; sourceTree = "<group>"; };
 		3E2E99E88003888925CC83C2 /* ExperienceReportDraftStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExperienceReportDraftStoreTests.swift; sourceTree = "<group>"; };
 		3E40C49968AC6150E89CC02F /* FilterBarLabeledPillsTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilterBarLabeledPillsTest.swift; sourceTree = "<group>"; };
-		3E43F8064BA1D841A52A1737 /* GoogleAccountAuthorization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoogleAccountAuthorization.swift; sourceTree = "<group>"; };
+		3E43F8064BA1D841A52A1737 /* AccountBrowserAuthorization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountBrowserAuthorization.swift; sourceTree = "<group>"; };
 		3E7AFBAAF6E42AE8043F476D /* VoiceInterruptionToastTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceInterruptionToastTest.swift; sourceTree = "<group>"; };
 		3F1330049C01EA3EFA4A213B /* RouteDepartureDates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteDepartureDates.swift; sourceTree = "<group>"; };
 		3F42876EB737956B1CCB6415 /* CompanionMapPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionMapPanel.swift; sourceTree = "<group>"; };
@@ -2426,7 +2426,7 @@
 				3671315E80FB41CDA396AF69 /* FriendService.swift */,
 				213FE51765A7760838EC4FCE /* FriendshipStateMachine.swift */,
 				9504D49E879C4D2BB34F99E9 /* Geohash.swift */,
-				3E43F8064BA1D841A52A1737 /* GoogleAccountAuthorization.swift */,
+				3E43F8064BA1D841A52A1737 /* AccountBrowserAuthorization.swift */,
 				F336099C48E0B04CD7612E4C /* Haptics.swift */,
 				8277318E6238F2F885ED2334 /* HapticService.swift */,
 				A2385BA37D345462C9E216F0 /* InteractionTracker.swift */,
@@ -3808,7 +3808,7 @@
 				FBF29A9700B10AEF682A36AF /* Geohash.swift in Sources */,
 				C7E95C61D88390B3324AC5D4 /* GeohashUtils.swift in Sources */,
 				73A99E8CB82341F557681FCF /* GlassmorphismCapsule.swift in Sources */,
-				A0D4D53189193DF90A387087 /* GoogleAccountAuthorization.swift in Sources */,
+				A0D4D53189193DF90A387087 /* AccountBrowserAuthorization.swift in Sources */,
 				86E55B85267367D7BD653363 /* HalfExpandedEmptyState.swift in Sources */,
 				58C9B0E8A0A2DB38E1078E9D /* HapticService.swift in Sources */,
 				26BDD8E9011EE16C9FB5931C /* Haptics.swift in Sources */,

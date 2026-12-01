@@ -3174,6 +3174,12 @@
 "account.google.disconnected" = "Google 授权已撤销，本地连接已移除。";
 "account.google.disconnectedLocal" = "本地访问已移除。Google 尚未确认授权撤销，请在 Google 账户的第三方访问设置中检查。";
 "account.google.cancelled" = "已取消连接，可以跳过 Google 继续。";
+"account.social.apple" = "使用 Apple 登录";
+"account.social.google" = "使用 Google 登录";
+"account.social.orEmail" = "或使用邮箱";
+"account.social.subtitle" = "选择一种方式登录或创建账号。";
+"account.social.reauthenticate" = "请使用同一个 Roamorrow 账号重新登录。";
+"account.social.cancelled" = "已取消登录，你可以选择其他登录方式。";
 "account.signOut" = "退出本机账户";
 "account.guest" = "先在本机使用";
 "account.retry" = "重新载入个人资料";
@@ -3187,8 +3193,9 @@
 "account.saved" = "你的选择已保存。";
 "account.error.invalidEmail" = "请输入有效的邮箱地址。";
 "account.error.invalidCode" = "请输入邮件中的有效验证码。";
-"account.error.unavailable" = "邮箱登录暂不可用，请稍后重试或先在本机使用。";
-"account.error.rejected" = "验证未通过，请检查邮箱、密码或验证码后重试。";
+"account.error.unavailable" = "暂时无法登录，请稍后重试或先在本机使用。";
+"account.error.providerUnavailable" = "此登录方式暂不可用，你仍然可以使用邮箱登录。";
+"account.error.rejected" = "未能完成登录，请检查登录信息后重试。";
 "account.error.unverified" = "邮箱尚未验证。请完成验证后再连接个人资料。";
 "account.error.network" = "暂时无法连接账户服务，请检查网络后重试。";
 "account.error.storage" = "无法安全保存登录会话，请重新登录。";
