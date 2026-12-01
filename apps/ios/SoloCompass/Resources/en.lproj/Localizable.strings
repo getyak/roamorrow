@@ -3857,3 +3857,4 @@
 
 "companion.desktop.write" = "Write a message";
 "companion.desktop.closeSearch" = "Close search";
+"companion.desktop.composerKeys" = "↩ Send · ⇧↩ New line";
