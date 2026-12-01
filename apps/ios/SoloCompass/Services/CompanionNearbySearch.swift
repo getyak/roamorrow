@@ -80,6 +80,55 @@ enum CompanionNearbySearch {
         }
     }
 
+    struct FoodDiscovery {
+        let fallbackQuery: String
+        let minimumCandidates: Int
+        private static let expansionRadii = [3_000, 5_000]
+        static let maximumRounds = 2 + expansionRadii.count
+
+        init?(_ text: String) {
+            let query = text.lowercased()
+            let cafes = ["咖啡", "茶馆", "奶茶"].contains(where: query.contains)
+                || query.range(of: #"\b(?:caf[eé]s?|coffee|tea shops?)\b"#, options: .regularExpression) != nil
+            let bakeries = ["面包店", "烘焙", "甜品店"].contains(where: query.contains)
+                || query.range(of: #"\b(?:baker(?:y|ies)|desserts?)\b"#, options: .regularExpression) != nil
+            let dining = ["好吃", "吃饭", "吃什么", "哪吃", "去哪儿吃", "哪儿吃", "吃的", "美食", "餐厅", "餐馆", "饭店",
+                          "饭馆", "小吃", "面馆", "火锅", "早餐", "午餐", "晚餐"].contains(where: query.contains)
+                || query.range(of: #"\b(?:food|eat|restaurants?|din(?:e|ing|ner)|breakfast|lunch|noodles?|takeout)\b"#, options: .regularExpression) != nil
+            // A backup query can use an explicit cuisine or venue category
+            // without passing the chat message or transcript to the provider.
+            let specificFood = ["重庆火锅", "麻辣火锅", "火锅", "川菜", "粤菜", "湘菜", "日料", "韩餐", "泰国菜",
+                                "拉面", "面馆", "寿司", "烧烤", "小吃", "早餐", "甜品", "奶茶", "茶馆",
+                                "chongqing hot pot", "hot pot", "ramen", "noodles", "sushi", "dim sum", "pizza", "tacos"]
+            let specificQuery = specificFood.first(where: query.contains)
+            guard dining || cafes || bakeries || specificQuery != nil else { return nil }
+            fallbackQuery = specificQuery ?? (dining ? "restaurants" : cafes ? "cafes" : "bakeries")
+
+            let compare = ["对比", "比较", "哪家更", "多几家", "几家"].contains(where: query.contains)
+                || query.range(of: #"\b(?:compare|versus|options|which is better)\b"#, options: .regularExpression) != nil
+            let single = ["找家", "一家", "一间", "一个"].contains(where: query.contains)
+                || query.range(of: #"\b(?:one|a single)\b"#, options: .regularExpression) != nil
+            minimumCandidates = compare || !single ? 2 : 1
+        }
+
+        func initialArguments() throws -> String {
+            let data = try JSONSerialization.data(withJSONObject: ["query": fallbackQuery])
+            return String(decoding: data, as: UTF8.self)
+        }
+
+        /// Repeat the original provider query and filters only. The prior result
+        /// can trigger another lookup, but its content must never supply a query.
+        func nextArguments(after arguments: String?, searchCompleted: Bool, distinctCandidates: Int) -> String? {
+            guard searchCompleted, distinctCandidates < minimumCandidates, let arguments,
+                  var fields = try? JSONSerialization.jsonObject(with: Data(arguments.utf8)) as? [String: Any],
+                  let radius = fields["radius_meters"] as? Int,
+                  let next = Self.expansionRadii.first(where: { $0 > radius }) else { return nil }
+            fields["radius_meters"] = next
+            guard let encoded = try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys]) else { return nil }
+            return String(decoding: encoded, as: UTF8.self)
+        }
+    }
+
     enum ConditionStatus: String {
         case yes, no, unknown
     }
@@ -132,8 +181,8 @@ enum CompanionNearbySearch {
     }
 
     static func requestsDirections(_ text: String) -> Bool {
-        let chinese = ["路线", "怎么走", "怎么去", "步行去", "走路去", "开车去", "坐车去", "导航", "行程"]
-        let english = #"\b(?:directions|routes?|itinerary|how to get|walk to|drive to)\b"#
+        let chinese = ["路线", "怎么走", "怎么去", "步行去", "走路去", "走过去", "步行过去", "开车去", "坐车去", "导航", "行程"]
+        let english = #"\b(?:directions|routes?|itinerary|how to get|walk to|drive to|walk there|drive there)\b"#
         return chinese.contains(where: text.contains) || text.range(of: english, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
@@ -145,8 +194,9 @@ enum CompanionNearbySearch {
             return false
         }
         let placeWords = ["有什么", "有啥", "有没有", "哪里", "哪家", "推荐", "找", "好吃", "地方",
-                          "咖啡馆", "餐厅", "书店", "景点", "商店", "公园", "营业", "开门", "怎么走"]
+                          "咖啡馆", "餐厅", "餐馆", "比较", "对比", "书店", "景点", "商店", "公园", "营业", "开门", "怎么走"]
         let placeQuery = placeWords.contains(where: query.contains)
+            || FoodDiscovery(query) != nil
             || query.range(of: #"\b(?:what|where|find|look for|recommend|search|food|eat|restaurant|cafe|coffee|shop|park|bookstore)s?\b"#,
                            options: .regularExpression) != nil
         guard placeQuery, !namesWalkingOrigin(query) else { return false }
@@ -156,14 +206,14 @@ enum CompanionNearbySearch {
                        options: .regularExpression) != nil {
             return true
         }
-        let politePrefixes = ["请问", "请", "帮我", "我想知道", "给我推荐", "推荐", "找找", "找", "看看", "查一下"]
+        let politePrefixes = ["请问", "请", "帮我", "深度对比一下", "深度对比", "对比一下", "对比", "比较一下", "比较", "我想知道", "给我推荐", "推荐", "找找", "找", "看看", "查一下"]
         while let prefix = politePrefixes.first(where: query.hasPrefix) {
             query.removeFirst(prefix.count)
             query = query.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
         }
         // Match explicit current-position phrasing or an unqualified leading
         // "nearby". A named landmark before "附近" remains a destination.
-        if ["附近", "周边", "我附近", "我周边", "我现在附近", "我现在周边", "我所在位置附近", "离我最近"].contains(where: query.hasPrefix) {
+        if ["附近", "周边", "我附近", "我周边", "我现在附近", "我现在周边", "我所在位置附近", "我当前位置附近", "我的当前位置附近", "这里附近", "离我最近"].contains(where: query.hasPrefix) {
             return true
         }
         return query.range(of: #"\b(?:near me|around me|around here|nearby)\b"#, options: .regularExpression) != nil

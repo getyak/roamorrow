@@ -159,6 +159,11 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             : CompanionNearbySearch.requestsTurnLocation(text)
     }
 
+    private static func implicitlyUsesLocation(_ entry: CompanionHomeEntry) -> Bool {
+        frozenSearchCenter(for: entry) == nil && entry.quotedMessage == nil
+            && CompanionNearbySearch.requestsCurrentLocation(locationIntentText(entry))
+    }
+
     private struct TurnContextProvider: AgentContextProviding {
         let agent: CompanionHomeAgent
         let selectedAreaFact: String
@@ -250,13 +255,13 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
     func respond(to entries: [CompanionHomeEntry]) async throws -> CompanionHomeAgentResult {
         let input = entries.last { $0.role == .user }
         let explicitLocation = input.map(Self.explicitlyUsesLocation) == true
+        let requestsNearby = input.map(Self.implicitlyUsesLocation) == true
         if !explicitLocation, let researchResponder, let reference = try await researchResponder(entries, searchArea?()) {
             return .init(text: NSLocalizedString("travel.chat.retained", value: "资料与研究进展已保留，可以在卡片中查看和修改行程草稿。", comment: "Scoped research summary"), researchReference: reference)
         }
         let invocation = UUID()
         invocationID = invocation
-        let nearbyText = input.map(Self.locationIntentText) ?? ""
-        let needsLocation = explicitLocation || CompanionNearbySearch.requestsCurrentLocation(nearbyText)
+        let needsLocation = explicitLocation || requestsNearby
         let timeout = needsLocation ? turnTimeout + .seconds(35) : turnTimeout
         let reportProgress = onProgress
         return try await withThrowingTaskGroup(of: CompanionHomeAgentResult.self) { group in
@@ -291,10 +296,10 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         let requestsImplicitMap = requestsMap && frozenSearchCenter == nil
         let map = requestsImplicitMap ? captureMapSearch(for: turn, mayAcquire: journal.isEmpty) : nil
         if requestsImplicitMap && map == nil { return Self.mapLocationUnavailable }
-        let isNearby = explicitLocation || (frozenSearchCenter == nil && currentUser.quotedMessage == nil
-            && CompanionNearbySearch.requestsCurrentLocation(intentText))
+        let isNearby = explicitLocation || Self.implicitlyUsesLocation(currentUser)
         let wantsDirections = CompanionNearbySearch.requestsDirections(intentText)
-        let routeEnabled = explicitLocation || (isNearby && wantsDirections)
+        let foodDiscovery = isNearby && !wantsDirections ? CompanionNearbySearch.FoodDiscovery(intentText) : nil
+        let routeEnabled = (explicitLocation && foodDiscovery?.minimumCandidates != 2) || (isNearby && wantsDirections)
         let nearbyCard = isNearby && routeEnabled ? NearbyCardPublisher(id: currentUser.id, report: reportProgress) : nil
         nearbyCard?.publish()
         defer { nearbyCard?.finish() }
@@ -311,7 +316,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             }
         }
         let nearby = isNearby ? try await captureNearbySearch(for: turn, text: intentText, routeEnabled: routeEnabled,
-            mayAcquire: journal.isEmpty, invocation: invocation) : nil
+            comparesFood: foodDiscovery?.minimumCandidates == 2, mayAcquire: journal.isEmpty, invocation: invocation) : nil
         if isNearby && nearby == nil { return Self.nearbyLocationUnavailable }
         nearbyCard?.card.phase = .searching
         nearbyCard?.publish()
@@ -330,6 +335,13 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         } else {
             areaDirections = "This is a USER-SELECTED PUBLIC CITY/MAP CENTER, not device GPS or the user's current physical location. For searches near this selected city, pass the selected coordinates to search_places. An explicitly requested destination takes priority."
         }
+        let discoveryDirections = foodDiscovery == nil ? "" : """
+        For this nearby dining request, first call search_places once with the user's food preference. Use a local venue query, without any device coordinates.
+        When comparing, use up to three distinct returned venues. For each, give a concrete trade-off against what the traveler asked for.
+        Use the returned distance only as an approximate straight-line distance, and cite walking time only when there is an Apple Maps estimate.
+        Distinguish reported venue details and verified conditions from missing information. Never guess taste, cuisine, prices, ratings, hours, or queue length.
+        Explain which option fits which preference. If only one venue is verified, say so. Do not pad the list with names from outside this turn's results.
+        """
         let prompt = """
         You are the travel companion in Roamorrow. Reply briefly in the user's language.
         In casual conversation, answer like a thoughtful travel companion with one to three short natural paragraphs, usually one or two sentences total.
@@ -362,6 +374,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         Selected map search area (read fresh for this turn):
         \(selectedAreaContext)
         \(areaDirections)
+        \(discoveryDirections)
         If the intended area is ambiguous, ask one short question. Never describe this selection as a location permission or GPS fix.
         Current time: \(turnContext.capturedAt.ISO8601Format()).
         \(turnContext.renderForPrompt())
@@ -420,7 +433,12 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             placeID = placeID ?? restored.1.first
             placeIDs += restored.1
         }
-        let modelRounds = VoiceAgentSession.recursionDepthMax + (routeEnabled ? 1 : 0)
+        var lastFoodSearchArguments = journal.flatMap(\.calls).last { $0.name == "search_places" }?.resolvedArgumentsJSON
+        // Up to three nested search radii plus a final synthesis. Other turns
+        // keep their existing model/tool budget.
+        let modelRounds = foodDiscovery == nil
+            ? VoiceAgentSession.recursionDepthMax + (routeEnabled ? 1 : 0)
+            : CompanionNearbySearch.FoodDiscovery.maximumRounds
         for round in 0..<modelRounds {
             try Task.checkCancellation()
             guard invocationID == invocation else { throw CancellationError() }
@@ -428,13 +446,40 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                 if map != nil { throw CancellationError() }
                 return Self.nearbyLocationUnavailable
             }
+            let searchReceipt = messages.last { $0.role == .tool && $0.name == "search_places" }
             let hasScopedReceipt = !routeEnabled && (nearby != nil || requestsMap) && messages.contains { $0.role == .tool }
             let canCallTools = !recoveringMutation && !hasScopedReceipt
-            let requestTools = canCallTools ? tools : []
-            let response: AIService.AgentResponse
-            reportProgress?(.thinking)
-            if let messageSender { response = try await messageSender(messages, requestTools) }
-            else { response = try await aiService.sendAgentMessage(messages: messages, tools: requestTools) }
+            let requestTools = canCallTools ? tools.filter {
+                foodDiscovery == nil || (searchReceipt == nil ? $0.name == "search_places" : $0.name == CompanionCurrentLocationRoute.tool.name)
+            } : []
+            let expansion: String?
+            if let foodDiscovery, !recoveringMutation, round < modelRounds - 1 {
+                expansion = foodDiscovery.nextArguments(after: lastFoodSearchArguments,
+                    searchCompleted: Self.completedNearbyProviderSearch(searchReceipt), distinctCandidates: Set(placeIDs).count)
+            } else {
+                expansion = nil
+            }
+            var response: AIService.AgentResponse
+            if let expansion {
+                response = .init(content: nil, toolCalls: [Self.foodSearchCall(arguments: expansion)])
+            } else {
+                reportProgress?(.thinking)
+                do {
+                    if let messageSender { response = try await messageSender(messages, requestTools) }
+                    else { response = try await aiService.sendAgentMessage(messages: messages, tools: requestTools) }
+                } catch {
+                    try Task.checkCancellation()
+                    guard foodDiscovery?.minimumCandidates == 2, searchReceipt != nil else { throw error }
+                    response = .init(content: Self.verifiedNearbyComparison(messages), toolCalls: [])
+                }
+                let invalidSearch = response.toolCalls.count == 1 && response.toolCalls.first.map {
+                    $0.name == "search_places" && CompanionNearbySearch.boundedArguments($0.argumentsJSON) == nil
+                } == true
+                if let foodDiscovery, searchReceipt == nil, response.toolCalls.isEmpty || invalidSearch,
+                   requestTools.contains(where: { $0.name == "search_places" }) {
+                    response = .init(content: nil, toolCalls: [Self.foodSearchCall(arguments: try foodDiscovery.initialArguments())])
+                }
+            }
             try Task.checkCancellation()
             guard invocationID == invocation else { throw CancellationError() }
             guard isSearchCurrent(nearby, map: map) else {
@@ -485,7 +530,18 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                         value: "这次没有查到可核实的地点或路线，可以重发这条请求。",
                         comment: "No location tool verified the companion answer"))
                 }
-                var answer = routeReceipt != nil ? explanation : Self.nearbyConstraintSummary(nearby) ?? explanation
+                let constraintSummary = Self.nearbyConstraintSummary(nearby)
+                var answer = routeReceipt != nil ? explanation : constraintSummary ?? explanation
+                if foodDiscovery?.minimumCandidates == 2, let constraintSummary, nearby?.constraints.needsAssessment == true {
+                    let comparison = Self.verifiedNearbyComparison(messages)
+                    answer = comparison.isEmpty ? constraintSummary : comparison + "\n\n" + constraintSummary
+                }
+                if foodDiscovery?.minimumCandidates == 2, Set(placeIDs).count == 1 {
+                    let note = NSLocalizedString("companion.nearby.onlyOneVerified",
+                        value: "这次只查到一家符合条件的地点，可用于比较的资料有限。",
+                        comment: "Only one verified venue for a nearby comparison")
+                    answer = note + "\n\n" + answer
+                }
                 if requestsMap && placeScope == nil && !placeIDs.isEmpty {
                     let note = NSLocalizedString("companion.nearby.selectedMap",
                         value: "这些结果来自地图所选区域。",
@@ -501,15 +557,21 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                 return .init(text: answer, sourceTitles: Array(Set(sourceTitles)).sorted(), placeID: placeID, placeIDs: Self.uniquePlaceIDs(placeIDs))
             }
             let maxCalls = routeEnabled ? 2 : (nearby != nil || requestsMap ? 1 : VoiceAgentSession.toolCallsMaxPerTurn)
-            guard canCallTools, response.toolCalls.count <= maxCalls,
+            guard (canCallTools || expansion != nil), response.toolCalls.count <= maxCalls,
                   !routeEnabled || Set(response.toolCalls.map(\.name)).count == response.toolCalls.count,
-                  response.toolCalls.allSatisfy({ allowedNames.contains($0.name) }) else { throw Failure.toolLimit }
+                  response.toolCalls.allSatisfy({ call in
+                      allowedNames.contains(call.name) && (foodDiscovery == nil || expansion != nil
+                          || requestTools.contains(where: { $0.name == call.name }))
+                  }) else { throw Failure.toolLimit }
             let orderedCalls = routeEnabled ? response.toolCalls.sorted {
                 $0.name == "search_places" && $1.name != "search_places"
             } : response.toolCalls
             let batch = CompanionHomeToolBatch(assistantContent: response.content, calls: orderedCalls.map {
                 checkpoint(for: $0, frozenSearchCenter: frozenSearchCenter, nearby: nearby, map: map)
             }, context: turnContext)
+            if foodDiscovery != nil, let searchCall = batch.calls.last(where: { $0.name == "search_places" }) {
+                lastFoodSearchArguments = searchCall.resolvedArgumentsJSON
+            }
             let completed: ([String], [String])
             do {
                 completed = try await finishBatch(batch, turn: turn, invocation: invocation, messages: &messages,
@@ -529,6 +591,11 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         throw Failure.toolLimit
     }
 
+    private final class NearbyWalkingEvidence {
+        var estimates: [String: TimeInterval] = [:]
+        var attempted: Set<String> = []
+    }
+
     private struct NearbySearch {
         let turn: AgentTurnIdentity
         let fix: CompanionNearbySearch.Fix
@@ -539,6 +606,8 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         let footprintScope: CompanionVisitEvidenceScope?
         let generation: UUID
         let routeEnabled: Bool
+        let comparesFood: Bool
+        let walkingEvidence = NearbyWalkingEvidence()
         let accuracyAuthorization: CLAccuracyAuthorization?
     }
 
@@ -638,8 +707,8 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         return search
     }
 
-    private func captureNearbySearch(for turn: AgentTurnIdentity, text: String, routeEnabled: Bool, mayAcquire: Bool,
-                                     invocation: UUID) async throws -> NearbySearch? {
+    private func captureNearbySearch(for turn: AgentTurnIdentity, text: String, routeEnabled: Bool, comparesFood: Bool,
+                                     mayAcquire: Bool, invocation: UUID) async throws -> NearbySearch? {
         if let nearbySearch, nearbySearch.turn == turn {
             return isNearbyCurrent(nearbySearch) ? nearbySearch : nil
         }
@@ -673,7 +742,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         guard invocationID == invocation else { throw CancellationError() }
         let search = NearbySearch(turn: turn, fix: fix, origin: origin, constraints: constraints, yesterday: yesterday,
                                   yesterdayVisits: yesterdayVisits, footprintScope: footprintScope, generation: generation,
-                                  routeEnabled: routeEnabled, accuracyAuthorization: accuracy)
+                                  routeEnabled: routeEnabled, comparesFood: comparesFood, accuracyAuthorization: accuracy)
         guard isNearbyCurrent(search) else { return nil }
         nearbySearch = search
         return search
@@ -738,12 +807,19 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         }
     }
 
+    private static func foodSearchCall(arguments: String) -> VoiceAgentSession.ToolCall {
+        .init(id: "call_" + UUID().uuidString.replacingOccurrences(of: "-", with: ""),
+              name: "search_places", argumentsJSON: arguments)
+    }
+
+    private static func completedNearbyProviderSearch(_ message: VoiceAgentSession.Message?) -> Bool {
+        guard let message, message.role == .tool, message.name == "search_places", let content = message.content,
+              let outcome = try? JSONSerialization.jsonObject(with: Data(content.utf8)) as? [String: Any] else { return false }
+        return outcome["nearby_provider_completed"] as? Bool == true
+    }
+
     private static func nearbyWithoutResults(messages: [VoiceAgentSession.Message], search: NearbySearch?) -> CompanionHomeAgentResult {
-        let searched = messages.contains { message in
-            guard message.role == .tool, message.name == "search_places", let content = message.content,
-                  let outcome = try? JSONSerialization.jsonObject(with: Data(content.utf8)) as? [String: Any] else { return false }
-            return outcome["nearby_provider_completed"] as? Bool == true
-        }
+        let searched = messages.contains { completedNearbyProviderSearch($0) }
         var result: CompanionHomeAgentResult
         if searched {
             if search?.constraints.hasVenueConditions == true {
@@ -766,6 +842,29 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         }
         if let search, let caution = footprintCaution(search) { result.text += "\n\n" + caution }
         return result
+    }
+
+    private static func verifiedNearbyComparison(_ messages: [VoiceAgentSession.Message]) -> String {
+        var seen = Set<String>()
+        let options = messages.filter { $0.role == .tool && $0.name == "search_places" }.flatMap { message -> [[String: Any]] in
+            guard let content = message.content,
+                  let payload = try? JSONSerialization.jsonObject(with: Data(content.utf8)) as? [String: Any] else { return [] }
+            return payload["comparison_facts"] as? [[String: Any]] ?? []
+        }
+        return options.compactMap { facts -> String? in
+            guard let id = facts["experience_id"] as? String, let name = facts["name"] as? String, seen.insert(id).inserted else { return nil }
+            let distance: String?
+            if let seconds = facts["walking_seconds"] as? Double, (0...86_400).contains(seconds) {
+                let format = NSLocalizedString("companion.nearby.comparisonWalking", value: "about %d min on foot",
+                                               comment: "Per-venue Apple Maps walking estimate")
+                distance = String(format: format, Int((seconds / 60).rounded(.up)))
+            } else if let meters = facts["straight_line_meters"] as? Int {
+                let format = NSLocalizedString("companion.nearby.comparisonDistance", value: "about %d m in a straight line",
+                                               comment: "Per-venue rounded straight-line distance")
+                distance = String(format: format, meters)
+            } else { distance = nil }
+            return [name, distance].compactMap { $0 }.joined(separator: " · ")
+        }.prefix(3).joined(separator: "\n")
     }
 
     private static func nearbyConstraintSummary(_ search: NearbySearch?) -> String? {
@@ -821,7 +920,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
               payload["ok"] as? Bool == true,
               payload["origin_source"] as? String == "authorized_location" else { return .init(raw: execution.raw) }
         let constraints = search.constraints
-        guard constraints.needsAssessment else { return execution }
+        guard constraints.needsAssessment || search.comparesFood else { return execution }
         let candidates: [Experience]
         if case .experiences(let returned) = execution.effect { candidates = returned }
         else { candidates = [] }
@@ -831,6 +930,8 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         var eligible: [Experience] = []
         var estimates: [String: Double] = [:]
         var assessments: [[String: Any]] = []
+        var comparisonFacts: [[String: Any]] = []
+        let origin = CLLocation(latitude: search.fix.latitude, longitude: search.fix.longitude)
         var walkingLookupsRemaining = 3
         for candidate in candidates {
             if Self.confirmedVisit(to: candidate, in: search.yesterdayVisits ?? [], day: search.yesterday) { continue }
@@ -847,26 +948,44 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             if constraints.hasVenueConditions { record["source"] = evidence?.source }
             if let limit = constraints.walkingMinutes, venueMatches {
                 matches = false
-                if !search.fix.isApproximate, walkingLookupsRemaining > 0 {
+                let evidence = search.walkingEvidence
+                if !search.fix.isApproximate, walkingLookupsRemaining > 0, evidence.attempted.count < (search.comparesFood ? 6 : 3),
+                   evidence.attempted.insert(candidate.id).inserted {
                     walkingLookupsRemaining -= 1
                     try Task.checkCancellation()
                     guard isNearbyCurrent(search) else { throw CancellationError() }
                     let estimate = try? await nearbyWalkingTime(search.fix, candidate)
                     try Task.checkCancellation()
                     guard isNearbyCurrent(search) else { throw CancellationError() }
-                    if let estimate, estimate.isFinite, estimate >= 0 {
-                        estimates[candidate.id] = estimate
-                        record["walking_seconds"] = estimate
-                        matches = estimate <= Double(limit * 60)
-                    }
+                    if let estimate, estimate.isFinite, estimate >= 0 { evidence.estimates[candidate.id] = estimate }
+                }
+                if let estimate = evidence.estimates[candidate.id] {
+                    estimates[candidate.id] = estimate
+                    record["walking_seconds"] = estimate
+                    matches = estimate <= Double(limit * 60)
                 }
             }
             record["matches"] = matches
             assessments.append(record)
-            if matches { eligible.append(candidate) }
+            if matches {
+                eligible.append(candidate)
+                if search.comparesFood {
+                    var facts = record
+                    facts["name"] = String(candidate.shortName.prefix(200))
+                    facts["category"] = candidate.category.rawValue
+                    if !search.fix.isApproximate, let coordinate = candidate.coordinate {
+                        let distance = origin.distance(from: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude))
+                        if distance.isFinite, (0...50_000_000).contains(distance) {
+                            facts["straight_line_meters"] = max(100, Int((distance / 100).rounded() * 100))
+                        }
+                    }
+                    comparisonFacts.append(facts)
+                }
+            }
         }
         if constraints.walkingMinutes != nil { payload["walking_eta_seconds_from_apple_maps"] = estimates }
-        payload["constraint_assessment"] = assessments
+        if constraints.needsAssessment { payload["constraint_assessment"] = assessments }
+        if search.comparesFood { payload["comparison_facts"] = comparisonFacts }
         payload["eligible_count"] = eligible.count
         payload["results"] = eligible.map { ["experience_id": $0.id, "title": $0.title] }
         let receipt = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
@@ -1205,6 +1324,8 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             payload["search_area_basis"] = origin
             payload["nearby_provider_completed"] = (envelope?["ok"] as? Bool) == true && origin == "authorized_location"
             payload["constraint_assessment"] = result?["constraint_assessment"]
+            payload["comparison_facts"] = result?["comparison_facts"]
+            payload["radius_meters"] = result?["radius_meters"]
             payload["footprint_coverage"] = result?["footprint_coverage"]
             payload["location_caution"] = origin == "authorized_location"
                 ? "This is an authorized location snapshot; it does not prove the user is still there."

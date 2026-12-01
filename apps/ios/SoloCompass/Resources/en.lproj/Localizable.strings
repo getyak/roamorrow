@@ -3777,6 +3777,9 @@
 "companion.routeCard.location" = "Your current location is temporarily unavailable.";
 "companion.routeCard.permission" = "Allow Roamorrow to access your location while using the app.";
 "companion.routeCard.accuracy" = "The route needs a more precise starting point.";
+"companion.nearby.comparisonDistance" = "about %d m in a straight line";
+"companion.nearby.comparisonWalking" = "about %d min on foot";
+"companion.nearby.onlyOneVerified" = "I found only one matching place this time, so there’s little to compare.";
 "companion.nearby.noMatches" = "I didn’t find a match near you in this search. Try a different search term or choose another map area.";
 "companion.nearby.searchUnavailable" = "The nearby search couldn’t finish. You can try again later or search directly on the map.";
 "companion.nearby.chooseArea" = "Choose an area on the map";
