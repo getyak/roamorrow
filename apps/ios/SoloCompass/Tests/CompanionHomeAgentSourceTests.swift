@@ -157,6 +157,40 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
         XCTAssertEqual(fixture.store.entries.last?.mapPlaceIDs, ["exp_osm_1498"])
     }
 
+    func testNaturalCurrentAreaQuestionGetsFreshDeviceLocationOnEachTurn() async throws {
+        let fixture = EvaluationFixture()
+        defer { fixture.cleanUp() }
+        let locations = [EvaluationFixture.current, EvaluationFixture.selected]
+        var fix: CompanionNearbySearch.Fix?
+        var requests = 0
+        var searched: [CLLocationDegrees] = []
+        fixture.agent.currentNearbyFix = { fix }
+        fixture.agent.requestFreshNearbyFix = {
+            guard locations.indices.contains(requests) else { XCTFail("Unexpected location refresh"); return }
+            let next = locations[requests]
+            requests += 1
+            fix = .init(latitude: next.latitude, longitude: next.longitude, expiresAt: Date().addingTimeInterval(60), isApproximate: false)
+        }
+        fixture.router.searchNearbyPlaces = { _, origin, _ in
+            searched.append(origin.latitude)
+            return [Self.venue(1497, "Canal Garden", near: origin, amenity: "park")]
+        }
+        fixture.agent.messageSender = { messages, _ in
+            XCTAssertTrue(messages.contains { $0.role == .tool }, "The nearby search should run before the model")
+            XCTAssertFalse(messages.compactMap(\.content).joined().contains(String(locations[0].longitude)))
+            return .init(content: "Canal Garden is nearby.", toolCalls: [])
+        }
+
+        await fixture.store.send(text: "我当前有什么好玩的吗")
+        XCTAssertEqual(fixture.store.entries.last?.mapPlaceIDs, ["exp_osm_1497"])
+        fix = fixture.fix(expiresAt: Date().addingTimeInterval(-1))
+        await fixture.store.send(text: "我现在这里有什么好逛的？")
+        XCTAssertEqual(fixture.store.entries.last?.mapPlaceIDs, ["exp_osm_1497"])
+        XCTAssertEqual(requests, 2)
+        XCTAssertEqual(searched, locations.map(\.latitude))
+        XCTAssertTrue(try fixture.checkpoints().allSatisfy { $0.resolvedOrigin == nil })
+    }
+
     func testChatLocationDenialOffersSettingsWithoutReadingPosition() async throws {
         let fixture = EvaluationFixture()
         defer { fixture.cleanUp() }

@@ -299,6 +299,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         let isNearby = explicitLocation || Self.implicitlyUsesLocation(currentUser)
         let wantsDirections = CompanionNearbySearch.requestsDirections(intentText)
         let foodDiscovery = isNearby && !wantsDirections ? CompanionNearbySearch.FoodDiscovery(intentText) : nil
+        let asksForNearbyActivities = isNearby && CompanionNearbySearch.requestsNearbyActivities(intentText)
         let routeEnabled = (explicitLocation && foodDiscovery?.minimumCandidates != 2) || (isNearby && wantsDirections)
         let nearbyCard = isNearby && routeEnabled ? NearbyCardPublisher(id: currentUser.id, report: reportProgress) : nil
         nearbyCard?.publish()
@@ -329,6 +330,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         let areaDirections: String
         if nearby != nil {
             areaDirections = "Use search_places with no latitude or longitude. Location comes from the device for this turn only. Report approximate distance when the device says the location is approximate. Do not invent opening status, dietary compatibility or walking time."
+                + (asksForNearbyActivities ? " The host searches around the device first. Use the returned places to suggest what to do, without asking the user to identify their current city." : "")
                 + (routeEnabled ? " Use plan_route_from_current_location for directions or a route starting here. Prefer IDs from this turn's search results when routing to those places, or give named destinations or addresses. Report only route legs, times and distances the tool verifies. Ask one short question only if a required destination is missing or ambiguous. Use walking as the default when the user leaves the mode open." : "")
         } else if map != nil {
             areaDirections = "Use search_places with no latitude or longitude. The host uses only the selected map area. Say the results refer to that map area."
@@ -460,8 +462,11 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                 expansion = nil
             }
             var response: AIService.AgentResponse
-            if let expansion {
-                response = .init(content: nil, toolCalls: [Self.foodSearchCall(arguments: expansion)])
+            if asksForNearbyActivities, searchReceipt == nil, requestTools.contains(where: { $0.name == "search_places" }) {
+                let arguments = #"{"query":"tourist attractions","radius_meters":2500,"progressive":false}"#
+                response = .init(content: nil, toolCalls: [Self.nearbySearchCall(arguments: arguments)])
+            } else if let expansion {
+                response = .init(content: nil, toolCalls: [Self.nearbySearchCall(arguments: expansion)])
             } else {
                 reportProgress?(.thinking)
                 do {
@@ -477,7 +482,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                 } == true
                 if let foodDiscovery, searchReceipt == nil, response.toolCalls.isEmpty || invalidSearch,
                    requestTools.contains(where: { $0.name == "search_places" }) {
-                    response = .init(content: nil, toolCalls: [Self.foodSearchCall(arguments: try foodDiscovery.initialArguments())])
+                    response = .init(content: nil, toolCalls: [Self.nearbySearchCall(arguments: try foodDiscovery.initialArguments())])
                 }
             }
             try Task.checkCancellation()
@@ -807,7 +812,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         }
     }
 
-    private static func foodSearchCall(arguments: String) -> VoiceAgentSession.ToolCall {
+    private static func nearbySearchCall(arguments: String) -> VoiceAgentSession.ToolCall {
         .init(id: "call_" + UUID().uuidString.replacingOccurrences(of: "-", with: ""),
               name: "search_places", argumentsJSON: arguments)
     }

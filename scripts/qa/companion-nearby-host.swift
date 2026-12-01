@@ -3,10 +3,13 @@ import Foundation
 @main struct CompanionNearbyHostChecks {
     static func main() throws {
         let current = ["周边有什么好吃的？", "请问我附近有咖啡馆吗", "找找我现在附近的餐厅", "What can I eat near me?", "Find food around here.",
-                       "帮我深度对比一下我当前位置附近的餐馆"]
+                       "帮我深度对比一下我当前位置附近的餐馆", "我当前有什么好玩的吗", "我现在这里有什么好逛的？",
+                       "帮我看看我这边有什么值得去的", "What is there to do where I am?", "What’s there to do here?"]
         let other = ["地图上那边有什么好吃的", "东京附近有什么好吃的", "这家店周边有什么", "Near Kyoto Station",
                      "Find food near me on the map", "最近怎么样", "附近真漂亮", "I was nearby yesterday", "比较一下东京站附近的餐厅",
-                     "不要使用我的当前位置，对比一下附近餐馆"]
+                     "不要使用我的当前位置，对比一下附近餐馆", "我当前有什么好玩的游戏", "现在东京有什么好玩的？",
+                     "我当前在东京有什么好玩的？", "我现在有什么好玩的想法", "What is there to do in Kyoto right now?",
+                     "“我当前有什么好玩的吗”", "请看看「附近有什么好吃的」", "\"What is there to do near me?\""]
         for text in current { precondition(CompanionNearbySearch.requestsCurrentLocation(text), text) }
         for text in other { precondition(!CompanionNearbySearch.requestsCurrentLocation(text), text) }
 

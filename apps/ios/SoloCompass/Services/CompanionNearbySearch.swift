@@ -187,12 +187,15 @@ enum CompanionNearbySearch {
     }
 
     static func requestsCurrentLocation(_ text: String) -> Bool {
-        var query = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty, !declinesLocation(query), !["地图", "选区"].contains(where: query.contains),
               query.range(of: #"\b(?:map|viewport)\b"#, options: .regularExpression) == nil else { return false }
+        let lead = strippingLocationLeadIns(query)
+        guard !["“", "‘", "「", "『", "\"", "'", "`"].contains(where: lead.hasPrefix) else { return false }
         if query.range(of: #"\b(?:not\s+(?:near me|around here)|(?:nearby|around here)\s+(?:in|at|near|by))\b"#, options: .regularExpression) != nil {
             return false
         }
+        if requestsNearbyActivities(query) { return true }
         let placeWords = ["有什么", "有啥", "有没有", "哪里", "哪家", "推荐", "找", "好吃", "地方",
                           "咖啡馆", "餐厅", "餐馆", "比较", "对比", "书店", "景点", "商店", "公园", "营业", "开门", "怎么走"]
         let placeQuery = placeWords.contains(where: query.contains)
@@ -206,17 +209,33 @@ enum CompanionNearbySearch {
                        options: .regularExpression) != nil {
             return true
         }
-        let politePrefixes = ["请问", "请", "帮我", "深度对比一下", "深度对比", "对比一下", "对比", "比较一下", "比较", "我想知道", "给我推荐", "推荐", "找找", "找", "看看", "查一下"]
-        while let prefix = politePrefixes.first(where: query.hasPrefix) {
-            query.removeFirst(prefix.count)
-            query = query.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
-        }
         // Match explicit current-position phrasing or an unqualified leading
         // "nearby". A named landmark before "附近" remains a destination.
-        if ["附近", "周边", "我附近", "我周边", "我现在附近", "我现在周边", "我所在位置附近", "我当前位置附近", "我的当前位置附近", "这里附近", "离我最近"].contains(where: query.hasPrefix) {
+        if ["附近", "周边", "我附近", "我周边", "我现在附近", "我现在周边", "我所在位置附近", "我当前位置附近", "我的当前位置附近", "这里附近", "离我最近"].contains(where: lead.hasPrefix) {
             return true
         }
         return query.range(of: #"\b(?:near me|around me|around here|nearby)\b"#, options: .regularExpression) != nil
+    }
+
+    /// An unqualified outing question can imply the device area without naming a city.
+    static func requestsNearbyActivities(_ text: String) -> Bool {
+        let query = strippingLocationLeadIns(text.lowercased())
+            .trimmingCharacters(in: CharacterSet(charactersIn: "。！？!?"))
+        let chinese = #"^(?:我)?(?:(?:当前|现在|此刻)(?:这里|这边|这儿|位置)?|这里|这边|这儿|附近|周边)(?:附近|周边)?\s*(?:有什么|有啥|有没有)\s*(?:好玩(?:儿)?|好逛|值得(?:一去|去|逛|看看))(?:的(?:地方|去处)?)?[吗嘛呢啊呀么]?$"#
+        let english = #"^(?:what (?:can|should) i do|what(?: is|['’]s) (?:there to do|fun|worth visiting)) (?:here|near me|around (?:me|here)|nearby|where i am)(?: (?:now|right now))?$"#
+        return query.range(of: chinese, options: .regularExpression) != nil
+            || query.range(of: english, options: .regularExpression) != nil
+    }
+
+    private static func strippingLocationLeadIns(_ text: String) -> String {
+        let delimiters = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "，,：:"))
+        var query = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefixes = ["请问", "请", "帮我", "深度对比一下", "深度对比", "对比一下", "对比", "比较一下", "比较", "我想知道", "给我推荐", "推荐", "找找", "找", "看看", "查一下"]
+        while let prefix = prefixes.first(where: query.hasPrefix) {
+            query.removeFirst(prefix.count)
+            query = query.trimmingCharacters(in: delimiters)
+        }
+        return query
     }
 
     static func boundedArguments(_ raw: String, minimumRadius: Int = 500) -> String? {
