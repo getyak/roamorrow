@@ -3,6 +3,42 @@ import XCTest
 
 @MainActor
 final class CompanionHomeV4ContinuityTests: XCTestCase {
+    func testDesktopConversationFitsBothPanesAtTheSplitThreshold() {
+        let layout = CompanionHomeLayout(width: 960, desktop: true, largeText: false, tab: .now)
+        XCTAssertTrue(layout.isSplit)
+        XCTAssertEqual(layout.mapPlacement, .inline)
+        XCTAssertTrue(layout.showsMap)
+        XCTAssertGreaterThanOrEqual(layout.conversationWidth, 420)
+        XCTAssertGreaterThanOrEqual(layout.mapWidth, 500)
+        XCTAssertEqual(layout.conversationWidth + layout.mapWidth, 960)
+    }
+
+    func testDesktopMapGetsFullWidthAndLargeConversationStaysReadable() {
+        let conversation = CompanionHomeLayout(width: 1_800, desktop: true, largeText: false, tab: .now)
+        XCTAssertEqual(conversation.conversationWidth, 640)
+        let map = CompanionHomeLayout(width: 1_800, desktop: true, largeText: false, tab: .nearby)
+        XCTAssertFalse(map.isSplit)
+        XCTAssertTrue(map.showsMap)
+        XCTAssertEqual(map.mapPlacement, .dedicated)
+        XCTAssertEqual(map.mapWidth, 1_800)
+        let itinerary = CompanionHomeLayout(width: 1_800, desktop: true, largeText: false, tab: .itinerary)
+        XCTAssertFalse(itinerary.showsMap)
+    }
+
+    func testNarrowWindowsLargeAccessibilityTextAndIPadKeepOnePane() {
+        let layouts = [
+            CompanionHomeLayout(width: 959, desktop: true, largeText: false, tab: .now),
+            CompanionHomeLayout(width: 1_200, desktop: true, largeText: true, tab: .now),
+            CompanionHomeLayout(width: 1_200, desktop: false, largeText: false, tab: .now)
+        ]
+        XCTAssertEqual(layouts.map(\.mapPlacement), [.collapsedConversation, .collapsedConversation, .hidden])
+        for layout in layouts {
+            XCTAssertFalse(layout.isSplit)
+            XCTAssertFalse(layout.showsMap)
+            XCTAssertEqual(layout.conversationWidth, layout.mapWidth)
+        }
+    }
+
     private func location() -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("home-v4-\(UUID())/v1.json")
     }

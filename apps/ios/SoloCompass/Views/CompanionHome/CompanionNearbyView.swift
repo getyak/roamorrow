@@ -10,7 +10,8 @@ struct CompanionNearbyView: View {
     @Binding var sheet: CompanionHomePresentation?
     let store: CompanionHomeStore
     let routeSession: CompanionRouteSession
-    var isActive = true
+    let placement: CompanionHomeLayout.MapPlacement
+    let desktop: Bool
     var onModelReady: ((MapViewModel) -> Void)? = nil
     var onConversation: () -> Void
     var onReturnToSource: () -> Void = {}
@@ -27,7 +28,8 @@ struct CompanionNearbyView: View {
         Group {
             if let model {
                 CompanionNearbyMap(sheet: $sheet, store: store, routeSession: routeSession,
-                    isActive: isActive, location: location, model: model,
+                    placement: placement, desktop: desktop,
+                    location: location, model: model,
                     onModelReady: onModelReady, onConversation: onConversation,
                     onReturnToSource: onReturnToSource, onAskPlace: onAskPlace, onAskArea: onAskArea,
                     messageRevealToken: messageRevealToken)
@@ -46,7 +48,8 @@ private struct CompanionNearbyMap: View {
     @Binding var sheet: CompanionHomePresentation?
     let store: CompanionHomeStore
     let routeSession: CompanionRouteSession
-    let isActive: Bool
+    let placement: CompanionHomeLayout.MapPlacement
+    let desktop: Bool
     let location: LocationService
     @Bindable var model: MapViewModel
     var onModelReady: ((MapViewModel) -> Void)?
@@ -75,6 +78,7 @@ private struct CompanionNearbyMap: View {
     @State private var currentRegion: MKCoordinateRegion?
     @State private var searchQuery = ""
     @State private var showsSearch = false
+    @FocusState private var searchFocused: Bool
     @State private var searchTask: Task<Void, Never>?
     @State private var showFootprints = false
     @State private var footprintsActive = false
@@ -121,6 +125,8 @@ private struct CompanionNearbyMap: View {
     @Environment(ExperienceService.self) private var experiences
 
     private enum PanelPage { case browse, place, route }
+    private var isActive: Bool { placement.isVisible }
+
     private var place: Experience? {
         selectedPlaceID.flatMap { id in model.allExperiences.first { $0.id == id } ?? experiences.getExperience(id: id) }
     }
@@ -165,9 +171,12 @@ private struct CompanionNearbyMap: View {
                     pendingLocationCenter = nil
                     return
                 }
-                if isActive && scenePhase == .active && locationRequested && locationAuthorized {
+                guard locationRequested && locationAuthorized else { return }
+                if isActive && scenePhase == .active {
                     location.startUpdating()
                     centerOnPendingLocation()
+                } else if desktop && !isActive {
+                    location.stopUpdating(keepingChatRequest: scenePhase == .active)
                 }
             }
             .task(id: foregroundFix?.expiresAt) {
@@ -176,8 +185,8 @@ private struct CompanionNearbyMap: View {
                 catch { return }
                 locationClock = deadline
             }
-            .task(id: scenePhase == .active && locationAuthorized ? pendingLocationCenter : nil) {
-                guard let target = pendingLocationCenter, locationAuthorized, scenePhase == .active else { return }
+            .task(id: isActive && scenePhase == .active && locationAuthorized ? pendingLocationCenter : nil) {
+                guard isActive, let target = pendingLocationCenter, locationAuthorized, scenePhase == .active else { return }
                 do { try await Task.sleep(for: .seconds(8)) }
                 catch { return }
                 guard pendingLocationCenter == target else { return }
@@ -232,7 +241,7 @@ private struct CompanionNearbyMap: View {
                 else { consumeRouteReveal() }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-                guard isActive else { return }
+                guard isActive, !desktop || searchFocused else { return }
                 keyboardVisible = true
                 if showsSearch { level = .collapsed } else { expand() }
             }
@@ -243,7 +252,7 @@ private struct CompanionNearbyMap: View {
         Group {
         if hasActivatedMap || isActive {
         mapSurface
-            .ignoresSafeArea(edges: [.top, .bottom])
+            .ignoresSafeArea(edges: desktop ? [] : [.top, .bottom])
             .overlay { GeometryReader { proxy in
                 VStack(spacing: 8) {
                     VStack(spacing: 8) {
@@ -310,23 +319,23 @@ private struct CompanionNearbyMap: View {
                 consumeRouteReveal()
                 consumeMessageReveal()
             }
-            .onChange(of: isActive) { _, active in
-                if !active {
-                    pendingLocationCenter = nil
-                    #if DEBUG
-                    traceGlobalResign("inactive", phase: "before")
-                    #endif
-                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                    #if DEBUG
-                    traceGlobalResign("inactive", phase: "after")
-                    #endif
+            .onChange(of: placement) { previous, current in
+                if !current.isVisible {
+                    let isNarrowingConversation = previous == .inline && current == .collapsedConversation
+                    if !isNarrowingConversation || !explicitLocationRequest { pendingLocationCenter = nil }
+                    guard previous.isVisible else { return }
+                    dismissMapKeyboard(reason: "inactive")
                     controlsVisible = true
-                    if sheet?.isMapTask == true { sheet = nil }
-                    if locationRequested { location.stopUpdating() }
-                } else {
+                    if !desktop && sheet?.isMapTask == true { sheet = nil }
+                    if locationRequested {
+                        location.stopUpdating(keepingChatRequest: desktop && scenePhase == .active)
+                    }
+                } else if !previous.isVisible {
                     hasActivatedMap = true
                     consumeRouteReveal()
                     consumeMessageReveal()
+                    activateLocationIfNeeded()
+                } else if current == .dedicated && !hasOpenedNearby {
                     activateLocationIfNeeded()
                 }
             }
@@ -475,6 +484,8 @@ private struct CompanionNearbyMap: View {
                 HStack {
                     TextField(companionText("companion.map.searchPlaceholder", "地点、咖啡馆、书店…"), text: $searchQuery)
                         .font(.body).submitLabel(.search).onSubmit(performSearch)
+                        .focused($searchFocused)
+                        .onAppear { if desktop { searchFocused = true } }
                         .accessibilityIdentifier("companion.map.searchField")
                     if model.isSearchingWeb { ProgressView() }
                     else {
@@ -483,29 +494,39 @@ private struct CompanionNearbyMap: View {
                         }.disabled(searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             .accessibilityLabel(companionText("companion.map.search", "搜索地点"))
                     }
+                    if desktop {
+                        CompanionIconButton(symbol: "xmark", label: companionText("companion.desktop.closeSearch", "关闭搜索")) {
+                            showsSearch = false
+                            dismissMapKeyboard(reason: "search-close")
+                        }
+                        .keyboardShortcut(isActive && sheet == nil && searchFocused
+                            ? KeyboardShortcut(.escape, modifiers: []) : nil)
+                        .accessibilityIdentifier("companion.desktop.closeSearch")
+                    }
                 }.padding(.leading, 14).companionGlass(in: Capsule())
             }
         }.padding(.top, 8)
     }
 
     private var searchButton: some View {
-        Button {
-            showsSearch.toggle()
-            if !showsSearch {
-                #if DEBUG
-                traceGlobalResign("search-toggle-close", phase: "before")
-                #endif
-                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                #if DEBUG
-                traceGlobalResign("search-toggle-close", phase: "after")
-                #endif
+        let label = companionText("companion.map.search", "搜索地点")
+        return Button {
+            if desktop {
+                showsSearch = true
+                searchFocused = true
+            } else {
+                showsSearch.toggle()
+                if !showsSearch { dismissMapKeyboard(reason: "search-toggle-close") }
             }
         } label: {
             Image(systemName: "magnifyingglass").font(.system(size: 20))
                 .frame(width: 44, height: 44).companionGlass(in: Circle())
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(companionText("companion.map.search", "搜索地点"))
+        .keyboardShortcut(desktop && isActive && sheet == nil && showsMapChrome ? KeyboardShortcut("f") : nil)
+        .help(label + (desktop ? " (⌘F)" : ""))
+        .accessibilityLabel(label)
         .accessibilityIdentifier("companion.map.search")
     }
 
@@ -1027,13 +1048,7 @@ private struct CompanionNearbyMap: View {
         guard !query.isEmpty, let origin = model.agentSearchOrigin else { return }
         pendingLocationCenter = nil
         model.searchThisArea()
-        #if DEBUG
-        traceGlobalResign("search-submit", phase: "before")
-        #endif
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        #if DEBUG
-        traceGlobalResign("search-submit", phase: "after")
-        #endif
+        dismissMapKeyboard(reason: "search-submit")
         let previous = searchTask
         previous?.cancel()
         searchTask = Task {
@@ -1050,6 +1065,7 @@ private struct CompanionNearbyMap: View {
         pendingLocationCenter = nil
         searchTask?.cancel()
         searchQuery = ""; showsSearch = false
+        if desktop { dismissMapKeyboard(reason: "message-reveal") }
         model.lastWebSearchResult = nil
         selectedPlaceID = model.selectedExperience?.id
         page = selectedPlaceID == nil ? .browse : .place
@@ -1141,6 +1157,11 @@ private struct CompanionNearbyMap: View {
     private var collapsedTitle: String {
         if page == .route, let active = routeSession.active { return active.placeName }
         if let place { return place.shortName }
+        if placement == .inline {
+            return model.mapBrowseMode == .saved
+                ? companionText("map.workspace.saved", "收藏")
+                : companionText("companion.map.browseNearby", "看看附近")
+        }
         return store.composerDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? companionText("companion.panel.prompt", "想去哪里…")
             : companionText("companion.panel.resumeDraft", "继续编辑草稿")
@@ -1412,6 +1433,21 @@ private struct CompanionNearbyMap: View {
             controlsVisible = true
         }
     }
+    private func dismissMapKeyboard(reason: String) {
+        if desktop {
+            searchFocused = false
+            keyboardVisible = false
+            return
+        }
+        #if DEBUG
+        traceGlobalResign(reason, phase: "before")
+        #endif
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        #if DEBUG
+        traceGlobalResign(reason, phase: "after")
+        #endif
+    }
+
     #if DEBUG
     private func traceGlobalResign(_ reason: String, phase: String) {
         Self.inputLog.debug("event=nearby-global-resign reason=\(reason, privacy: .public) phase=\(phase, privacy: .public) active=\(isActive)")
@@ -1419,13 +1455,7 @@ private struct CompanionNearbyMap: View {
     private static let inputLog = Logger(subsystem: "com.solocompass.voice-composer", category: "focus")
     #endif
     private func collapse() {
-        #if DEBUG
-        traceGlobalResign("collapse", phase: "before")
-        #endif
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        #if DEBUG
-        traceGlobalResign("collapse", phase: "after")
-        #endif
+        dismissMapKeyboard(reason: "collapse")
         withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.94)) { level = .collapsed }
     }
     private func sourceStatus(_ experience: Experience) -> String {
@@ -1568,7 +1598,7 @@ private struct CompanionNearbyMap: View {
 
     private func activateLocationIfNeeded() {
         guard isActive, scenePhase == .active else { return }
-        if !hasOpenedNearby {
+        if placement == .dedicated && !hasOpenedNearby {
             hasOpenedNearby = true
             locationRequested = true
             if !footprintsActive, model.messageResultIDs == nil, routeSession.active == nil,
@@ -1601,7 +1631,7 @@ private struct CompanionNearbyMap: View {
     }
 
     private func centerOnPendingLocation(allowApproximate: Bool = false) {
-        guard let target = pendingLocationCenter, scenePhase == .active,
+        guard isActive, let target = pendingLocationCenter, scenePhase == .active,
               let fix = foregroundFix else { return }
         let precise = fix.quality == .reliable
         guard precise || (explicitLocationRequest && (allowApproximate || location.accuracyAuthorization == .reducedAccuracy)) else { return }

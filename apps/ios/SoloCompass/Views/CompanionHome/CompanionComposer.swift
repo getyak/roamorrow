@@ -7,6 +7,7 @@ struct CompanionComposer: View {
     @Binding var text: String
     let isWorking: Bool
     var isActive = true
+    var desktop = false
     let onSend: () -> Void
     let onCancel: () -> Void
     var store: CompanionHomeStore? = nil
@@ -115,7 +116,7 @@ struct CompanionComposer: View {
         .foregroundStyle(CompanionHomeStyle.ink)
         .padding(.horizontal, CompanionHomeStyle.inset).padding(.top, 5).padding(.bottom, isFocused ? 5 : 3)
         .onAppear {
-            if focusOnAppear && isActive { isFocused = true }
+            focusIfRequested()
             traceComposer("appeared")
         }
         #if DEBUG
@@ -132,14 +133,14 @@ struct CompanionComposer: View {
             traceNativeEditing("native-view-end", notification: $0)
         }
         #endif
-        .onChange(of: focusOnAppear) { _, requested in if requested && isActive { isFocused = true } }
+        .onChange(of: focusOnAppear) { _, _ in focusIfRequested() }
         .onChange(of: isFocused) { _, focused in
             onFocusChange?(focused)
             traceComposer("focus-changed")
         }
         .onChange(of: isActive) { _, active in
             if !active { stopCapture(reason: "inactive") }
-            else if focusOnAppear { isFocused = true }
+            else { focusIfRequested() }
             traceComposer("activity-changed")
         }
         .onChange(of: scenePhase) { _, phase in
@@ -151,6 +152,12 @@ struct CompanionComposer: View {
         .onDisappear { stopCapture(reason: "disappear"); traceComposer("disappeared") }
         .accessibilityElement(children: .contain).accessibilityIdentifier("companion.input.area")
         .disabled(!isActive)
+    }
+
+    private func focusIfRequested() {
+        guard focusOnAppear && isActive else { return }
+        if isFocused { onFocusChange?(true) }
+        else { isFocused = true }
     }
 
     private var composerSurface: some View {
@@ -239,6 +246,9 @@ struct CompanionComposer: View {
                         .background(CompanionHomeStyle.ink, in: Circle()).frame(width: 44, height: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel(companionText("companion.send", "发送"))
                     .accessibilityIdentifier("companion.send").disabled(audio.isRecording || transcribingID != nil)
+                    .keyboardShortcut(desktop && isFocused && isActive
+                        ? KeyboardShortcut(.return, modifiers: .command) : nil)
+                    .help(companionText("companion.send", "发送") + (desktop ? " (⌘↩)" : ""))
             } else {
                 composerButton("mic", label: companionText("companion.media.recordVoice", "录制语音消息"), action: startRecording)
                     .accessibilityIdentifier("companion.audio.record")
