@@ -79,11 +79,7 @@ struct FootprintMapDay: Sendable {
                 continue
             }
             guard let coordinate = entry.coordinate else { continue }
-            if !breakBefore.contains(entry.id), let old = previous, let oldCoordinate = old.coordinate,
-               old.segment == entry.segment,
-               !FootprintEntry.startsNewSegment(elapsed: entry.date.timeIntervalSince(old.date),
-                     distance: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
-                         .distance(from: CLLocation(latitude: oldCoordinate.latitude, longitude: oldCoordinate.longitude))) {
+            if !breakBefore.contains(entry.id), let old = previous, !entry.breaksRoute(from: old) {
                 segments[segments.count - 1].append(coordinate)
             } else {
                 segments.append([coordinate])
@@ -609,6 +605,14 @@ struct FootprintJournalView: View {
     @ViewBuilder private func journal(scroll: ScrollViewProxy) -> some View {
         let dayRows = day.rows
         dayHeader
+        if !inHistory {
+            VStack(alignment: .leading, spacing: 0) {
+                FootprintReviewLinks(inList: false)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 4)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 18))
+        }
         if day.hasMap {
             routeMap { id in
                 selectedID = id
