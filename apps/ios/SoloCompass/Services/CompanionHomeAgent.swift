@@ -334,18 +334,22 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         let session = journalStore?.agentSession ?? AgentSessionDescriptor(id: "companion-home", scope: "global")
         let turn = AgentTurnIdentity(session: session, turnID: currentUser.id)
         let journal = journalStore?.toolBatches(for: turn) ?? []
-        let addressStartsWalking = privateRecall == nil && !explicitLocation && CompanionNearbySearch.Constraints(intentText).excludesYesterdayVisits
+        let locationRequest = currentUser.nearbyRequest.flatMap { $0.state.isPending ? $0 : nil }
+        let manualArea = locationRequest?.manualArea
+        let constraints = CompanionNearbySearch.Constraints(intentText, amendments: locationRequest?.amendments ?? [])
+        let addressStartsWalking = privateRecall == nil && !explicitLocation
+            && CompanionNearbySearch.Constraints.excludesYesterdayVisits(in: intentText.lowercased())
             && CompanionNearbySearch.namesWalkingOrigin(intentText)
         if addressStartsWalking && frozenSearchCenter == nil { return Self.mapLocationUnavailable }
         let requestsImplicitMap = requestsMap && frozenSearchCenter == nil
         let map = requestsImplicitMap ? captureMapSearch(for: turn, mayAcquire: journal.isEmpty) : nil
         if requestsImplicitMap && map == nil { return Self.mapLocationUnavailable }
-        let locationRequest = currentUser.nearbyRequest.flatMap { $0.state.isPending ? $0 : nil }
-        let manualArea = locationRequest?.manualArea
         let isNearby = locationRequest != nil || explicitLocation || (privateRecall == nil && frozenSearchCenter == nil && currentUser.quotedMessage == nil
             && CompanionNearbySearch.requestsCurrentLocation(intentText))
         let wantsDirections = CompanionNearbySearch.requestsDirections(locationRequest?.amendments.last ?? intentText)
-        let routeEnabled = manualArea == nil && (explicitLocation || (isNearby && wantsDirections))
+        let asksForSuitability = constraints.soloDining || constraints.workFriendly
+        let explicitRouteContext = explicitLocation && (!asksForSuitability || CompanionNearbySearch.requestsDirections(intentText))
+        let routeEnabled = manualArea == nil && (explicitRouteContext || (isNearby && wantsDirections))
         let nearbyCard = isNearby && routeEnabled ? NearbyCardPublisher(id: currentUser.id, report: reportProgress) : nil
         defer { nearbyCard?.finish() }
         if isNearby, manualArea == nil {
@@ -369,8 +373,8 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             }
         }
         if isNearby { reportProgress?(manualArea == nil ? .locating : .tool("search_places")) }
-        let nearby = isNearby ? try await captureNearbySearch(for: turn, text: intentText,
-            request: locationRequest, routeEnabled: routeEnabled, requiresGrant: !explicitLocation && manualArea == nil,
+        let nearby = isNearby ? try await captureNearbySearch(for: turn, constraints: constraints,
+            manualArea: manualArea, routeEnabled: routeEnabled, requiresGrant: !explicitLocation && manualArea == nil,
             mayAcquire: journal.isEmpty || locationRequest != nil, invocation: invocation) : nil
         if isNearby && nearby == nil {
             if manualArea != nil {
@@ -738,7 +742,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         return search
     }
 
-    private func captureNearbySearch(for turn: AgentTurnIdentity, text: String, request: CompanionNearbySearch.Request?,
+    private func captureNearbySearch(for turn: AgentTurnIdentity, constraints initialConstraints: CompanionNearbySearch.Constraints, manualArea: String?,
                                      routeEnabled: Bool, requiresGrant: Bool, mayAcquire: Bool, invocation: UUID) async throws -> NearbySearch? {
         if let nearbySearch, nearbySearch.turn == turn {
             return isNearbyCurrent(nearbySearch) ? nearbySearch : nil
@@ -746,7 +750,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         let generation = nearbyGeneration
         guard mayAcquire else { return nil }
         let candidate: CompanionNearbySearch.Fix?
-        if let area = request?.manualArea {
+        if let area = manualArea {
             do { candidate = try await resolveNearbyArea(area) }
             catch is CancellationError { throw CancellationError() }
             catch { candidate = nil }
@@ -760,7 +764,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         try Task.checkCancellation()
         guard invocationID == invocation else { throw CancellationError() }
         guard nearbyGeneration == generation, var fix = candidate, fix.isFresh() else { return nil }
-        let manual = request?.manualArea != nil
+        let manual = manualArea != nil
         let accuracy = manual ? nil : nearbyAccuracyAuthorization()
         if routeEnabled { fix = Self.routeFix(from: fix) }
         let origin: AgentToolOriginSnapshot
@@ -772,7 +776,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                            latitude: fix.latitude, longitude: fix.longitude,
                            foregroundExpiresAt: manual ? nil : fix.expiresAt)
         }
-        var constraints = CompanionNearbySearch.Constraints(text, amendments: request?.amendments ?? [])
+        var constraints = initialConstraints
         if constraints.venue == .restaurant, constraints.budgetCNY == nil, constraints.allowsStandingBudget,
            CoordinateConverter.isInsideChinaMainland(.init(latitude: fix.latitude, longitude: fix.longitude)) {
             constraints.budgetCNY = memory.context(for: turn.session).diningBudgetCNY
@@ -790,7 +794,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         let search = NearbySearch(turn: turn, fix: fix, origin: origin, constraints: constraints, yesterday: yesterday,
                                   yesterdayVisits: yesterdayVisits, footprintScope: footprintScope, generation: generation,
                                   routeEnabled: routeEnabled, accuracyAuthorization: accuracy,
-                                  manualArea: request?.manualArea, requiresGrant: requiresGrant)
+                                  manualArea: manualArea, requiresGrant: requiresGrant)
         guard isNearbyCurrent(search) else { return nil }
         nearbySearch = search
         return search
