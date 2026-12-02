@@ -86,6 +86,10 @@ enum CompanionNearbySearch {
         return text[range].trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    enum VenueMatch: Int {
+        case verified, unverifiedSuitability, excluded
+    }
+
     struct Constraints {
         var walkingMinutes: Int?
         var asksForOpenNow = false
@@ -95,6 +99,7 @@ enum CompanionNearbySearch {
         var allowsStandingBudget = true
         var soloDining = false
         var workFriendly = false
+        private(set) var requiresVerifiedSuitability = false
         var venue: VenueKind?
 
         var hasVenueConditions: Bool { asksForOpenNow || !dietaryRequirements.isEmpty }
@@ -114,12 +119,19 @@ enum CompanionNearbySearch {
                     venue = revisedVenue
                     soloDining = false
                     workFriendly = false
+                    requiresVerifiedSuitability = false
                 }
-                if ["一个人", "独自", "独食", "单人", "一位", "solo", "for one", "by myself"].contains(where: query.contains) {
+                let diningWords = ["一个人", "独自", "独食", "单人", "一位", "solo", "for one", "by myself"]
+                let workWords = ["办公", "工作", "写代码", "for work", "to work", "work-friendly", "laptop"]
+                if diningWords.contains(where: query.contains) {
                     soloDining = venue == .restaurant
                 }
-                if ["办公", "工作", "写代码", "for work", "to work", "work-friendly", "laptop"].contains(where: query.contains) {
+                if workWords.contains(where: query.contains) {
                     workFriendly = venue == .cafe
+                }
+                if soloDining || workFriendly {
+                    let words = soloDining ? diningWords : workWords
+                    requiresVerifiedSuitability = requiresVerifiedSuitability || Self.requestsVerifiedSuitability(query, words: words)
                 }
                 budgetCNY = Self.budget(in: query) ?? budgetCNY
                 if ["不限预算", "预算不限", "no budget limit", "any budget"].contains(where: query.contains) {
@@ -144,17 +156,31 @@ enum CompanionNearbySearch {
             }
         }
 
-        func qualifies(_ evidence: VenueEvidence?, opening: VenueEvidence.OpeningAssessment?) -> Bool {
+        func venueMatch(_ evidence: VenueEvidence?, opening: VenueEvidence.OpeningAssessment?) -> VenueMatch {
             let openNow = opening?.status ?? .unknown
             if asksForOpenNow || opening?.conflictingSource != nil {
-                guard openNow == .yes else { return false }
+                guard openNow == .yes else { return .excluded }
             }
             if let budgetCNY {
-                guard let price = evidence?.priceCNY, price <= budgetCNY else { return false }
+                guard let price = evidence?.priceCNY, price <= budgetCNY else { return .excluded }
             }
-            if soloDining, evidence?.soloFriendly != .yes { return false }
-            if workFriendly, evidence?.workFriendly != .yes { return false }
-            return dietaryRequirements.allSatisfy { evidence?.dietary[$0] == .yes }
+            guard dietaryRequirements.allSatisfy({ evidence?.dietary[$0] == .yes }) else { return .excluded }
+            let suitability: ConditionStatus
+            if soloDining { suitability = evidence?.soloFriendly ?? .unknown }
+            else if workFriendly { suitability = evidence?.workFriendly ?? .unknown }
+            else { suitability = .yes }
+            switch suitability {
+            case .yes: return .verified
+            case .no: return .excluded
+            case .unknown: return requiresVerifiedSuitability ? .excluded : .unverifiedSuitability
+            }
+        }
+
+        private static func requestsVerifiedSuitability(_ query: String, words: [String]) -> Bool {
+            let preference = words.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
+            let chinese = #"(?:已(?:经)?(?:核实|确认)|能(?:核实|确认)|必须(?:要)?|明确|(?:只|仅)(?:找|要|推荐|选|有|限))\s*(?:有资料证明|(?:适合|支持|方便|可|能|的)\s*)*(?:\#(preference))|(?:\#(preference))(?:条件|要求)?\s*(?:必须|需要)(?:能)?(?:核实|确认)"#
+            let english = #"\b(?:verified|confirmed|documented|must be|only)\s+(?:(?:as|for|to|be|suitable|allowing|allow|a|local|nearby|places|cafés?|cafes?|restaurants?|find|show|list|recommend|me|that|are|have)\s+){0,6}(?:\#(preference))\b"#
+            return [chinese, english].contains { query.range(of: $0, options: .regularExpression) != nil }
         }
 
         private static func budget(in query: String) -> Int? {
