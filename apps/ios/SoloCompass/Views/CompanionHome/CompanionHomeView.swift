@@ -35,7 +35,7 @@ struct CompanionHomeView: View {
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("-devDesktopWorkspace") { return true }
         #endif
-        return ProcessInfo.processInfo.isiOSAppOnMac
+        return ProcessInfo.processInfo.isMac
     }
 
     private var isEditingConversation: Bool {

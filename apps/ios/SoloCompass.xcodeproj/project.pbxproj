@@ -507,7 +507,6 @@
 		9FDC9CE4E9D3B505758EDB7D /* AttachmentBubble.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9055347887EF473171916120 /* AttachmentBubble.swift */; };
 		A068F103E60F3CD258FA4EE0 /* VisitTrackingService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E68DE604B89070192A69118 /* VisitTrackingService.swift */; };
 		A0C1702CF2CB823849D31BE0 /* CityCodexView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A7E5C099EA3546AC77EB7F1 /* CityCodexView.swift */; };
-		A0D4D53189193DF90A387087 /* GoogleAccountAuthorization.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E43F8064BA1D841A52A1737 /* GoogleAccountAuthorization.swift */; };
 		A12DF78B6B05519D2177A519 /* RouteCompanionForceUnwrapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BF2CEF9FE62124F51460453 /* RouteCompanionForceUnwrapTests.swift */; };
 		A14A300F066F16643CCE7260 /* MapKitSearchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C7B9A4D4C5882C6C74B4AA6 /* MapKitSearchTests.swift */; };
 		A22FB250198EEB76EF91BFF5 /* CompanionConversation.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFB70F74C1915E6B9D3179E2 /* CompanionConversation.swift */; };
@@ -718,6 +717,7 @@
 		DF438C3AEBB3163AA522BAC1 /* LocationSearchService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E893D776B3D5A647320EDDB0 /* LocationSearchService.swift */; };
 		DFD30C301916759761F315CE /* ItineraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 397E1B23A9CF2D6470C7C954 /* ItineraryStore.swift */; };
 		E038194F3EE08600BBAFC337 /* LocalRouteCompanionAcknowledgementTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAD52B57F1680CECBC382AD4 /* LocalRouteCompanionAcknowledgementTests.swift */; };
+		E039ECD3E77F1F96D4F3E1B7 /* AccountBrowserAuthorization.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08213153C87F82446EAD6464 /* AccountBrowserAuthorization.swift */; };
 		E08FBDE6C7369F7B6C5CBB02 /* ForgetMeServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9C56A1BF15FB04867960CC1 /* ForgetMeServiceTests.swift */; };
 		E09EA55AFB20318C55C3ED10 /* ItineraryFormView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63735AFBC974FBE66197C0B5 /* ItineraryFormView.swift */; };
 		E0DDDA434921159DDD70F035 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 4442EDB5CE3602DA3EA32725 /* Assets.xcassets */; };
@@ -914,6 +914,7 @@
 		078E6D8F4DB9B55F65E14EAC /* RubricStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RubricStore.swift; sourceTree = "<group>"; };
 		07C8EE9D6C64872261609DEF /* RouteBuilderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteBuilderTests.swift; sourceTree = "<group>"; };
 		07CFB2C67BA712870F7D7E13 /* RouteNavigationRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteNavigationRequest.swift; sourceTree = "<group>"; };
+		08213153C87F82446EAD6464 /* AccountBrowserAuthorization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountBrowserAuthorization.swift; sourceTree = "<group>"; };
 		086B3C207483BA0EBD27451F /* MessageBubble.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageBubble.swift; sourceTree = "<group>"; };
 		099B762F3026466B64C18015 /* JoinRouteRequestSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JoinRouteRequestSheet.swift; sourceTree = "<group>"; };
 		09CD761AC90378BD64EC9EA6 /* DiscoveryRefreshTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoveryRefreshTests.swift; sourceTree = "<group>"; };
@@ -1064,7 +1065,6 @@
 		3DFAB38A4600C667B8D7CD2B /* ChatHistoryListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatHistoryListView.swift; sourceTree = "<group>"; };
 		3E2E99E88003888925CC83C2 /* ExperienceReportDraftStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExperienceReportDraftStoreTests.swift; sourceTree = "<group>"; };
 		3E40C49968AC6150E89CC02F /* FilterBarLabeledPillsTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilterBarLabeledPillsTest.swift; sourceTree = "<group>"; };
-		3E43F8064BA1D841A52A1737 /* GoogleAccountAuthorization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoogleAccountAuthorization.swift; sourceTree = "<group>"; };
 		3E7AFBAAF6E42AE8043F476D /* VoiceInterruptionToastTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceInterruptionToastTest.swift; sourceTree = "<group>"; };
 		3F1330049C01EA3EFA4A213B /* RouteDepartureDates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteDepartureDates.swift; sourceTree = "<group>"; };
 		3F42876EB737956B1CCB6415 /* CompanionMapPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionMapPanel.swift; sourceTree = "<group>"; };
@@ -2376,6 +2376,7 @@
 		68417DC1101B6DFD2DB9673C /* Services */ = {
 			isa = PBXGroup;
 			children = (
+				08213153C87F82446EAD6464 /* AccountBrowserAuthorization.swift */,
 				FF753CC02718028B12891042 /* AdminService.swift */,
 				94528EF9FE097A4F46EAA62A /* AIModelRouter.swift */,
 				E934CD39C814AF280C2483DF /* AIObservability.swift */,
@@ -2428,7 +2429,6 @@
 				3671315E80FB41CDA396AF69 /* FriendService.swift */,
 				213FE51765A7760838EC4FCE /* FriendshipStateMachine.swift */,
 				9504D49E879C4D2BB34F99E9 /* Geohash.swift */,
-				3E43F8064BA1D841A52A1737 /* GoogleAccountAuthorization.swift */,
 				F336099C48E0B04CD7612E4C /* Haptics.swift */,
 				8277318E6238F2F885ED2334 /* HapticService.swift */,
 				A2385BA37D345462C9E216F0 /* InteractionTracker.swift */,
@@ -3602,6 +3602,7 @@
 				F34C1A42668EF5151AFEE3C3 /* AISynthesisCacheRecord.swift in Sources */,
 				464746A44182622D4F617462 /* AIUsageRecord.swift in Sources */,
 				B655B612B5AAA984C333C727 /* AboutSettingsView.swift in Sources */,
+				E039ECD3E77F1F96D4F3E1B7 /* AccountBrowserAuthorization.swift in Sources */,
 				EDB83A50E3C567EAE0864FC0 /* AccountSetupView.swift in Sources */,
 				3889A861FFD32BE4EEE4F19F /* ActiveRouteOverlay.swift in Sources */,
 				09D620F3F748072EBF4AD680 /* AddFriendButton.swift in Sources */,
@@ -3812,7 +3813,6 @@
 				FBF29A9700B10AEF682A36AF /* Geohash.swift in Sources */,
 				C7E95C61D88390B3324AC5D4 /* GeohashUtils.swift in Sources */,
 				73A99E8CB82341F557681FCF /* GlassmorphismCapsule.swift in Sources */,
-				A0D4D53189193DF90A387087 /* GoogleAccountAuthorization.swift in Sources */,
 				86E55B85267367D7BD653363 /* HalfExpandedEmptyState.swift in Sources */,
 				58C9B0E8A0A2DB38E1078E9D /* HapticService.swift in Sources */,
 				26BDD8E9011EE16C9FB5931C /* Haptics.swift in Sources */,
@@ -4320,6 +4320,7 @@
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_STRICT_CONCURRENCY = complete;
@@ -4451,6 +4452,7 @@
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_STRICT_CONCURRENCY = complete;
