@@ -3927,3 +3927,38 @@
 "footprints.macJournalSyncDetail" = "Turn on footprint sync on your iPhone and its routes will appear here automatically.";
 "footprints.filterPreset.week" = "7 days";
 "footprints.filterPreset.month" = "30 days";
+
+
+/* Agent itinerary import */
+"trip.import.action" = "Import itinerary";
+"trip.import.add" = "Add files";
+"trip.import.save" = "Save itinerary";
+"trip.import.label" = "Imported itinerary";
+"trip.import.select" = "Choose files";
+"trip.import.files" = "Travel documents";
+"trip.import.consent" = "Roamorrow sends readable text, or the selected originals when needed, to its AI provider to transcribe this itinerary. You review the result before saving.";
+"trip.import.reading" = "Transcribing itinerary…";
+"trip.import.transcribe" = "Transcribe with Agent";
+"trip.import.tooMany" = "Choose up to eight files at a time.";
+"trip.import.chooseError" = "Couldn’t open the selected files.";
+"trip.import.error" = "Couldn’t complete import";
+"trip.import.unreadable" = "The selected files had no readable content. Try another copy or add a text version.";
+"trip.import.noEvents" = "The Agent couldn’t find any itinerary entries it could verify in the files.";
+"trip.import.retry" = "The Agent couldn’t complete this transcription. Your selection is ready to retry.";
+"trip.import.saveError" = "Couldn’t save this itinerary. Reopen it and try again.";
+"trip.import.openError" = "Couldn’t open your itineraries.";
+"trip.import.actions" = "Itinerary actions";
+"trip.import.eventCount" = "%d activities";
+"trip.import.conflict" = "Some times overlap or differ between sources.";
+"trip.import.allDay" = "All day";
+"trip.import.unknownTime" = "Time unspecified";
+"trip.import.unknownZone" = "Time zone unspecified";
+"trip.import.reviewTime" = "Check source time";
+"trip.import.reviewFiles" = "Review import";
+"trip.import.skipped" = "%d entries could not be verified.";
+"trip.import.unreadFiles" = "Couldn’t read these files";
+"trip.import.partialFiles" = "Read only part of these files";
+"trip.import.undated" = "Date unspecified";
+"trip.import.signIn" = "Sign in to use Agent transcription.";
+"trip.import.reviewDetails" = "Check the details against the source";
+"trip.import.rateLimited" = "The Agent is busy. Try your selected files again in a minute.";
