@@ -9,6 +9,33 @@ import urllib.parse
 
 ALLOWED={'POSTGRES_USER','POSTGRES_DB','POSTGRES_PASSWORD','HARNESS_DATABASE_URL','SUPABASE_URL','SUPABASE_ANON_KEY','HARNESS_RATE_LIMIT_PER_MIN','HARNESS_MAX_CONCURRENT_PER_USER','HARNESS_MAX_CONCURRENT_TOTAL'}
 REQUIRED={'POSTGRES_USER','POSTGRES_DB','POSTGRES_PASSWORD','HARNESS_DATABASE_URL','SUPABASE_URL','SUPABASE_ANON_KEY'}
+BRIEF_APNS = {'HARNESS_DAILY_BRIEF_APNS_TEAM', 'HARNESS_DAILY_BRIEF_APNS_KEY_ID',
+              'HARNESS_DAILY_BRIEF_APNS_TOPIC', 'HARNESS_DAILY_BRIEF_APNS_KEY_BASE64'}
+BRIEF_WORKER = {'HARNESS_DAILY_BRIEF_WORKER_URL', 'HARNESS_DAILY_BRIEF_WORKER_TOKEN'}
+ALLOWED |= BRIEF_APNS | BRIEF_WORKER | {'HARNESS_DAILY_BRIEF_ENABLED', 'HARNESS_DAILY_BRIEF_OVERPASS_URL'}
+
+
+def validate_daily_brief(values):
+    enabled = values.get('HARNESS_DAILY_BRIEF_ENABLED', 'false')
+    if enabled not in {'true', 'false'}:
+        raise ValueError('daily brief enable flag must be true or false')
+    for group in (BRIEF_APNS, BRIEF_WORKER):
+        configured = {key for key in group if values.get(key)}
+        if configured and configured != group:
+            raise ValueError('incomplete daily brief provider configuration')
+    overpass = values.get('HARNESS_DAILY_BRIEF_OVERPASS_URL')
+    if overpass:
+        endpoint = urllib.parse.urlsplit(overpass)
+        if endpoint.scheme != 'https' or not endpoint.hostname or endpoint.username or endpoint.password or endpoint.query or endpoint.fragment or not endpoint.path.endswith('/interpreter'):
+            raise ValueError('daily brief requires an HTTPS Overpass interpreter')
+    if values.get('HARNESS_DAILY_BRIEF_WORKER_URL'):
+        endpoint = urllib.parse.urlsplit(values['HARNESS_DAILY_BRIEF_WORKER_URL'])
+        if (not endpoint.hostname or endpoint.username or endpoint.password or endpoint.query or endpoint.fragment
+                or endpoint.path not in {'', '/'} or endpoint.scheme not in {'https', 'http'}
+                or endpoint.scheme == 'http' and endpoint.hostname != 'agent-worker'):
+            raise ValueError('unsupported daily brief worker origin')
+        if not re.fullmatch(r'[A-Za-z0-9_-]{32,160}', values['HARNESS_DAILY_BRIEF_WORKER_TOKEN']):
+            raise ValueError('daily brief peer token must be URL-safe')
 
 
 def load_runtime(path):
@@ -35,6 +62,7 @@ def load_runtime(path):
         raise ValueError('approved Supabase HTTPS origin required')
     for key,maximum in [('HARNESS_RATE_LIMIT_PER_MIN',6),('HARNESS_MAX_CONCURRENT_PER_USER',2),('HARNESS_MAX_CONCURRENT_TOTAL',8)]:
         if key in values and (not values[key].isdigit() or not 1<=int(values[key])<=maximum):raise ValueError('public beta limit exceeds reviewed maximum: '+key)
+    validate_daily_brief(values)
     return values
 
 

@@ -29,6 +29,9 @@ type Server struct {
 	footprintLoginLimiter *Limiter
 	footprintLoginClient  *http.Client
 	now                   func() time.Time
+	dailyBrief            *dailyBriefService
+	dailyBriefCafes       dailyBriefCafeProvider
+	dailyBriefRanker      dailyBriefSuggestionRanker
 }
 
 // NewServer builds a Server. Missing optional config degrades to disabled
@@ -59,6 +62,7 @@ func NewServer(cfg Config, store Store) *Server {
 			s.crypto = c
 		}
 	}
+	s.initDailyBrief()
 	return s
 }
 
@@ -92,6 +96,7 @@ func (s *Server) Register(r *gin.Engine) {
 	s.registerTravel(r)
 	s.registerFootprints(r)
 	s.registerFootprintOAuth(r)
+	s.registerDailyBrief(r)
 }
 
 // checkOrigin validates browser Origin headers on /mcp against the configured

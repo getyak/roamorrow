@@ -131,12 +131,16 @@ final class EmailAccountService {
     /// Removes this account locally even if the provider cannot be reached.
     func signOut() async {
         let token = readSession()?.accessToken
+        let signedOutUser = identity?.userID
         generation &+= 1
         clearSession()
         identity = nil
         identityGeneration &+= 1
         codeSentTo = nil
         _ = saveIdentity(nil)
+        if self === Self.shared, let token, let signedOutUser {
+            await PushTokenService.shared.disableDailyBriefForSignOut(accessToken: token, userID: signedOutUser)
+        }
         if let token { _ = try? await request(path: "logout", body: [:], token: token) }
     }
 

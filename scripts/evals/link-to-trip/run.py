@@ -17,7 +17,7 @@ from pathlib import Path
 LAYERS = {"contract", "native", "real_source", "provider", "postgres", "live_model", "production"}
 
 
-def evaluate(cases, evidence_runs, revision, fingerprint=None):
+def evaluate(cases, evidence_runs, revision, fingerprint=None, *, allowed_layers=LAYERS):
     by_id = {case["id"]: case for case in cases}
     if len(by_id) != len(cases):
         raise ValueError("duplicate case IDs")
@@ -30,7 +30,7 @@ def evaluate(cases, evidence_runs, revision, fingerprint=None):
             current = current and run.get("sourceFingerprint") == fingerprint
         for record in run.get("records", []):
             case_id = record.get("caseId")
-            if case_id not in by_id or record.get("layer") not in LAYERS:
+            if case_id not in by_id or record.get("layer") not in allowed_layers:
                 raise ValueError("unknown case or evidence layer")
             if record.get("status") not in {"pass", "fail", "unverified"} or not record.get("evidence"):
                 raise ValueError("invalid or unattributed evidence")
@@ -50,7 +50,7 @@ def evaluate(cases, evidence_runs, revision, fingerprint=None):
             "counts": {status: sum(row["status"] == status for row in rows) for status in ["pass", "fail", "unverified"]}}
 
 
-def source_identity(root):
+def source_identity(root, *, extra_suffixes=()):
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
     tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=root).split(b"\0")
     untracked = subprocess.check_output(["git", "ls-files", "--others", "--exclude-standard", "-z"], cwd=root).split(b"\0")
@@ -59,7 +59,7 @@ def source_identity(root):
         if not raw:
             continue
         relative = raw.decode()
-        if not relative.endswith((".go", ".swift", ".ts", ".tsx", ".py", ".sh", ".sql", ".strings", ".json", ".yml", ".yaml", ".plist", ".pbxproj", ".resolved", ".lock", "go.mod", "go.sum")):
+        if not relative.endswith((".go", ".swift", ".ts", ".tsx", ".py", ".sh", ".sql", ".strings", ".json", ".yml", ".yaml", ".plist", ".pbxproj", ".resolved", ".lock", "go.mod", "go.sum") + extra_suffixes):
             continue
         path = root / relative
         digest.update(raw)

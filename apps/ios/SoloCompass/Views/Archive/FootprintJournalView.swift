@@ -1334,6 +1334,8 @@ struct FootprintSettingsView: View {
     @State private var localStatus: FootprintLocalSummary?
     @State private var localStatusIdentity: FootprintJournalIdentity?
     @State private var localStatusUnavailable = false
+    @State private var routesClearTarget: FootprintJournalIdentity?
+    @State private var routesClearMessage: String?
 
     init(showsDone: Bool = false) {
         self.showsDone = showsDone
@@ -1469,6 +1471,38 @@ struct FootprintSettingsView: View {
                 }
                 Text(t("photosDetail")).font(.footnote).foregroundStyle(.secondary)
             }
+            Section {
+                Button(role: .destructive) {
+                    routesClearTarget = recorder.journalIdentity
+                } label: {
+                    if recorder.isClearingRoutes {
+                        ProgressView(t("clearingRoutes"))
+                    } else {
+                        Text(t("clearRoutes"))
+                    }
+                }
+                .disabled(recorder.journalIdentity == nil || recorder.isClearingRoutes)
+                .accessibilityIdentifier("footprints.clearRoutes")
+                .alert(t("clearRoutes"),
+                    isPresented: Binding(get: { routesClearTarget != nil }, set: { if !$0 { routesClearTarget = nil } }),
+                    presenting: routesClearTarget) { journal in
+                    Button(t("clearRoutes"), role: .destructive) { clearRoutes(for: journal) }
+                    Button(NSLocalizedString("common.cancel", comment: "Cancel"), role: .cancel) {}
+                } message: { _ in
+                    Text(t(recorder.hasAccount ? "clearRoutesAccountConfirm" : "clearRoutesDeviceConfirm"))
+                }
+            } footer: {
+                Text(t("clearRoutesDetail"))
+            }
+        }
+        .alert(t("clearRoutes"), isPresented: Binding(get: { routesClearMessage != nil }, set: { if !$0 { routesClearMessage = nil } })) {
+            Button(NSLocalizedString("common.ok", comment: "OK")) { routesClearMessage = nil }
+        } message: {
+            Text(routesClearMessage ?? "")
+        }
+        .onChange(of: recorder.journalIdentity) { _, _ in
+            routesClearTarget = nil
+            routesClearMessage = nil
         }
         .task(id: StatusQuery(scope: recorder.historyScope, owner: recorder.accountID, lastSync: recorder.lastSync,
                               grantRevision: recorder.grantRevision, refresh: statusRefresh)) {
@@ -1488,6 +1522,22 @@ struct FootprintSettingsView: View {
                         .accessibilityIdentifier("footprints.settingsDone")
                 }
             }
+        }
+    }
+
+    private func clearRoutes(for journal: FootprintJournalIdentity) {
+        Task {
+            do {
+                try await recorder.clearRoutes(for: journal)
+                guard recorder.journalIdentity == journal else { return }
+                routesClearMessage = t("routesCleared")
+            } catch is CancellationError {
+                return
+            } catch {
+                guard recorder.journalIdentity == journal else { return }
+                routesClearMessage = t(recorder.hasAccount ? "clearRoutesAccountFailed" : "clearRoutesDeviceFailed")
+            }
+            statusRefresh += 1
         }
     }
 

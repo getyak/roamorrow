@@ -1829,18 +1829,25 @@ public final class MapViewModel {
               region.span.latitudeDelta > 0, region.span.longitudeDelta > 0 else { return }
         workspaceViewportUnverified = false
         if userInteraction,
-           lastVisibleMapCenter?.latitude != region.center.latitude || lastVisibleMapCenter?.longitude != region.center.longitude {
+           lastVisibleMapCenter?.latitude != region.center.latitude || lastVisibleMapCenter?.longitude != region.center.longitude
+            || currentSpanLatitudeDelta != region.span.latitudeDelta {
             agentSearchInteractionRevision &+= 1
+        }
+        if userInteraction { companionSelectedViewport = region.center }
+        else if companionSelectedViewport?.latitude != region.center.latitude || companionSelectedViewport?.longitude != region.center.longitude {
+            companionSelectedViewport = nil
         }
         lastVisibleMapCenter = region.center
         currentSpanLatitudeDelta = region.span.latitudeDelta
     }
 
     private(set) var workspaceViewportUnverified = false
+    @ObservationIgnored private var companionSelectedViewport: CLLocationCoordinate2D?
 
     func invalidateWorkspaceViewport() {
         guard !workspaceViewportUnverified else { return }
         workspaceViewportUnverified = true
+        companionSelectedViewport = nil
         lastVisibleMapCenter = nil
         workspaceUsesVisibleArea = false
         agentSearchInteractionRevision &+= 1
@@ -2563,6 +2570,7 @@ public final class MapViewModel {
     /// reacting to user pan/zoom — that would create a feedback loop where
     /// every gesture resets the zoom level.
     public func recenter(on coordinate: CLLocationCoordinate2D) {
+        companionSelectedViewport = nil
         lastVisibleMapCenter = coordinate
         // Wrap in withAnimation so the camera glides in, matching
         // focusOnExperience — a bare assignment snaps instantly and reads
@@ -3861,6 +3869,15 @@ public final class MapViewModel {
     /// startup placeholder city into the traveler's current location.
     var agentSearchOrigin: (coordinate: CLLocationCoordinate2D, source: String)? {
         guard !workspaceViewportUnverified else { return nil }
+        if let publicOrigin = publicAgentSearchOrigin { return publicOrigin }
+        if let fix = locationService.foregroundFix(), fix.quality == .reliable {
+            return (fix.location.coordinate, "authorized_location")
+        }
+        return nil
+    }
+
+    var publicAgentSearchOrigin: (coordinate: CLLocationCoordinate2D, source: String)? {
+        guard !workspaceViewportUnverified else { return nil }
         func valid(_ coordinate: CLLocationCoordinate2D) -> Bool {
             coordinate.latitude.isFinite && coordinate.longitude.isFinite && CLLocationCoordinate2DIsValid(coordinate)
         }
@@ -3874,10 +3891,14 @@ public final class MapViewModel {
                 ?? availableCities.first(where: { Self.cityCodeMatches($0.code, selected: city) })?.center
             if let center, valid(center) { return (center, "selected_city") }
         }
-        if let fix = locationService.foregroundFix(), fix.quality == .reliable {
-            return (fix.location.coordinate, "authorized_location")
-        }
         return nil
+    }
+
+    var explicitCompanionMapSearchOrigin: (coordinate: CLLocationCoordinate2D, source: String)? {
+        guard !workspaceViewportUnverified,
+              let selected = companionSelectedViewport, let visible = lastVisibleMapCenter,
+              selected.latitude == visible.latitude, selected.longitude == visible.longitude else { return nil }
+        return (selected, "map_viewport")
     }
 
     // MARK: - US-011 auto-explore on empty category

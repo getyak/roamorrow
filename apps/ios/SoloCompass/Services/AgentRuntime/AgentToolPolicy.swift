@@ -16,6 +16,7 @@ enum AgentToolPolicy {
         "save_to_favorites": .neverReplayStarted,
         "dismiss_recommendation": .neverReplayStarted,
         "search_places": .neverReplayStarted,
+        "plan_route_from_current_location": .retryRead,
         "navigate_to": .neverReplayStarted,
         "filter_visible": .neverReplayStarted,
         "expand_radius": .neverReplayStarted,

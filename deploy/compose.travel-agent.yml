@@ -1,0 +1,21 @@
+# Optional overlay used with compose.travel.yml. The worker stays internal.
+services:
+  agent-worker:
+    build:
+      context: ../apps/agent-worker
+    env_file:
+      - "${TRAVEL_AGENT_WORKER_ENV:?Set the path to the private Agent Worker environment}"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    mem_limit: 512m
+    cpus: 1
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "2"

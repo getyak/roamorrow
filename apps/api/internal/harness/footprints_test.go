@@ -216,6 +216,117 @@ func TestFootprintsLiveChain(t *testing.T) {
 	post("POST", "/mcp/footprints", second, gin.H{"jsonrpc": "2.0", "id": 1, "method": "ping"}, 401)
 }
 
+func TestClearFootprintRoutesRequiresAuthentication(t *testing.T) {
+	server := NewServer(Config{}, nil)
+	server.verifier = &fakeVerifier{tokens: map[string]Identity{}}
+	router := gin.New()
+	server.Register(router)
+	request := httptest.NewRequest("DELETE", "/v1/footprints/routes", nil)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != 401 {
+		t.Fatalf("anonymous route cleanup returned %d, want 401", response.Code)
+	}
+}
+
+func TestFootprintRouteClearance(t *testing.T) {
+	dsn := os.Getenv("FOOTPRINTS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("requires a dedicated PostgreSQL database with footprint migrations")
+	}
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	const owner = "877f1729-92cb-41ef-8656-da918e73cae7"
+	const other = "a73797e3-3db5-42ea-ba05-b0ba8496f802"
+	server := NewServer(Config{}, NewPostgresStore(db))
+	server.verifier = &fakeVerifier{tokens: map[string]Identity{"owner": {ID: owner}, "other": {ID: other}}}
+	router := gin.New()
+	server.Register(router)
+	invoke := func(method, path, identity string, payload any, want int) map[string]any {
+		t.Helper()
+		body, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(method, path, bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+identity)
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		if res.Code != want {
+			t.Fatalf("%s %s returned %d, want %d", method, path, res.Code, want)
+		}
+		var result map[string]any
+		if err := json.Unmarshal(res.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	defer func() {
+		for _, table := range []string{"harness.footprint_route_clearances", "harness.footprint_grants", "harness.footprints"} {
+			_, _ = db.Exec("DELETE FROM "+table+" WHERE user_id IN ($1,$2)", owner, other)
+		}
+	}()
+
+	cutoff := time.Now().Add(-time.Minute).UnixMilli()
+	lat, lon := 31.72, 113.37
+	first := footprint{ID: "3c2cc3af-4173-4d6c-a453-1698283a262e", Kind: "point", At: cutoff,
+		Latitude: &lat, Longitude: &lon, Segment: "20206a98-b39c-428e-90e9-a7fa6e21ffea", Version: 1}
+	visit := footprint{ID: "6d532e19-c8b5-4358-bd0c-3968bde26a80", Kind: "visit", At: cutoff - 1000,
+		Latitude: &lat, Longitude: &lon, Version: 1}
+	var photoBytes bytes.Buffer
+	if err := jpeg.Encode(&photoBytes, image.NewRGBA(image.Rect(0, 0, 4, 4)), nil); err != nil {
+		t.Fatal(err)
+	}
+	photo := footprint{ID: "e0835e5e-2a33-4f9a-9c37-ab2c8ecfa8f5", Kind: "photo", At: cutoff - 2000,
+		Preview: photoBytes.Bytes(), Version: 1}
+	invoke("POST", "/v1/footprints/sync", "owner", gin.H{"records": []footprint{first, visit, photo}}, 200)
+	invoke("POST", "/v1/footprints/sync", "other", gin.H{"records": []footprint{first}}, 200)
+	invoke("POST", "/v1/footprints/grant", "owner", gin.H{"raw_tracks": true}, 200)
+	original := invoke("GET", "/v1/footprints/history", "owner", nil, 200)
+	cursor := original["next_cursor"].(string)
+	invoke("DELETE", "/v1/footprints/routes", "owner", gin.H{"through_ms": 0}, 400)
+	cleared := invoke("DELETE", "/v1/footprints/routes", "owner", gin.H{"through_ms": cutoff}, 200)
+	if cleared["routes_cleared_through_ms"] != float64(cutoff) {
+		t.Fatal("cleanup did not confirm its requested boundary")
+	}
+	page := invoke("GET", "/v1/footprints/history?cursor="+cursor, "owner", nil, 200)
+	if page["next_cursor"] != cursor || len(page["records"].([]any)) != 0 || page["routes_cleared_through_ms"] != float64(cutoff) {
+		t.Fatal("an already caught-up device did not receive the cleanup boundary")
+	}
+
+	stale := first
+	stale.ID = "bdc1f689-e83b-436c-a4f6-ce5e87c8b692"
+	stale.At--
+	fresh := first
+	fresh.ID = "cda64dc5-5faf-4690-9eaa-5f899cb80550"
+	fresh.At++
+	upload := invoke("POST", "/v1/footprints/sync", "owner", gin.H{"records": []footprint{first, stale, fresh}}, 200)
+	if upload["received"] != float64(3) {
+		t.Fatal("cleanup left a stale client stuck uploading the removed batch")
+	}
+	invoke("DELETE", "/v1/footprints/routes", "owner", gin.H{"through_ms": cutoff - 1}, 200)
+	status := invoke("GET", "/v1/footprints/status", "owner", nil, 200)
+	if status["track_points"] != float64(1) || status["visits"] != float64(1) ||
+		status["favorite_photos"] != float64(1) || status["agent_access"] != true {
+		t.Fatalf("cleanup lost unrelated records or resurrected a route: %v", status)
+	}
+	page = invoke("GET", "/v1/footprints/history", "owner", nil, 200)
+	for _, row := range page["records"].([]any) {
+		record := row.(map[string]any)
+		if record["kind"] == "point" && record["id"] != fresh.ID {
+			t.Fatal("a removed point returned in a full restore")
+		}
+	}
+	otherPage := invoke("GET", "/v1/footprints/history", "other", nil, 200)
+	if len(otherPage["records"].([]any)) != 1 || otherPage["routes_cleared_through_ms"] != nil {
+		t.Fatal("route clearance crossed the account boundary")
+	}
+}
+
 func TestFootprintDayInterval(t *testing.T) {
 	for _, test := range []struct {
 		date  string

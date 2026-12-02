@@ -68,10 +68,116 @@ final class FootprintEntryTests: XCTestCase {
         XCTAssertNil(try disk.visit(id: tombstone.id))
     }
 
+    func testClearingRoutesKeepsOtherRecordsAndRejectsDelayedSamples() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let disk = try FootprintDisk(scope: "current-owner", directory: directory)
+        let other = try FootprintDisk(scope: "other-owner", directory: directory)
+        let pending = FootprintEntry(kind: .point, at: 10, segment: UUID())
+        let remote = FootprintEntry(kind: .point, at: 20, segment: UUID())
+        let fresh = FootprintEntry(kind: .point, at: 21, segment: UUID())
+        let visit = FootprintEntry(kind: .visit, at: 11, label: "Named stop")
+        let photo = FootprintEntry(kind: .photo, at: 12, preview: Data([1]))
+        try disk.save(pending)
+        try disk.rejectUpload(pending)
+        try disk.save(fresh)
+        try disk.save(visit)
+        try disk.save(photo)
+        try disk.mergeCloud([remote], cursor: "1")
+        try other.save(pending)
+
+        XCTAssertTrue(try disk.clearRoutes(through: 20))
+        XCTAssertFalse(try disk.clearRoutes(through: 19))
+        XCTAssertFalse(try disk.hasRejectedUploads())
+        XCTAssertEqual(try disk.cloudCursor(), "1")
+        XCTAssertEqual(try disk.trackPoints(in: 0..<100), [fresh])
+        XCTAssertEqual(try disk.visit(id: visit.id), visit)
+        XCTAssertEqual(try FootprintDisk.photoPreview(at: disk.url, id: photo.id, version: photo.version), photo.preview)
+        XCTAssertEqual(try other.trackPoints(in: 0..<100), [pending])
+
+        let reopened = try FootprintDisk(scope: "current-owner", directory: directory)
+        XCTAssertFalse(try reopened.save(FootprintEntry(kind: .point, at: 20, segment: UUID())))
+        try reopened.mergeCloud([remote], cursor: "2")
+        XCTAssertEqual(try reopened.trackPoints(in: 0..<100), [fresh])
+        XCTAssertEqual(try reopened.cloudCursor(), "2")
+    }
+
+    func testClearedGuestRoutesStayClearedWhenTheJournalIsClaimed() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let guest = try FootprintDisk(scope: "guest", directory: directory)
+        let point = FootprintEntry(kind: .point, at: 10, segment: UUID())
+        let newPoint = FootprintEntry(kind: .point, at: 11, segment: UUID())
+        let visit = FootprintEntry(kind: .visit, at: 9, label: "Saved stop")
+        try guest.save(point)
+        try guest.save(newPoint)
+        try guest.save(visit)
+        try guest.clearRoutes(through: 10)
+        XCTAssertTrue(try guest.sealGuestJournal(for: "account", mayClaim: true))
+        let account = try FootprintDisk(scope: "account", directory: directory)
+        try account.importGuestJournal(guest, scope: "account")
+        XCTAssertEqual(try account.trackPoints(in: 0..<100), [newPoint])
+        XCTAssertEqual(try account.visit(id: visit.id), visit)
+    }
+
+    func testAnEmptyCloudPageAppliesRouteCleanupToAnExistingJournal() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let disk = try FootprintDisk(scope: "second-device", directory: directory)
+        let point = FootprintEntry(kind: .point, at: 10, segment: UUID())
+        try disk.mergeCloud([point], cursor: "9")
+        XCTAssertTrue(try disk.mergeCloud([], cursor: "9", routesClearedThrough: 10))
+        XCTAssertEqual(try disk.trackPoints(in: 0..<100), [])
+        XCTAssertFalse(try disk.mergeCloud([point], cursor: "10", routesClearedThrough: 9))
+        XCTAssertEqual(try disk.trackPoints(in: 0..<100), [])
+        XCTAssertEqual(try disk.cloudCursor(), "10")
+    }
+
     func testSyncAcknowledgementMustCoverTheWholeBatch() throws {
         try FootprintRecorder.validateAcknowledgement(Data(#"{"received":2}"#.utf8), expected: 2)
         XCTAssertThrowsError(try FootprintRecorder.validateAcknowledgement(Data(#"{"received":1}"#.utf8), expected: 2))
         XCTAssertThrowsError(try FootprintRecorder.validateAcknowledgement(Data(#"{"ok":true}"#.utf8), expected: 2))
+    }
+
+    func testDayReceiptChecksYesterdayOnlyIncludingRejectedAndOverlappingUploads() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let disk = try FootprintDisk(scope: "current-owner", directory: directory)
+        let zone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let date = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-03-09T13:00:00Z"))
+        let day = try XCTUnwrap(FootprintReceiptDay.yesterday(now: date, timeZone: zone))
+        XCTAssertEqual(day.date, "2026-03-08")
+        XCTAssertEqual(day.window.upperBound - day.window.lowerBound, 23 * 3_600_000)
+
+        let metadataOnly = FootprintEntry(kind: .photo, at: day.window.lowerBound + 30, preview: Data([1]))
+        let today = FootprintEntry(kind: .point, at: day.window.upperBound, segment: UUID())
+        let past = FootprintEntry(kind: .visit, at: day.window.lowerBound - 1000, end: day.window.lowerBound)
+        for entry in [metadataOnly, today, past] { try disk.save(entry) }
+        XCTAssertFalse(try disk.hasPendingMovement(in: day.window))
+
+        let overlapping = FootprintEntry(kind: .visit, at: day.window.lowerBound - 1000,
+                                         end: day.window.lowerBound + 1000)
+        try disk.save(overlapping)
+        try disk.rejectUpload(overlapping)
+        XCTAssertTrue(try disk.hasPendingMovement(in: day.window))
+        try disk.acknowledge([overlapping])
+        XCTAssertFalse(try disk.hasPendingMovement(in: day.window))
+    }
+
+    func testCompanionVisitHistoryKeepsClosedMidnightOverlapWithinItsWindow() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let disk = try FootprintDisk(scope: "current-owner", directory: directory)
+        let previous = FootprintEntry(kind: .visit, at: 100, end: 400)
+        let overlap = FootprintEntry(kind: .visit, at: 200, end: 1000)
+        let open = FootprintEntry(kind: .visit, at: 750)
+        let contained = FootprintEntry(kind: .visit, at: 1500, end: 2000)
+        let deleted = FootprintEntry(kind: .visit, at: 1500, end: 2500, deleted: true)
+        let outside = FootprintEntry(kind: .visit, at: 3000, end: 5000)
+        let photo = FootprintEntry(kind: .photo, at: 1800)
+        for entry in [previous, overlap, open, contained, deleted, outside, photo] { try disk.save(entry) }
+
+        XCTAssertEqual(try FootprintDisk.companionVisits(at: disk.url, in: 400..<3000), [overlap, contained])
     }
 
     @MainActor

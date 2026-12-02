@@ -6,7 +6,10 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
+	_ "time/tzdata" // Daily schedules need IANA rules in the lean runtime image.
 
 	"github.com/getyak/solo-compass/api/internal/harness"
 	"github.com/getyak/solo-compass/api/internal/reviews"
@@ -103,13 +106,21 @@ func main() {
 		WriteTimeout:      180 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
+	lifetime, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go srv.RunDailyBrief(lifetime)
+	drained := make(chan struct{})
+	go func() {
+		<-lifetime.Done()
+		drain, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = httpSrv.Shutdown(drain)
+		close(drained)
+	}()
 	log.Printf("listening on :%s", port)
 	if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("server failed: %v", err)
 	}
-	// Graceful drain is best-effort; the harness compose runtime is a test
-	// runtime with restart=no and no release semantics.
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = httpSrv.Shutdown(ctx)
+	stop()
+	<-drained
 }

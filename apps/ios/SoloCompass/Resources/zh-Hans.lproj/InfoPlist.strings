@@ -1,6 +1,6 @@
 /* Public display name and permission copy. Technical app identity stays unchanged. */
 "CFBundleDisplayName" = "Roamorrow";
-"NSLocationWhenInUseUsageDescription" = "Roamorrow 使用你的位置，在地图上展示附近的体验。";
+"NSLocationWhenInUseUsageDescription" = "Roamorrow 使用你的位置查找附近地点，并为你规划从当前位置出发的路线。";
 "NSLocationAlwaysAndWhenInUseUsageDescription" = "开启足迹后，Roamorrow 使用后台定位记录路线和停留，也可在你靠近收藏的体验时发出提醒。";
 "NSSpeechRecognitionUsageDescription" = "Roamorrow 在你选择听写或转写时使用语音识别。";
 "NSMicrophoneUsageDescription" = "Roamorrow 使用麦克风，录制你选择发送的语音消息或进行语音输入。";

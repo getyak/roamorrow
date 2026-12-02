@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/getyak/solo-compass/api/internal/dailybrief"
 	_ "github.com/lib/pq"
 )
 
@@ -41,13 +42,36 @@ func OpenHarnessDB(dsn string) (*sql.DB, error) {
 }
 
 func (s *PostgresStore) RequestAccountDeletion(ctx context.Context, owner Identity, now time.Time) (time.Time, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return time.Time{}, err
+	}
+	defer tx.Rollback()
+	// Use the same journal lock as receipt writes and history deletion.
+	hasFootprintIdentity := footprintUUID.MatchString(owner.ID)
+	if hasFootprintIdentity {
+		if err = lockFootprintJournal(ctx, tx, owner.ID); err != nil {
+			return time.Time{}, err
+		}
+	}
 	var requestedAt time.Time
-	err := s.db.QueryRowContext(ctx, `
+	err = tx.QueryRowContext(ctx, `
 		INSERT INTO harness.account_deletion_requests (user_id, email, requested_at)
 		VALUES ($1, $2, $3)
 		ON CONFLICT (user_id) DO UPDATE SET email = EXCLUDED.email
 		RETURNING requested_at`, owner.ID, owner.Email, now).Scan(&requestedAt)
-	return requestedAt, err
+	if err != nil {
+		return time.Time{}, err
+	}
+	if err = dailybrief.ClearOwner(ctx, tx, owner.ID, now); err != nil {
+		return time.Time{}, err
+	}
+	if hasFootprintIdentity {
+		if _, err = tx.ExecContext(ctx, `DELETE FROM harness.footprint_day_receipt_transitions WHERE user_id=$1`, owner.ID); err != nil {
+			return time.Time{}, err
+		}
+	}
+	return requestedAt, tx.Commit()
 }
 
 func (s *PostgresStore) GetProfile(ctx context.Context, userID string) (Profile, error) {

@@ -182,6 +182,15 @@ final class ChatAndMeUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["自动记录"].exists)
         XCTAssertTrue(app.staticTexts["这台 iPhone 上的足迹"].exists)
         capture("footprint-recording-and-sync")
+        let clearRoutes = element("footprints.clearRoutes")
+        for _ in 0..<4 where !clearRoutes.isHittable { app.swipeUp() }
+        XCTAssertTrue(clearRoutes.isHittable && clearRoutes.isEnabled)
+        clearRoutes.tap()
+        let cancel = app.alerts.firstMatch.buttons["取消"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        capture("footprint-clear-routes-confirmation")
+        cancel.tap()
+        XCTAssertTrue(footprintNavigation.exists)
         footprintNavigation.buttons.firstMatch.tap()
         XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 8))
 

@@ -42,6 +42,8 @@ public final class LocationService: NSObject {
 
     private let manager: CLLocationManager
     private let bypassesLocationManager: Bool
+    private var chatPermissionPending = false
+    private var continuousLocationUpdates = false
     /// Identifiers we've actively asked to monitor — so we can stop a previous
     /// set without touching regions other code may have registered.
     private var monitoredIdentifiers: Set<String> = []
@@ -144,6 +146,28 @@ public final class LocationService: NSObject {
         }
     }
 
+    /// Chat only needs a foreground grant. The map and footprint flows manage
+    /// their own background authorization.
+    func requestChatLocationPermission() {
+        guard authorizationStatus == .notDetermined else { return }
+        chatPermissionPending = true
+        manager.requestWhenInUseAuthorization()
+    }
+
+    func requestChatForegroundFix() {
+        guard Self.canUseLocation(authorizationStatus) else { return }
+        if continuousLocationUpdates || bypassesLocationManager {
+            refreshForegroundFix()
+        } else {
+            manager.requestLocation()
+        }
+    }
+
+    func cancelChatForegroundFix() {
+        guard !continuousLocationUpdates, !bypassesLocationManager else { return }
+        manager.stopUpdatingLocation()
+    }
+
     /// Begin tracking the traveler's location and compass heading to power
     /// the map and the directional "walk this way" arrow.
     public func startUpdating() {
@@ -154,6 +178,7 @@ public final class LocationService: NSObject {
             return
         }
         #endif
+        continuousLocationUpdates = true
         manager.startUpdatingLocation()
         if CLLocationManager.headingAvailable() {
             manager.startUpdatingHeading()
@@ -174,6 +199,7 @@ public final class LocationService: NSObject {
         }
         #endif
         manager.stopUpdatingLocation()
+        continuousLocationUpdates = true
         manager.startUpdatingLocation()
     }
 
@@ -186,6 +212,7 @@ public final class LocationService: NSObject {
     /// the map is not in use.
     public func stopUpdating() {
         guard !bypassesLocationManager else { return }
+        continuousLocationUpdates = false
         manager.stopUpdatingLocation()
         if CLLocationManager.headingAvailable() {
             manager.stopUpdatingHeading()
@@ -405,6 +432,10 @@ extension LocationService: CLLocationManagerDelegate {
             let status = self.manager.authorizationStatus
             let changed = status != self.authorizationStatus || self.manager.accuracyAuthorization != self.accuracyAuthorization
             self.updateAuthorization(status, accuracy: self.manager.accuracyAuthorization)
+            if self.chatPermissionPending {
+                self.chatPermissionPending = status == .notDetermined
+                if !self.continuousLocationUpdates { return }
+            }
             switch status {
             case .authorizedAlways:
                 self.startUpdating()
@@ -425,7 +456,7 @@ extension LocationService: CLLocationManagerDelegate {
             let accuracy = self.manager.accuracyAuthorization
             if status != self.authorizationStatus || accuracy != self.accuracyAuthorization {
                 self.updateAuthorization(status, accuracy: accuracy)
-                self.refreshForegroundFix()
+                if self.continuousLocationUpdates { self.refreshForegroundFix() }
                 return
             }
             self.recordLocationSamples(locations)
