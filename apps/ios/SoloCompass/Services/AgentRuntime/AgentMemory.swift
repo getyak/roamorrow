@@ -239,6 +239,11 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
         // Local suppression by opaque identity covers copied address text
         // without retaining a literal address or erasing unrelated cloud turns.
         var forgottenAddressTurns: Set<AgentTurnIdentity>?
+
+        private enum CodingKeys: String, CodingKey {
+            case diningBudgetCNY, lastBudgetChange, lastAddressDeletion
+            case forgottenAddressTurns = "forgottenHomeAddressRecords"
+        }
     }
 
     private struct Snapshot: Codable {
@@ -289,25 +294,35 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
                 isAvailable = false
                 return
             }
-            records = Array(snapshot.records.suffix(self.maxRecords))
-            forgottenSessionIDs = snapshot.forgottenSessionIDs ?? []
-            globalEpoch = snapshot.globalEpoch ?? UUID()
-            sessionEpochs = snapshot.sessionEpochs ?? [:]
-            hasGlobalDeletion = snapshot.hasGlobalDeletion ?? false
-            standingMemory = snapshot.standingMemory ?? StandingMemory()
-            memoryClearedAtSeconds = snapshot.memoryClearedAtSeconds
+            let loadedRecords = Array(snapshot.records.suffix(self.maxRecords))
+            let loadedTombstones = snapshot.forgottenSessionIDs ?? []
+            let loadedGlobalEpoch = snapshot.globalEpoch ?? UUID()
+            let loadedSessionEpochs = snapshot.sessionEpochs ?? [:]
+            let loadedGlobalDeletion = snapshot.hasGlobalDeletion ?? false
+            let loadedStandingMemory = snapshot.standingMemory ?? StandingMemory()
             if let accountScope,
-               [standingMemory.lastBudgetChange, standingMemory.lastAddressDeletion].compactMap({ $0 })
+               [loadedStandingMemory.lastBudgetChange, loadedStandingMemory.lastAddressDeletion].compactMap({ $0 })
                    .contains(where: { $0.identity.session.scope != accountScope }) {
-                records = []; standingMemory = StandingMemory(); isAvailable = false; return
+                isAvailable = false
+                return
             }
-            cloud = snapshot.cloud
-            guard records.allSatisfy({ record in
-                if let epoch = record.memoryEpoch { return epoch == currentEpoch(for: record.identity.session.id) }
-                return !hasGlobalDeletion && !forgottenSessionIDs.contains(record.identity.session.id)
+            guard loadedRecords.allSatisfy({ record in
+                if let epoch = record.memoryEpoch {
+                    return epoch == (loadedSessionEpochs[record.identity.session.id] ?? loadedGlobalEpoch)
+                }
+                return !loadedGlobalDeletion && !loadedTombstones.contains(record.identity.session.id)
             }) else {
-                records = []; isAvailable = false; return
+                isAvailable = false
+                return
             }
+            records = loadedRecords
+            forgottenSessionIDs = loadedTombstones
+            globalEpoch = loadedGlobalEpoch
+            sessionEpochs = loadedSessionEpochs
+            hasGlobalDeletion = loadedGlobalDeletion
+            standingMemory = loadedStandingMemory
+            memoryClearedAtSeconds = snapshot.memoryClearedAtSeconds
+            cloud = snapshot.cloud
         } catch { isAvailable = false }
     }
 

@@ -138,7 +138,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
 
     init(url: URL? = nil, memory: (any AgentMemoryProviding)? = nil,
          snapshotWriter: CompanionSnapshotWriter? = nil, historyEncoder: CompanionHistoryEncoder? = nil,
-         transcriptScope: AgentTranscriptScope? = nil, isCurrentAccount: @escaping @MainActor () -> Bool = { true }) {
+         transcriptScope: AgentTranscriptScope? = nil, legacyOwnerReference: String? = nil,
+         isCurrentAccount: @escaping @MainActor () -> Bool = { true }) {
         self.snapshotWriter = snapshotWriter ?? CompanionSnapshotWriter()
         self.historyEncoder = historyEncoder ?? CompanionHistoryEncoder()
         let admitted = isCurrentAccount()
@@ -146,7 +147,16 @@ final class CompanionHomeStore: AgentExecutionJournal {
         self.isCurrentAccount = admitted ? isCurrentAccount : { false }
         let legacyURL = url ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Roamorrow/CompanionHome/v1.json")
-        let storageURL = transcriptScope?.companionSnapshotURL(unowned: legacyURL) ?? legacyURL
+        let currentURL = transcriptScope?.companionSnapshotURL(unowned: legacyURL) ?? legacyURL
+        let storageURL: URL
+        if transcriptScope?.owner != nil, let legacyOwnerReference,
+           !FileManager.default.fileExists(atPath: currentURL.deletingLastPathComponent().path) {
+            let previous = legacyURL.deletingLastPathComponent().appendingPathComponent("accounts", isDirectory: true)
+                .appendingPathComponent(legacyOwnerReference, isDirectory: true).appendingPathComponent(legacyURL.lastPathComponent)
+            storageURL = FileManager.default.fileExists(atPath: previous.deletingLastPathComponent().path) ? previous : currentURL
+        } else {
+            storageURL = currentURL
+        }
         self.agentSession = .init(id: transcriptScope?.newSessionID() ?? UUID().uuidString, scope: "global")
         if let memory { self.memory = memory }
         else if admitted, url != nil {

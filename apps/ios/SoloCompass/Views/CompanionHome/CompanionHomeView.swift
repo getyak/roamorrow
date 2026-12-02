@@ -35,9 +35,9 @@ struct CompanionHomeView: View {
         let account = EmailAccountService.shared
         let generation = account.identityGeneration
         let scope = AgentTranscriptScope(owner: account.identity.flatMap { UUID(uuidString: $0.userID) })
-        _store = State(initialValue: CompanionHomeStore(transcriptScope: scope, isCurrentAccount: {
-            account.identityGeneration == generation
-        }))
+        let legacyOwnerReference = account.identity.map { TravelIdentity.hash($0.userID) }
+        _store = State(initialValue: CompanionHomeStore(transcriptScope: scope, legacyOwnerReference: legacyOwnerReference,
+            isCurrentAccount: { account.identityGeneration == generation }))
     }
 
     private var desktop: Bool {
