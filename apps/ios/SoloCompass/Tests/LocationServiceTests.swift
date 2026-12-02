@@ -51,6 +51,31 @@ final class LocationServiceTests: XCTestCase {
         XCTAssertEqual(manager.stops, 2, "Chat must leave the map's location stream running.")
     }
 
+    func testStoppingMapUpdatesContinuesTheChatRequestAsOneShot() {
+        let manager = ChatLocationManager()
+        let service = LocationService(manager: manager)
+        service.startUpdating()
+        service.requestChatForegroundFix()
+
+        service.stopUpdating(keepingChatRequest: true)
+
+        XCTAssertEqual(manager.oneShotRequests, 1)
+        XCTAssertEqual(manager.stops, 2)
+        service.cancelChatForegroundFix()
+        XCTAssertEqual(manager.stops, 3)
+    }
+
+    func testStoppingAnInactiveMapDoesNotCancelAnExistingChatOneShot() {
+        let manager = ChatLocationManager()
+        let service = LocationService(manager: manager)
+        service.requestChatForegroundFix()
+
+        service.stopUpdating(keepingChatRequest: true)
+
+        XCTAssertEqual(manager.oneShotRequests, 1)
+        XCTAssertEqual(manager.stops, 0)
+    }
+
     // Tokyo Station as the "current" location, Senso-ji as the target.
     // Great-circle bearing Tokyo Station → Senso-ji ≈ 13.8° (roughly north-northeast).
     private let tokyoStation = CLLocation(latitude: 35.6812, longitude: 139.7671)

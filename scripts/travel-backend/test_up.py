@@ -81,6 +81,7 @@ class PrebuiltDeploymentTests(unittest.TestCase):
             GIT_CONFIG_NOSYSTEM='1',
             GIT_CONFIG_GLOBAL=os.devnull,
             TRAVEL_RUNTIME_ENV=str(runtime_env),
+            TRAVEL_TESTFLIGHT_FEED_DIR=str(root / 'testflight-feed'),
             TRAVEL_GO_BIN=str(bin_dir / 'go'),
             TRAVEL_BACKUP_DIR=str(root / 'backups'),
             BUILD_ROOT_FIXTURE=str(root / 'artifact'),
@@ -98,6 +99,7 @@ class PrebuiltDeploymentTests(unittest.TestCase):
         git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-qm', 'Fixture')
         env['SOURCE_REVISION'] = git('rev-parse', 'HEAD').strip()
         result = subprocess.run(['bash', str(backend / 'up.sh')], env=env, capture_output=True, text=True, timeout=15)
+        self.assertTrue((root / 'testflight-feed').is_dir())
         calls = [json.loads(line) for line in docker_log.read_text().splitlines()]
         return result, calls, built_dockerfile
 

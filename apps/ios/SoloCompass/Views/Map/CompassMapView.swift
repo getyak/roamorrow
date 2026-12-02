@@ -3325,6 +3325,7 @@ private struct MapOverlayView: View {
                 cityPill
                     .padding(.leading, 12)
                 Spacer()
+                TestFlightUpdateButton()
                 // Custom "locate me" button — replaces the built-in
                 // MapUserLocationButton, which MapKit pinned into the status bar
                 // (it collided with the battery glyph) because the map ignores

@@ -43,6 +43,7 @@ public final class LocationService: NSObject {
     private let manager: CLLocationManager
     private let bypassesLocationManager: Bool
     private var chatPermissionPending = false
+    private var chatForegroundFixPending = false
     private var continuousLocationUpdates = false
     /// Identifiers we've actively asked to monitor — so we can stop a previous
     /// set without touching regions other code may have registered.
@@ -156,6 +157,7 @@ public final class LocationService: NSObject {
 
     func requestChatForegroundFix() {
         guard Self.canUseLocation(authorizationStatus) else { return }
+        chatForegroundFixPending = true
         if continuousLocationUpdates || bypassesLocationManager {
             refreshForegroundFix()
         } else {
@@ -164,6 +166,7 @@ public final class LocationService: NSObject {
     }
 
     func cancelChatForegroundFix() {
+        chatForegroundFixPending = false
         guard !continuousLocationUpdates, !bypassesLocationManager else { return }
         manager.stopUpdatingLocation()
     }
@@ -210,12 +213,21 @@ public final class LocationService: NSObject {
 
     /// Stop tracking location and heading, e.g. to conserve battery when
     /// the map is not in use.
-    public func stopUpdating() {
+    public func stopUpdating(keepingChatRequest: Bool = false) {
         guard !bypassesLocationManager else { return }
+        let wasUpdating = continuousLocationUpdates
         continuousLocationUpdates = false
-        manager.stopUpdatingLocation()
+        let keepChatFix = keepingChatRequest && chatForegroundFixPending && Self.canUseLocation(authorizationStatus)
+        chatForegroundFixPending = keepChatFix
+        if wasUpdating || !keepChatFix {
+            manager.stopUpdatingLocation()
+        }
         if CLLocationManager.headingAvailable() {
             manager.stopUpdatingHeading()
+        }
+        if wasUpdating && keepChatFix {
+            // Switch the outstanding chat request back to one-shot delivery.
+            manager.requestLocation()
         }
     }
 
