@@ -224,7 +224,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     func researchAdmission(for inputID: UUID) -> UUID? {
-        hasScopeAuthority && activeID == inputID && isWorking ? activeAttemptID : nil
+        hasTurnAuthority && activeID == inputID && isWorking ? activeAttemptID : nil
     }
 
     func savedDialogue(id: UUID) -> AgentMemoryRecall? {
@@ -233,7 +233,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     func retainResearchCard(_ reference: TravelResearchReference, replyTo inputID: UUID, admission: UUID) async -> Bool {
-        guard hasScopeAuthority, activeID == inputID, activeAttemptID == admission, isWorking,
+        guard researchAdmission(for: inputID) == admission,
               let index = entries.firstIndex(where: { $0.id == inputID && $0.role == .user }) else { return false }
         let neutral = NSLocalizedString("travel.chat.retained", value: "研究任务已保留，可在卡片中查看进展和修改草稿。", comment: "Scoped research summary")
         if let response = entries.firstIndex(where: { $0.replyToID == inputID }) {
@@ -242,7 +242,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
         } else {
             entries.insert(.init(role: .companion, text: neutral, status: .delivered, researchReference: reference, replyToID: inputID), at: index + 1)
         }
-        return await persistAsynchronously()
+        let saved = await persistAsynchronously()
+        return saved && researchAdmission(for: inputID) == admission
     }
 
     func configureResearch(responder: @escaping ([CompanionHomeEntry], CompanionHomeSearchArea?) async throws -> TravelResearchReference?, forget: @escaping () throws -> Void) {

@@ -29,7 +29,7 @@ public final class ForgetMeService {
     private var modelContainer: ModelContainer?
     /// Internal seam for isolated tests; production uses the device singleton.
     var memoryProvider: any AgentMemoryProviding = DeviceAgentMemoryStore.shared
-    var clearAccountMemory: () -> Bool = ForgetMeService.clearCurrentAccountMemory
+    var clearAccountMemory: @MainActor () -> Bool = ForgetMeService.clearCurrentAccountMemory
 
     static func clearCurrentAccountMemory() -> Bool {
         let account = EmailAccountService.shared

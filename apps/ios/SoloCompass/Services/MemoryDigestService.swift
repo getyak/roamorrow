@@ -62,7 +62,7 @@ public final class MemoryDigestService {
     private var modelContainer: ModelContainer?
     /// Internal seam keeps in-memory SwiftData tests from touching app memory.
     var memoryProvider: any AgentMemoryProviding = DeviceAgentMemoryStore.shared
-    var clearAccountMemory: () -> Bool = ForgetMeService.clearCurrentAccountMemory
+    var clearAccountMemory: @MainActor () -> Bool = ForgetMeService.clearCurrentAccountMemory
 
     private let log = OSLog(subsystem: "com.solocompass.app", category: "MemoryDigest")
 

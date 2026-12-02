@@ -132,7 +132,14 @@ import Observation
         let pausedForReset = Task { await resetStore.send(text: "question before memory reset") }
         for _ in 0..<200 where !entered { try await Task.sleep(for: .milliseconds(10)) }
         require(entered, "the turn paused before model delivery")
+        let researchInput = resetStore.entries.last?.id
+        let oldAdmission = researchInput.flatMap { resetStore.researchAdmission(for: $0) }
         require(afterForget.forgetAll(), "owner clears memory while a turn is waiting")
+        if let researchInput, let oldAdmission {
+            let retained = await resetStore.retainResearchCard(.init(taskID: UUID(), scopeRef: ownerA.reference),
+                replyTo: researchInput, admission: oldAdmission)
+            require(!retained, "a research card cannot attach using a pre-reset admission")
+        } else { require(false, "the held turn had a research admission before the reset") }
         releaseReset.finish()
         await pausedForReset.value
         require(!resetStore.isWorking && !resetStore.entries.contains { $0.role == .companion },
