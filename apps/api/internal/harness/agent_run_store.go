@@ -41,6 +41,7 @@ type agentRun struct {
 type claimedAgentRun struct {
 	key               agentRunKey
 	message           string
+	createdAt         time.Time
 	checkpoint        []byte
 	attempt           int
 	reconnectPossible bool
@@ -221,10 +222,10 @@ func (s *agentRunStore) claim(ctx context.Context, now time.Time) (*claimedAgent
 	    checkpoint_enc=CASE WHEN c.reconnected THEN NULL ELSE j.checkpoint_enc END,
 	    tool_calls=CASE WHEN c.reconnected THEN 0 ELSE j.tool_calls END
 	FROM candidate c WHERE (j.owner_id,j.conversation_id,j.id)=(c.owner_id,c.conversation_id,c.id)
-	RETURNING j.owner_id, j.conversation_id, j.id, j.attempts, j.message_enc,
+	RETURNING j.owner_id, j.conversation_id, j.id, j.attempts, j.message_enc, j.created_at,
 	          j.checkpoint_enc, j.google_account IS NOT NULL`,
 		now, maxAgentRunAttempts, now.Add(agentRunLease)).Scan(&run.key.owner, &run.key.conversation,
-		&run.key.id, &run.attempt, &sealed, &checkpoint, &run.reconnectPossible)
+		&run.key.id, &run.attempt, &sealed, &run.createdAt, &checkpoint, &run.reconnectPossible)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

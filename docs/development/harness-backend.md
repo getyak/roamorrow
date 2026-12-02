@@ -366,11 +366,21 @@ request can use automatic reconnect.
 
 Two bounded server workers claim runs using PostgreSQL. A claim has a time limit and an
 attempt number. The next claim can reuse recorded read receipts after interruption.
-Completed reads are not dispatched again under the same grant. Reconnect re-plans reads
-under the verified replacement grant. Progress reflects the recorded execution phase and
-tool call count. App relaunch reloads the same recent conversation, and open views refresh
-automatically. Only this account-source conversation uses the durable server worker.
+On recovery, the worker rechecks the grant and reuses completed reads. Calendar and
+mail receipts expire after five minutes. The worker refreshes reads that may expire
+during the attempt. It preserves the original time reference for date filters and
+uses the remaining tool budget after unfinished steps. If a refresh fails, the answer
+excludes the expired data.
+Reconnect re-plans reads under the verified replacement grant. Progress reflects the
+recorded execution phase and tool call count. App relaunch reloads the same recent
+conversation, and open views refresh automatically. The account-source conversation
+uses this worker.
 
 For long-task evidence use the isolated PostgreSQL tests in
-[agent_runs_test.go](../../apps/api/internal/harness/agent_runs_test.go) and the
-[36-scenario acceptance catalog](../../scripts/evals/agent-harness/README.md).
+[agent_runs_test.go](../../apps/api/internal/harness/agent_runs_test.go). The
+[worker recovery test](../../apps/api/internal/harness/agent_runs_restart_test.go)
+terminates a separate worker process during synthesis and checks delivery through
+HTTP after a replacement worker reclaims the run. It uses a loopback database and
+synthetic model and calendar inputs. The
+[36-scenario acceptance catalog](../../scripts/evals/agent-harness/README.md)
+describes the full device and provider acceptance.

@@ -168,7 +168,11 @@ func (a *AccountState) initialize() {
 		if proposal.Calendar == nil {
 			continue
 		}
-		for _, item := range op.Items {
+		for i, item := range op.Items {
+			// Older reconciliation receipts could retain the original timeout.
+			if item.State == "succeeded" && item.ReadbackStatus == "verified" {
+				op.Items[i].ErrorCode = ""
+			}
 			if item.Change.Action != "create" {
 				continue
 			}

@@ -431,6 +431,61 @@ func TestChatRestartsFromSavedEvidenceWithoutRepeatingRead(t *testing.T) {
 	}
 }
 
+func TestChatRecoveryExcludesExpiredEvidenceWithoutSuccessfulRefresh(t *testing.T) {
+	h := newTestHarness(t)
+	id := chatTestOwner(t, h)
+	h.seedTokens(t, id.ID, []string{ScopeCalendarReadonly})
+	now := time.Now().UTC()
+	h.srv.now = func() time.Time { return now }
+	h.google.events = []CalendarEvent{{Summary: "Expired calendar result"}}
+	h.model.steps = []ChatResponse{{ToolCalls: []ToolCallReq{
+		plannedTool("list_calendar_events", "{}"),
+		plannedTool("get_traveler_profile", "{}"),
+	}}}
+	const question = "Check my calendar and profile"
+	stop := errors.New("worker interrupted after calendar read")
+	var saved chatCheckpoint
+	_, err := h.srv.runChatResumable(context.Background(), id, question, nil, func(state chatCheckpoint) error {
+		saved = state
+		if len(state.Receipts) == 1 {
+			return stop
+		}
+		return nil
+	})
+	if !errors.Is(err, stop) || len(saved.Receipts) != 1 {
+		t.Fatalf("initial execution did not persist the first receipt: %v", err)
+	}
+
+	now = now.Add(chatProviderEvidenceTTL)
+	h.google.eventsErr = errProvider
+	for _, tc := range []struct {
+		name       string
+		dispatches int
+		issue      string
+	}{
+		{"refresh_unavailable", saved.ToolDispatches, "provider_unavailable"},
+		{"unfinished_read_uses_last_call", MaxToolCallsPerChat - 1, "tool_call_limit_reached"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prior := saved
+			prior.ToolDispatches = tc.dispatches
+			h.srv.deepseek = chatModelFunc(func(_ context.Context, req ChatRequest) (ChatResponse, error) {
+				payload := req.Messages[1].Content
+				if strings.Contains(payload, "Expired calendar result") || !strings.Contains(payload, "Lisbon") ||
+					!strings.Contains(payload, tc.issue) {
+					t.Fatal("synthesis did not receive the independent evidence and refresh error")
+				}
+				return ChatResponse{Content: "I confirmed Lisbon. The calendar was unavailable."}, nil
+			})
+			result, err := h.srv.runChatResumable(context.Background(), id, question, &prior, nil)
+			if err != nil || !slices.Equal(result.Reply.Sources, []string{"traveler_profile"}) ||
+				!slices.Equal(result.Issues, []chatIssue{{Tool: "list_calendar_events", Code: tc.issue}}) {
+				t.Fatalf("expired evidence was treated as current or independent work was lost: %+v, %v", result, err)
+			}
+		})
+	}
+}
+
 func TestChatDisconnectionDuringSynthesisPreventsDelivery(t *testing.T) {
 	h := newTestHarness(t)
 	id := chatTestOwner(t, h)

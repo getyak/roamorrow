@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func googleFixture(t *testing.T, handler http.HandlerFunc) *GoogleCalendarProvider {
@@ -95,6 +98,67 @@ func TestGoogleA33CreatedEventIsVerifiedThroughRealAdapterReadback(t *testing.T)
 	op, err := s.ConfirmCalendar(context.Background(), "verified-owner", ConfirmRequest{ProposalID: proposal.ID, Digest: proposal.Digest, IdempotencyKey: "confirm"})
 	if err != nil || op.State != "succeeded" || op.ReadbackStatus != "verified" || writes != 1 {
 		t.Fatalf("real HTTP adapter could not verify its own create: %+v %v", op, err)
+	}
+}
+
+func TestGoogleCalendarCreateTimeoutReconcilesSameEventWithoutRetryingWrite(t *testing.T) {
+	var mu sync.Mutex
+	events := map[string]googleEvent{}
+	writes := 0
+	p := googleFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			var event googleEvent
+			if json.NewDecoder(r.Body).Decode(&event) != nil || event.ID == "" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			event.ETag = "calendar-readback-v1"
+			mu.Lock()
+			events[event.ID] = event
+			writes++
+			mu.Unlock()
+			<-r.Context().Done()
+			return
+		}
+		mu.Lock()
+		event, found := events[path.Base(r.URL.Path)]
+		mu.Unlock()
+		if !found {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(event)
+	})
+	p.client.Timeout = 300 * time.Millisecond
+	s, _ := testService()
+	s.calendar = p
+	ctx := context.Background()
+	const owner = "verified-owner"
+	proposal := previewTestCalendar(t, s, owner, calendarFixture(), "preview")
+	request := ConfirmRequest{ProposalID: proposal.ID, Digest: proposal.Digest, IdempotencyKey: "confirm"}
+	first, err := s.ConfirmCalendar(ctx, owner, request)
+	if err != nil || first.State != "uncertain" || first.ReadbackStatus != "pending" {
+		t.Fatalf("confirmation before readback: %+v %v", first, err)
+	}
+	retry, err := s.ConfirmCalendar(ctx, owner, request)
+	if err != nil || retry.ID != first.ID || retry.State != "uncertain" {
+		t.Fatalf("retry changed the uncertain operation: %+v %v", retry, err)
+	}
+	p.client.Timeout = 5 * time.Second
+	recovered, err := s.Reconcile(ctx, owner, first.ID)
+	if err != nil || recovered.ID != first.ID || recovered.State != "succeeded" ||
+		recovered.ReadbackStatus != "verified" || len(recovered.Items) != 1 ||
+		recovered.Items[0].ErrorCode != "" || recovered.Items[0].ProviderVersion != "calendar-readback-v1" {
+		t.Fatalf("recovery did not replace the timeout with a verified receipt: %+v %v", recovered, err)
+	}
+	stored, err := s.GetOperation(ctx, owner, first.ID)
+	if err != nil || stored.State != "succeeded" || len(stored.Items) != 1 || stored.Items[0].ErrorCode != "" {
+		t.Fatalf("stored receipt still reports a failure: %+v %v", stored, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(events) != 1 || writes != 1 || events[recovered.Items[0].EventRef].ID == "" {
+		t.Fatalf("expected one provider write and event, got %d writes and %d events", writes, len(events))
 	}
 }
 

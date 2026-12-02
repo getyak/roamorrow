@@ -40,6 +40,14 @@ type toolEnv struct {
 	ident            Identity
 	forModel         bool   // true when results feed a DeepSeek model request
 	googleGeneration *int64 // optional planned connection, fixed before reading evidence
+	referenceAt      time.Time
+}
+
+func (e *toolEnv) referenceTime() time.Time {
+	if e.referenceAt.IsZero() {
+		return e.s.now().UTC()
+	}
+	return e.referenceAt
 }
 
 type toolDef struct {
@@ -210,7 +218,7 @@ var toolListCalendarEvents = &toolDef{
 		if err != nil {
 			return toolErr(err.Error()), nil
 		}
-		from := e.s.now().UTC()
+		from := e.referenceTime()
 		to := from.AddDate(0, 0, calendarWindowDays)
 		events, err := e.s.google.ListCalendarEvents(ctx, tok, from, to)
 		if err != nil {
@@ -246,7 +254,7 @@ var toolSearchTravelMail = &toolDef{
 		if err != nil {
 			return toolErr(err.Error()), nil
 		}
-		after := e.s.now().UTC().AddDate(0, 0, -mailWindowDays)
+		after := e.referenceTime().AddDate(0, 0, -mailWindowDays)
 		msgs, partial, err := e.s.google.SearchTravelMail(ctx, tok, query, after)
 		if err != nil {
 			return e.googleReadError(err), nil

@@ -222,7 +222,7 @@ func (s *Server) RunAgentChats(ctx context.Context) {
 func (s *Server) processAgentChat(lifetime context.Context, run claimedAgentRun) {
 	ctx, cancel := context.WithTimeout(lifetime, 115*time.Second)
 	defer cancel()
-	var prior *chatCheckpoint
+	prior := &chatCheckpoint{ToolCalls: []ChatTrace{}, Sources: []string{}}
 	if len(run.checkpoint) > 0 {
 		if json.Unmarshal(run.checkpoint, &prior) != nil || prior == nil ||
 			len(prior.Receipts) > len(prior.Plan) || prior.ModelRounds > MaxChatRounds ||
@@ -231,6 +231,7 @@ func (s *Server) processAgentChat(lifetime context.Context, run claimedAgentRun)
 			return
 		}
 	}
+	prior.ReferenceAt = run.createdAt.UTC()
 	// Recheck the persistent claim while a model/provider round is outstanding.
 	// Save and finish independently enforce the claim at the write boundary.
 	watchDone := make(chan struct{})
