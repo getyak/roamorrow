@@ -99,6 +99,31 @@ final class LegacyAgentRecoveryTests: XCTestCase {
         XCTAssertEqual(history.recentSessions().map(\.id), ["unowned"])
     }
 
+    func testDisablingSyncDuringVoiceToolPreventsAnotherModelRound() async throws {
+        let value = try orchestrator(history: store())
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("voice-opt-out-\(UUID())")
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let memory = AccountAgentMemoryStore(directory: directory)
+        let owner = UUID()
+        var syncEnabled = true
+        memory.configure(owner: { owner }, isEnabled: { _ in syncEnabled }) { _, _ in throw CancellationError() }
+        value.deviceMemory = memory
+        var calls = 0
+        value.responseProvider = { _, _ in
+            calls += 1
+            if calls > 1 { XCTFail("An old tool result must not reach the model after opt-out") }
+            return .init(content: nil, toolCalls: [.init(id: "test-details", name: "show_details", argumentsJSON: "{}")])
+        }
+        value.toolExecutionProvider = { _ in
+            XCTAssertTrue(memory.setSyncEnabled(false, for: owner, writePreference: { enabled, _ in syncEnabled = enabled }))
+            return (#"{"text":"Old tool evidence"}"#, nil)
+        }
+        XCTAssertEqual(value.handleTextInput("Look up the place details"), .accepted)
+        await value.waitForCurrentTurn()
+        XCTAssertEqual(calls, 1)
+        XCTAssertFalse(value.session.transcript.contains { $0.content?.contains("Old tool evidence") == true })
+    }
+
     func testFailedSaveRestoresPriorSessionWithoutRollingBackOtherChanges() throws {
         var fail = false
         let container = try ModelContainer(

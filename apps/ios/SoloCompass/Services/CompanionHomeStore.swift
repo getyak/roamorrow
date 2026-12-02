@@ -194,7 +194,10 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     func researchAdmission(for inputID: UUID) -> UUID? {
-        hasTurnAuthority && activeID == inputID && isWorking ? activeAttemptID : nil
+        guard hasTurnAuthority, activeID == inputID, isWorking,
+              let input = entries.first(where: { $0.id == inputID && $0.role == .user }),
+              memory.permitsRead(for: agentSession, admittedAt: input.memoryEpoch) else { return nil }
+        return activeAttemptID
     }
 
     func savedDialogue(id: UUID) -> AgentMemoryRecall? {

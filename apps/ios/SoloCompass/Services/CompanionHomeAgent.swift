@@ -289,7 +289,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             return .init(text: AgentMemoryCommand.message(for: change, result: result))
         }
         let cutoff = memoryContext.historyCutoff ?? .distantPast
-        if let input, input.createdAt <= cutoff {
+        if let input, input.createdAt <= cutoff || !memory.permitsRead(for: session, admittedAt: input.memoryEpoch) {
             return .init(text: NSLocalizedString("companion.memory.contextChanged",
                 value: "本机记忆已更新。请重新发送这条问题，使用现在的上下文。",
                 comment: "User asks to replay a turn admitted before memory deletion"))
@@ -478,7 +478,8 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         var allowedNames: Set<String> = routeEnabled ? ["search_places", CompanionCurrentLocationRoute.tool.name]
             : nearby != nil || requestsMap ? ["search_places"] : Self.standardToolNames
         var tools = toolRouter == nil && toolExecutor == nil ? [] : VoiceAgentToolRouter.allTools.filter { allowedNames.contains($0.name) }
-        if journalStore != nil, privateRecall != nil {
+        if journalStore != nil, privateRecall != nil,
+           memory.permitsRead(for: session, admittedAt: currentUser.memoryEpoch) {
             allowedNames = [AgentPrivateRecall.tool.name]
             tools = [AgentPrivateRecall.tool]
         }
@@ -1259,7 +1260,9 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                              isMemoryCurrent: @MainActor @escaping () -> Bool) async throws -> ([String], [String]) {
         guard let journalStore else { throw Failure.checkpointUnavailable }
         try checkScopeAuthority()
-        guard invocationID == invocation, journalStore.agentSession == turn.session else { throw CancellationError() }
+        guard invocationID == invocation, journalStore.agentSession == turn.session, isMemoryCurrent() else {
+            throw CancellationError()
+        }
         // Pre-runtime pending plans have no resolved arguments. Capture and persist
         // the authorized execution input before the shared executor claims the call.
         let persistedCalls = journalStore.toolBatches(for: turn).first(where: { $0.id == batch.id })?.calls ?? []
@@ -1430,6 +1433,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         var placeIDs: [String] = []
         for completed in results {
             try checkScopeAuthority()
+            guard isMemoryCurrent() else { throw CancellationError() }
             guard let savedResult = completed.resultJSON else { throw Failure.checkpointUnavailable }
             guard canReadOriginalMemory else {
                 messages.append(.init(role: .tool, content: AgentMemoryContext.unavailableReceipt,
@@ -1441,7 +1445,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                 let context = memory.context(for: turn.session)
                 guard completed.state == .completed,
                       let input = journalStore.entries.first(where: { $0.id == turn.turnID && $0.role == .user }),
-                      input.memoryEpoch == context.epoch,
+                      memory.permitsRead(for: turn.session, admittedAt: input.memoryEpoch),
                       let authorized = Self.privateRecallAuthorization(input) else {
                     messages.append(.init(role: .tool, content: #"{"ok":false,"outcome":"fatal","reason":"dependency_unavailable","hint":"The original local-record authority is no longer available."}"#,
                                           toolCallId: completed.id, name: completed.name))
@@ -1458,6 +1462,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             if completed.name == Self.followUpTool.name {
                 let displayResult = await journalStore.reminderToolResult(json)
                 try checkScopeAuthority()
+                guard isMemoryCurrent() else { throw CancellationError() }
                 messages.append(.init(role: .tool, content: displayResult, toolCallId: completed.id, name: completed.name))
                 continue
             }

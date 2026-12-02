@@ -749,6 +749,8 @@ public final class AIService {
 
         let callStart = CFAbsoluteTimeGetCurrent()
         let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
+        if let isCurrent, await !isCurrent() { throw CancellationError() }
         let latencyMs = Int((CFAbsoluteTimeGetCurrent() - callStart) * 1000)
         guard let http = response as? HTTPURLResponse else {
             throw AIError.requestFailed(status: 0, body: "no response")

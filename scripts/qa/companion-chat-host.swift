@@ -46,8 +46,6 @@ import Observation
     @MainActor final class Agent: CompanionHomeResponding {
         var calls = 0
         var heardAudio: String?
-        var observedEntries: [CompanionHomeEntry] = []
-        var reply = "A controlled reply"
         var onResponse: (() -> Void)?
         var beforeResponse: (() async -> Void)?
         var response = CompanionHomeAgentResult(text: "A controlled reply")
