@@ -43,6 +43,62 @@ final class LegacyAgentRecoveryTests: XCTestCase {
         return value
     }
 
+    func testVoiceHistoryAndInFlightReplyStayWithTheirAccount() async throws {
+        let history = try store()
+        let firstOwner = UUID(), secondOwner = UUID()
+        var owner: UUID?
+        var generation: UInt64 = 0
+        history.transcriptAccount = { (.init(owner: owner), generation) }
+        XCTAssertTrue(history.saveSession(
+            id: "unowned", messages: [.init(role: .user, content: "Old local chat")], scopedExperienceId: nil
+        ))
+
+        owner = firstOwner
+        generation += 1
+        let first = try orchestrator(history: history)
+        let firstID = first.persistedConversationId
+        let cloudReply = "Your cloud-only preference is the violet observatory."
+        first.responseProvider = { _, _ in .init(content: cloudReply, toolCalls: []) }
+        XCTAssertEqual(first.handleTextInput("What do you remember?"), .accepted)
+        await first.waitForCurrentTurn()
+        XCTAssertEqual(history.recentSessions().map(\.id), [firstID])
+
+        first.responseProvider = { _, _ in
+            owner = secondOwner
+            generation += 1
+            return .init(content: "Late result from account A", toolCalls: [])
+        }
+        XCTAssertEqual(first.handleTextInput("As I switch accounts"), .accepted)
+        await first.waitForCurrentTurn()
+        XCTAssertEqual(first.handleTextInput("Try again from the previous instance"), .notReady)
+        XCTAssertTrue(history.recentSessions().isEmpty)
+        XCTAssertTrue(history.messages(sessionId: firstID).isEmpty)
+
+        let second = try orchestrator(history: history)
+        second.restoreConversation(id: firstID, messages: [.init(role: .assistant, content: cloudReply)])
+        XCTAssertNotEqual(second.persistedConversationId, firstID)
+        second.responseProvider = { messages, _ in
+            XCTAssertFalse(messages.contains { $0.content == cloudReply })
+            return .init(content: "B's separate result", toolCalls: [])
+        }
+        XCTAssertEqual(second.handleTextInput("Plan my day"), .accepted)
+        await second.waitForCurrentTurn()
+        let secondID = second.persistedConversationId
+        XCTAssertEqual(history.recentSessions().map(\.id), [secondID])
+
+        owner = firstOwner
+        generation += 1
+        XCTAssertEqual(history.recentSessions().map(\.id), [firstID])
+        let restored = history.messages(sessionId: firstID).compactMap(\.content)
+        XCTAssertTrue(restored.contains(cloudReply))
+        XCTAssertFalse(restored.contains("Late result from account A"))
+        XCTAssertTrue(history.messages(sessionId: secondID).isEmpty)
+
+        owner = nil
+        generation += 1
+        XCTAssertEqual(history.recentSessions().map(\.id), ["unowned"])
+    }
+
     func testFailedSaveRestoresPriorSessionWithoutRollingBackOtherChanges() throws {
         var fail = false
         let container = try ModelContainer(

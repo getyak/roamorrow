@@ -251,9 +251,11 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
     }
 
     func respond(to entries: [CompanionHomeEntry]) async throws -> CompanionHomeAgentResult {
+        guard journalStore?.isTranscriptAccountCurrent != false else { throw CancellationError() }
         let input = entries.last { $0.role == .user }
         let explicitLocation = input.map(Self.explicitlyUsesLocation) == true
         if !explicitLocation, let researchResponder, let reference = try await researchResponder(entries, searchArea?()) {
+            guard journalStore?.isTranscriptAccountCurrent != false else { throw CancellationError() }
             return .init(text: NSLocalizedString("travel.chat.retained", value: "资料与研究进展已保留，可以在卡片中查看和修改行程草稿。", comment: "Scoped research summary"), researchReference: reference)
         }
         let invocation = UUID()
@@ -288,8 +290,9 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         let session = journalStore?.agentSession ?? AgentSessionDescriptor(id: "companion-home", scope: "global")
         let turn = AgentTurnIdentity(session: session, turnID: currentUser.id)
         let currentMemoryEpoch = memory.context(for: session).epoch
-        let isMemoryCurrent: @MainActor () -> Bool = {
-            self.memory.permitsRead(for: session, admittedAt: currentMemoryEpoch)
+        let isMemoryCurrent: @MainActor @Sendable () -> Bool = {
+            self.journalStore?.isTranscriptAccountCurrent != false
+                && self.memory.permitsRead(for: session, admittedAt: currentMemoryEpoch)
         }
         let journal = journalStore?.toolBatches(for: turn) ?? []
         let addressStartsWalking = !explicitLocation && CompanionNearbySearch.Constraints(intentText).excludesYesterdayVisits
@@ -444,7 +447,10 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             let response: AIService.AgentResponse
             reportProgress?(.thinking)
             if let messageSender { response = try await messageSender(messages, requestTools) }
-            else { response = try await aiService.sendAgentMessage(messages: messages, tools: requestTools) }
+            else {
+                response = try await aiService.sendAgentMessage(messages: messages, tools: requestTools,
+                                                                isCurrent: isMemoryCurrent)
+            }
             try Task.checkCancellation()
             guard invocationID == invocation, isMemoryCurrent() else { throw CancellationError() }
             guard isSearchCurrent(nearby, map: map) else {

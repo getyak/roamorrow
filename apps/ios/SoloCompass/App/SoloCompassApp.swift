@@ -199,6 +199,7 @@ struct SoloCompassApp: App {
                 else if FeatureFlags.lifeStudio { StudioHomeView() }
                 else { TodayContainer() }
             }
+                .id(memoryAccount.identityGeneration)
                 .modifier(FootprintSession(ready: firstLaunchCover == nil && TermsConsentSheet.hasAccepted && preferences.hasCompletedOnboarding))
                 .environment(locationService)
                 .environment(experienceService)

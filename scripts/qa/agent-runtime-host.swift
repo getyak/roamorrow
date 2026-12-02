@@ -472,7 +472,8 @@ struct AgentRuntimeHost {
         let accounts = AccountAgentMemoryStore(directory: accountDirectory)
         let firstOwner = UUID()
         var owner: UUID?
-        accounts.configure(owner: { owner }, isEnabled: { _ in false }) { _, _ in throw Failure.expected }
+        var syncEnabled = false
+        accounts.configure(owner: { owner }, isEnabled: { _ in syncEnabled }) { _, _ in throw Failure.expected }
         let session = AgentSessionDescriptor(id: "first", scope: "global")
         func turn(epoch: UUID, text: String) -> AgentCompletedTurn {
             .init(identity: .init(session: session, turnID: UUID()), userText: text,
@@ -501,6 +502,18 @@ struct AgentRuntimeHost {
         owner = firstOwner
         try check(accounts.context(for: session).records.map(\.identity) == [accountTurn.identity],
                   "returning to the first account restores only its memory")
+        syncEnabled = true
+        let admittedWhileSyncing = accounts.context(for: session).epoch
+        try check(accounts.setSyncEnabled(false, for: firstOwner, writePreference: { enabled, _ in syncEnabled = enabled }),
+                  "switching sync off succeeds once the admission boundary is written")
+        try check(!accounts.permitsRead(for: session, admittedAt: admittedWhileSyncing),
+                  "switching sync off rejects recalled results admitted before opt-out")
+        let reopenedAfterOptOut = AccountAgentMemoryStore(directory: accountDirectory)
+        reopenedAfterOptOut.configure(owner: { owner }, isEnabled: { _ in syncEnabled }) { _, _ in throw Failure.expected }
+        try check(!reopenedAfterOptOut.permitsRead(for: session, admittedAt: admittedWhileSyncing),
+                  "the pre-opt-out admission is denied after relaunch")
+        try check(accounts.context(for: session).records.map(\.identity) == [accountTurn.identity],
+                  "switching sync off preserves the account's locally recorded memory")
 
         let deviceAURL = root.appendingPathComponent("device-a.json")
         let deviceA = DeviceAgentMemoryStore(fileURL: deviceAURL)

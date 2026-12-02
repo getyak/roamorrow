@@ -79,6 +79,32 @@ extension AgentMemoryProviding {
     }
 }
 
+/// A device-local transcript namespace. Unowned records retain their legacy
+/// identity and location and are available only in the signed-out namespace.
+struct AgentTranscriptScope: Equatable {
+    let owner: UUID?
+    private static let accountPrefix = "account:"
+
+    var sessionPrefix: String {
+        Self.accountPrefix + (owner.map { $0.uuidString.lowercased() + ":" } ?? "")
+    }
+
+    func ownsSession(_ sessionID: String) -> Bool {
+        owner == nil ? !sessionID.hasPrefix(sessionPrefix) : sessionID.hasPrefix(sessionPrefix)
+    }
+
+    func newSessionID() -> String {
+        owner == nil ? UUID().uuidString : sessionPrefix + UUID().uuidString
+    }
+
+    func companionSnapshotURL(unowned: URL) -> URL {
+        guard let owner else { return unowned }
+        return unowned.deletingLastPathComponent().appendingPathComponent("Accounts", isDirectory: true)
+            .appendingPathComponent(owner.uuidString.lowercased(), isDirectory: true)
+            .appendingPathComponent(unowned.lastPathComponent)
+    }
+}
+
 /// Bounded, device-local evidence from successfully persisted final turns.
 /// Account Harness profiles, prompts and tool payloads have no ingestion API.
 @MainActor
@@ -93,7 +119,7 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
         let userText: String
         let assistantText: String
         let cityCode: String?
-        let memoryEpoch: UUID?
+        var memoryEpoch: UUID?
         var cloudGeneration: UUID?
         var needsUpload: Bool?
 
@@ -246,6 +272,17 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
     func persistAdmissionEpochIfNeeded() {
         guard isAvailable, revision == 0, !FileManager.default.fileExists(atPath: fileURL.path) else { return }
         _ = persist(records)
+    }
+
+    func invalidateAdmissions() -> Bool {
+        guard isAvailable else { return true }
+        let epoch = UUID()
+        let retained = records.map { record in
+            var record = record
+            record.memoryEpoch = epoch
+            return record
+        }
+        return persist(retained, globalEpoch: epoch, sessionEpochs: [:])
     }
 
     func eraseDeletedAccount() -> Bool {
@@ -522,6 +559,17 @@ final class AccountAgentMemoryStore: AgentMemoryProviding {
         refresh()
     }
 
+    func setSyncEnabled(_ enabled: Bool, for owner: UUID,
+                        writePreference: (Bool, UUID) -> Void = { AgentMemorySyncPreference.setEnabled($0, for: $1) }) -> Bool {
+        guard self.owner() == owner else { return false }
+        let selected = store
+        guard selected.syncEnabled != enabled else { return true }
+        guard enabled || selected.invalidateAdmissions() else { return false }
+        writePreference(enabled, owner)
+        accountStateChanged()
+        return true
+    }
+
     func discardDeletedAccount(_ owner: UUID) {
         guard self.owner() == owner else { return }
         task?.cancel()
@@ -551,6 +599,8 @@ final class AccountAgentMemoryStore: AgentMemoryProviding {
             let reply: AgentMemoryCloudResponse
             do { reply = try await exchange(owner, request) }
             catch AgentMemoryCloudFailure.accountDeleting {
+                guard !Task.isCancelled, self.owner() == owner, self.store === selected,
+                      selected.syncEnabled == wasEnabled else { return }
                 self.discardDeletedAccount(owner)
                 return
             } catch { return }

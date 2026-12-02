@@ -526,10 +526,8 @@ public struct SettingsView: View {
                     Toggle(isOn: Binding(
                         get: { agentMemorySyncEnabled },
                         set: { enabled in
-                            guard account.identity.flatMap({ UUID(uuidString: $0.userID) }) == owner else { return }
-                            AgentMemorySyncPreference.setEnabled(enabled, for: owner)
+                            guard DeviceAgentMemoryStore.shared.setSyncEnabled(enabled, for: owner) else { return }
                             agentMemorySyncEnabled = enabled
-                            DeviceAgentMemoryStore.shared.accountStateChanged()
                         }
                     )) {
                         Text(NSLocalizedString("settings.agentMemorySync", comment: "Agent memory sync toggle"))
