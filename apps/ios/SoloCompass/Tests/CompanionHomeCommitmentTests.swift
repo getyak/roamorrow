@@ -106,7 +106,7 @@ final class CompanionHomeCommitmentTests: XCTestCase {
             return XCTFail("Live reminder verification needs the isolated com.solocompass.reminder-qa app")
         }
         let center = UNUserNotificationCenter.current()
-        let authorized = try await center.requestAuthorization(options: [.provisional])
+        let authorized = try await center.requestAuthorization(options: [.alert, .sound, .provisional])
         XCTAssertTrue(authorized)
         let previousDelegate = center.delegate
         let store = CompanionHomeStore(url: location())
