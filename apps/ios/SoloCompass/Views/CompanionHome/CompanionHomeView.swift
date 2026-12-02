@@ -478,6 +478,7 @@ struct CompanionHomeView: View {
 
     private func configureResearchService() {
         TravelResearchService.shared.configure(aiService: aiService)
+        let ownerRef = TravelResearchService.shared.currentScope.reference
         store.configureResearch(responder: { [weak store] entries, area in
             guard let store, let input = entries.last(where: { $0.role == .user }), let admission = store.researchAdmission(for: input.id) else { throw CancellationError() }
             return try await TravelResearchService.shared.respond(entries: entries, area: area, progress: { _ in }, locationHint: {
@@ -488,7 +489,7 @@ struct CompanionHomeView: View {
                 onAccepted: { [weak store] reference in
                     guard await store?.retainResearchCard(reference, replyTo: input.id, admission: admission) == true else { throw CancellationError() }
                 })
-        }, forget: { try TravelResearchService.shared.forgetAll() })
+        }, forget: { try TravelResearchService.shared.forgetLocalWorkspace(expectedOwnerRef: ownerRef) })
     }
 
     private func configureStore() {
