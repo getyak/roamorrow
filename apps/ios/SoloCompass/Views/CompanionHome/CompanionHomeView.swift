@@ -141,14 +141,10 @@ struct CompanionHomeView: View {
         .task {
             guard store.hasScopeAuthority else { return }
             TravelResearchService.shared.setForeground(true)
+            let shouldConfigure = !didConfigure
+            if shouldConfigure { configureStore() }
             await routeSession.refresh(experiences: experiences.allExperiences)
-            guard store.hasScopeAuthority, !didConfigure else { return }
-            didConfigure = true
-            store.configure(aiService: aiService, experienceService: experiences)
-            let transcriber = messageTranscriber
-            store.configureAudioTranscription { try await transcriber.transcribe($0) }
-            configureResearchService()
-            await refreshResearchIdentity()
+            if shouldConfigure { await refreshResearchIdentity() }
         }
         .onReceive(NotificationCenter.default.publisher(for: TravelResearchService.continueInChat)) { notification in
             guard let reference = notification.object as? TravelResearchReference,
@@ -495,16 +491,21 @@ struct CompanionHomeView: View {
         }, forget: { try TravelResearchService.shared.forgetAll() })
     }
 
+    private func configureStore() {
+        guard !didConfigure else { return }
+        didConfigure = true
+        store.configure(aiService: aiService, experienceService: experiences)
+        let transcriber = messageTranscriber
+        store.configureAudioTranscription { try await transcriber.transcribe($0) }
+        configureResearchService()
+    }
+
     private func configureTools(_ model: MapViewModel) {
         guard store.hasScopeAuthority else { return }
         mapModel = model
         if !didConfigure {
-            store.configure(aiService: aiService, experienceService: experiences)
-            let transcriber = messageTranscriber
-            store.configureAudioTranscription { try await transcriber.transcribe($0) }
-            configureResearchService()
+            configureStore()
             Task { await refreshResearchIdentity() }
-            didConfigure = true
         }
         // Ordinary messages receive only an explicitly selected public city
         // center. Precise map/GPS positions enter a model turn only through the

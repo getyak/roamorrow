@@ -62,6 +62,7 @@ public final class MemoryDigestService {
     private var modelContainer: ModelContainer?
     /// Internal seam keeps in-memory SwiftData tests from touching app memory.
     var memoryProvider: any AgentMemoryProviding = DeviceAgentMemoryStore.shared
+    var clearAccountMemory: () -> Bool = ForgetMeService.clearCurrentAccountMemory
 
     private let log = OSLog(subsystem: "com.solocompass.app", category: "MemoryDigest")
 
@@ -146,9 +147,10 @@ public final class MemoryDigestService {
     public func forgetMe() -> Bool {
         Self.invalidatePendingDigests()
         let deviceMemoryCleared = memoryProvider.forgetAll()
+        let accountMemoryCleared = clearAccountMemory()
         guard let container = modelContainer else { return false }
         let context = ModelContext(container)
-        var ok = deviceMemoryCleared
+        var ok = deviceMemoryCleared && accountMemoryCleared
         do {
             let mem = try context.fetch(FetchDescriptor<AgentMemorySnapshot>())
             mem.forEach { context.delete($0) }

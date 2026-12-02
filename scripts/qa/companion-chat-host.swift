@@ -92,22 +92,32 @@ import Observation
             return
         }
         require(storeA.savedDialogue(id: aInput.id)?.assistantText == "private A prior reply", "A's memory belongs to A")
-        await storeA.send(text: "日常吃饭预算为 100 元")
-        await storeA.send(text: "以后都按 50 元以内推荐")
-        let scopedMemoryURL = file.deletingLastPathComponent().appendingPathComponent("accounts")
-            .appendingPathComponent(ownerA.reference).appendingPathComponent(file.lastPathComponent).appendingPathExtension("memory.json")
+        let scopedMemoryURL = root.appendingPathComponent("scoped-standing-memory.json")
         let scopedMemory = DeviceAgentMemoryStore(fileURL: scopedMemoryURL, accountScope: ownerA.reference)
-        require(scopedMemory.context(for: storeA.agentSession).diningBudgetCNY == 50, "A's standing budget replaces the older value")
+        let sessionA = storeA.agentSession
+        let epoch = scopedMemory.context(for: sessionA).epoch
+        let now = Date()
+        require(scopedMemory.apply(.setDiningBudgetCNY(100), turn: .init(session: sessionA, turnID: UUID()),
+            admittedAt: now, epoch: epoch) == .saved, "A can set a standing budget while signed in")
+        require(scopedMemory.apply(.setDiningBudgetCNY(50), turn: .init(session: sessionA, turnID: UUID()),
+            admittedAt: now.addingTimeInterval(1), epoch: epoch) == .saved, "A can replace the signed-in budget")
+        require(scopedMemory.context(for: sessionA).diningBudgetCNY == 50, "A's standing budget replaces the older value")
         let wrong = AgentSessionDescriptor(id: "other", scope: ownerB.reference)
         let denied = scopedMemory.context(for: wrong)
         require(!denied.isAvailable && denied.diningBudgetCNY == nil && denied.records.isEmpty, "a different account cannot read A's standing preference")
         require(scopedMemory.apply(.setDiningBudgetCNY(5), turn: .init(session: wrong, turnID: UUID()),
             admittedAt: Date(), epoch: denied.epoch) == .unavailable, "a different account cannot replace A's preference")
-        await storeA.send(text: "我住在朝霞路 12 号")
-        await storeA.send(text: "忘记我的住址")
+        require(scopedMemory.recordCompletedTurn(.init(identity: .init(session: sessionA, turnID: UUID()),
+            userText: "我住在朝霞路 12 号", assistantText: "已收到。", memoryEpoch: epoch)), "A's address was saved before deletion")
+        require(scopedMemory.apply(.forgetHomeAddress, turn: .init(session: sessionA, turnID: UUID()),
+            admittedAt: now.addingTimeInterval(2), epoch: epoch) == .saved, "A can forget the address in signed-in memory")
         let afterForget = DeviceAgentMemoryStore(fileURL: scopedMemoryURL, accountScope: ownerA.reference)
         require(afterForget.context(for: storeA.agentSession).homeAddressForgottenAt != nil, "A's address deletion reached durable memory")
         require(afterForget.context(for: storeA.agentSession).records.allSatisfy { !$0.userText.contains("朝霞路") }, "A's deleted address is absent from reopened memory")
+        require(afterForget.forgetAll(), "A can clear all account memory")
+        let afterReset = DeviceAgentMemoryStore(fileURL: scopedMemoryURL, accountScope: ownerA.reference).context(for: sessionA)
+        require(afterReset.historyCutoff != nil && afterReset.diningBudgetCNY == nil && afterReset.records.isEmpty,
+                "the account reset retains a prompt boundary after reopening")
         storeA.composerDraft = "private A draft"
         var release: CheckedContinuation<Void, Never>?
         agentA.beforeResponse = { await withCheckedContinuation { release = $0 } }

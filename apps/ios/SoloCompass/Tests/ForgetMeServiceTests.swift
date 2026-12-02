@@ -15,6 +15,7 @@ final class ForgetMeServiceTests: XCTestCase {
         let container = try ModelContainer(for: VisitRecord.self, TasteProfile.self, TimeCapsule.self,
                                            AgentMemorySnapshot.self, configurations: configuration)
         let service = ForgetMeService(modelContainer: container)
+        service.clearAccountMemory = { true }
         service.memoryProvider = memory
         let digest = MemoryDigestService(aiService: AIService(), modelContainer: container)
         digest.memoryProvider = memory

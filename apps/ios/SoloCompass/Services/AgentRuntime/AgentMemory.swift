@@ -39,6 +39,9 @@ struct AgentMemoryContext: Equatable, Sendable {
     let epoch: UUID
     var diningBudgetCNY: Int? = nil
     var homeAddressForgottenAt: Date? = nil
+    var memoryClearedAt: Date? = nil
+
+    var historyCutoff: Date? { [homeAddressForgottenAt, memoryClearedAt].compactMap { $0 }.max() }
 
     func renderStandingPreferences() -> String {
         guard isAvailable else { return "Standing preferences on this device are unavailable." }
@@ -193,6 +196,7 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
         let sessionEpochs: [String: UUID]?
         let hasGlobalDeletion: Bool?
         let standingMemory: StandingMemory?
+        let memoryClearedAtSeconds: TimeInterval?
     }
 
     private let fileURL: URL
@@ -206,6 +210,7 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
     private var hasGlobalDeletion = false
     private var hasPersistedSnapshot = false
     private var standingMemory = StandingMemory()
+    private var memoryClearedAtSeconds: TimeInterval?
     private(set) var isAvailable = true
 
     init(fileURL: URL, maxRecords: Int = 200, accountScope: String? = nil) {
@@ -231,6 +236,7 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
             sessionEpochs = snapshot.sessionEpochs ?? [:]
             hasGlobalDeletion = snapshot.hasGlobalDeletion ?? false
             standingMemory = snapshot.standingMemory ?? StandingMemory()
+            memoryClearedAtSeconds = snapshot.memoryClearedAtSeconds
             if let accountScope,
                [standingMemory.lastBudgetChange, standingMemory.lastAddressDeletion].compactMap({ $0 })
                    .contains(where: { $0.identity.session.scope != accountScope }) {
@@ -261,7 +267,7 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
                            diningBudgetCNY: isAvailable ? standingMemory.diningBudgetCNY : nil,
                            homeAddressForgottenAt: standingMemory.lastAddressDeletion.map {
                                Date(timeIntervalSince1970: $0.admittedAtSeconds)
-                           })
+                           }, memoryClearedAt: memoryClearedAtSeconds.map { Date(timeIntervalSince1970: $0) })
     }
 
     @discardableResult
@@ -363,7 +369,7 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
         // Explicit deletion can recover an unreadable/corrupt store as well.
         let sessions = Set(records.map { $0.identity.session.id }).union(observedSessionIDs)
         return persist([], tombstones: forgottenSessionIDs.union(sessions), globalEpoch: UUID(), sessionEpochs: [:],
-                       hasGlobalDeletion: true, standingMemory: StandingMemory())
+                       hasGlobalDeletion: true, standingMemory: StandingMemory(), memoryClearedAtSeconds: Date().timeIntervalSince1970)
     }
 
     private func currentEpoch(for sessionID: String) -> UUID {
@@ -377,16 +383,18 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
     private func persist(_ next: [Record], tombstones: Set<String>? = nil,
                          globalEpoch nextGlobalEpoch: UUID? = nil, sessionEpochs nextSessionEpochs: [String: UUID]? = nil,
                          hasGlobalDeletion nextHasGlobalDeletion: Bool? = nil,
-                         standingMemory nextStandingMemory: StandingMemory? = nil) -> Bool {
+                         standingMemory nextStandingMemory: StandingMemory? = nil,
+                         memoryClearedAtSeconds nextMemoryClearedAt: TimeInterval? = nil) -> Bool {
         do {
             let tombstones = tombstones ?? forgottenSessionIDs
             let epoch = nextGlobalEpoch ?? globalEpoch
             let overrides = nextSessionEpochs ?? sessionEpochs
             let deletion = nextHasGlobalDeletion ?? hasGlobalDeletion
             let preferences = nextStandingMemory ?? standingMemory
+            let cutoff = nextMemoryClearedAt ?? memoryClearedAtSeconds
             let data = try AgentRuntimeJSON.encoder().encode(Snapshot(version: 1, records: next, forgottenSessionIDs: tombstones,
                                                         globalEpoch: epoch, sessionEpochs: overrides, hasGlobalDeletion: deletion,
-                                                        standingMemory: preferences))
+                                                        standingMemory: preferences, memoryClearedAtSeconds: cutoff))
             try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             #if os(iOS)
             try data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
@@ -399,6 +407,7 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
             sessionEpochs = overrides
             hasGlobalDeletion = deletion
             standingMemory = preferences
+            memoryClearedAtSeconds = cutoff
             hasPersistedSnapshot = true
             isAvailable = true
             return true

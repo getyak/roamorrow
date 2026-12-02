@@ -136,7 +136,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
         var consumedDraftRevision: UInt64?
     }
 
-    private static weak var activeAccountStore: CompanionHomeStore?
+    private static weak var activeAccountMemory: DeviceAgentMemoryStore?
+    private static var activeMemoryReference: String?
 
     private static var deviceStorageURL: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -148,14 +149,17 @@ final class CompanionHomeStore: AgentExecutionJournal {
             .appendingPathComponent(ownerReference, isDirectory: true).appendingPathComponent(deviceURL.lastPathComponent)
     }
 
+    private static func memoryForAccount(_ reference: String) -> DeviceAgentMemoryStore {
+        if reference == activeMemoryReference, let activeAccountMemory { return activeAccountMemory }
+        let memoryURL = accountStorageURL(reference, relativeTo: deviceStorageURL).appendingPathExtension("memory.json")
+        let memory = DeviceAgentMemoryStore(fileURL: memoryURL, accountScope: reference)
+        activeMemoryReference = reference
+        activeAccountMemory = memory
+        return memory
+    }
+
     static func forgetAccountMemory(in scope: TravelScope) -> Bool {
-        guard scope.isAccount else { return true }
-        if let store = activeAccountStore, store.scope == scope, store.hasScopeAuthority {
-            return store.memory.forgetAll()
-        }
-        let memoryURL = accountStorageURL(scope.reference, relativeTo: deviceStorageURL).appendingPathExtension("memory.json")
-        guard FileManager.default.fileExists(atPath: memoryURL.path) else { return true }
-        return DeviceAgentMemoryStore(fileURL: memoryURL, accountScope: scope.reference).forgetAll()
+        !scope.isAccount || memoryForAccount(scope.reference).forgetAll()
     }
 
     init(url: URL? = nil, memory: (any AgentMemoryProviding)? = nil,
@@ -173,6 +177,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         self.memoryScope = memoryScope
         self.agentSession = .init(id: UUID().uuidString, scope: memoryScope)
         if let memory { self.memory = memory }
+        else if admitted, url == nil, let ownerReference { self.memory = Self.memoryForAccount(ownerReference) }
         else if admitted, url != nil || ownerReference != nil {
             self.memory = DeviceAgentMemoryStore(fileURL: storageURL.appendingPathExtension("memory.json"), accountScope: ownerReference)
         }
@@ -192,9 +197,6 @@ final class CompanionHomeStore: AgentExecutionJournal {
     /// instance owned by the map, so tools resolve actual visible Experience data.
     func configure(aiService: AIService, experienceService: ExperienceService) {
         guard hasScopeAuthority else { return }
-        if let scope, scope.isAccount, originalURL == Self.accountStorageURL(scope.reference, relativeTo: Self.deviceStorageURL) {
-            Self.activeAccountStore = self
-        }
         self.experienceService = experienceService
         let production = CompanionHomeAgent(aiService: aiService, experienceService: experienceService)
         production.journalStore = self
@@ -1076,14 +1078,16 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     private func restoreReminders() async {
-        guard hasScopeAuthority, !storageBlocked else { return }
+        guard hasScopeAuthority else { return }
         if scope != nil {
             await NotificationService.shared.removeCompanionRemindersOutsideScope(contains: { [weak self] id in
-                self?.commitments.contains { $0.id == id } == true
+                guard let self, !self.storageBlocked else { return false }
+                return self.commitments.contains { $0.id == id }
             }, isCurrent: { [weak self] in
-                self?.hasScopeAuthority == true && self?.storageBlocked == false
+                self?.hasScopeAuthority == true
             })
         }
+        guard hasScopeAuthority, !storageBlocked else { return }
         for item in commitments where item.reminderEnabled == true {
             _ = await scheduleReminder(item, askPermission: false)?.value
         }
