@@ -36,6 +36,7 @@ struct TestFlightUpdate: Decodable, Sendable {
     }
 }
 
+@MainActor
 enum TestFlightUpdateClient {
     private static let transport = AccountHTTP.transport()
 
