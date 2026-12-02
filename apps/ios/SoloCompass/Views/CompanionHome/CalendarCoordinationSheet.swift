@@ -26,6 +26,8 @@ struct CalendarCoordinationSheet: View {
     @State private var approval: CalendarCoordinationClient.Approval?
     @State private var hasRead = false
     @State private var hasWrite = false
+    @State private var hasAgent = false
+    @State private var agentRequest: CalendarCoordinationStatus?
     @State private var busy = false
     @State private var issue: String?
     @State private var editingRequest: Bool
@@ -111,6 +113,9 @@ struct CalendarCoordinationSheet: View {
             .sheet(isPresented: $settings, onDismiss: { run { try await reloadCurrent() } }) {
                 AccountSetupView(isSettings: true)
             }
+            .sheet(item: $agentRequest) { item in
+                CalendarCoordinationAgentSheet(requestID: item.id, api: api)
+            }
             .sheet(item: $approval) { item in
                 approvalSheet(item)
                     .interactiveDismissDisabled(busy)
@@ -138,6 +143,7 @@ struct CalendarCoordinationSheet: View {
                         guard !Task.isCancelled, before == revision, requestID == id else { continue }
                         hasRead = capabilities.read
                         hasWrite = capabilities.write
+                        hasAgent = capabilities.agent
                     }
                     if value.bothBooked || value.state == .expired || value.state == .revoked { return }
                 } catch {
@@ -269,6 +275,10 @@ struct CalendarCoordinationSheet: View {
                     run { try await api.reconcile(value); try await reloadCurrent() }
                 }
             }
+            if hasAgent && value.state != .revoked && value.state != .expired {
+                Button(calendarCoordinationText("agent.title"), systemImage: "link") { agentRequest = value }
+                    .accessibilityIdentifier("calendarCoordination.agent")
+            }
             if value.slot != nil || value.yourBooking == .booked || value.peerBooking == .booked {
                 ShareLink(item: handoffText(value)) {
                     Label(calendarCoordinationText("shareResult"), systemImage: "square.and.arrow.up")
@@ -356,6 +366,7 @@ struct CalendarCoordinationSheet: View {
         let capabilities = try await api.capabilities()
         hasRead = capabilities.read
         hasWrite = capabilities.write
+        hasAgent = capabilities.agent
     }
 
     private func run(_ action: @escaping @MainActor () async throws -> Void) {

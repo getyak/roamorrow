@@ -4116,3 +4116,14 @@
 "calendarCoordination.handoff.recipient" = "对方的日历 · %@";
 "calendarCoordination.retryCreate" = "继续创建原请求";
 "calendarCoordination.trustedInviter" = "请在确认邀请来自可信会话后共享忙闲。";
+"calendarCoordination.agent.title" = "Agent 读取权限";
+"calendarCoordination.agent.issue" = "创建临时连接";
+"calendarCoordination.agent.scope" = "让你的 Agent 读取这次协调的共同时间和双方安排状态。新连接会替换上一次连接。";
+"calendarCoordination.agent.connection" = "连接信息";
+"calendarCoordination.agent.copyToken" = "复制连接码";
+"calendarCoordination.agent.copied" = "已复制连接码";
+"calendarCoordination.agent.expired" = "连接码已过期，请创建新连接。";
+"calendarCoordination.agent.setup" = "在 AgentRoom 添加 A2A 连接，填入地址，再将连接码粘贴到 Bearer Token 字段。";
+"calendarCoordination.agent.revoke" = "撤销 Agent 访问";
+"calendarCoordination.agent.revoked" = "已撤销 Agent 访问";
+"calendarCoordination.agent.unavailable" = "暂时无法变更 Agent 访问，请重试。";

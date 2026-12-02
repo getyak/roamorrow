@@ -254,6 +254,27 @@ write. Renewable availability can revalidate the original slot after an
 expired snapshot or connection change. An expired confirmation needs a new
 preview.
 
+### Checking one coordination from an Agent
+
+In a deployment with Google Calendar configured, set
+`HARNESS_CALENDAR_AGENT_ORIGIN` to the HTTPS origin that serves the Harness API
+to enable A2A status. A member can create a per-request
+connection from the native calendar sheet with
+`POST /v1/travel/calendar/coordination/:id/agent-connection` and
+`{"allowStatus":true}`. Enter the returned card URL and bearer code in the
+trusted AgentRoom connection. Each participant issues their own code. Keep
+it in the connection's credential field. A new connection rotates only
+that member's code. It expires in at most 30 minutes and can be revoked
+with `DELETE .../:id/agent-connection`. Ending the coordination revokes
+both codes.
+
+The connector is a read-only [A2A HTTP+JSON 1.0 endpoint](https://a2a-protocol.org/latest/specification/).
+It uses the verified request bound to the code, returns the common
+slot only while current sharing permits it, and describes the two booking
+receipts separately. In an approved AgentRoom task team the second Agent
+can receive the first Agent's projected result. Calendar approval stays
+with each participant in Roamorrow.
+
 The 14-tool research catalog belongs to the native foreground host: location
 lookup/routes use its read-only adapters and research/drafts use its encrypted
 workspace. Calendar model context also requires explicit consent. The host can

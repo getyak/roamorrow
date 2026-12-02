@@ -53,16 +53,17 @@ type coordinationBookingRef struct {
 }
 
 type coordination struct {
-	ID         string                    `json:"id"`
-	Owners     [2]string                 `json:"owners"`
-	Range      CalendarRange             `json:"range"`
-	ExpiresAt  time.Time                 `json:"expiresAt"`
-	Snapshots  [2]coordinationSnapshot   `json:"snapshots"`
-	Slot       *BusyWindow               `json:"slot,omitempty"`
-	Calculated bool                      `json:"calculated"`
-	Booking    [2]coordinationBookingRef `json:"booking"`
-	Revoked    bool                      `json:"revoked"`
-	Version    uint64                    `json:"version"`
+	ID          string                    `json:"id"`
+	Owners      [2]string                 `json:"owners"`
+	Range       CalendarRange             `json:"range"`
+	ExpiresAt   time.Time                 `json:"expiresAt"`
+	Snapshots   [2]coordinationSnapshot   `json:"snapshots"`
+	Slot        *BusyWindow               `json:"slot,omitempty"`
+	Calculated  bool                      `json:"calculated"`
+	AgentGrants [2]coordinationAgentGrant `json:"agentGrants"`
+	Booking     [2]coordinationBookingRef `json:"booking"`
+	Revoked     bool                      `json:"revoked"`
+	Version     uint64                    `json:"version"`
 }
 
 func parseWindow(start, end string) (time.Time, time.Time, bool) {
@@ -331,6 +332,7 @@ func (s *Service) RevokeCoordination(ctx context.Context, owner, id string) (Coo
 		current.Revoked = true
 		current.Slot = nil
 		current.Snapshots = [2]coordinationSnapshot{}
+		current.AgentGrants = [2]coordinationAgentGrant{}
 		current.Version++
 		return nil
 	})

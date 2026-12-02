@@ -15,7 +15,7 @@ import (
 
 const ScopeCalendarEventsOwned = "https://www.googleapis.com/auth/calendar.events.owned"
 
-func (s *Server) registerTravel(r *gin.Engine) {
+func (s *Server) registerTravel(r *gin.Engine, calendarTransport http.RoundTripper) {
 	var service *travel.Service
 	if store, ok := s.store.(*PostgresStore); ok && store != nil {
 		service = travel.NewService(travel.NewPostgresStore(store.db))
@@ -41,7 +41,7 @@ func (s *Server) registerTravel(r *gin.Engine) {
 				return travel.CalendarCredential{AccessToken: token.AccessToken, GrantRevision: strconv.FormatInt(token.generation, 10), CheckScope: func(ctx context.Context) error {
 					return environment.checkGoogleReadDelivery(ctx, token.generation, scope)
 				}}, nil
-			}))
+			}, calendarTransport))
 			service.SetCalendarCoordinationGrantCheck(func(ctx context.Context, owner, revision string) error {
 				generation, err := strconv.ParseInt(revision, 10, 64)
 				if err != nil {
@@ -73,6 +73,10 @@ func (s *Server) registerTravel(r *gin.Engine) {
 	group.POST("/google/start", s.handleTravelGoogleStart)
 	group.GET("/calendar/coordination-address", s.handleCalendarAddress)
 	group.POST("/calendar/coordination-connect", s.handleCalendarCoordinationConnect)
+	if origin := footprintOAuthOrigin(s.cfg.CalendarAgentOrigin); origin != "" && service != nil && s.crypto != nil && s.google != nil {
+		s.registerCalendarAgent(r, group, service, origin)
+		handler.SetCalendarAgentAvailable()
+	}
 	serve := func(c *gin.Context) {
 		identity, ok := IdentityFrom(c)
 		if !ok {

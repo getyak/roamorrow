@@ -10,12 +10,17 @@ import (
 )
 
 type HTTP struct {
-	service *Service
-	sources *SourceReader
+	service                *Service
+	sources                *SourceReader
+	calendarAgentAvailable bool
 }
 
 func NewHTTP(service *Service, sources *SourceReader) *HTTP {
 	return &HTTP{service: service, sources: sources}
+}
+
+func (h *HTTP) SetCalendarAgentAvailable() {
+	h.calendarAgentAvailable = true
 }
 
 func decodeRequest(w http.ResponseWriter, r *http.Request, destination any) error {
@@ -78,7 +83,7 @@ func (h *HTTP) ServeOwner(w http.ResponseWriter, r *http.Request, owner string) 
 			readCalendar = h.service.calendar.CheckAccess(r.Context(), owner, false) == nil
 			writeCalendar = h.service.calendar.CheckAccess(r.Context(), owner, true) == nil
 		}
-		travelJSON(w, 200, map[string]bool{"source_read": h.sources != nil, "account_plans": h.service != nil, "calendar_read": readCalendar, "calendar_write": writeCalendar})
+		travelJSON(w, 200, map[string]bool{"source_read": h.sources != nil, "account_plans": h.service != nil, "calendar_read": readCalendar, "calendar_write": writeCalendar, "calendar_coordination_agent": h.calendarAgentAvailable})
 		return
 	}
 	if r.Method == http.MethodPost && path == "/tools/call" {

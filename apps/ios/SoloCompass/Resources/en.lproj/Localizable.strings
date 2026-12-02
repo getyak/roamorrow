@@ -4105,3 +4105,14 @@
 "calendarCoordination.handoff.recipient" = "Their calendar – %@";
 "calendarCoordination.retryCreate" = "Resume creating request";
 "calendarCoordination.trustedInviter" = "Share from an invitation you received from someone you trust.";
+"calendarCoordination.agent.title" = "Agent access";
+"calendarCoordination.agent.issue" = "Create a temporary connection";
+"calendarCoordination.agent.scope" = "Lets your Agent read the shared time and both booking states for this request. A new connection replaces the previous one.";
+"calendarCoordination.agent.connection" = "Connection details";
+"calendarCoordination.agent.copyToken" = "Copy access code";
+"calendarCoordination.agent.copied" = "Access code copied";
+"calendarCoordination.agent.expired" = "The access code expired. Create a new connection.";
+"calendarCoordination.agent.setup" = "In AgentRoom, add an A2A connection with this address and paste the code into the bearer token field.";
+"calendarCoordination.agent.revoke" = "Revoke Agent access";
+"calendarCoordination.agent.revoked" = "Agent access revoked";
+"calendarCoordination.agent.unavailable" = "Agent access could not be changed. Try again.";

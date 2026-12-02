@@ -7,6 +7,14 @@ final class CalendarCoordinationClient {
         let expiresAt: String
     }
 
+    struct AgentConnection: Decodable {
+        let cardURL: URL
+        let token: String
+        let expiresAt: String
+
+        var expiration: Date? { TravelIdentity.instant(expiresAt) }
+    }
+
     struct Draft: Codable, Equatable {
         let address: String
         let range: CalendarCoordinationRange
@@ -158,9 +166,26 @@ final class CalendarCoordinationClient {
         guard result["id"].string == id else { throw TravelResearchError.unavailable }
     }
 
-    func capabilities() async throws -> (read: Bool, write: Bool) {
+    func capabilities() async throws -> (read: Bool, write: Bool, agent: Bool) {
         let result = try await call("capabilities")
-        return (result["calendar_read"] == .bool(true), result["calendar_write"] == .bool(true))
+        return (result["calendar_read"] == .bool(true), result["calendar_write"] == .bool(true),
+                result["calendar_coordination_agent"] == .bool(true))
+    }
+
+    func issueAgentConnection(_ id: String) async throws -> AgentConnection {
+        let result = try await call(path(id, "agent-connection"), method: "POST", body: .object(["allowStatus": .bool(true)]))
+        let connection = try result.decoded(AgentConnection.self)
+        let url = connection.cardURL
+        guard url.scheme == "https", url.host?.isEmpty == false, url.user == nil, url.password == nil,
+              url.query == nil, url.fragment == nil, url.path == "/a2a/calendar-coordination/.well-known/agent-card.json",
+              let expiration = connection.expiration, expiration > Date(), connection.token.hasPrefix("car1_"),
+              connection.token.utf8.count <= 517 else { throw TravelResearchError.unavailable }
+        return connection
+    }
+
+    func revokeAgentConnection(_ id: String) async throws {
+        let result = try await call(path(id, "agent-connection"), method: "DELETE")
+        guard result["revoked"] == .bool(true) else { throw TravelResearchError.unavailable }
     }
 
     func connectGoogle(write: Bool) async throws {

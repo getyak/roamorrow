@@ -255,6 +255,7 @@
 		4A838F998DB21681B3B0FAC5 /* mapkit_special_regions.geojson in Resources */ = {isa = PBXBuildFile; fileRef = D1150D8D616B0CAD6AC8CF03 /* mapkit_special_regions.geojson */; };
 		4A96845394661D43AD5D3CDF /* AdaptiveActionContrastTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86B6E9BAF825F6A087A5E8C0 /* AdaptiveActionContrastTests.swift */; };
 		4ADDADDA983F65E40A3EFCAB /* CompanionIdentitySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A55855DEA14702E1F3577756 /* CompanionIdentitySheet.swift */; };
+		4B0300527608EFC111C1A902 /* CalendarCoordinationAgentSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = C13C3FF308D1B2B33A931E72 /* CalendarCoordinationAgentSheet.swift */; };
 		4B4EE06B93E099D8EEDE6631 /* ApprovalQueueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8964F4628C43BB7311B48D38 /* ApprovalQueueView.swift */; };
 		4C16F9056859D3AFA88B3355 /* ConversationStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E575898B14533C58035EFC79 /* ConversationStore.swift */; };
 		4C50B26009616395D3DB1798 /* TodayNewHomeBannerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A023CA792B79697E2C3AC068 /* TodayNewHomeBannerTests.swift */; };
@@ -1510,6 +1511,7 @@
 		BFDA004BAD9E3BD426F8DB83 /* TravelResearchLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelResearchLibrary.swift; sourceTree = "<group>"; };
 		C0F20A91F36C7CA4041BEEC9 /* WeatherServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherServiceTests.swift; sourceTree = "<group>"; };
 		C12888843433B2A00D7CAB18 /* ConversationRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationRecord.swift; sourceTree = "<group>"; };
+		C13C3FF308D1B2B33A931E72 /* CalendarCoordinationAgentSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarCoordinationAgentSheet.swift; sourceTree = "<group>"; };
 		C14A22A40550CF207AB36C18 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		C1C97F8159A6FA7953D28DAB /* Experience.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Experience.swift; sourceTree = "<group>"; };
 		C215AE07BA32182A887226F9 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
@@ -2690,6 +2692,7 @@
 		900EF719F7FAD80651436C42 /* CompanionHome */ = {
 			isa = PBXGroup;
 			children = (
+				C13C3FF308D1B2B33A931E72 /* CalendarCoordinationAgentSheet.swift */,
 				230F4588E76DBBFAB03E1E92 /* CalendarCoordinationSheet.swift */,
 				8398612B7D988BCF8F6B9FB2 /* CompanionAttachmentPicker.swift */,
 				AC64DB7F2802930DC68A8E9E /* CompanionAudioMessage.swift */,
@@ -3701,6 +3704,7 @@
 				D3CADFC55CCD7872D4D6F33B /* BragCardTemplate.swift in Sources */,
 				82F7DF0B5D143152DBC21448 /* BragCardView.swift in Sources */,
 				B7B5F084E858197CE9C900A4 /* CalendarCoordination.swift in Sources */,
+				4B0300527608EFC111C1A902 /* CalendarCoordinationAgentSheet.swift in Sources */,
 				147A611328C8BBB47AF60D53 /* CalendarCoordinationClient.swift in Sources */,
 				AA5D8CB5E42266AFDD7A03E7 /* CalendarCoordinationSheet.swift in Sources */,
 				84832AC481CB3E19977A07BA /* CapsuleComposeView.swift in Sources */,
