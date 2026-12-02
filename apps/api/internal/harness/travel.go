@@ -18,7 +18,7 @@ func (s *Server) registerTravel(r *gin.Engine) {
 	if store, ok := s.store.(*PostgresStore); ok && store != nil {
 		service = travel.NewService(travel.NewPostgresStore(store.db))
 		if s.google != nil && s.crypto != nil {
-			service.SetCalendarProvider(travel.NewGoogleCalendarProvider(func(ctx context.Context, owner string, write bool) (string, error) {
+			service.SetCalendarProvider(travel.NewGoogleCalendarProvider(func(ctx context.Context, owner string, write bool) (travel.CalendarCredential, error) {
 				scope := ScopeCalendarReadonly
 				if write {
 					scope = ScopeCalendarEventsOwned
@@ -26,9 +26,11 @@ func (s *Server) registerTravel(r *gin.Engine) {
 				environment := &toolEnv{s: s, ident: Identity{ID: owner}, forModel: true}
 				token, err := environment.googleReady(ctx, scope)
 				if err != nil {
-					return "", travel.ErrPermissionRequired
+					return travel.CalendarCredential{}, travel.ErrPermissionRequired
 				}
-				return token.AccessToken, nil
+				return travel.CalendarCredential{AccessToken: token.AccessToken, CheckScope: func(ctx context.Context) error {
+					return environment.checkGoogleReadDelivery(ctx, token.generation, scope)
+				}}, nil
 			}))
 		}
 	}
@@ -69,7 +71,8 @@ func (s *Server) registerTravel(r *gin.Engine) {
 	for _, route := range []struct{ method, path string }{
 		{"GET", "/capabilities"}, {"POST", "/source"}, {"POST", "/tools/call"},
 		{"POST", "/plans/preview-user-edit"}, {"POST", "/plans/preview"}, {"POST", "/proposals/confirm"}, {"GET", "/plans"}, {"GET", "/plans/:id"},
-		{"POST", "/calendar/bindings/preview-delete"}, {"POST", "/calendar/list"}, {"POST", "/calendar/preview"}, {"POST", "/calendar/confirm"}, {"GET", "/calendar/bindings"},
+		{"POST", "/calendar/bindings/preview-delete"}, {"POST", "/calendar/list"}, {"POST", "/calendar/availability"},
+		{"POST", "/calendar/preview"}, {"POST", "/calendar/confirm"}, {"GET", "/calendar/bindings"},
 		{"GET", "/proposals/:id/operation"}, {"GET", "/operations"}, {"GET", "/operations/:id"}, {"POST", "/operations/:id/reconcile"},
 	} {
 		group.Handle(route.method, route.path, serve)

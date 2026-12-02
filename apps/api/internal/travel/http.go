@@ -126,6 +126,27 @@ func (h *HTTP) ServeOwner(w http.ResponseWriter, r *http.Request, owner string) 
 		travelError(w, ErrUnavailable)
 		return
 	}
+	if r.Method == http.MethodPost && path == "/calendar/availability" {
+		var body struct {
+			Range CalendarRange `json:"range"`
+		}
+		if err := decodeRequest(w, r, &body); err != nil {
+			travelError(w, err)
+			return
+		}
+		provider, ok := h.service.calendar.(calendarAvailabilityProvider)
+		if !ok {
+			travelError(w, ErrUnavailable)
+			return
+		}
+		availability, err := provider.Availability(r.Context(), owner, body.Range)
+		if err != nil {
+			travelError(w, err)
+			return
+		}
+		travelJSON(w, 200, availability)
+		return
+	}
 	if r.Method == http.MethodPost && path == "/calendar/list" {
 		var body struct {
 			CalendarRef string        `json:"calendarRef"`

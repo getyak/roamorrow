@@ -34,6 +34,20 @@ type CalendarPage struct {
 	HasMore      bool            `json:"hasMore"`
 }
 
+type BusyWindow struct {
+	Start string `json:"start"`
+	End   string `json:"end"`
+}
+
+type CalendarAvailability struct {
+	Busy         []BusyWindow  `json:"busy"`
+	QueriedRange CalendarRange `json:"queriedRange"`
+}
+
+type calendarAvailabilityProvider interface {
+	Availability(context.Context, string, CalendarRange) (CalendarAvailability, error)
+}
+
 type CalendarChange struct {
 	StopID                  string `json:"stopId"`
 	Action                  string `json:"action"`

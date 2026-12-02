@@ -229,9 +229,9 @@ import MapKit
             guard try await calendarConsent() else { return .problem("model_context_consent_required", status: "blocked") }
             // The existing product's explicit primary-calendar connection is the only supported target.
             guard args["calendarRefs"].isNull || args["calendarRefs"].array == [.string("primary")] else { throw TravelResearchError.invalidArguments }
-            let page = try await gateway.call("calendar/list", method: "POST",
-                body: .object(["calendarRef": .string("primary"), "range": args["range"]]), isAdmitted: isAdmitted)
-            return .result(page, status: page["hasMore"] == TravelJSON.bool(true) ? "partial" : "ok", missing: page["coverage"]["missing"].array.map(\.string))
+            let availability = try await gateway.call("calendar/availability", method: "POST",
+                body: .object(["range": args["range"]]), isAdmitted: isAdmitted)
+            return .result(availability)
         case "preview_calendar_changes":
             guard args["provider"].string == "google", args["calendarRef"].string == "primary", try await calendarConsent() else { return .problem("permission_required", status: "blocked") }
             guard let draft = task.draft, args["source"]["kind"].string == "draft", args["source"]["id"].string == draft.id,
