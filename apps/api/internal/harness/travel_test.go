@@ -93,6 +93,9 @@ func TestTravelA10AnonymousPublicReaderKeepsAccountRoutesAuthenticated(t *testin
 		{"/v1/travel/public-source", `{"url":"https://example.com","owner":"other","approved":true}`, 400},
 		{"/v1/travel/plans/preview", `{}`, 401},
 		{"/v1/travel/calendar/confirm", `{}`, 401},
+		{"/v1/travel/calendar/coordination", `{}`, 401},
+		{"/v1/travel/calendar/coordination/calcoord_00000000000000000000000000000000/share", `{}`, 401},
+		{"/v1/travel/calendar/coordination/calcoord_00000000000000000000000000000000/confirm-booking", `{}`, 401},
 	} {
 		request := httptest.NewRequest("POST", tc.path, strings.NewReader(tc.body))
 		request.Header.Set("Content-Type", "application/json")

@@ -144,10 +144,13 @@ jobs:
       - name: verify module checksums
         run: go mod verify
 
-      - name: test with isolated Footprints and Daily Brief database
+      - name: test with isolated Harness and Travel databases
         env:
           HARNESS_DATABASE_URL: postgres://postgres@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/daily_brief_eval?sslmode=disable
+          TRAVEL_TEST_DATABASE_URL: postgres://postgres@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/travel_eval_ci?sslmode=disable
+          POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
         run: |
+          docker exec "$POSTGRES_SERVICE_ID" createdb -U postgres travel_eval_ci
           go run . migrate
           FOOTPRINTS_TEST_DATABASE_URL="$HARNESS_DATABASE_URL" DAILY_BRIEF_TEST_DATABASE_URL="$HARNESS_DATABASE_URL" go test -p 1 ./...
 

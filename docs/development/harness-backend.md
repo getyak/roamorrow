@@ -216,6 +216,30 @@ bodies are strict JSON with a 256 KiB cap; responses use `Cache-Control: no-stor
 `harness.travel_workspaces` retains owner-scoped plans, proposals, receipts and
 bindings with transaction/version checks and row-level security.
 
+### Coordinating two primary Google calendars
+
+An authenticated host creates a request with `POST /v1/travel/calendar/coordination`.
+It supplies the selected peer's verified account ID, a fixed time range and an
+idempotency key. The returned coordination ID can be handed to that peer.
+`GET /v1/travel/calendar/coordination/:id` returns the request only to its two
+members. The host should show the range before asking each person to send
+`POST .../:id/share` with `{"shareBusy":true}`.
+
+Sharing authorizes a busy-only lookup of that member's primary calendar and
+revalidation of the chosen half hour before either booking. Individual busy
+windows and credentials stay in the calendar service. Only the common slot
+and each side's booking status travel between participants. Either member can
+withdraw sharing with `DELETE .../:id`.
+
+Each member separately requests `POST .../:id/preview-booking` with `{}` and
+confirms that member's returned proposal and digest at
+`POST .../:id/confirm-booking`. Activate the write only after user confirmation.
+Show both booking statuses. Report both scheduled only when both are `booked`.
+Use the existing owner-only receipt and reconcile routes for an uncertain
+write. Renewable availability can revalidate the original slot after an
+expired snapshot or connection change. An expired confirmation needs a new
+preview.
+
 The 14-tool research catalog belongs to the native foreground host: location
 lookup/routes use its read-only adapters and research/drafts use its encrypted
 workspace. Calendar model context also requires explicit consent. The host can

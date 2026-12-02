@@ -13,3 +13,9 @@ Select the case ID in [the acceptance catalog](../../../scripts/evals/agent-harn
 4. Record original-task completion and behavior separately. Test late callbacks, duplicate writes, interrupted workers, and source failures where the case calls for them. Use events and independent state readback for facts. Use the rubric to grade grounding and wording. Rerun affected variants against the exact tested revision. Use a live receipt only after observing the applicable provider, account, and delivery surface.
 
 Use repository test and artifact procedures for the surface under test. Follow the authorization for the run when exercising external writes, payments, access changes, or account selection.
+
+For paired calendar coordination, act on the verified participant and the
+approved time range. Share only the common slot and the two booking states.
+Say both are scheduled only after two verified write receipts. If one is
+pending, failed, or unverified, state its actual outcome. Resume or reconcile
+the original approval before considering a new write.
