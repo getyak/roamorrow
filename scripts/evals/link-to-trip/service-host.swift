@@ -98,5 +98,20 @@ private final class StubProtocol: URLProtocol, @unchecked Sendable {
         precondition(continued.context.capabilities?["account_plans"] == true, "host capabilities did not refresh on continuation")
         precondition(continued.context.selectedArea == "Kyoto" && continued.context.authorizedLocation == "Shanghai", "capability refresh changed frozen geographic context")
         print("PASS A08 A09 host capability refresh preserves the original geographic snapshot")
+
+        let pending = try workspace.start(messageID: UUID(), url: "https://travel-eval.invalid/availability", context: .init(message: "Find a free half hour"))
+        try workspace.update(pending.id) { $0.usedCalendarContext = true }
+        var didCheckDelivery = false
+        let coordinator = TravelResearchCoordinator(workspace: workspace, model: { _, _ in
+            .init(text: "This result lost its availability grant before publication.", calls: [])
+        }, provider: { _, _, _ in preconditionFailure("a saved calendar-context attempt must not issue a new public read") },
+        isCurrent: { true }, beforeDelivery: { _ in
+            didCheckDelivery = true
+            throw CancellationError()
+        })
+        do { _ = try await coordinator.respond(taskID: pending.id); preconditionFailure("revoked output was delivered") }
+        catch is CancellationError { }
+        precondition(didCheckDelivery && workspace.task(pending.id)?.answer.isEmpty == true && workspace.task(pending.id)?.state == "paused")
+        print("PASS the final authorization check runs before an answer is stored or published")
     }
 }

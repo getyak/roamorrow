@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 )
 
@@ -18,7 +19,7 @@ func (s *Server) registerTravel(r *gin.Engine) {
 	if store, ok := s.store.(*PostgresStore); ok && store != nil {
 		service = travel.NewService(travel.NewPostgresStore(store.db))
 		if s.google != nil && s.crypto != nil {
-			service.SetCalendarProvider(travel.NewGoogleCalendarProvider(func(ctx context.Context, owner string, write bool) (string, error) {
+			service.SetCalendarProvider(travel.NewGoogleCalendarProvider(func(ctx context.Context, owner string, write bool) (travel.CalendarCredential, error) {
 				scope := ScopeCalendarReadonly
 				if write {
 					scope = ScopeCalendarEventsOwned
@@ -26,9 +27,11 @@ func (s *Server) registerTravel(r *gin.Engine) {
 				environment := &toolEnv{s: s, ident: Identity{ID: owner}, forModel: true}
 				token, err := environment.googleReady(ctx, scope)
 				if err != nil {
-					return "", travel.ErrPermissionRequired
+					return travel.CalendarCredential{}, travel.ErrPermissionRequired
 				}
-				return token.AccessToken, nil
+				return travel.CalendarCredential{AccessToken: token.AccessToken, GrantRevision: strconv.FormatInt(token.generation, 10), CheckScope: func(ctx context.Context) error {
+					return environment.checkGoogleReadDelivery(ctx, token.generation, scope)
+				}}, nil
 			}))
 		}
 	}
@@ -57,7 +60,15 @@ func (s *Server) registerTravel(r *gin.Engine) {
 			c.AbortWithStatus(401)
 			return
 		}
-		release, err := s.limiter.Acquire(identity.ID)
+		acquire := s.limiter.Acquire
+		if c.FullPath() == "/v1/travel/calendar/availability-revision" {
+			// Grant checks are database reads. Budget up to six model rounds with
+			// checks before and after transport without consuming paid calls.
+			acquire = func(owner string) (func(), error) {
+				return s.limiter.acquire(owner, "\x00calendar-availability:"+owner, 24)
+			}
+		}
+		release, err := acquire(identity.ID)
 		if err != nil {
 			c.Header("Retry-After", "60")
 			failJSON(c, 429, "rate limit exceeded")
@@ -69,7 +80,8 @@ func (s *Server) registerTravel(r *gin.Engine) {
 	for _, route := range []struct{ method, path string }{
 		{"GET", "/capabilities"}, {"POST", "/source"}, {"POST", "/tools/call"},
 		{"POST", "/plans/preview-user-edit"}, {"POST", "/plans/preview"}, {"POST", "/proposals/confirm"}, {"GET", "/plans"}, {"GET", "/plans/:id"},
-		{"POST", "/calendar/bindings/preview-delete"}, {"POST", "/calendar/list"}, {"POST", "/calendar/preview"}, {"POST", "/calendar/confirm"}, {"GET", "/calendar/bindings"},
+		{"POST", "/calendar/bindings/preview-delete"}, {"POST", "/calendar/list"}, {"POST", "/calendar/availability"}, {"GET", "/calendar/availability-revision"},
+		{"POST", "/calendar/preview"}, {"POST", "/calendar/confirm"}, {"GET", "/calendar/bindings"},
 		{"GET", "/proposals/:id/operation"}, {"GET", "/operations"}, {"GET", "/operations/:id"}, {"POST", "/operations/:id/reconcile"},
 	} {
 		group.Handle(route.method, route.path, serve)

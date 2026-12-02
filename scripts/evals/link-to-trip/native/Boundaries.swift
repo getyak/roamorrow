@@ -24,9 +24,9 @@ enum VoiceAgentSession {
  struct AgentTool { var name: String; var description: String; var parametersJSON: String }
  struct AgentResponse { var content: String?; var toolCalls: [VoiceAgentSession.ToolCall] }
  func sendAgentMessage(messages: [VoiceAgentSession.Message], tools: [AgentTool], maxOutputTokens: Int = 512,
-                       isCurrent: (@MainActor @Sendable () -> Bool)? = nil) async throws -> AgentResponse {
+                       isCurrent: (@MainActor @Sendable () async -> Bool)? = nil) async throws -> AgentResponse {
    try Task.checkCancellation()
-   if let isCurrent, !isCurrent() { throw CancellationError() }
+   if let isCurrent, await !isCurrent() { throw CancellationError() }
    return .init(content: nil, toolCalls: [])
  }
 }
