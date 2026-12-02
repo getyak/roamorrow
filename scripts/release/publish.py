@@ -13,6 +13,7 @@ import sys
 from apple import Apple
 from credentials import private_write
 from sdk_cache import environment as sdk_environment
+from testflight_feed import sync_update
 
 ROOT = Path(__file__).resolve().parents[2]
 ORIGIN = 'https://smile-m4-minimac-mini.tail25e61f.ts.net:10000'
@@ -201,7 +202,15 @@ def main():
         metadata.write_text(json.dumps(receipt, indent=2) + '\n')
     subprocess.run([sys.executable, str(ROOT / 'scripts/release/apple.py'), '--credentials', args.credentials,
         '--version', receipt['version'], '--build', receipt['build'], '--output', str(out / 'apple-processing.json'), '--wait'], check=True)
-    print(json.dumps(dict(archive_receipt, uploaded=True, processingState='VALID')), flush=True)
+    try:
+        feed_status = sync_update(apple, receipt['version'], receipt['build'], wait_seconds=120)
+    except Exception as error:
+        feed_status = 'failed'
+        print('TestFlight update feed sync failed: ' + type(error).__name__, file=sys.stderr, flush=True)
+    receipt['testFlightUpdateFeed'] = feed_status
+    metadata.write_text(json.dumps(receipt, indent=2) + '\n')
+    print(json.dumps(dict(archive_receipt, uploaded=True, processingState='VALID',
+                          testFlightUpdateFeed=feed_status)), flush=True)
 
 
 if __name__ == '__main__':
