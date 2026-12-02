@@ -19,6 +19,11 @@ type CalendarCredential struct {
 	CheckScope    func(context.Context) error
 }
 
+// calendarGrantKey pins coordination provider traffic to the confirming
+// account's original credential generation throughout dispatch and readback.
+type calendarGrantKey struct{}
+type calendarDispatchKey struct{}
+
 type CalendarTokenProvider func(context.Context, string, bool) (CalendarCredential, error)
 
 const googleAvailabilityPath = "/freeBusy"
@@ -49,6 +54,10 @@ func (p *GoogleCalendarProvider) credential(ctx context.Context, owner string, w
 		return CalendarCredential{}, err
 	}
 	if credential.AccessToken == "" {
+		return CalendarCredential{}, ErrPermissionRequired
+	}
+	if expected, scoped := ctx.Value(calendarGrantKey{}).(string); scoped &&
+		(expected != credential.GrantRevision || credential.CheckScope == nil || credential.CheckScope(ctx) != nil) {
 		return CalendarCredential{}, ErrPermissionRequired
 	}
 	return credential, nil
@@ -104,6 +113,11 @@ func (p *GoogleCalendarProvider) request(ctx context.Context, owner, method, pat
 	credential, err := p.credential(ctx, owner, write)
 	if err != nil {
 		return nil, err
+	}
+	if authorize, scoped := ctx.Value(calendarDispatchKey{}).(func(context.Context) error); write && scoped {
+		if err := authorize(ctx); err != nil {
+			return nil, err
+		}
 	}
 	return p.requestWithCredential(ctx, method, path, value, etag, credential.AccessToken, write)
 }

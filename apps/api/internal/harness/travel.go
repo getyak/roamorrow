@@ -33,6 +33,14 @@ func (s *Server) registerTravel(r *gin.Engine) {
 					return environment.checkGoogleReadDelivery(ctx, token.generation, scope)
 				}}, nil
 			}))
+			service.SetCalendarCoordinationGrantCheck(func(ctx context.Context, owner, revision string) error {
+				generation, err := strconv.ParseInt(revision, 10, 64)
+				if err != nil {
+					return travel.ErrPermissionRequired
+				}
+				environment := &toolEnv{s: s, ident: Identity{ID: owner}}
+				return environment.checkGoogleReadDelivery(ctx, generation, ScopeCalendarReadonly)
+			})
 		}
 	}
 	handler := travel.NewHTTP(service, travel.NewSourceReader())
@@ -82,6 +90,9 @@ func (s *Server) registerTravel(r *gin.Engine) {
 		{"POST", "/plans/preview-user-edit"}, {"POST", "/plans/preview"}, {"POST", "/proposals/confirm"}, {"GET", "/plans"}, {"GET", "/plans/:id"},
 		{"POST", "/calendar/bindings/preview-delete"}, {"POST", "/calendar/list"}, {"POST", "/calendar/availability"}, {"GET", "/calendar/availability-revision"},
 		{"POST", "/calendar/preview"}, {"POST", "/calendar/confirm"}, {"GET", "/calendar/bindings"},
+		{"POST", "/calendar/coordination"}, {"GET", "/calendar/coordination/:id"},
+		{"POST", "/calendar/coordination/:id/share"}, {"DELETE", "/calendar/coordination/:id"},
+		{"POST", "/calendar/coordination/:id/preview-booking"}, {"POST", "/calendar/coordination/:id/confirm-booking"},
 		{"GET", "/proposals/:id/operation"}, {"GET", "/operations"}, {"GET", "/operations/:id"}, {"POST", "/operations/:id/reconcile"},
 	} {
 		group.Handle(route.method, route.path, serve)

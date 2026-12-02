@@ -126,6 +126,10 @@ func (h *HTTP) ServeOwner(w http.ResponseWriter, r *http.Request, owner string) 
 		travelError(w, ErrUnavailable)
 		return
 	}
+	if path == "/calendar/coordination" || strings.HasPrefix(path, "/calendar/coordination/") {
+		h.serveCalendarCoordination(w, r, owner, path)
+		return
+	}
 	if r.Method == http.MethodPost && path == "/calendar/availability" {
 		var body struct {
 			Range CalendarRange `json:"range"`

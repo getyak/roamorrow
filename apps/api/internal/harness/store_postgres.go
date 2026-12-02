@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/getyak/solo-compass/api/internal/dailybrief"
+	"github.com/getyak/solo-compass/api/internal/travel"
 	_ "github.com/lib/pq"
 )
 
@@ -82,6 +83,9 @@ func (s *PostgresStore) RequestAccountDeletion(ctx context.Context, owner Identi
 		return time.Time{}, err
 	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM harness.agent_chat_runs WHERE owner_id=$1`, owner.ID); err != nil {
+		return time.Time{}, err
+	}
+	if err = travel.DeleteCalendarCoordination(ctx, tx, owner.ID); err != nil {
 		return time.Time{}, err
 	}
 	if err = dailybrief.ClearOwner(ctx, tx, owner.ID, now); err != nil {

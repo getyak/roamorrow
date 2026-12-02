@@ -11,11 +11,19 @@ import (
 func (s *Service) SetCalendarProvider(provider CalendarProvider) { s.calendar = provider }
 
 func (s *Service) PreviewCalendar(ctx context.Context, owner string, request CalendarPreviewRequest, key string) (Proposal, error) {
+	return s.previewCalendar(ctx, owner, request, key, false)
+}
+
+func (s *Service) previewCalendar(ctx context.Context, owner string, request CalendarPreviewRequest, key string, coordination bool) (Proposal, error) {
 	var result Proposal
 	if owner == "" || s.store == nil || s.calendar == nil {
 		return result, ErrUnavailable
 	}
-	if !validKey(key) || ValidatePlan(request.Plan) != nil || request.SourceID == "" || request.SourceVersion < 1 || (request.SourceKind != "draft" && request.SourceKind != "itinerary" && request.SourceKind != "binding") || request.CalendarRef == "" || len(request.CalendarRef) > 256 || len(request.Changes) < 1 || len(request.Changes) > 10 {
+	validSource := request.SourceKind == "draft" || request.SourceKind == "itinerary" || request.SourceKind == "binding"
+	if coordination {
+		validSource = request.SourceKind == "coordination"
+	}
+	if !validKey(key) || ValidatePlan(request.Plan) != nil || request.SourceID == "" || request.SourceVersion < 1 || !validSource || request.CalendarRef == "" || len(request.CalendarRef) > 256 || len(request.Changes) < 1 || len(request.Changes) > 10 {
 		return result, ErrInvalidArguments
 	}
 	if err := s.calendar.CheckAccess(ctx, owner, true); err != nil {
@@ -168,6 +176,10 @@ func (s *Service) PreviewCalendar(ctx context.Context, owner string, request Cal
 }
 
 func (s *Service) ConfirmCalendar(ctx context.Context, owner string, request ConfirmRequest) (Operation, error) {
+	return s.confirmCalendar(ctx, owner, request, nil)
+}
+
+func (s *Service) confirmCalendar(ctx context.Context, owner string, request ConfirmRequest, beforeDispatch func(context.Context) error) (Operation, error) {
 	var operation Operation
 	if s.store == nil || s.calendar == nil || owner == "" {
 		return operation, ErrUnavailable
@@ -187,8 +199,6 @@ func (s *Service) ConfirmCalendar(ctx context.Context, owner string, request Con
 			if previous.Hash != hash {
 				return ErrIdempotencyConflict
 			}
-			operation = state.Operations[previous.Ref]
-			return nil
 		}
 		proposal, ok := state.Proposals[request.ProposalID]
 		if !ok {
@@ -197,12 +207,20 @@ func (s *Service) ConfirmCalendar(ctx context.Context, owner string, request Con
 		if proposal.Digest != request.Digest {
 			return ErrDigestMismatch
 		}
+		if proposal.Kind != "calendar" || proposal.Calendar == nil ||
+			(proposal.Calendar.SourceKind == "coordination") != (beforeDispatch != nil) {
+			return ErrUnsupported
+		}
 		if proposal.OperationID != "" {
 			operation = state.Operations[proposal.OperationID]
+			// A coordination guard performs only reads. If the host stopped
+			// during those reads, the original pending operation can resume
+			// until its exact user approval expires.
+			if beforeDispatch != nil && calendarOperationPending(operation) && s.now().Before(operation.AuthorizedTill) {
+				calendar = *proposal.Calendar
+				fresh = true
+			}
 			return nil
-		}
-		if proposal.Kind != "calendar" || proposal.Calendar == nil {
-			return ErrUnsupported
 		}
 		if !s.now().Before(proposal.ExpiresAt) {
 			return ErrProposalExpired
@@ -233,7 +251,14 @@ func (s *Service) ConfirmCalendar(ctx context.Context, owner string, request Con
 			// Also protect pre-generation operations restored from old owner JSON.
 			for _, previous := range state.Operations {
 				intent := state.Proposals[previous.ProposalID]
-				if intent.Calendar == nil || intent.Calendar.StablePlanID != calendar.StablePlanID || intent.Calendar.CalendarRef != calendar.CalendarRef {
+				if intent.Calendar == nil || intent.Calendar.CalendarRef != calendar.CalendarRef {
+					continue
+				}
+				if beforeDispatch != nil && intent.Calendar.SourceKind == "coordination" &&
+					intent.Calendar.StablePlanID != calendar.StablePlanID && overlappingUnverifiedBooking(s.now(), item, previous) {
+					return ErrUncertain
+				}
+				if intent.Calendar.StablePlanID != calendar.StablePlanID {
 					continue
 				}
 				for _, claimed := range previous.Items {
@@ -280,13 +305,30 @@ func (s *Service) ConfirmCalendar(ctx context.Context, owner string, request Con
 			operation.Items[index].ErrorCode = "permission_required"
 			continue
 		}
-		// Claim before dispatch. A started item is never dispatched by a retry.
+		item := operation.Items[index]
+		if beforeDispatch != nil {
+			guardErr := beforeDispatch(ctx)
+			if ctx.Err() != nil {
+				operation.State = "uncertain"
+				return operation, nil
+			}
+			if guardErr != nil || !s.now().Before(operation.AuthorizedTill) {
+				item.State = "failed"
+				item.ReadbackStatus = "unavailable"
+				item.ErrorCode = "coordination_no_longer_bookable"
+			}
+		}
+		// Only claim dispatch after read-only validation. A started item is
+		// never dispatched again because its provider outcome may exist.
 		err = s.store.Update(ctx, owner, func(state *AccountState) error {
 			stored := state.Operations[operation.ID]
 			if index >= len(stored.Items) || stored.Items[index].State != "pending" {
 				return ErrUncertain
 			}
-			stored.Items[index].State = "started"
+			if item.State == "pending" {
+				item.State = "started"
+			}
+			stored.Items[index] = item
 			state.Operations[stored.ID] = stored
 			return nil
 		})
@@ -294,9 +336,10 @@ func (s *Service) ConfirmCalendar(ctx context.Context, owner string, request Con
 			operation.State = "uncertain"
 			return operation, nil
 		}
-		operation.Items[index].State = "started"
-		observed := s.executeCalendarItem(ctx, owner, calendar.CalendarRef, operation.ID, operation.Items[index])
-		operation.Items[index] = observed
+		if item.State == "started" {
+			item = s.executeCalendarItem(ctx, owner, calendar.CalendarRef, operation.ID, item)
+		}
+		operation.Items[index] = item
 		if err = s.persistCalendarReceipt(ctx, owner, operation, calendar); err != nil {
 			operation.State = "uncertain"
 			operation.ReadbackStatus = "pending"
@@ -309,6 +352,10 @@ func (s *Service) ConfirmCalendar(ctx context.Context, owner string, request Con
 		operation.ReadbackStatus = "pending"
 	}
 	return operation, nil
+}
+
+func calendarOperationPending(operation Operation) bool {
+	return len(operation.Items) == 1 && operation.Items[0].State == "pending"
 }
 
 func (s *Service) executeCalendarItem(ctx context.Context, owner, calendarRef, operationID string, item CalendarItem) CalendarItem {
