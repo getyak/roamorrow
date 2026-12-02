@@ -90,7 +90,7 @@ struct TripAgentPlannerView: View {
             .onChange(of: secondDestinationID) { _, _ in error = nil }
             .onChange(of: secondDayCount) { _, _ in error = nil }
             .onChange(of: interest) { _, _ in error = nil }
-            .onChange(of: TravelResearchService.shared.currentScope) { _, _ in dismiss() }
+            .onChange(of: TripWorkspace.currentScope) { _, _ in dismiss() }
             .onDisappear { generation?.cancel() }
             .alert(tripText("error.save", "Couldn’t save"), isPresented: Binding(
                 get: { draft != nil && error != nil }, set: { if !$0 { error = nil } }
@@ -218,7 +218,7 @@ struct TripAgentPlannerView: View {
     }
 
     private func generate() {
-        guard generation == nil, let destination, workspace.scope == TravelResearchService.shared.currentScope,
+        guard generation == nil, let destination, workspace.scope == TripWorkspace.currentScope,
               !addsSecondCity || secondDestination != nil else { return }
         error = nil
         let secondStay = addsSecondCity ? secondDestination.map {
@@ -234,13 +234,13 @@ struct TripAgentPlannerView: View {
                 let proposal = try await TripAgentPlanner.generate(
                     request, catalog: catalog.allExperiences, preferences: preferences, aiService: aiService
                 )
-                guard !Task.isCancelled, workspace.scope == TravelResearchService.shared.currentScope else { return }
+                guard !Task.isCancelled, workspace.scope == TripWorkspace.currentScope else { return }
                 draft = proposal
                 Haptics.selection()
             } catch is CancellationError {
                 return
             } catch {
-                guard !Task.isCancelled, workspace.scope == TravelResearchService.shared.currentScope else { return }
+                guard !Task.isCancelled, workspace.scope == TripWorkspace.currentScope else { return }
                 switch error as? TripAgentPlanner.Failure {
                 case .noExperiences(let city):
                     self.error = String(
@@ -259,7 +259,7 @@ struct TripAgentPlannerView: View {
     }
 
     private func save(_ proposal: TripProposal) {
-        guard !didSave, workspace.scope == TravelResearchService.shared.currentScope else { return }
+        guard !didSave, workspace.scope == TripWorkspace.currentScope else { return }
         do {
             let saved = try workspace.applyTrip(proposal)
             didSave = true

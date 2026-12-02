@@ -77,6 +77,7 @@ func main() {
 		ping = privateDB.PingContext
 	}
 	r.GET("/readyz", readiness(ping))
+	r.GET("/v1/ios/testflight-update", testFlightUpdate(os.Getenv("TESTFLIGHT_UPDATE_FEED"), time.Now))
 
 	// v1 API — requires database.
 	v1 := r.Group("/v1")

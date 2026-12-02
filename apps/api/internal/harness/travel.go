@@ -49,6 +49,7 @@ func (s *Server) registerTravel(r *gin.Engine) {
 		handler.ServePublicSource(c.Writer, c.Request)
 	})
 	group := r.Group("/v1/travel", s.AuthMiddleware)
+	s.registerItineraryImport(group)
 	group.POST("/google/start", s.handleTravelGoogleStart)
 	serve := func(c *gin.Context) {
 		identity, ok := IdentityFrom(c)

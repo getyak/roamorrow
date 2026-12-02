@@ -22,6 +22,7 @@ type Server struct {
 	verifier              Verifier
 	google                GoogleReader
 	deepseek              DeepSeekClient
+	itineraryProvider     itineraryImportProvider
 	crypto                *Cipher
 	limiter               *Limiter
 	authLimiter           *Limiter
@@ -56,6 +57,7 @@ func NewServer(cfg Config, store Store) *Server {
 	}
 	if d := newDeepSeekClient(cfg); d != nil {
 		s.deepseek = d
+		s.itineraryProvider = d
 	}
 	if len(cfg.TokenKey) == 32 {
 		if c, err := NewCipher(cfg.TokenKey); err == nil {
@@ -79,6 +81,7 @@ func (s *Server) Register(r *gin.Engine) {
 	auth.GET("/profile", s.handleGetProfile)
 	auth.PUT("/profile", s.handlePutProfile)
 	auth.POST("/account/deletion", s.handleRequestAccountDeletion)
+	auth.POST("/agent-memory/sync", s.handleAgentMemorySync)
 	auth.POST("/google/start", s.handleGoogleStart)
 	auth.DELETE("/google", s.handleGoogleDisconnect)
 	auth.GET("/context", s.handleContext)

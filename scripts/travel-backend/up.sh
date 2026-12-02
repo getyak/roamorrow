@@ -8,12 +8,16 @@ CURRENT_REVISION="$(git -C "$ROOT" rev-parse HEAD)"
 [[ "$SOURCE_REVISION" == "$CURRENT_REVISION" ]] || { echo 'Revision differs from this checkout' >&2; exit 65; }
 [[ -z "$(git -C "$ROOT" status --porcelain)" ]] || { echo 'Use a clean reviewed checkout' >&2; exit 65; }
 python3 "$ROOT/scripts/travel-backend/config.py" "$TRAVEL_RUNTIME_ENV"
+export TRAVEL_TESTFLIGHT_FEED_DIR="${TRAVEL_TESTFLIGHT_FEED_DIR:-$HOME/.local/share/roamorrow/testflight-feed}"
+[[ "$TRAVEL_TESTFLIGHT_FEED_DIR" == /* ]] || { echo 'TestFlight feed directory must be absolute' >&2; exit 64; }
+mkdir -p -m 0755 "$TRAVEL_TESTFLIGHT_FEED_DIR"
 DC=(docker compose --env-file "$TRAVEL_RUNTIME_ENV" -f "$ROOT/deploy/compose.travel.yml")
 "${DC[@]}" config --quiet
 BUILD_ROOT="$(dev-storage-guard new-artifact travel-backend-build)"
 cleanup_build() { dev-storage-guard remove-artifact "$BUILD_ROOT"; }
 trap cleanup_build EXIT
-git -C "$ROOT" archive "$SOURCE_REVISION" apps/api | tar -xf - -C "$BUILD_ROOT"
+git -C "$ROOT" archive --output "$BUILD_ROOT/api-source.tar" "$SOURCE_REVISION" apps/api
+tar -xf "$BUILD_ROOT/api-source.tar" -C "$BUILD_ROOT"
 if [[ -n "${TRAVEL_GO_BIN:-}" ]]; then
   # Reuse the verified host toolchain and cached pinned runtime image without
   # changing dependencies or the shared Docker daemon's network settings.

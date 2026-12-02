@@ -509,6 +509,7 @@ public final class AIService {
     public func sendAgentMessageStreaming(
         messages: [VoiceAgentSession.Message],
         tools: [AgentTool],
+        isCurrent: (@MainActor @Sendable () -> Bool)? = nil,
         onMetrics: (@Sendable (AgentStreamMetrics) -> Void)? = nil
     ) -> AsyncThrowingStream<StreamEvent, Error> {
         streamAgentMessage(requestBuilder: {
@@ -521,9 +522,11 @@ public final class AIService {
                 "max_tokens": 512,
                 "temperature": 0.3,
             ]
-            return try await self.buildChatRequest(
+            let request = try await self.buildChatRequest(
                 stream: true, kind: .voice, bodyDict: body, timeout: 30
             )
+            guard isCurrent?() != false else { throw CancellationError() }
+            return request
         }, onMetrics: onMetrics)
     }
 
@@ -712,7 +715,8 @@ public final class AIService {
     public func sendAgentMessage(
         messages: [VoiceAgentSession.Message],
         tools: [AgentTool],
-        maxOutputTokens: Int = 512
+        maxOutputTokens: Int = 512,
+        isCurrent: (@MainActor @Sendable () -> Bool)? = nil
     ) async throws -> AgentResponse {
         await MainActor.run { self.isProcessing = true }
         defer { Task { @MainActor [weak self] in self?.isProcessing = false } }
@@ -740,6 +744,8 @@ public final class AIService {
             bodyDict: body,
             timeout: 30
         )
+        if let isCurrent, await !isCurrent() { throw CancellationError() }
+        try Task.checkCancellation()
 
         let callStart = CFAbsoluteTimeGetCurrent()
         let (data, response) = try await session.data(for: request)

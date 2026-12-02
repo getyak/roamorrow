@@ -1,16 +1,6 @@
 import SwiftUI
 import UIKit
 
-enum AppBuildInfo {
-    static var version: String { bundleValue("CFBundleShortVersionString") }
-    static var build: String { bundleValue("CFBundleVersion") }
-    static var display: String { "\(version) (\(build))" }
-
-    private static func bundleValue(_ key: String) -> String {
-        Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "—"
-    }
-}
-
 struct AboutSettingsView<PrivacyPage: View>: View {
     let privacyPage: PrivacyPage
     @AppStorage("roamorrow.localDeveloperMode") private var developerMode = false

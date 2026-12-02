@@ -17,8 +17,8 @@ import os
 ///   → users clear chat via ChatHistoryStore's per-session delete
 /// - Favorites (users would want a separate confirm — a different button)
 ///
-/// This service does NOT touch iCloud/Supabase — the four tables above never
-/// leave the device (PRIVACY.md #X30 on-device commitment). Nothing to unsync.
+/// The SwiftData tables remain local. The memory provider also queues deletion
+/// of any signed-in account memory when sync has previously been enabled.
 @MainActor
 public final class ForgetMeService {
 
