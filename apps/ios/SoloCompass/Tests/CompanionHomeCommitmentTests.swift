@@ -34,12 +34,12 @@ final class CompanionHomeCommitmentTests: XCTestCase {
         XCTAssertFalse(restored.cancelCommitment(id: commitment.id))
     }
 
-    func testExplicitSingaporeReminderReusesPersistedIdentityAndReplacesTime() throws {
+    func testExplicitSingaporeReminderReusesPersistedIdentityAndReplacesTime() async throws {
         let url = location()
         let store = CompanionHomeStore(url: url)
-        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2038-05-09T18:00:00+08:00"))
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T23:30:00+08:00"))
         let created = store.manageFollowUp(try request([
-            "action": "create", "title": "看方案", "dueAt": "2038-05-10T08:00:00+08:00"
+            "action": "create", "title": "看方案", "dueAt": "2026-12-03T08:00:00+08:00"
         ]), originEntryID: UUID(), reminderInstruction: "明天早上 8 点提醒我看方案", now: now)
         let item = try XCTUnwrap(created.commitment)
         XCTAssertEqual(item.reminderEnabled, true)
@@ -50,7 +50,7 @@ final class CompanionHomeCommitmentTests: XCTestCase {
         let restored = CompanionHomeStore(url: url)
         // The model used a different day and device timezone. The host uses
         // only the requested clock time and the original Singapore date/offset.
-        let update = try request(["action": "update", "id": item.id.uuidString, "dueAt": "2038-05-11T09:00:00-07:00"])
+        let update = try request(["action": "update", "id": item.id.uuidString, "dueAt": "2026-12-04T09:00:00-07:00"])
         XCTAssertFalse(restored.manageFollowUp(update, originEntryID: UUID(), reminderInstruction: "总结这篇文章", now: now).success)
         let edited = try XCTUnwrap(restored.manageFollowUp(update, originEntryID: UUID(),
             reminderInstruction: "改成 9 点", now: now).commitment)
@@ -59,6 +59,128 @@ final class CompanionHomeCommitmentTests: XCTestCase {
         XCTAssertEqual(original.dateComponents.day, replacement.dateComponents.day)
         XCTAssertEqual(NotificationService.companionReminderIdentifier(item.id), NotificationService.companionReminderIdentifier(edited.id))
         XCTAssertEqual(CompanionHomeStore(url: url).activeCommitments, [edited])
+        let receipt = try await reminderReceipt(for: item, from: restored)
+        XCTAssertEqual(receipt.commitment?.id, item.id)
+        XCTAssertEqual(receipt.reminderLocalTime, "2026-12-03T09:00:00+08:00")
+    }
+
+    func testReminderEditAndCancellationWaitForInFlightWrite() async {
+        let scheduler = CompanionReminderQueue()
+        let id = UUID()
+        var events: [String] = []
+        let (hold, release) = AsyncStream<Void>.makeStream()
+        let began = expectation(description: "initial OS write in flight")
+        let initial = scheduler.enqueue(id) {
+            began.fulfill()
+            for await _ in hold {}
+            events.append("add")
+            return .superseded
+        }
+        await fulfillment(of: [began], timeout: 2)
+        let edit = scheduler.enqueue(id) {
+            events.append("replace")
+            return .scheduled
+        }
+        let cancel = scheduler.enqueue(id) {
+            events.append("remove")
+            return .removed
+        }
+        let unrelated = scheduler.enqueue(UUID()) {
+            events.append("another reminder")
+            return .scheduled
+        }
+        _ = await unrelated.value
+        XCTAssertEqual(events, ["another reminder"])
+        release.finish()
+        _ = await initial.value
+        _ = await edit.value
+        _ = await cancel.value
+        XCTAssertEqual(events, ["another reminder", "add", "replace", "remove"])
+    }
+
+    func testLiveReminderDeliversOnlyAtReplacementTime() async throws {
+        guard ProcessInfo.processInfo.environment["SOLO_REMINDER_LIVE_VERIFY"] == "1" else {
+            throw XCTSkip("Opt in with SOLO_REMINDER_LIVE_VERIFY=1 on an isolated simulator test app")
+        }
+        guard Bundle.main.bundleIdentifier == "com.solocompass.reminder-qa" else {
+            return XCTFail("Live reminder verification needs the isolated com.solocompass.reminder-qa app")
+        }
+        let center = UNUserNotificationCenter.current()
+        let authorized = try await center.requestAuthorization(options: [.provisional])
+        XCTAssertTrue(authorized)
+        let previousDelegate = center.delegate
+        let store = CompanionHomeStore(url: location())
+        store.configure(aiService: AIService(), experienceService: ExperienceService())
+        let now = Date()
+        let firstTime = now.addingTimeInterval(10)
+        let secondTime = now.addingTimeInterval(23)
+        let dateFormat = ISO8601DateFormatter()
+        dateFormat.timeZone = TimeZone(identifier: "Asia/Singapore")
+        let created = store.manageFollowUp(try request([
+            "action": "create", "title": "Reminder QA", "dueAt": dateFormat.string(from: firstTime)
+        ]), originEntryID: UUID(), reminderInstruction: "明天早上 8 点提醒我看方案", now: now)
+        let item = try XCTUnwrap(created.commitment)
+        let id = NotificationService.companionReminderIdentifier(item.id)
+        let probe = CompanionReminderDeliveryProbe(identifier: id)
+        center.delegate = probe
+        defer {
+            center.removePendingNotificationRequests(withIdentifiers: [id])
+            center.removeDeliveredNotifications(withIdentifiers: [id])
+            center.delegate = previousDelegate
+        }
+        let firstReceipt = try await reminderReceipt(for: item, from: store)
+        XCTAssertEqual(firstReceipt.notificationStatus, .scheduled)
+        XCTAssertEqual(firstReceipt.reminderLocalTime, dateFormat.string(from: firstTime))
+        let edited = try XCTUnwrap(store.manageFollowUp(try request([
+            "action": "update", "id": item.id.uuidString, "dueAt": dateFormat.string(from: secondTime)
+        ]), originEntryID: UUID(), reminderInstruction: "把提醒时间改到新时间", now: now).commitment)
+
+        try await Task.sleep(for: .seconds(max(0, firstTime.addingTimeInterval(2).timeIntervalSinceNow)))
+        let interim = await center.deliveredNotifications().filter { $0.request.identifier == id }
+        XCTAssertTrue(interim.isEmpty)
+        XCTAssertTrue(probe.dates.isEmpty)
+        try await Task.sleep(for: .seconds(max(0, secondTime.addingTimeInterval(5).timeIntervalSinceNow)))
+        let deliveries = await center.deliveredNotifications().filter { $0.request.identifier == id }
+        XCTAssertEqual(deliveries.count, 1)
+        XCTAssertEqual(probe.dates.count, 1)
+        let delivered = try XCTUnwrap(deliveries.first?.date)
+        let due = try XCTUnwrap(edited.dueAt)
+        XCTAssertGreaterThanOrEqual(delivered, due)
+        XCTAssertLessThan(delivered.timeIntervalSince(due), 5)
+        let pending = await center.pendingNotificationRequests()
+        XCTAssertFalse(pending.contains { $0.identifier == id })
+
+        // A delayed assistant still receives the actual committed scheduling
+        // result after delivery, without a second OS add against an expired date.
+        let secondReceipt = try await reminderReceipt(for: edited, from: store)
+        XCTAssertEqual(secondReceipt.notificationStatus, .scheduled)
+        XCTAssertEqual(secondReceipt.commitment?.id, item.id)
+        XCTAssertEqual(secondReceipt.reminderLocalTime, dateFormat.string(from: secondTime))
+
+        let evidence = XCTAttachment(string: """
+        Reminder: \(id)
+        Original local time: \(dateFormat.string(from: firstTime))
+        Revised local time: \(dateFormat.string(from: secondTime))
+        Revised UTC time: \(due.ISO8601Format())
+        Observed UTC delivery: \(delivered.ISO8601Format())
+        Delivery count after original time: \(interim.count)
+        Delivery count after revised time: \(deliveries.count)
+        System callback count: \(probe.dates.count)
+        """)
+        evidence.name = "Reminder delivery readback"
+        evidence.lifetime = .keepAlways
+        add(evidence)
+    }
+
+    private func reminderReceipt(for item: CompanionHomeCommitment, from store: CompanionHomeStore) async throws -> CompanionHomeFollowUpResult {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let saved = CompanionHomeFollowUpResult(success: true, commitment: item)
+        let raw = String(decoding: try encoder.encode(saved), as: UTF8.self)
+        let result = await store.reminderToolResult(raw)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(CompanionHomeFollowUpResult.self, from: Data(result.utf8))
     }
 
     func testLegacyV1WithoutCommitmentsLoadsWithoutRecovery() throws {
@@ -116,5 +238,23 @@ final class CompanionHomeCommitmentTests: XCTestCase {
             ["action": "create", "title": ["数组不是标题"]]
         ]
         for values in invalid { XCTAssertThrowsError(try request(values)) }
+    }
+}
+
+@MainActor
+private final class CompanionReminderDeliveryProbe: NSObject, UNUserNotificationCenterDelegate {
+    private let identifier: String
+    private(set) var dates: [Date] = []
+
+    init(identifier: String) { self.identifier = identifier }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        let received = notification.request.identifier
+        let date = notification.date
+        Task { @MainActor in
+            if received == identifier { dates.append(date) }
+        }
+        completionHandler(.list)
     }
 }

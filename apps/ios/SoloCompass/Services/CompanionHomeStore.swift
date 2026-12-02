@@ -64,6 +64,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     @ObservationIgnored private var storageBlocked = false
     @ObservationIgnored private var stagingToolResult = false
     @ObservationIgnored private var reminderSyncEnabled = false
+    @ObservationIgnored private var reminderReceipts: [UUID: (item: CompanionHomeCommitment, task: Task<CompanionReminderStatus, Never>)] = [:]
     @ObservationIgnored private let snapshotWriter: CompanionSnapshotWriter
     @ObservationIgnored private let historyEncoder: CompanionHistoryEncoder
     @ObservationIgnored private var durableAttachmentIDs: Set<UUID> = []
@@ -839,6 +840,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         commitments[index].updatedAt = Date()
         guard persist() else { commitments = previous; return false }
         if !stagingToolResult, reminderSyncEnabled, commitments[index].reminderEnabled == true {
+            reminderReceipts[id] = nil
             NotificationService.shared.removeCompanionReminder(id)
         }
         return true
@@ -912,7 +914,9 @@ final class CompanionHomeStore: AgentExecutionJournal {
             commitments = previous
             return .init(success: false, error: "not_saved")
         }
-        return .init(success: true, commitment: commitments.first { $0.id == id })
+        let saved = commitments.first { $0.id == id }
+        if !stagingToolResult, let saved { prepareReminderReceipt(saved) }
+        return .init(success: true, commitment: saved)
     }
 
     private static func explicitReminderRequest(_ text: String?) -> Bool {
@@ -953,22 +957,27 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     private func restoreReminders() async {
-        guard !storageBlocked else { return }
         for item in commitments where item.reminderEnabled == true {
-            _ = await syncReminder(item.id, askPermission: false)
+            _ = await scheduleReminder(item, askPermission: false)?.value
         }
     }
 
-    private func syncReminder(_ id: UUID, askPermission: Bool) async -> CompanionReminderStatus {
-        guard reminderSyncEnabled, !storageBlocked,
-              let current = commitments.first(where: { $0.id == id }), current.reminderEnabled == true else { return .unavailable }
-        let status = await NotificationService.shared.syncCompanionReminder(current, askPermission: askPermission) {
-            !self.storageBlocked && self.commitments.contains(current)
+    private func scheduleReminder(_ item: CompanionHomeCommitment, askPermission: Bool) -> Task<CompanionReminderStatus, Never>? {
+        guard reminderSyncEnabled, !storageBlocked, item.reminderEnabled == true else { return nil }
+        return NotificationService.shared.syncCompanionReminder(item, askPermission: askPermission) { [weak self] in
+            guard let self else { return false }
+            return !self.storageBlocked && self.commitments.contains(item)
         }
-        if status == .superseded, !commitments.contains(where: { $0.id == id }) {
-            NotificationService.shared.removeCompanionReminder(id)
-        }
-        return status
+    }
+
+    // Reuse the committed revision's OS result even when the notification
+    // has already fired by the time the assistant reads its tool receipt.
+    @discardableResult
+    private func prepareReminderReceipt(_ item: CompanionHomeCommitment) -> Task<CompanionReminderStatus, Never>? {
+        if let pending = reminderReceipts[item.id], pending.item == item { return pending.task }
+        guard let task = scheduleReminder(item, askPermission: true) else { return nil }
+        reminderReceipts[item.id] = (item, task)
+        return task
     }
 
     func reminderToolResult(_ json: String) async -> String {
@@ -976,10 +985,21 @@ final class CompanionHomeStore: AgentExecutionJournal {
         decoder.dateDecodingStrategy = .iso8601
         guard var outcome = try? decoder.decode(CompanionHomeFollowUpResult.self, from: Data(json.utf8)),
               outcome.success, let item = outcome.commitment, item.reminderEnabled == true else { return json }
-        outcome.notificationStatus = await syncReminder(item.id, askPermission: true)
-        // A replayed journal receipt may refer to the previous reminder time.
-        // The scheduling check always describes the current persisted item.
-        outcome.commitment = commitments.first { $0.id == item.id }
+        let current = commitments.first { $0.id == item.id }
+        let task = current.flatMap(prepareReminderReceipt)
+        let status = await task?.value ?? .unavailable
+        if let task, reminderReceipts[item.id]?.task == task { reminderReceipts[item.id] = nil }
+        // On replay, report the current item. Only claim scheduling if this
+        // particular revision still matches the successful OS readback.
+        let latest = commitments.first { $0.id == item.id }
+        outcome.commitment = latest
+        outcome.notificationStatus = !storageBlocked && current != nil && current == latest ? status : .superseded
+        if let due = latest?.dueAt, let offset = latest?.reminderOffsetSeconds,
+           let zone = TimeZone(secondsFromGMT: offset) {
+            let format = ISO8601DateFormatter()
+            format.timeZone = zone
+            outcome.reminderLocalTime = format.string(from: due)
+        }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         return (try? encoder.encode(outcome)).map { String(decoding: $0, as: UTF8.self) } ?? json
@@ -1144,6 +1164,9 @@ final class CompanionHomeStore: AgentExecutionJournal {
             toolJournals = previousJournals
             return nil
         }
+        // Start applying the durable intent even if the assistant response is
+        // interrupted before it reads the tool result.
+        if outcome.success, let item = outcome.commitment { prepareReminderReceipt(item) }
         return completed
     }
 
@@ -1231,6 +1254,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
                 for item in commitments where item.reminderEnabled == true { NotificationService.shared.removeCompanionReminder(item.id) }
             }
             commitments = []
+            reminderReceipts = [:]
             toolJournals = [:]
             draftAttachments = []
             draftQuote = nil

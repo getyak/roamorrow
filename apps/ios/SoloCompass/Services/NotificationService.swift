@@ -43,6 +43,7 @@ public final class NotificationService {
     }
 
     private let center = UNUserNotificationCenter.current()
+    @ObservationIgnored private let companionReminders = CompanionReminderQueue()
 
     private init() {}
 
@@ -393,14 +394,29 @@ extension NotificationService {
     }
 
     func removeCompanionReminder(_ id: UUID) {
+        companionReminders.enqueue(id) {
+            self.removePendingCompanionReminder(id)
+            return .removed
+        }
+    }
+
+    @discardableResult
+    func syncCompanionReminder(_ item: CompanionHomeCommitment, askPermission: Bool,
+                               isCurrent: @escaping @MainActor () -> Bool) -> Task<CompanionReminderStatus, Never> {
+        companionReminders.enqueue(item.id) {
+            await self.applyCompanionReminder(item, askPermission: askPermission, isCurrent: isCurrent)
+        }
+    }
+
+    private func removePendingCompanionReminder(_ id: UUID) {
         center.removePendingNotificationRequests(withIdentifiers: [Self.companionReminderIdentifier(id)])
     }
 
-    func syncCompanionReminder(_ item: CompanionHomeCommitment, askPermission: Bool,
-                               isCurrent: () -> Bool) async -> CompanionReminderStatus {
+    private func applyCompanionReminder(_ item: CompanionHomeCommitment, askPermission: Bool,
+                                        isCurrent: @MainActor () -> Bool) async -> CompanionReminderStatus {
         guard isCurrent() else { return .superseded }
         guard item.status == .active, let due = item.dueAt, due > Date() else {
-            removeCompanionReminder(item.id)
+            removePendingCompanionReminder(item.id)
             return .removed
         }
 
@@ -408,36 +424,64 @@ extension NotificationService {
         guard isCurrent() else { return .superseded }
         if settings.authorizationStatus == .notDetermined, askPermission {
             do { _ = try await center.requestAuthorization(options: [.alert, .sound]) }
-            catch { return .unavailable }
+            catch {
+                guard isCurrent() else { return .superseded }
+                removePendingCompanionReminder(item.id)
+                return .unavailable
+            }
             settings = await center.notificationSettings()
         }
         guard isCurrent() else { return .superseded }
         guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
-            removeCompanionReminder(item.id)
+            removePendingCompanionReminder(item.id)
             return .permissionRequired
         }
         let trigger = Self.companionReminderTrigger(at: due)
-        guard trigger.nextTriggerDate() != nil else {
-            removeCompanionReminder(item.id)
+        guard due > Date(), trigger.nextTriggerDate() != nil else {
+            removePendingCompanionReminder(item.id)
             return .unavailable
         }
         let id = Self.companionReminderIdentifier(item.id)
         let content = UNMutableNotificationContent()
         content.title = item.title
         content.sound = .default
+        // This request may be superseded while the OS is handling add. Remove
+        // that stale request before the next update for this ID starts.
+        defer { if !isCurrent() { removePendingCompanionReminder(item.id) } }
         do {
             try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
             let requested = await center.pendingNotificationRequests().first { $0.identifier == id }
             guard isCurrent() else { return .superseded }
             guard let next = (requested?.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate(),
                   abs(next.timeIntervalSince(due)) < 1 else {
-                removeCompanionReminder(item.id)
+                removePendingCompanionReminder(item.id)
                 return .unavailable
             }
             return .scheduled
         } catch {
-            if isCurrent() { removeCompanionReminder(item.id) }
+            if isCurrent() { removePendingCompanionReminder(item.id) }
             return .unavailable
         }
+    }
+}
+
+/// Main-actor methods can interleave at an await. Keep OS mutations for one
+/// reminder in order, without making other reminders wait behind it.
+@MainActor
+final class CompanionReminderQueue {
+    private var operations: [UUID: (token: UUID, task: Task<CompanionReminderStatus, Never>)] = [:]
+
+    @discardableResult
+    func enqueue(_ id: UUID, _ work: @escaping @MainActor () async -> CompanionReminderStatus) -> Task<CompanionReminderStatus, Never> {
+        let previous = operations[id]?.task
+        let token = UUID()
+        let task = Task { [weak self] in
+            _ = await previous?.value
+            let status = await work()
+            if self?.operations[id]?.token == token { self?.operations[id] = nil }
+            return status
+        }
+        operations[id] = (token, task)
+        return task
     }
 }
