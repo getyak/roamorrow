@@ -198,10 +198,11 @@ type Store interface {
 }
 
 type Service struct {
-	store                  Store
-	now                    func() time.Time
-	calendar               CalendarProvider
-	checkCoordinationGrant func(context.Context, string, string) error
+	store                      Store
+	now                        func() time.Time
+	calendar                   CalendarProvider
+	checkCoordinationGrant     func(context.Context, string, string) error
+	resolveCoordinationAddress func(string) (string, error)
 }
 
 func NewService(store Store) *Service { return &Service{store: store, now: time.Now} }

@@ -4,12 +4,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
-	"github.com/getyak/solo-compass/api/internal/travel"
-	"github.com/gin-gonic/gin"
 	"net/http"
 	"net/url"
 	"strconv"
 	"time"
+
+	"github.com/getyak/solo-compass/api/internal/travel"
+	"github.com/gin-gonic/gin"
 )
 
 const ScopeCalendarEventsOwned = "https://www.googleapis.com/auth/calendar.events.owned"
@@ -19,6 +20,7 @@ func (s *Server) registerTravel(r *gin.Engine) {
 	if store, ok := s.store.(*PostgresStore); ok && store != nil {
 		service = travel.NewService(travel.NewPostgresStore(store.db))
 		if s.google != nil && s.crypto != nil {
+			service.SetCalendarAddressResolver(s.resolveCalendarAddress)
 			service.SetCalendarProvider(travel.NewGoogleCalendarProvider(func(ctx context.Context, owner string, write bool) (travel.CalendarCredential, error) {
 				scope := ScopeCalendarReadonly
 				if write {
@@ -69,6 +71,8 @@ func (s *Server) registerTravel(r *gin.Engine) {
 	group := r.Group("/v1/travel", s.AuthMiddleware)
 	s.registerItineraryImport(group)
 	group.POST("/google/start", s.handleTravelGoogleStart)
+	group.GET("/calendar/coordination-address", s.handleCalendarAddress)
+	group.POST("/calendar/coordination-connect", s.handleCalendarCoordinationConnect)
 	serve := func(c *gin.Context) {
 		identity, ok := IdentityFrom(c)
 		if !ok {
@@ -81,6 +85,11 @@ func (s *Server) registerTravel(r *gin.Engine) {
 			// checks before and after transport without consuming paid calls.
 			acquire = func(owner string) (func(), error) {
 				return s.limiter.acquire(owner, "\x00calendar-availability:"+owner, 24)
+			}
+		}
+		if c.Request.Method == http.MethodGet && c.FullPath() == "/v1/travel/calendar/coordination/:id" {
+			acquire = func(owner string) (func(), error) {
+				return s.limiter.acquire(owner, "\x00calendar-coordination-status:"+owner, 24)
 			}
 		}
 		release, err := acquire(identity.ID)

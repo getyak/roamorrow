@@ -2,6 +2,7 @@ package travel
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strings"
 	"time"
@@ -18,19 +19,26 @@ func (s *Service) SetCalendarCoordinationGrantCheck(check func(context.Context, 
 	s.checkCoordinationGrant = check
 }
 
+func (s *Service) SetCalendarAddressResolver(resolve func(string) (string, error)) {
+	s.resolveCoordinationAddress = resolve
+}
+
 type CoordinationRequest struct {
-	PeerAccountID  string        `json:"peerAccountId"`
+	PeerAccountID  string        `json:"peerAccountId,omitempty"`
+	PeerAddress    string        `json:"peerAddress,omitempty"`
 	Range          CalendarRange `json:"range"`
 	IdempotencyKey string        `json:"idempotencyKey"`
 }
 
 type CoordinationStatus struct {
-	ID          string        `json:"id"`
-	Range       CalendarRange `json:"range"`
-	State       string        `json:"state"`
-	Slot        *BusyWindow   `json:"slot,omitempty"`
-	YourBooking string        `json:"yourBooking"`
-	PeerBooking string        `json:"peerBooking"`
+	ID              string        `json:"id"`
+	Range           CalendarRange `json:"range"`
+	State           string        `json:"state"`
+	Slot            *BusyWindow   `json:"slot,omitempty"`
+	YourBooking     string        `json:"yourBooking"`
+	PeerBooking     string        `json:"peerBooking"`
+	Organizer       bool          `json:"organizer"`
+	YourOperationID string        `json:"yourOperationId,omitempty"`
 }
 
 type coordinationSnapshot struct {
@@ -69,18 +77,41 @@ func (s *Service) CreateCoordination(ctx context.Context, owner string, request 
 		return CoordinationStatus{}, ErrUnavailable
 	}
 	peer := request.PeerAccountID
+	var addressErr error
+	if request.PeerAddress != "" {
+		if peer != "" || s.resolveCoordinationAddress == nil {
+			return CoordinationStatus{}, ErrInvalidArguments
+		}
+		peer, addressErr = s.resolveCoordinationAddress(request.PeerAddress)
+		if addressErr != nil && !errors.Is(addressErr, ErrProposalExpired) {
+			return CoordinationStatus{}, addressErr
+		}
+	}
 	if owner == "" || peer == "" || peer == owner || len(peer) > 128 || strings.TrimSpace(peer) != peer ||
 		!validKey(request.IdempotencyKey) || ValidateCalendarRange(request.Range) != nil {
 		return CoordinationStatus{}, ErrInvalidArguments
 	}
 	start, end, _ := parseWindow(request.Range.Start, request.Range.End)
+	request.Range.Start = start.UTC().Format(time.RFC3339Nano)
+	request.Range.End = end.UTC().Format(time.RFC3339Nano)
+	id := "calcoord_" + canonicalHash([2]string{owner, request.IdempotencyKey})[:32]
+	prior, err := store.readCoordination(ctx, owner, id)
+	if err == nil {
+		if prior.Owners != [2]string{owner, peer} || prior.Range != request.Range {
+			return CoordinationStatus{}, ErrIdempotencyConflict
+		}
+		return s.projectCoordination(ctx, store, owner, prior)
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return CoordinationStatus{}, err
+	}
+	if addressErr != nil {
+		return CoordinationStatus{}, addressErr
+	}
 	now := s.now()
 	if start.After(now.Add(14*24*time.Hour)) || end.Before(now.Add(meetingDuration)) || end.Sub(start) < meetingDuration {
 		return CoordinationStatus{}, ErrInvalidArguments
 	}
-	request.Range.Start = start.UTC().Format(time.RFC3339Nano)
-	request.Range.End = end.UTC().Format(time.RFC3339Nano)
-	id := "calcoord_" + canonicalHash([2]string{owner, request.IdempotencyKey})[:32]
 	draft := coordination{ID: id, Owners: [2]string{owner, peer}, Range: request.Range,
 		ExpiresAt: now.Add(7 * 24 * time.Hour), Version: 1}
 	if end.Before(draft.ExpiresAt) {
@@ -144,6 +175,7 @@ func (s *Service) GetCoordination(ctx context.Context, owner, id string) (Coordi
 func (s *Service) projectCoordination(ctx context.Context, store coordinationStore, owner string, entry coordination) (CoordinationStatus, error) {
 	member := entry.member(owner)
 	booking := [2]string{"pending_confirmation", "pending_confirmation"}
+	var yourOperationID string
 	for i, ref := range entry.Booking {
 		if ref.ProposalID == "" {
 			continue
@@ -154,6 +186,9 @@ func (s *Service) projectCoordination(ctx context.Context, store coordinationSto
 		}
 		if op.ID == "" {
 			continue
+		}
+		if i == member {
+			yourOperationID = op.ID
 		}
 		switch {
 		case op.State == "succeeded" && op.ReadbackStatus == "verified":
@@ -167,6 +202,7 @@ func (s *Service) projectCoordination(ctx context.Context, store coordinationSto
 	result := CoordinationStatus{
 		ID: entry.ID, Range: entry.Range, State: entry.state(s.now(), member),
 		YourBooking: booking[member], PeerBooking: booking[1-member],
+		Organizer: member == 0, YourOperationID: yourOperationID,
 	}
 	if result.State != "slot_found" && result.State != "no_slot" {
 		return result, nil

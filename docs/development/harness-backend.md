@@ -222,8 +222,22 @@ An authenticated host creates a request with `POST /v1/travel/calendar/coordinat
 It supplies the selected peer's verified account ID, a fixed time range and an
 idempotency key. The returned coordination ID can be handed to that peer.
 `GET /v1/travel/calendar/coordination/:id` returns the request only to its two
-members. The host should show the range before asking each person to send
+members. Verified users can issue a time-limited, opaque address with
+`GET /v1/travel/calendar/coordination-address`. Creating a request with a
+`peerAddress` pins the recipient without copying account identity into the
+shared link. The host should show the range before asking each person to send
 `POST .../:id/share` with `{"shareBusy":true}`.
+
+The native Companion opens a draft from a request for common availability.
+Users explicitly share the invitation in the recipient's trusted conversation.
+Opening `solocompass://calendar-coordination/<id>` or pasting it into
+Companion only opens the authenticated status. The host retains the creation
+key in the originating account's Keychain until it reads back the request.
+An exact retry can recover a committed request after the address expires.
+
+`POST /v1/travel/calendar/coordination-connect` requests calendar read or write
+scopes as selected in the native interface. It retains existing selected
+Google scopes only while matching the original provider subject and epoch.
 
 Sharing authorizes a busy-only lookup of that member's primary calendar and
 revalidation of the chosen half hour before either booking. Individual busy

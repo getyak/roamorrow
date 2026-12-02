@@ -151,6 +151,9 @@ func (m *memStore) Disconnect(_ context.Context, userID string) (bool, error) {
 func (m *memStore) CreateState(_ context.Context, s StateRecord) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if len(s.ExpectedGoogleAccount) != 0 && s.Generation != m.generation[s.UserID] {
+		return ErrStaleConnection
+	}
 	s.Generation = m.generation[s.UserID]
 	m.states[s.State] = stateRow{rec: s}
 	return nil
