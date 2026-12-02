@@ -17,6 +17,8 @@ final class EmailAccountService {
         case google, apple
     }
 
+    typealias PrepareNewAccount = @MainActor (String) throws -> Void
+
     private static let socialCallback = URLComponents(string: "solocompass://account-sign-in")
 
     enum Failure: Error, LocalizedError {
@@ -95,7 +97,7 @@ final class EmailAccountService {
         generation &+= 1
     }
 
-    func verifyCode(_ raw: String, reauthenticate: Bool = false) async throws {
+    func verifyCode(_ raw: String, reauthenticate: Bool = false, prepareNewAccount: PrepareNewAccount? = nil) async throws {
         let existingIdentity = identity
         guard !isWorking, reauthenticate == (existingIdentity != nil) else { throw Failure.rejected }
         let code = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -107,11 +109,12 @@ final class EmailAccountService {
         let generation = generation
         let data = try await request(path: "verify", body: ["email": email, "token": code, "type": "email"])
         guard self.generation == generation else { throw Failure.rejected }
-        try adopt(data, expectedEmail: email, expectedUserID: existingIdentity?.userID)
+        try adopt(data, expectedEmail: email, expectedUserID: existingIdentity?.userID, prepareNewAccount: prepareNewAccount)
         codeSentTo = nil
     }
 
-    func signIn(email raw: String, password: String, reauthenticate: Bool = false) async throws {
+    func signIn(email raw: String, password: String, reauthenticate: Bool = false,
+                prepareNewAccount: PrepareNewAccount? = nil) async throws {
         let existingIdentity = identity
         guard !isWorking, reauthenticate == (existingIdentity != nil) else { throw Failure.rejected }
         guard let email = Self.normalizedEmail(raw), !password.isEmpty,
@@ -121,10 +124,11 @@ final class EmailAccountService {
         let generation = generation
         let data = try await request(path: "token", query: "password", body: ["email": email, "password": password])
         guard self.generation == generation else { throw Failure.rejected }
-        try adopt(data, expectedEmail: email, expectedUserID: existingIdentity?.userID)
+        try adopt(data, expectedEmail: email, expectedUserID: existingIdentity?.userID, prepareNewAccount: prepareNewAccount)
     }
 
-    func signIn(provider: Provider, reauthenticate: Bool = false, authenticate: @MainActor (URL) async throws -> URL) async throws {
+    func signIn(provider: Provider, reauthenticate: Bool = false, prepareNewAccount: PrepareNewAccount? = nil,
+                authenticate: @MainActor (URL) async throws -> URL) async throws {
         let existingIdentity = identity
         guard !isWorking, reauthenticate == (existingIdentity != nil), codeSentTo == nil else { throw Failure.rejected }
         guard let configuration = config(), configuration.url.scheme == "https", configuration.url.host != nil,
@@ -160,7 +164,8 @@ final class EmailAccountService {
         let data = try await request(path: "token", query: "pkce",
             body: ["auth_code": code, "code_verifier": verifier], configuration: configuration)
         guard self.generation == generation else { throw Failure.rejected }
-        try adopt(data, expectedEmail: existingIdentity?.email, expectedUserID: existingIdentity?.userID)
+        try adopt(data, expectedEmail: existingIdentity?.email, expectedUserID: existingIdentity?.userID,
+                  prepareNewAccount: prepareNewAccount)
     }
 
     private struct SocialSettings: Decodable {
@@ -224,7 +229,8 @@ final class EmailAccountService {
         let user: User
     }
 
-    private func adopt(_ data: Data, expectedEmail: String?, expectedUserID: String? = nil, isRefresh: Bool = false) throws {
+    private func adopt(_ data: Data, expectedEmail: String?, expectedUserID: String? = nil, isRefresh: Bool = false,
+                       prepareNewAccount: PrepareNewAccount? = nil) throws {
         try Task.checkCancellation()
         let response: AuthResponse
         do { response = try JSONDecoder().decode(AuthResponse.self, from: data) }
@@ -240,6 +246,8 @@ final class EmailAccountService {
         let newIdentity = Identity(userID: response.user.id, email: confirmedEmail)
         let session = SupabaseClient.Session(userId: response.user.id, accessToken: response.access_token,
             refreshToken: response.refresh_token, expiresAt: Date().addingTimeInterval(Double(response.expires_in)))
+        // Finish preparing the verified owner before its session can be restored or observed.
+        if expectedUserID == nil { try prepareNewAccount?(newIdentity.userID) }
         guard saveSession(session), saveIdentity(newIdentity) else {
             clearSession()
             identity = nil

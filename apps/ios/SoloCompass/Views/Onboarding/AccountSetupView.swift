@@ -206,7 +206,8 @@ struct AccountSetupView: View {
         Button {
             focus = nil
             run(cancellationNotice: "account.social.cancelled") {
-                try await account.signIn(provider: provider, reauthenticate: reauthenticate, authenticate: authorization.authenticate)
+                try await account.signIn(provider: provider, reauthenticate: reauthenticate,
+                                         prepareNewAccount: prepareNewFootprintAccount, authenticate: authorization.authenticate)
                 finishSignIn()
             }
         } label: {
@@ -489,9 +490,10 @@ struct AccountSetupView: View {
 
     private func authenticate() async throws {
         if usesPassword {
-            try await account.signIn(email: email, password: password, reauthenticate: reauthenticate)
+            try await account.signIn(email: email, password: password, reauthenticate: reauthenticate,
+                                     prepareNewAccount: prepareNewFootprintAccount)
         } else if account.codeSentTo != nil {
-            try await account.verifyCode(code, reauthenticate: reauthenticate)
+            try await account.verifyCode(code, reauthenticate: reauthenticate, prepareNewAccount: prepareNewFootprintAccount)
         } else {
             try await account.requestCode(email: email)
             focus = .code
@@ -500,10 +502,15 @@ struct AccountSetupView: View {
         finishSignIn()
     }
 
-    private func finishSignIn() {
-        if enableFootprintSync && !reauthenticate {
-            FootprintRecorder.shared.enableCloudAfterSignIn()
+    private var prepareNewFootprintAccount: EmailAccountService.PrepareNewAccount? {
+        guard !reauthenticate, !ProcessInfo.processInfo.isMac else { return nil }
+        let enabled = enableFootprintSync
+        return { owner in
+            try FootprintRecorder.saveSignInCloudPreference(enabled, owner: owner)
         }
+    }
+
+    private func finishSignIn() {
         password = ""
         code = ""
         focus = nil

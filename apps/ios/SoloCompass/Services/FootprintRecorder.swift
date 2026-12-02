@@ -1,3 +1,4 @@
+import CoreFoundation
 import CoreLocation
 import CryptoKit
 import Observation
@@ -907,7 +908,7 @@ final class FootprintRecorder: NSObject {
     private var needsPhotoRescan = false
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
 
-    private var pref: String { "footprints.v1." + scope }
+    private var pref: String { Self.preferencePrefix(for: scope) }
     private var backgroundTrackSinceKey: String { pref + ".background-track-since" }
     var accountID: String? { account.identity?.userID }
     var hasAccount: Bool { accountID != nil }
@@ -936,6 +937,8 @@ final class FootprintRecorder: NSObject {
     private static func scopeKey(_ owner: String) -> String {
         SHA256.hash(data: Data(owner.utf8)).map { String(format: "%02x", $0) }.joined()
     }
+
+    private static func preferencePrefix(for scope: String) -> String { "footprints.v1." + scope }
 
     private static let guestScope = scopeKey("device")
 
@@ -1013,7 +1016,8 @@ final class FootprintRecorder: NSObject {
         self.foreground = foreground
         let owner = accountID
         let key = owner.map(Self.scopeKey) ?? Self.guestScope
-        if key != scope {
+        let scopeChanged = key != scope
+        if scopeChanged {
             stop()
             cancelSync()
             cancelPhotoScan()
@@ -1025,7 +1029,6 @@ final class FootprintRecorder: NSObject {
             favoritesEnabled = false
             hasUnownedPendingFootprints = false
             hasUnclaimedHistory = false
-            loadCloudPreference()
             scopeNeedsSetup = false
             lastSync = nil
             lastUpload = nil
@@ -1038,9 +1041,10 @@ final class FootprintRecorder: NSObject {
             storageFailed = false
             revision += 1
         }
-        if boundGeneration != account.identityGeneration {
+        if scopeChanged || boundGeneration != account.identityGeneration {
             cancelSync()
             boundGeneration = account.identityGeneration
+            loadCloudPreference()
             needsLogin = false
             confirmedCloudRoundTrip = false
             syncFailed = false
@@ -1118,10 +1122,11 @@ final class FootprintRecorder: NSObject {
         }
     }
 
-    func enableCloudAfterSignIn() {
-        guard hasAccount else { return }
-        if !isAccountReady { refresh(foreground: foreground) }
-        setCloud(true)
+    static func saveSignInCloudPreference(_ enabled: Bool, owner: String,
+                                          applicationID: CFString = kCFPreferencesCurrentApplication) throws {
+        let key = preferencePrefix(for: scopeKey(owner)) + ".cloud"
+        CFPreferencesSetAppValue(key as CFString, enabled ? kCFBooleanTrue : kCFBooleanFalse, applicationID)
+        guard CFPreferencesAppSynchronize(applicationID) else { throw EmailAccountService.Failure.storage }
     }
 
     func setCloud(_ enabled: Bool) {

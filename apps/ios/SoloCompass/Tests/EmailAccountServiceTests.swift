@@ -1,3 +1,4 @@
+import CoreFoundation
 import CryptoKit
 import XCTest
 @testable import SoloCompass
@@ -26,6 +27,77 @@ final class EmailAccountServiceTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: ["access_token": "synthetic-access", "refresh_token": "synthetic-refresh",
             "expires_in": 3600, "user": ["id": id ?? userID, "email": email, "is_anonymous": false,
             "email_confirmed_at": confirmed ? ("2026-10-24T00:00:00Z" as Any) : NSNull()]])
+    }
+
+    private func footprintCloudKey(for owner: String) -> String {
+        let scope = SHA256.hash(data: Data(owner.utf8)).map { String(format: "%02x", $0) }.joined()
+        return "footprints.v1.\(scope).cloud"
+    }
+
+    func testUncheckedReloginDisablesPreviouslyEnabledFootprintSyncBeforeAdmission() async throws {
+        let suite = "footprint-sign-in-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let key = footprintCloudKey(for: userID)
+        defaults.set(true, forKey: key)
+        let box = SessionBox()
+        let account = service(box)
+        AccountTestURLProtocol.reset([(200, try authResponse())])
+
+        try await account.signIn(email: "traveler@example.test", password: "synthetic", prepareNewAccount: { owner in
+            XCTAssertNil(account.identity)
+            XCTAssertNil(box.session)
+            XCTAssertNil(box.identity)
+            XCTAssertEqual(owner, self.userID)
+            try FootprintRecorder.saveSignInCloudPreference(false, owner: owner, applicationID: suite as CFString)
+        })
+
+        XCTAssertEqual(account.identity?.userID, userID)
+        XCTAssertEqual(defaults.object(forKey: key) as? Bool, false)
+    }
+
+    func testFailedAccountPreparationPreventsPersistentAdmission() async throws {
+        let box = SessionBox()
+        let account = service(box)
+        AccountTestURLProtocol.reset([(200, try authResponse())])
+
+        do {
+            try await account.signIn(email: "traveler@example.test", password: "synthetic", prepareNewAccount: { _ in
+                throw EmailAccountService.Failure.storage
+            })
+            XCTFail("Sign-in succeeded after the owner's preference failed to persist")
+        } catch EmailAccountService.Failure.storage {
+            XCTAssertNil(account.identity)
+            XCTAssertNil(box.session)
+            XCTAssertNil(box.identity)
+        }
+    }
+
+    func testCheckedSocialSignInEnablesFootprintSyncOnlyForTheVerifiedAccount() async throws {
+        let suite = "footprint-sign-in-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let nextOwner = "A1111111-2222-4333-8444-555555555555"
+        let originalKey = footprintCloudKey(for: userID)
+        let nextKey = footprintCloudKey(for: nextOwner)
+        defaults.set(false, forKey: originalKey)
+        let account = service()
+        AccountTestURLProtocol.reset([(200, try authResponse()), (200, Data())])
+        try await account.signIn(email: "traveler@example.test", password: "synthetic")
+        await account.signOut()
+        let callback = try XCTUnwrap(URL(string: "solocompass://account-sign-in?code=synthetic"))
+        let settings = Data(#"{"external":{"google":true}}"#.utf8)
+        AccountTestURLProtocol.reset([(200, settings), (200, try authResponse(email: "other@example.test", id: nextOwner))])
+
+        try await account.signIn(provider: .google, prepareNewAccount: { owner in
+            XCTAssertNil(account.identity)
+            XCTAssertEqual(owner, nextOwner)
+            try FootprintRecorder.saveSignInCloudPreference(true, owner: owner, applicationID: suite as CFString)
+        }) { _ in callback }
+
+        XCTAssertEqual(account.identity?.userID, nextOwner)
+        XCTAssertEqual(defaults.object(forKey: nextKey) as? Bool, true)
+        XCTAssertEqual(defaults.object(forKey: originalKey) as? Bool, false)
     }
 
     func testSocialSignInExchangesBoundPKCECodeAndStoresVerifiedIdentity() async throws {
@@ -130,7 +202,9 @@ final class EmailAccountServiceTests: XCTestCase {
         XCTAssertEqual(account.identityGeneration, identityGeneration)
 
         AccountTestURLProtocol.reset([(200, settings), (200, try authResponse())])
-        try await account.signIn(provider: .apple, reauthenticate: true) { _ in attempt }
+        try await account.signIn(provider: .apple, reauthenticate: true, prepareNewAccount: { _ in
+            XCTFail("Reauthentication reapplied new-account settings")
+        }) { _ in attempt }
         XCTAssertEqual(account.identity, identity)
         XCTAssertEqual(box.session?.userId, session.userId)
         XCTAssertEqual(account.identityGeneration, identityGeneration + 1)
@@ -176,8 +250,12 @@ final class EmailAccountServiceTests: XCTestCase {
             AccountTestURLProtocol.reset([(200, response)])
             let box = SessionBox()
             let auth = service(box)
-            do { try await auth.signIn(email: "traveler@example.test", password: "synthetic"); XCTFail("Accepted unverified identity") }
-            catch { }
+            do {
+                try await auth.signIn(email: "traveler@example.test", password: "synthetic", prepareNewAccount: { _ in
+                    XCTFail("Prepared an unverified owner")
+                })
+                XCTFail("Accepted unverified identity")
+            } catch EmailAccountService.Failure.unverified { }
             XCTAssertNil(auth.identity)
             XCTAssertNil(box.session)
         }
