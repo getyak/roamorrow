@@ -375,3 +375,69 @@ public final class NotificationService {
         return Double(quietHoursEnd) * 3600
     }
 }
+
+
+extension NotificationService {
+    static func companionReminderIdentifier(_ id: UUID) -> String {
+        "companion-reminder-" + id.uuidString.lowercased()
+    }
+
+    /// A single stable OS request replaces the previous time when the user edits it.
+    /// UTC components preserve the instant even when the traveler changes time zones.
+    static func companionReminderTrigger(at due: Date) -> UNCalendarNotificationTrigger {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? calendar.timeZone
+        var components = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: due)
+        components.timeZone = calendar.timeZone
+        return UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
+    }
+
+    func removeCompanionReminder(_ id: UUID) {
+        center.removePendingNotificationRequests(withIdentifiers: [Self.companionReminderIdentifier(id)])
+    }
+
+    func syncCompanionReminder(_ item: CompanionHomeCommitment, askPermission: Bool,
+                               isCurrent: () -> Bool) async -> CompanionReminderStatus {
+        guard isCurrent() else { return .superseded }
+        guard item.status == .active, let due = item.dueAt, due > Date() else {
+            removeCompanionReminder(item.id)
+            return .removed
+        }
+
+        var settings = await center.notificationSettings()
+        guard isCurrent() else { return .superseded }
+        if settings.authorizationStatus == .notDetermined, askPermission {
+            do { _ = try await center.requestAuthorization(options: [.alert, .sound]) }
+            catch { return .unavailable }
+            settings = await center.notificationSettings()
+        }
+        guard isCurrent() else { return .superseded }
+        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
+            removeCompanionReminder(item.id)
+            return .permissionRequired
+        }
+        let trigger = Self.companionReminderTrigger(at: due)
+        guard trigger.nextTriggerDate() != nil else {
+            removeCompanionReminder(item.id)
+            return .unavailable
+        }
+        let id = Self.companionReminderIdentifier(item.id)
+        let content = UNMutableNotificationContent()
+        content.title = item.title
+        content.sound = .default
+        do {
+            try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
+            let requested = await center.pendingNotificationRequests().first { $0.identifier == id }
+            guard isCurrent() else { return .superseded }
+            guard let next = (requested?.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate(),
+                  abs(next.timeIntervalSince(due)) < 1 else {
+                removeCompanionReminder(item.id)
+                return .unavailable
+            }
+            return .scheduled
+        } catch {
+            if isCurrent() { removeCompanionReminder(item.id) }
+            return .unavailable
+        }
+    }
+}

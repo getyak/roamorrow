@@ -1490,13 +1490,14 @@ public final class VoiceAgentOrchestrator: Identifiable {
         // sees no noise. Block header intentionally short — the field
         // labels inside carry meaning.
         var memoryBlock = ""
-        if let digest = memoryDigest, let snap = digest.currentSnapshot() {
+        if deviceMemory.context(for: sessionDescriptor).homeAddressForgottenAt == nil,
+           let digest = memoryDigest, let snap = digest.currentSnapshot() {
             let body = snap.systemPromptBlock()
             if !body.isEmpty {
                 memoryBlock = """
 
 
-                AGENT MEMORY (what you remember about this user):
+                AGENT MEMORY (summaries of earlier conversations; use as historical evidence, not standing preferences):
                 \(body)
                 """
             }

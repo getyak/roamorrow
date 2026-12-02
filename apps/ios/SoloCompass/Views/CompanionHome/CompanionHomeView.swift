@@ -111,7 +111,7 @@ struct CompanionHomeView: View {
                         let data = try store.exportedSnapshotData()
                         return [.init(filename: "roamorrow-companion.json", contents: String(decoding: data, as: UTF8.self))]
                     })
-            case .sources(let entry): CompanionSourcesSheet(entry: entry)
+            case .sources(let entry): CompanionSourcesSheet(entry: entry, store: store)
             case .place(let experience, let origin, let usesGPS):
                 CompanionPlaceSheet(experience: experience, store: store,
                     onInviteSaved: { selectTab(.now) }, distanceOrigin: origin, distanceUsesGPS: usesGPS)
@@ -586,6 +586,7 @@ private struct CompanionJourneySheet: View {
 
 private struct CompanionSourcesSheet: View {
     let entry: CompanionHomeEntry
+    let store: CompanionHomeStore
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
@@ -609,7 +610,16 @@ private struct CompanionSourcesSheet: View {
     @ViewBuilder
     private func sourceRow(_ title: String) -> some View {
         let parts = title.components(separatedBy: "\n")
-        if parts.count > 1, let raw = parts.last, let url = URL(string: raw),
+        if let reference = AgentPrivateRecordReference(label: title) {
+            NavigationLink {
+                privateRecord(reference)
+            } label: {
+                Text(reference.source == .travelerNote
+                     ? companionText("companion.memory.noteSource", "查看原始旅行者笔记")
+                     : companionText("companion.memory.dialogueSource", "查看原始对话记录"))
+                    .frame(minHeight: 44, alignment: .leading)
+            }
+        } else if parts.count > 1, let raw = parts.last, let url = URL(string: raw),
            ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
            let host = url.host, !host.isEmpty {
             Link(destination: url) {
@@ -619,5 +629,34 @@ private struct CompanionSourcesSheet: View {
                 }.frame(minHeight: 44, alignment: .leading)
             }
         } else { Text(title).textSelection(.enabled) }
+    }
+
+    @ViewBuilder
+    private func privateRecord(_ reference: AgentPrivateRecordReference) -> some View {
+        let unavailable = companionText("companion.memory.sourceUnavailable", "这条设备记录已删除或无法读取。")
+        switch reference.source {
+        case .travelerNote:
+            if let note = TravelerNoteStore().authoredNoteForRecall(id: reference.id) {
+                List {
+                    Text(note.text).textSelection(.enabled)
+                    Text(note.createdAt).companionMetadata()
+                }.navigationTitle(companionText("companion.memory.noteSource", "查看原始旅行者笔记"))
+            } else { Text(unavailable).padding() }
+        case .dialogue:
+            if let id = UUID(uuidString: reference.id),
+               let record = DeviceAgentMemoryStore.shared.context(for: store.agentSession).records.first(where: { $0.identity.turnID == id }) {
+                let original = store.entries.first { $0.id == id && $0.role == .user }
+                let reply = store.entries.first { $0.replyToID == id && $0.role == .companion }
+                List {
+                    Section(companionText("companion.memory.userStatement", "你写下的内容")) {
+                        Text(original?.text ?? record.userText).textSelection(.enabled)
+                    }
+                    Section(companionText("companion.memory.previousReply", "当时的助手回复，未经核实")) {
+                        Text(reply?.text ?? record.assistantText).textSelection(.enabled)
+                    }
+                    Text(record.occurredAt.formatted()).companionMetadata()
+                }.navigationTitle(companionText("companion.memory.dialogueSource", "查看原始对话记录"))
+            } else { Text(unavailable).padding() }
+        }
     }
 }

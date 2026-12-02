@@ -30,6 +30,7 @@ type Server struct {
 	footprintLoginClient  *http.Client
 	now                   func() time.Time
 	dailyBrief            *dailyBriefService
+	agentRuns             *agentRunStore
 	dailyBriefCafes       dailyBriefCafeProvider
 	dailyBriefRanker      dailyBriefSuggestionRanker
 }
@@ -63,6 +64,7 @@ func NewServer(cfg Config, store Store) *Server {
 		}
 	}
 	s.initDailyBrief()
+	s.initAgentRuns()
 	return s
 }
 
@@ -97,6 +99,7 @@ func (s *Server) Register(r *gin.Engine) {
 	s.registerFootprints(r)
 	s.registerFootprintOAuth(r)
 	s.registerDailyBrief(r)
+	s.registerAgentRuns(r)
 }
 
 // checkOrigin validates browser Origin headers on /mcp against the configured
@@ -425,5 +428,6 @@ func (s *Server) decryptTokens(userID string, st StoredTokens) (TokenSet, error)
 		Scopes:       st.Scopes,
 		GoogleEmail:  st.GoogleEmail,
 		Expiry:       st.ExpiresAt,
+		generation:   st.Generation,
 	}, nil
 }

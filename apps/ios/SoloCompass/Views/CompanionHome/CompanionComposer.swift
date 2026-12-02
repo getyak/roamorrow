@@ -228,7 +228,7 @@ struct CompanionComposer: View {
                 .disabled(isWorking)
             }
             messageField
-            if isWorking {
+            if isWorking && store?.acceptsNearbyFollowUp(text) != true {
                 composerButton("stop.fill", label: companionText("companion.cancel_response", "停止回应"), action: onCancel)
             } else if hasContent {
                 Button {

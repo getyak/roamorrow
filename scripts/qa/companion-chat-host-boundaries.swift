@@ -41,6 +41,7 @@ struct CompanionHomeAgentResult: Sendable {
     var placeIDs: [String] = []
     var requestsSearchArea = false
     var locationProblem: CompanionLocationProblem?
+    var nearbyRequestState: CompanionNearbySearch.Request.State?
 }
 @MainActor final class CompanionHomeAgent: CompanionHomeResponding {
     static let journalToolNames: Set<String> = [
@@ -51,7 +52,7 @@ struct CompanionHomeAgentResult: Sendable {
     var researchResponder: (([CompanionHomeEntry], CompanionHomeSearchArea?) async throws -> TravelResearchReference?)?
 
     enum Progress: Equatable, Sendable {
-        case thinking, locating, tool(String), nearbyActivity(CompanionAGUIActivitySnapshot)
+        case thinking, authorizingLocation, locating, tool(String), nearbyActivity(CompanionAGUIActivitySnapshot)
     }
     enum NearbyRouteActionError: Error { case locationUnavailable, permissionRequired }
     weak var journalStore: CompanionHomeStore?
@@ -65,12 +66,27 @@ struct CompanionHomeAgentResult: Sendable {
     var cancelPendingNearbyFix: @MainActor () -> Void = {}
     init(aiService: AIService, experienceService: ExperienceService) {}
     static func authorizeChatLocation() async throws -> CLAuthorizationStatus? { nil }
-    func invalidateForegroundNearbySearch() {}
+    func invalidateForegroundNearbySearch(preservingGrant: Bool = false) {}
     func replanNearbyRoute(turnID: UUID, placeID: String, mode: String, onRouting: () -> Void) async throws
         -> CompanionCurrentLocationRoute.Receipt {
         throw NearbyRouteActionError.locationUnavailable
     }
+    static func locationIntentText(_ entry: CompanionHomeEntry) -> String {
+        entry.text
+    }
     func respond(to entries: [CompanionHomeEntry]) async throws -> CompanionHomeAgentResult {
+        try await respond(to: entries, acceptsLocationRequest: false)
+    }
+    func respond(to entries: [CompanionHomeEntry], acceptsLocationRequest: Bool) async throws -> CompanionHomeAgentResult {
         throw URLError(.notConnectedToInternet)
+    }
+}
+
+@MainActor final class NotificationService {
+    static let shared = NotificationService()
+    func removeCompanionReminder(_ id: UUID) {}
+    func syncCompanionReminder(_ item: CompanionHomeCommitment, askPermission: Bool,
+                               isCurrent: () -> Bool) async -> CompanionReminderStatus {
+        isCurrent() ? .unavailable : .superseded
     }
 }

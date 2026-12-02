@@ -72,6 +72,25 @@ public final class TravelerNoteStore {
         return (adopted + rest).map(\.asValue)
     }
 
+    /// Device-local notes authored by the user. This read never seeds demo data
+    /// or includes other travelers' contributions.
+    func authoredNotesForRecall(limit: Int) throws -> [TravelerNote] {
+        var descriptor = FetchDescriptor<TravelerNoteRecord>(
+            predicate: #Predicate { $0.isMine },
+            sortBy: [SortDescriptor(\.createdAt, order: .reverse), SortDescriptor(\.id)]
+        )
+        descriptor.fetchLimit = limit
+        return try context.fetch(descriptor)
+            .filter { !Self.demonstrationNoteIDs.contains($0.id) }
+            .map(\.asValue)
+    }
+
+    func authoredNoteForRecall(id: String) -> TravelerNote? {
+        guard !Self.demonstrationNoteIDs.contains(id) else { return nil }
+        let descriptor = FetchDescriptor<TravelerNoteRecord>(predicate: #Predicate { $0.id == id && $0.isMine })
+        return (try? context.fetch(descriptor))?.first?.asValue
+    }
+
     // MARK: - Notes: mutate
 
     /// Insert a new note authored by the current user ("你"). Returns the value

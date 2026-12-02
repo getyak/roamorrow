@@ -1,4 +1,5 @@
 import XCTest
+import UserNotifications
 @testable import SoloCompass
 
 @MainActor
@@ -31,6 +32,33 @@ final class CompanionHomeCommitmentTests: XCTestCase {
         XCTAssertTrue(restored.activeCommitments.isEmpty)
         XCTAssertEqual(CompanionHomeStore(url: url).commitments.first?.status, .done)
         XCTAssertFalse(restored.cancelCommitment(id: commitment.id))
+    }
+
+    func testExplicitSingaporeReminderReusesPersistedIdentityAndReplacesTime() throws {
+        let url = location()
+        let store = CompanionHomeStore(url: url)
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2038-05-09T18:00:00+08:00"))
+        let created = store.manageFollowUp(try request([
+            "action": "create", "title": "看方案", "dueAt": "2038-05-10T08:00:00+08:00"
+        ]), originEntryID: UUID(), reminderInstruction: "明天早上 8 点提醒我看方案", now: now)
+        let item = try XCTUnwrap(created.commitment)
+        XCTAssertEqual(item.reminderEnabled, true)
+        XCTAssertEqual(item.reminderOffsetSeconds, 8 * 3600)
+        let original = NotificationService.companionReminderTrigger(at: try XCTUnwrap(item.dueAt))
+        XCTAssertEqual(original.dateComponents.hour, 0)
+
+        let restored = CompanionHomeStore(url: url)
+        // The model used a different day and device timezone. The host uses
+        // only the requested clock time and the original Singapore date/offset.
+        let update = try request(["action": "update", "id": item.id.uuidString, "dueAt": "2038-05-11T09:00:00-07:00"])
+        XCTAssertFalse(restored.manageFollowUp(update, originEntryID: UUID(), reminderInstruction: "总结这篇文章", now: now).success)
+        let edited = try XCTUnwrap(restored.manageFollowUp(update, originEntryID: UUID(),
+            reminderInstruction: "改成 9 点", now: now).commitment)
+        let replacement = NotificationService.companionReminderTrigger(at: try XCTUnwrap(edited.dueAt))
+        XCTAssertEqual(replacement.dateComponents.hour, 1)
+        XCTAssertEqual(original.dateComponents.day, replacement.dateComponents.day)
+        XCTAssertEqual(NotificationService.companionReminderIdentifier(item.id), NotificationService.companionReminderIdentifier(edited.id))
+        XCTAssertEqual(CompanionHomeStore(url: url).activeCommitments, [edited])
     }
 
     func testLegacyV1WithoutCommitmentsLoadsWithoutRecovery() throws {

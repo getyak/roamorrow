@@ -209,6 +209,7 @@ type fakeGoogle struct {
 	refreshCalls int
 
 	email       string
+	subject     string
 	revokeOK    bool
 	revokeCalls int
 
@@ -285,10 +286,14 @@ func (f *fakeGoogle) Refresh(_ context.Context, tok TokenSet) (TokenSet, error) 
 	}, nil
 }
 
-func (f *fakeGoogle) FetchGoogleEmail(_ context.Context, _ TokenSet) string {
+func (f *fakeGoogle) FetchGoogleIdentity(_ context.Context, _ TokenSet) googleIdentity {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.email
+	subject := f.subject
+	if subject == "" && f.email != "" {
+		subject = "fixture:" + f.email
+	}
+	return googleIdentity{Email: f.email, Subject: subject}
 }
 
 func (f *fakeGoogle) Revoke(_ context.Context, _ TokenSet) bool {

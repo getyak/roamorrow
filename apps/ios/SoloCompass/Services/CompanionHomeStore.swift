@@ -57,11 +57,13 @@ final class CompanionHomeStore: AgentExecutionJournal {
     @ObservationIgnored private var nearbyRouteAttempt: UUID?
     @ObservationIgnored private var activeID: UUID?
     @ObservationIgnored private var activeAttemptID: UUID?
+    @ObservationIgnored private var activeNearbyLocationConsent: Bool?
     @ObservationIgnored private var isLoading = true
     @ObservationIgnored private var url: URL
     @ObservationIgnored private let originalURL: URL
     @ObservationIgnored private var storageBlocked = false
     @ObservationIgnored private var stagingToolResult = false
+    @ObservationIgnored private var reminderSyncEnabled = false
     @ObservationIgnored private let snapshotWriter: CompanionSnapshotWriter
     @ObservationIgnored private let historyEncoder: CompanionHistoryEncoder
     @ObservationIgnored private var durableAttachmentIDs: Set<UUID> = []
@@ -159,6 +161,10 @@ final class CompanionHomeStore: AgentExecutionJournal {
         production.cancelPendingNearbyFix = { LocationService.shared.cancelChatForegroundFix() }
         productionAgent = production
         agent = production
+        if !reminderSyncEnabled {
+            reminderSyncEnabled = true
+            Task { [weak self] in await self?.restoreReminders() }
+        }
     }
 
     @discardableResult
@@ -194,8 +200,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
         productionAgent?.toolRouter = toolRouter
     }
 
-    func invalidateForegroundNearbySearch() {
-        (agent as? CompanionHomeAgent)?.invalidateForegroundNearbySearch()
+    func invalidateForegroundNearbySearch(preservingGrant: Bool = false) {
+        (agent as? CompanionHomeAgent)?.invalidateForegroundNearbySearch(preservingGrant: preservingGrant)
         if nearbyRouteAttempt != nil { cancelNearbyReplan() }
     }
 
@@ -519,8 +525,126 @@ final class CompanionHomeStore: AgentExecutionJournal {
         await submit(text: text, attachments: [], quote: nil, consumesDraft: text == composerDraft)
     }
 
+    private var nearbyFollowUpTurnID: UUID? {
+        guard let latest = entries.last(where: { $0.role == .user }) else { return nil }
+        if latest.nearbyRequest?.state.isPending == true { return latest.id }
+        guard latest.id == activeID, latest.nearbyRequest == nil, latest.quotedMessage == nil else { return nil }
+        let text = CompanionHomeAgent.locationIntentText(latest)
+        if latest.usesCurrentLocation == true || CompanionNearbySearch.requestsTurnLocation(text)
+            || (latest.searchArea == nil && latest.placeScope == nil && CompanionNearbySearch.requestsCurrentLocation(text)) {
+            return latest.id
+        }
+        return nil
+    }
+
+    func acceptsNearbyFollowUp(_ text: String) -> Bool {
+        guard nearbyFollowUpTurnID != nil else { return false }
+        return CompanionNearbySearch.Request.isCancellation(text) || CompanionNearbySearch.Request.isRevision(text)
+            || CompanionNearbySearch.Request.namedArea(in: text) != nil
+    }
+
+    func provideNearbyLocation(turnID: UUID) async {
+        guard !isWorking, let request = nearbyRequest(for: turnID),
+              [.consent, .needsFix, .needsAccuracy].contains(request.state) else { return }
+        invalidateForegroundNearbySearch(preservingGrant: true)
+        await run(id: turnID, nearbyLocationConsent: true)
+    }
+
+    func chooseNearbyManualArea(turnID: UUID) {
+        guard !isWorking else { return }
+        _ = editPendingNearbyRequest(turnID: turnID) {
+            $0.state = .manual
+            $0.notice = nil
+            $0.manualArea = nil
+        }
+    }
+
+    func submitNearbyManualArea(_ raw: String, turnID: UUID, consumingDraft draft: String? = nil) async {
+        let area = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !area.isEmpty, area.count <= 120,
+              !(activeID == turnID && nearbyRequest(for: turnID)?.manualArea == area),
+              editPendingNearbyRequest(turnID: turnID, allowActive: true, { request in
+                  request.state = .manual
+                  request.manualArea = area
+                  request.notice = nil
+                  request.attemptID = UUID()
+              }) else { return }
+        consumeNearbyDraft(draft)
+        await continueUpdatedNearbyRequest(turnID: turnID)
+    }
+
+    @discardableResult
+    func cancelNearbyRequest(turnID: UUID) -> Bool {
+        let ownsActiveSearch = activeID == turnID && nearbyFollowUpTurnID == turnID
+        let persisted = editPendingNearbyRequest(turnID: turnID, allowActive: true, {
+            $0.state = .cancelled
+            $0.notice = nil
+        })
+        if ownsActiveSearch { cancel() }
+        return persisted || ownsActiveSearch
+    }
+
+    func nearbyRequest(for turnID: UUID) -> CompanionNearbySearch.Request? {
+        entries.first(where: { $0.id == turnID && $0.role == .user })?.nearbyRequest
+    }
+
+    @discardableResult
+    private func editPendingNearbyRequest(turnID: UUID, allowActive: Bool = false,
+        _ edit: (inout CompanionNearbySearch.Request) -> Void) -> Bool {
+        guard let index = entries.firstIndex(where: { $0.id == turnID && $0.role == .user }) else { return false }
+        let previous = entries[index].nearbyRequest
+        let canEditActive = allowActive && activeID == turnID && nearbyFollowUpTurnID == turnID
+        guard previous?.state.isPending == true || (previous == nil && canEditActive) else { return false }
+        var request = previous ?? .init(state: .consent)
+        edit(&request)
+        entries[index].nearbyRequest = request
+        guard persist() else {
+            entries[index].nearbyRequest = previous
+            return false
+        }
+        return true
+    }
+
+    private func continueUpdatedNearbyRequest(turnID: UUID) async {
+        if activeID == turnID {
+            let previous = activeTask
+            let consent = activeNearbyLocationConsent
+            previous?.cancel()
+            invalidateForegroundNearbySearch(preservingGrant: true)
+            await run(id: turnID, nearbyLocationConsent: consent, interruptedNearby: previous)
+        } else if !isWorking, nearbyRequest(for: turnID)?.manualArea != nil {
+            invalidateForegroundNearbySearch(preservingGrant: true)
+            await run(id: turnID, nearbyLocationConsent: false)
+        }
+    }
+
+    private func consumeNearbyDraft(_ draft: String?) {
+        if let draft, composerDraft == draft { composerDraft = "" }
+    }
+
+    private func applyNearbyFollowUp(_ text: String, to turnID: UUID, consumesDraft: Bool) async {
+        let draft = consumesDraft ? text : nil
+        if CompanionNearbySearch.Request.isCancellation(text) {
+            if cancelNearbyRequest(turnID: turnID) { consumeNearbyDraft(draft) }
+        } else if let area = CompanionNearbySearch.Request.namedArea(in: text) {
+            await submitNearbyManualArea(area, turnID: turnID, consumingDraft: draft)
+        } else if (nearbyRequest(for: turnID)?.amendments.count ?? 0) < 8,
+                  nearbyRequest(for: turnID)?.amendments.last != text,
+                  editPendingNearbyRequest(turnID: turnID, allowActive: true, { request in
+                      request.amendments.append(String(text.prefix(500)))
+                      request.attemptID = UUID()
+                  }) {
+            consumeNearbyDraft(draft)
+            await continueUpdatedNearbyRequest(turnID: turnID)
+        }
+    }
+
     private func submit(text: String, attachments: [CompanionMediaAttachment], quote: CompanionQuotedMessage?,
                         consumesDraft: Bool, retryingLocationFor original: CompanionHomeEntry? = nil) async {
+        if original == nil, attachments.isEmpty, quote == nil, acceptsNearbyFollowUp(text), let turnID = nearbyFollowUpTurnID {
+            await applyNearbyFollowUp(text, to: turnID, consumesDraft: consumesDraft)
+            return
+        }
         guard !isWorking, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty else { return }
         guard attachments.allSatisfy(\.isValid) else { return }
         let entry = CompanionHomeEntry(
@@ -593,9 +717,9 @@ final class CompanionHomeStore: AgentExecutionJournal {
     func retryLocation(replyID: UUID) async {
         guard !isWorking, let reply = entries.first(where: { $0.id == replyID && $0.locationProblem != nil }),
               let input = entries.first(where: { $0.id == reply.replyToID && $0.role == .user }) else { return }
-        invalidateForegroundNearbySearch()
+        invalidateForegroundNearbySearch(preservingGrant: true)
         if toolJournal(for: input.id).isEmpty {
-            await run(id: input.id)
+            await run(id: input.id, nearbyLocationConsent: true)
         } else {
             await submit(text: input.text, attachments: input.attachments ?? [], quote: input.quotedMessage,
                          consumesDraft: false, retryingLocationFor: input)
@@ -632,10 +756,17 @@ final class CompanionHomeStore: AgentExecutionJournal {
         activeTask?.cancel()
         activeTask = nil
         if let id = activeID, let index = entries.firstIndex(where: { $0.id == id }) {
-            entries[index].status = .failed
+            if entries[index].nearbyRequest?.state.isPending == true || nearbyFollowUpTurnID == id {
+                var request = entries[index].nearbyRequest ?? .init(state: .cancelled)
+                request.state = .cancelled
+                request.notice = nil
+                entries[index].nearbyRequest = request
+            }
+            entries[index].status = entries[index].nearbyRequest?.state == .cancelled ? .delivered : .failed
         }
         activeID = nil
         activeAttemptID = nil
+        activeNearbyLocationConsent = nil
         isWorking = false
         activity = .idle
         persist()
@@ -696,11 +827,16 @@ final class CompanionHomeStore: AgentExecutionJournal {
         commitments[index].status = status
         commitments[index].updatedAt = Date()
         guard persist() else { commitments = previous; return false }
+        if !stagingToolResult, reminderSyncEnabled, commitments[index].reminderEnabled == true {
+            NotificationService.shared.removeCompanionReminder(id)
+        }
         return true
     }
 
-    /// One bounded, local function call; no contacts, notification or transport effects.
-    func manageFollowUp(_ request: CompanionHomeFollowUpRequest, originEntryID: UUID) -> CompanionHomeFollowUpResult {
+    /// The local mutation and receipt commit together. The OS schedule is checked
+    /// separately before a reply can claim that a notification was scheduled.
+    func manageFollowUp(_ request: CompanionHomeFollowUpRequest, originEntryID: UUID,
+                        reminderInstruction: String? = nil, now: Date = Date()) -> CompanionHomeFollowUpResult {
         let previous = commitments
         let id: UUID
         switch request.action {
@@ -714,19 +850,49 @@ final class CompanionHomeStore: AgentExecutionJournal {
             guard commitments.count < 500, activeCommitments.count < 50 else {
                 return .init(success: false, error: "local_item_limit")
             }
-            let commitment = CompanionHomeCommitment(title: title, note: request.note ?? "", dueAt: request.dueAt, originEntryID: originEntryID)
+            let remind = Self.explicitReminderRequest(reminderInstruction)
+            if remind, request.dueAt.map({ $0 > now }) != true {
+                return .init(success: false, error: "reminder_needs_future_time")
+            }
+            let commitment = CompanionHomeCommitment(title: title, note: request.note ?? "", dueAt: request.dueAt,
+                reminderEnabled: remind ? true : nil, reminderOffsetSeconds: remind ? request.dueOffsetSeconds : nil,
+                originEntryID: originEntryID)
             commitments.append(commitment)
             id = commitment.id
         case .update:
             guard let target = request.id, let index = commitments.firstIndex(where: { $0.id == target }),
                   commitments[index].status == .active else { return .init(success: false, error: "active_id_required") }
+            var item = commitments[index]
+            let isReminder = item.reminderEnabled == true
+            if isReminder, !Self.explicitReminderChange(reminderInstruction) {
+                return .init(success: false, error: "explicit_reminder_change_required")
+            }
+            if isReminder, let edit = Self.reminderClockEdit(reminderInstruction, item: item) {
+                guard let due = edit.date, due > now else {
+                    return .init(success: false, error: "reminder_needs_future_time")
+                }
+                // A clock-only instruction does not change the original date, zone or title.
+                item.dueAt = due
+            } else {
+                if isReminder, let due = request.dueAt, due <= now {
+                    return .init(success: false, error: "reminder_needs_future_time")
+                }
+                if let title = request.title { item.title = title }
+                if let note = request.note { item.note = note }
+                if request.hasDueAt {
+                    item.dueAt = request.dueAt
+                    if isReminder { item.reminderOffsetSeconds = request.dueOffsetSeconds }
+                }
+            }
             id = target
-            if let title = request.title { commitments[index].title = title }
-            if let note = request.note { commitments[index].note = note }
-            if request.hasDueAt { commitments[index].dueAt = request.dueAt }
-            commitments[index].updatedAt = Date()
+            item.updatedAt = now
+            commitments[index] = item
         case .complete, .cancel:
             guard let target = request.id else { return .init(success: false, error: "id_required") }
+            if commitments.first(where: { $0.id == target })?.reminderEnabled == true,
+               !Self.explicitReminderChange(reminderInstruction) {
+                return .init(success: false, error: "explicit_reminder_change_required")
+            }
             let success = request.action == .complete ? completeCommitment(id: target) : cancelCommitment(id: target)
             return .init(success: success, commitment: success ? commitments.first { $0.id == target } : nil,
                          error: success ? nil : "not_saved_or_invalid_status")
@@ -736,6 +902,76 @@ final class CompanionHomeStore: AgentExecutionJournal {
             return .init(success: false, error: "not_saved")
         }
         return .init(success: true, commitment: commitments.first { $0.id == id })
+    }
+
+    private static func explicitReminderRequest(_ text: String?) -> Bool {
+        let pattern = #"^(?:(?:请|帮我|麻烦|please)\s*)?(?:(?:今天|今晚|明天|后天|早上|上午|中午|下午|晚上|周|星期|下周|[0-9０-９]|today\b|tomorrow\b|on\b|at\b)[^\r\n。！？.!?]{0,40})?(?:提醒我|remind me\b)"#
+        return text?.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    private static func explicitReminderChange(_ text: String?) -> Bool {
+        let pattern = #"^(?:(?:请|帮我|麻烦|please)\s*)?(?:把.{0,30}(?:提醒|闹钟|时间).{0,10}(?:改|设|取消|删除)|改成|改为|改到|取消|删除提醒|完成提醒|change\b|move\b|reschedule\b|cancel\b|delete reminder\b|mark reminder\b)"#
+        return text?.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    private struct ReminderClockEdit {
+        var date: Date?
+    }
+
+    private static func reminderClockEdit(_ text: String?, item: CompanionHomeCommitment) -> ReminderClockEdit? {
+        let pattern = #"^(?:改成|改为|改到|(?:change|move|reschedule)\s+(?:it|the reminder)\s+to)\s*(?:(早上|上午|中午|下午|晚上)\s*)?([0-9]{1,2})(?:\s*点(?:\s*([0-9]{1,2})\s*分?)?|:([0-9]{2})|\s*(?=am|pm))\s*(am|pm)?[。.!]?$"#
+        guard let text,
+              let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
+        func component(_ index: Int) -> String? {
+            Range(match.range(at: index), in: text).map { String(text[$0]) }
+        }
+        guard let old = item.dueAt, let offset = item.reminderOffsetSeconds,
+              let zone = TimeZone(secondsFromGMT: offset),
+              let clockHour = component(2).flatMap(Int.init) else { return .init() }
+        let minute = (component(3) ?? component(4)).flatMap(Int.init) ?? 0
+        guard (0..<24).contains(clockHour), (0..<60).contains(minute) else { return .init() }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        var date = calendar.dateComponents([.year, .month, .day], from: old)
+        let period = component(1) ?? component(5)?.lowercased()
+        let afternoon = period.map { ["中午", "下午", "晚上", "pm"].contains($0) } ?? (calendar.component(.hour, from: old) >= 12)
+        date.hour = (1...12).contains(clockHour) ? clockHour % 12 + (afternoon ? 12 : 0) : clockHour
+        date.minute = minute
+        return .init(date: calendar.date(from: date))
+    }
+
+    private func restoreReminders() async {
+        guard !storageBlocked else { return }
+        for item in commitments where item.reminderEnabled == true {
+            _ = await syncReminder(item.id, askPermission: false)
+        }
+    }
+
+    private func syncReminder(_ id: UUID, askPermission: Bool) async -> CompanionReminderStatus {
+        guard reminderSyncEnabled, !storageBlocked,
+              let current = commitments.first(where: { $0.id == id }), current.reminderEnabled == true else { return .unavailable }
+        let status = await NotificationService.shared.syncCompanionReminder(current, askPermission: askPermission) {
+            !self.storageBlocked && self.commitments.contains(current)
+        }
+        if status == .superseded, !commitments.contains(where: { $0.id == id }) {
+            NotificationService.shared.removeCompanionReminder(id)
+        }
+        return status
+    }
+
+    func reminderToolResult(_ json: String) async -> String {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard var outcome = try? decoder.decode(CompanionHomeFollowUpResult.self, from: Data(json.utf8)),
+              outcome.success, let item = outcome.commitment, item.reminderEnabled == true else { return json }
+        outcome.notificationStatus = await syncReminder(item.id, askPermission: true)
+        // A replayed journal receipt may refer to the previous reminder time.
+        // The scheduling check always describes the current persisted item.
+        outcome.commitment = commitments.first { $0.id == item.id }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        return (try? encoder.encode(outcome)).map { String(decoding: $0, as: UTF8.self) } ?? json
     }
 
     func toolJournal(for entryID: UUID) -> [CompanionHomeToolBatch] {
@@ -875,7 +1111,11 @@ final class CompanionHomeStore: AgentExecutionJournal {
         stagingToolResult = true
         do {
             let request = try CompanionHomeFollowUpRequest(argumentsJSON: planned.argumentsJSON)
-            outcome = manageFollowUp(request, originEntryID: entryID)
+            let input = entries.first { $0.id == entryID && $0.role == .user }
+            let instruction = input.flatMap { entry in
+                entry.quotedMessage == nil && entry.attachments?.isEmpty != false ? entry.text.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+            }
+            outcome = manageFollowUp(request, originEntryID: entryID, reminderInstruction: instruction)
         } catch { outcome = .init(success: false, error: "invalid_arguments_ask_for_missing_details") }
         stagingToolResult = false
         let encoder = JSONEncoder()
@@ -976,6 +1216,9 @@ final class CompanionHomeStore: AgentExecutionJournal {
             storedPeople = []
             selectedPeopleIDs = []
             invites = []
+            if reminderSyncEnabled {
+                for item in commitments where item.reminderEnabled == true { NotificationService.shared.removeCompanionReminder(item.id) }
+            }
             commitments = []
             toolJournals = [:]
             draftAttachments = []
@@ -1036,7 +1279,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
 
     func clearError() { errorMessage = nil }
 
-    private func run(id: UUID) async {
+    private func run(id: UUID, nearbyLocationConsent: Bool? = nil,
+                     interruptedNearby: Task<CompanionHomeAgentResult, Error>? = nil) async {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
         guard let agent else {
             entries[index].status = .failed
@@ -1051,6 +1295,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         cancelNearbyReplan()
         let memoryEpoch = entries[index].memoryEpoch
         activeAttemptID = attemptID
+        activeNearbyLocationConsent = nearbyLocationConsent
         isWorking = true
         workingProgress = .thinking
         activity = .working(id)
@@ -1059,7 +1304,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         let startedSaved = await persistAsynchronously()
         guard activeID == id, activeAttemptID == attemptID, agentSession == session else { return }
         guard startedSaved else {
-            isWorking = false; activeID = nil; activeAttemptID = nil
+            isWorking = false; activeID = nil; activeAttemptID = nil; activeNearbyLocationConsent = nil
             entries[index].status = .failed; activity = .failed(id)
             return
         }
@@ -1079,6 +1324,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         }
         let task = Task { [weak self] in
             _ = await interruptedRoute?.result
+            _ = await interruptedNearby?.result
             guard let self else { throw CancellationError() }
             try Task.checkCancellation()
             guard self.activeID == id, self.activeAttemptID == attemptID, self.agentSession == session,
@@ -1113,6 +1359,9 @@ final class CompanionHomeStore: AgentExecutionJournal {
             guard self.activeID == id, self.activeAttemptID == attemptID, self.agentSession == session else { throw CancellationError() }
             // Retry a past input with only the history that preceded it.
             let context = Array(self.entries.prefix(index + 1))
+            if let nearbyLocationConsent, let production = agent as? CompanionHomeAgent {
+                return try await production.respond(to: context, acceptsLocationRequest: nearbyLocationConsent)
+            }
             return try await agent.respond(to: context)
         }
         activeTask = task
@@ -1147,14 +1396,28 @@ final class CompanionHomeStore: AgentExecutionJournal {
         activeTask = nil
         activeID = nil
         activeAttemptID = nil
+        activeNearbyLocationConsent = nil
         liveNearbyCard = nil
         isWorking = false
         if !saved { entries[index].status = .failed }
-        activity = responded && saved ? .completed(id) : .failed(id)
-        if responded && saved { recordCompletedTurn(id: id, memoryEpoch: memoryEpoch) }
+        let waiting = result?.nearbyRequestState?.isPending == true
+        activity = responded && saved ? (waiting ? .idle : .completed(id)) : .failed(id)
+        if responded && saved && !waiting { recordCompletedTurn(id: id, memoryEpoch: memoryEpoch) }
     }
 
     private func applyResponse(_ result: CompanionHomeAgentResult, to id: UUID, inputIndex: Int) {
+        if let waiting = result.nearbyRequestState, waiting.isPending {
+            var request = entries[inputIndex].nearbyRequest ?? .init(state: waiting)
+            request.state = waiting
+            request.notice = result.text.isEmpty ? nil : result.text
+            entries[inputIndex].nearbyRequest = request
+            entries[inputIndex].status = .delivered
+            return
+        }
+        if entries[inputIndex].nearbyRequest?.state.isPending == true {
+            entries[inputIndex].nearbyRequest?.state = .completed
+            entries[inputIndex].nearbyRequest?.notice = nil
+        }
         var card = liveNearbyCard.flatMap { $0.id == id && !$0.candidates.isEmpty ? $0 : nil }
         if let problem = result.locationProblem, card != nil {
             card?.route = nil

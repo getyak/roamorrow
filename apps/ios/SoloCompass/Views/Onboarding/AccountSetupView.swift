@@ -16,6 +16,7 @@ struct AccountSetupView: View {
     @State private var code = ""
     @State private var usesPassword = false
     @State private var capabilities: TravelerHarnessClient.Capabilities?
+    @State private var chatRunsGeneration: UInt64?
     @State private var profile: TravelerHarnessClient.Profile?
     @State private var displayName = ""
     @State private var homeCity = ""
@@ -53,7 +54,9 @@ struct AccountSetupView: View {
         .confirmationDialog(accountText("account.delete.title"), isPresented: $confirmAccountDeletion, titleVisibility: .visible) {
             Button(accountText("account.delete.submit"), role: .destructive) {
                 run {
+                    let owner = account.identity
                     try await client.requestAccountDeletion()
+                    if let owner { AccountSourceChatSession.clearPending(for: owner) }
                     deletionRequested = true
                 }
             }
@@ -296,6 +299,17 @@ struct AccountSetupView: View {
                 .font(.subheadline).accessibilityIdentifier("account.ai.consent")
             Text(accountText("account.ai.disclosure")).font(.footnote).foregroundStyle(.secondary).lineSpacing(5)
             if isSettings {
+                if let owner = account.identity, let profile, owner.userID == profile.user_id,
+                   chatRunsGeneration == account.identityGeneration {
+                    NavigationLink {
+                        AccountSourceChatView(owner: owner, generation: account.identityGeneration,
+                            allowsContext: profile.ai_context_consent, account: account, client: client)
+                    } label: {
+                        Label(accountText("account.chatRuns.title"), systemImage: "text.bubble")
+                    }
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("account.chatRuns.open")
+                }
                 Button(accountText("account.sources.manage")) { stage = .connections; notice = nil }
                     .accessibilityIdentifier("account.sources.manage")
                 if profile?.google.connected == true {
@@ -310,6 +324,7 @@ struct AccountSetupView: View {
                 }
                 Button(accountText("account.signOut"), role: .destructive) {
                     run {
+                        if let owner = account.identity { AccountSourceChatSession.clearPending(for: owner) }
                         await account.signOut()
                         profile = nil; displayName = ""; homeCity = ""; interests = ""; aiConsent = false
                         email = ""; password = ""; stage = .email
@@ -434,14 +449,23 @@ struct AccountSetupView: View {
     }
 
     private func loadProfile() async {
+        let owner = account.identity
+        let generation = account.identityGeneration
         do {
             let value = try await client.profile()
+            guard !Task.isCancelled, account.identity == owner, account.identityGeneration == generation else { return }
             profile = value; displayName = value.display_name; homeCity = value.home_city
             interests = value.interests.joined(separator: ", "); aiConsent = value.ai_context_consent
         } catch {
+            guard !Task.isCancelled, account.identity == owner, account.identityGeneration == generation else { return }
             isError = true
             notice = (error as? LocalizedError)?.errorDescription ?? accountText("harness.error.unavailable")
+            return
         }
+        guard isSettings, !reauthenticate, chatRunsGeneration != generation else { return }
+        let available = (try? await client.chatRunsAvailable()) == true
+        guard !Task.isCancelled, account.identity == owner, account.identityGeneration == generation else { return }
+        chatRunsGeneration = available ? generation : nil
     }
 
     private func saveProfile() async throws {

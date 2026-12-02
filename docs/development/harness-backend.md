@@ -339,3 +339,38 @@ in [the acceptance record](../qa/harness-ios-20261024/README.md).
 Gmail keywords are quoted as a literal phrase so caller text such as `OR inbox`
 cannot broaden the fixed date/travel filters. Operator and phrase behavior:
 https://support.google.com/mail/answer/7190?hl=en
+
+## Durable account-source chat
+
+The iOS account settings entry opens the signed-in traveler's private account-source conversation.
+An eligible server has the private Harness database, DeepSeek, and the configured Harness
+encryption key. Ineligible servers return `available: false` from the authenticated capability
+probe. Device-local travel chat can continue independently.
+
+| Authenticated route                                      | Result                                                                                   |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `GET /v1/harness/chat-runs/capabilities`                 | Whether durable chat is available                                                        |
+| `GET /v1/harness/chat-runs/:conversation`                | Recent run receipts and older active runs in that conversation                           |
+| `PUT /v1/harness/chat-runs/:conversation/:id`            | Accepts `{"message":"…"}` under a stable run UUID. Identical retries return the same run |
+| `GET /v1/harness/chat-runs/:conversation/:id`            | Recorded progress, status, source labels and available reply                             |
+| `DELETE /v1/harness/chat-runs/:conversation/:id`         | Cancels queued, running or waiting work and returns its receipt                          |
+| `POST /v1/harness/chat-runs/:conversation/:id/reconnect` | Starts a one-use consent flow for a run waiting on Google authorization                  |
+
+The verified Supabase subject, conversation UUID and run UUID identify each record.
+The service encrypts the input, checkpoints and reply with that identity as associated data.
+Records expire after 24 hours. Protected replies are withheld when account context consent,
+Google connection generation, or granted scopes change. OAuth resume is bound to the new
+one-use consent and the original Google account's stable subject. Existing grants without
+a recorded provider subject need to be reconnected through account settings before a new
+request can use automatic reconnect.
+
+Two bounded server workers claim runs using PostgreSQL. A claim has a time limit and an
+attempt number. The next claim can reuse recorded read receipts after interruption.
+Completed reads are not dispatched again under the same grant. Reconnect re-plans reads
+under the verified replacement grant. Progress reflects the recorded execution phase and
+tool call count. App relaunch reloads the same recent conversation, and open views refresh
+automatically. Only this account-source conversation uses the durable server worker.
+
+For long-task evidence use the isolated PostgreSQL tests in
+[agent_runs_test.go](../../apps/api/internal/harness/agent_runs_test.go) and the
+[36-scenario acceptance catalog](../../scripts/evals/agent-harness/README.md).

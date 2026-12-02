@@ -47,11 +47,14 @@ import Observation
         var calls = 0
         var heardAudio: String?
         var onResponse: (() -> Void)?
+        var response = CompanionHomeAgentResult(text: "A controlled reply")
+        var lastInput: CompanionHomeEntry?
         func respond(to entries: [CompanionHomeEntry]) async throws -> CompanionHomeAgentResult {
             calls += 1
-            heardAudio = entries.last?.attachments?.first?.extractedText
+            lastInput = entries.last
+            heardAudio = lastInput?.attachments?.first?.extractedText
             onResponse?()
-            return .init(text: "A controlled reply")
+            return response
         }
     }
 
@@ -100,6 +103,53 @@ import Observation
         await send.value
         require(agent.calls == 1 && store.entries.count == 2, "accepted turn calls model once and stores one reply")
         require(CompanionHomeStore(url: root.appendingPathComponent("admission.json")).composerDraft == "new draft while saving", "new draft survives older async writes")
+
+        let nearbyURL = root.appendingPathComponent("nearby-continuation.json")
+        let nearby = CompanionHomeStore(url: nearbyURL)
+        let nearbyAgent = Agent()
+        nearbyAgent.response = .init(text: "", nearbyRequestState: .consent)
+        nearby.configure(agent: nearbyAgent)
+        let dinner = "附近有什么适合一个人吃饭的地方？人均 80 元以内。"
+        await nearby.send(text: dinner)
+        if let originalID = nearby.entries.first?.id {
+            require(nearby.entries.count == 1 && nearby.nearbyRequest(for: originalID)?.state == .consent,
+                    "location request waits without inserting an answer")
+            let restored = CompanionHomeStore(url: nearbyURL)
+            restored.configure(agent: nearbyAgent)
+            require(restored.entries.first?.text == dinner && restored.nearbyRequest(for: originalID)?.state == .consent,
+                    "relaunch preserves the waiting request and original question")
+            let change = "改成找适合办公的咖啡馆，预算不变"
+            await restored.send(text: change)
+            require(nearbyAgent.calls == 1 && restored.nearbyRequest(for: originalID)?.amendments == [change],
+                    "requirement update is durable without starting the location-dependent search")
+            nearbyAgent.response = .init(text: "Search centered on Jing'an Temple", placeIDs: ["cafe"])
+            await restored.send(text: "就在静安寺附近找")
+            require(nearbyAgent.calls == 2 && nearbyAgent.lastInput?.nearbyRequest?.manualArea == "静安寺",
+                    "a typed landmark restarts the existing turn with the requested public area")
+            require(restored.entries.count == 2 && restored.entries.last?.replyToID == originalID
+                    && restored.entries.last?.mapPlaceIDs == ["cafe"] && restored.nearbyRequest(for: originalID)?.state == .completed,
+                    "manual result attaches to the original turn once")
+        } else { require(false, "location request retains its original turn") }
+
+        let reminderURL = root.appendingPathComponent("singapore-reminder.json")
+        let reminders = CompanionHomeStore(url: reminderURL)
+        let start = Date(timeIntervalSince1970: 2_157_012_000)
+        let initial = try CompanionHomeFollowUpRequest(argumentsJSON:
+            #"{"action":"create","title":"看方案","dueAt":"2038-05-10T08:00:00+08:00"}"#)
+        let created = reminders.manageFollowUp(initial, originEntryID: UUID(),
+            reminderInstruction: "明天早上 8 点提醒我看方案", now: start)
+        if let original = created.commitment, let oldDue = original.dueAt {
+            let reopened = CompanionHomeStore(url: reminderURL)
+            let request = try CompanionHomeFollowUpRequest(argumentsJSON:
+                #"{"action":"update","id":"\#(original.id)","dueAt":"2038-05-11T09:00:00-07:00"}"#)
+            let updated = reopened.manageFollowUp(request, originEntryID: UUID(), reminderInstruction: "改成 9 点", now: start)
+            require(original.reminderOffsetSeconds == 28_800 && updated.commitment?.id == original.id,
+                    "the explicit reminder retains its identity and original Singapore offset")
+            require(updated.commitment?.dueAt == oldDue.addingTimeInterval(3_600),
+                    "a clock-only change keeps the original date and offset regardless of the model's replacement timezone")
+            require(CompanionHomeStore(url: reminderURL).activeCommitments == reopened.activeCommitments,
+                    "the revised reminder survives app relaunch")
+        } else { require(false, "explicit future reminder was saved") }
 
         let clearGate = EncodingGate()
         let clearEncoder = CompanionHistoryEncoder()

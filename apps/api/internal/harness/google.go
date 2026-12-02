@@ -34,6 +34,10 @@ const (
 // response bodies, tokens or mail text.
 var errProvider = errors.New("harness: provider request failed")
 
+// Google rejected the active access token. Keep this distinct from a provider
+// outage so the account chat can ask the same user to reconnect.
+var errGoogleUnauthorized = errors.New("harness: google access token rejected")
+
 // errInvalidGrant marks an OAuth grant rejection (invalid_grant): the
 // refresh/authorization grant is no longer usable and the user must
 // reauthorize. It is distinct from transient provider failures.
@@ -47,6 +51,7 @@ type TokenSet struct {
 	Expiry       time.Time
 	Scopes       []string
 	GoogleEmail  string
+	generation   int64
 }
 
 // HasScope reports whether the granted scope string includes want.
@@ -107,7 +112,7 @@ type GoogleReader interface {
 	AuthorizationURL(state, codeChallenge string, wantCalendar, wantMail bool) string
 	ExchangeCode(ctx context.Context, code, codeVerifier string) (TokenSet, error)
 	Refresh(ctx context.Context, tok TokenSet) (TokenSet, error)
-	FetchGoogleEmail(ctx context.Context, tok TokenSet) string
+	FetchGoogleIdentity(ctx context.Context, tok TokenSet) googleIdentity
 	Revoke(ctx context.Context, tok TokenSet) bool
 	ListCalendarEvents(ctx context.Context, tok TokenSet, from, to time.Time) ([]CalendarEvent, error)
 	// SearchTravelMail returns bounded results plus a partial flag: true when
@@ -264,34 +269,40 @@ func (g *googleAPI) tokenRequest(ctx context.Context, endpoint string, form url.
 	}, nil
 }
 
-// FetchGoogleEmail resolves the connected account email for display in
-// account settings. Failures degrade to "" (never a fabricated address).
-func (g *googleAPI) FetchGoogleEmail(ctx context.Context, tok TokenSet) string {
+type googleIdentity struct {
+	Email   string
+	Subject string
+}
+
+// FetchGoogleIdentity reads the authenticated provider subject for reconnect
+// checks. The email remains a display field and can change independently.
+func (g *googleAPI) FetchGoogleIdentity(ctx context.Context, tok TokenSet) googleIdentity {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.userInfoURL, nil)
 	if err != nil {
-		return ""
+		return googleIdentity{}
 	}
 	req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
 	req.Header.Set("Accept", "application/json")
 	resp, err := g.client.Do(req)
 	if err != nil {
-		return ""
+		return googleIdentity{}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return ""
+		return googleIdentity{}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAuthBody))
 	if err != nil {
-		return ""
+		return googleIdentity{}
 	}
 	var info struct {
-		Email string `json:"email"`
+		Email   string `json:"email"`
+		Subject string `json:"sub"`
 	}
 	if err := json.Unmarshal(body, &info); err != nil {
-		return ""
+		return googleIdentity{}
 	}
-	return truncate(strings.TrimSpace(info.Email), maxFieldLen)
+	return googleIdentity{Email: truncate(strings.TrimSpace(info.Email), maxFieldLen), Subject: info.Subject}
 }
 
 // Revoke attempts provider-side revocation. It reports honestly whether the
@@ -344,6 +355,9 @@ func (g *googleAPI) ListCalendarEvents(ctx context.Context, tok TokenSet, from, 
 		return nil, errProvider
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, errGoogleUnauthorized
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, errProvider
 	}
@@ -435,6 +449,9 @@ func (g *googleAPI) SearchTravelMail(ctx context.Context, tok TokenSet, query st
 		return nil, false, errProvider
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, false, errGoogleUnauthorized
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, false, errProvider
 	}
@@ -459,11 +476,17 @@ func (g *googleAPI) SearchTravelMail(ctx context.Context, tok TokenSet, query st
 			break
 		}
 		attempts++
-		msg, ok := g.fetchMailMetadata(ctx, tok, m.ID)
-		if ok {
+		msg, err := g.fetchMailMetadata(ctx, tok, m.ID)
+		if err == nil {
 			msgs = append(msgs, msg)
-		} else {
-			failed++
+			continue
+		}
+		failed++
+		if errors.Is(err, errGoogleUnauthorized) {
+			if len(msgs) == 0 {
+				return nil, false, err
+			}
+			return msgs, true, nil
 		}
 	}
 	if attempts > 0 && len(msgs) == 0 {
@@ -476,29 +499,32 @@ func (g *googleAPI) SearchTravelMail(ctx context.Context, tok TokenSet, query st
 
 // fetchMailMetadata reads format=metadata only (From/Subject/Date headers plus
 // the provider snippet). Message bodies and attachments are never requested.
-func (g *googleAPI) fetchMailMetadata(ctx context.Context, tok TokenSet, id string) (MailMessage, bool) {
+func (g *googleAPI) fetchMailMetadata(ctx context.Context, tok TokenSet, id string) (MailMessage, error) {
 	if id == "" {
-		return MailMessage{}, false
+		return MailMessage{}, errProvider
 	}
 	u := g.gmailGetURL + url.PathEscape(id) +
 		"?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return MailMessage{}, false
+		return MailMessage{}, errProvider
 	}
 	req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
 	req.Header.Set("Accept", "application/json")
 	resp, err := g.client.Do(req)
 	if err != nil {
-		return MailMessage{}, false
+		return MailMessage{}, errProvider
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		return MailMessage{}, errGoogleUnauthorized
+	}
 	if resp.StatusCode != http.StatusOK {
-		return MailMessage{}, false
+		return MailMessage{}, errProvider
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 128<<10))
 	if err != nil {
-		return MailMessage{}, false
+		return MailMessage{}, errProvider
 	}
 	var raw struct {
 		ID      string `json:"id"`
@@ -511,7 +537,7 @@ func (g *googleAPI) fetchMailMetadata(ctx context.Context, tok TokenSet, id stri
 		} `json:"payload"`
 	}
 	if err := json.Unmarshal(body, &raw); err != nil {
-		return MailMessage{}, false
+		return MailMessage{}, errProvider
 	}
 	msg := MailMessage{
 		ID:         truncate(raw.ID, maxFieldLen),
@@ -528,7 +554,7 @@ func (g *googleAPI) fetchMailMetadata(ctx context.Context, tok TokenSet, id stri
 			msg.Date = truncate(h.Value, maxFieldLen)
 		}
 	}
-	return msg, true
+	return msg, nil
 }
 
 func truncate(s string, n int) string {

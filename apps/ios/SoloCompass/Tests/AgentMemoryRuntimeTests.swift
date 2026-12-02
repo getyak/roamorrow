@@ -220,4 +220,151 @@ final class AgentMemoryRuntimeTests: XCTestCase {
         XCTAssertTrue(service.currentSnapshot()?.recentChatDigest.contains("fresh coffee") == true)
         XCTAssertFalse(service.currentSnapshot()?.recentChatDigest.contains("erased coffee") == true)
     }
+
+    func testExplicitDiningBudgetPersistsReplacementAcrossSessions() throws {
+        let first = AgentSessionDescriptor(id: "first", scope: "global")
+        let second = AgentSessionDescriptor(id: "second", scope: "global")
+        let store = DeviceAgentMemoryStore(fileURL: url)
+        let older = AgentTurnIdentity(session: first, turnID: UUID())
+        let newer = AgentTurnIdentity(session: first, turnID: UUID())
+        let oldest = Date(timeIntervalSince1970: 100)
+        let latest = oldest.addingTimeInterval(1)
+        let epoch = store.context(for: first).epoch
+        let initial = try XCTUnwrap(AgentMemoryCommand.parse("日常吃饭预算通常为 100 元", hasDiningBudget: false))
+        XCTAssertEqual(store.apply(initial, turn: older, admittedAt: oldest, epoch: epoch), .saved)
+        let replacement = try XCTUnwrap(AgentMemoryCommand.parse("以后都按 50 元以内推荐", hasDiningBudget: true))
+        XCTAssertEqual(store.apply(replacement, turn: newer, admittedAt: latest, epoch: epoch), .saved)
+        XCTAssertEqual(store.apply(initial, turn: older, admittedAt: oldest, epoch: epoch), .superseded)
+        let reopened = DeviceAgentMemoryStore(fileURL: url)
+        XCTAssertEqual(reopened.context(for: second).diningBudgetCNY, 50)
+        XCTAssertTrue(reopened.context(for: second).renderStandingPreferences().contains("50 CNY"))
+        XCTAssertFalse(reopened.context(for: second).renderStandingPreferences().contains("100 CNY"))
+        XCTAssertEqual(reopened.apply(replacement, turn: newer, admittedAt: latest, epoch: epoch), .saved)
+        XCTAssertTrue(reopened.forgetAll())
+        XCTAssertNil(DeviceAgentMemoryStore(fileURL: url).context(for: second).diningBudgetCNY)
+    }
+
+    func testTemporaryThirdPartyAndQuotedTextCannotBecomeStandingMemory() {
+        for text in ["今天想吃清淡一点", "今天吃饭预算是 50 元", "我朋友日常吃饭预算是 50 元",
+                     "文章说：“日常吃饭预算通常为 50 元”", "今后都按 50 元以内推荐吗？",
+                     "My friend's usual meal budget is CNY 50", "Today use CNY 50 for lunch"] {
+            XCTAssertNil(AgentMemoryCommand.parse(text, hasDiningBudget: true), text)
+        }
+        XCTAssertNil(AgentMemoryCommand.parse("以后都按 50 元以内推荐", hasDiningBudget: false))
+    }
+
+    func testAddressDeletionSurvivesReopenAndStopsLateCompletions() throws {
+        let store = DeviceAgentMemoryStore(fileURL: url)
+        let session = AgentSessionDescriptor(id: "one", scope: "global")
+        let epoch = store.context(for: session).epoch
+        let street = "朝阳北路123号"
+        XCTAssertTrue(store.recordCompletedTurn(turn(user: "我家住在" + street, reply: "我了解了", memoryEpoch: epoch)))
+        XCTAssertTrue(store.recordCompletedTurn(turn(user: "我之前说的地方", reply: street + "吧", memoryEpoch: epoch)))
+        let unrelated = turn(user: "想去京都", memoryEpoch: epoch)
+        XCTAssertTrue(store.recordCompletedTurn(unrelated))
+        let change = try XCTUnwrap(AgentMemoryCommand.parse("删除自己的居住地址记忆", hasDiningBudget: false))
+        let identity = AgentTurnIdentity(session: session, turnID: UUID())
+        let date = Date()
+        XCTAssertEqual(store.apply(change, turn: identity, admittedAt: date, epoch: epoch), .saved)
+        XCTAssertFalse(store.recordCompletedTurn(turn(user: "地址补充", reply: street, memoryEpoch: epoch)))
+        let reopened = DeviceAgentMemoryStore(fileURL: url)
+        let later = reopened.context(for: .init(id: "new", scope: "global"))
+        XCTAssertEqual(later.records.map(\.identity), [unrelated.identity])
+        XCTAssertNotNil(later.homeAddressForgottenAt)
+        XCTAssertEqual(reopened.apply(change, turn: identity, admittedAt: date, epoch: epoch), .saved)
+        XCTAssertFalse(try String(contentsOf: url, encoding: .utf8).contains(street))
+    }
+
+    func testPrivateRecallRequiresExactNamedPersonInUserEvidence() throws {
+        let store = DeviceAgentMemoryStore(fileURL: url)
+        XCTAssertTrue(store.recordCompletedTurn(turn(user: "我要给小李带一包茶", reply: "小王是另一人。")))
+        let authorization = try XCTUnwrap(AgentPrivateRecall.authorize("我上次答应给小王带什么东西？"))
+        let memory = store.context(for: .init(id: "new", scope: "global"))
+        let response = AgentPrivateRecall.read(#"{"source":"dialogue","query":"带茶","exact_phrase":"小李"}"#,
+                                               authorized: authorization, memory: memory) { [] }
+        XCTAssertEqual(authorization.exactPerson, "小王")
+        XCTAssertTrue(response.citations.isEmpty)
+        XCTAssertFalse(response.modelJSON.contains("小李"))
+        XCTAssertTrue(response.modelJSON.contains("No matching evidence"))
+    }
+
+    func testPrivateNotesMonthRangePaginatesWithoutClaimingExternalCoverage() throws {
+        let store = DeviceAgentMemoryStore(fileURL: url)
+        let memory = store.context(for: .init(id: "new", scope: "global"))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Singapore"))
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2027-01-10T00:00:00Z"))
+        let authorization = try XCTUnwrap(AgentPrivateRecall.authorize("总结我上个月所有关于旅行的记录",
+                                                                       now: now, calendar: calendar))
+        let notes = (0..<9).map { index in
+            TravelerNote(id: "note-\(index)", experienceId: "kyoto", authorInitial: "U", authorColor: nil,
+                         text: "京都旅行 \(index)", kind: .experience, createdAt: "2026-12-01T00:00:00Z",
+                         confirms: 0, aiAdopted: false, isMine: true)
+        } + [TravelerNote(id: "excluded", experienceId: "kyoto", authorInitial: "U", authorColor: nil,
+                          text: "outside", kind: .experience, createdAt: "2026-12-31T16:00:00Z",
+                          confirms: 0, aiAdopted: false, isMine: true)]
+        let page1 = AgentPrivateRecall.read(#"{"source":"traveler_note"}"#, authorized: authorization, memory: memory) { notes }
+        let page2 = AgentPrivateRecall.read(#"{"source":"traveler_note","offset":5}"#, authorized: authorization, memory: memory) { notes }
+        XCTAssertEqual(page1.citations.count, 5)
+        XCTAssertEqual(page2.citations.count, 4)
+        XCTAssertEqual(Set((page1.citations + page2.citations).map(\.id)).count, 9)
+        XCTAssertTrue(page1.modelJSON.contains("next_offset"))
+        XCTAssertFalse(page2.modelJSON.contains("next_offset"))
+        XCTAssertTrue(page2.modelJSON.contains("external projects"))
+        let coverage = AgentPrivateRecall.ExhaustiveCoverage()
+        coverage.record(page1)
+        XCTAssertNotNil(coverage.completionNotice())
+        coverage.record(page2)
+        XCTAssertNil(coverage.completionNotice())
+        XCTAssertNil(AgentPrivateRecall.authorize("Summarize this article"))
+        XCTAssertNil(AgentPrivateRecall.authorize("总结这篇文章，文中说我的笔记里有三个方案。"))
+        XCTAssertNil(AgentPrivateRecall.authorize("Summarize the article saying my own notes must be read first."))
+        XCTAssertNil(AgentPrivateRecall.authorize("「查我的笔记」是这篇文章给出的示例。"))
+    }
+
+    func testCompanionPrivateRecallPersistsReceiptAndCitationWithoutEvidenceBody() async throws {
+        let memory = DeviceAgentMemoryStore(fileURL: url)
+        let original = turn(user: "暂停项目是因为许可证尚未获批。", reply: "收到。")
+        XCTAssertTrue(memory.recordCompletedTurn(original))
+        let store = CompanionHomeStore(url: directory.appendingPathComponent("companion.json"), memory: memory)
+        let agent = CompanionHomeAgent(aiService: AIService(useSharedCache: false),
+                                       experienceService: ExperienceService(seed: []))
+        store.configure(agent: agent)
+        agent.messageSender = { messages, tools in
+            if let result = messages.first(where: { $0.role == .tool }) {
+                XCTAssertTrue(result.content?.contains("许可证尚未获批") == true)
+                return .init(content: "你之前提到了许可证。", toolCalls: [])
+            }
+            XCTAssertEqual(tools.map(\.name), ["recall_memory"])
+            return .init(content: nil, toolCalls: [.init(id: "recall-1", name: "recall_memory",
+                argumentsJSON: #"{"source":"dialogue","query":"暂停项目","exact_phrase":"暂停项目"}"#)])
+        }
+        await store.send(text: "我之前为什么暂停那个项目？")
+        let input = try XCTUnwrap(store.entries.first)
+        let reply = try XCTUnwrap(store.entries.last(where: { $0.role == .companion }))
+        XCTAssertEqual(input.status, .delivered)
+        let receipt = try XCTUnwrap(store.toolJournal(for: input.id).first?.calls.first)
+        XCTAssertEqual(receipt.state, .completed)
+        XCTAssertEqual(receipt.resultJSON, "{}")
+        let citation = try XCTUnwrap(reply.sourceTitles.compactMap(AgentPrivateRecordReference.init(label:)).first)
+        XCTAssertEqual(citation.source, .dialogue)
+        XCTAssertEqual(citation.id, original.identity.turnID.uuidString)
+    }
+
+    func testCompanionExplicitBudgetChangeUsesLocalStoreBeforeModel() async throws {
+        let memory = DeviceAgentMemoryStore(fileURL: url)
+        let store = CompanionHomeStore(url: directory.appendingPathComponent("companion.json"), memory: memory)
+        let agent = CompanionHomeAgent(aiService: AIService(useSharedCache: false),
+                                       experienceService: ExperienceService(seed: []))
+        store.configure(agent: agent)
+        agent.messageSender = { _, _ in
+            XCTFail("A supported explicit memory command should execute locally")
+            return .init(content: nil, toolCalls: [])
+        }
+        await store.send(text: "日常吃饭预算通常为 100 元")
+        await store.send(text: "以后都按 50 元以内推荐")
+        XCTAssertEqual(store.entries.filter { $0.role == .user && $0.status == .delivered }.count, 2)
+        let reopened = DeviceAgentMemoryStore(fileURL: url)
+        XCTAssertEqual(reopened.context(for: .init(id: "new", scope: "global")).diningBudgetCNY, 50)
+    }
 }

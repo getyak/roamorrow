@@ -36,9 +36,10 @@ var errInvalidArgs = errors.New("harness: invalid tool arguments")
 
 // toolEnv carries the verified caller and execution mode into a tool.
 type toolEnv struct {
-	s        *Server
-	ident    Identity
-	forModel bool // true when results feed a DeepSeek model request
+	s                *Server
+	ident            Identity
+	forModel         bool   // true when results feed a DeepSeek model request
+	googleGeneration *int64 // optional planned connection, fixed before reading evidence
 }
 
 type toolDef struct {
@@ -121,6 +122,36 @@ func sanitizeMailQuery(q string) (string, error) {
 	return strings.Join(strings.Fields(q), " "), nil
 }
 
+func travelMailQuery(args json.RawMessage) (string, error) {
+	var input struct {
+		Query *string `json:"query"`
+	}
+	if err := decodeToolArgs(args, &input); err != nil {
+		return "", err
+	}
+	if input.Query == nil {
+		return "", nil
+	}
+	if strings.TrimSpace(*input.Query) == "" {
+		return "", errInvalidArgs
+	}
+	return sanitizeMailQuery(*input.Query)
+}
+
+// canonicalChatArgs normalizes forms that run the same bounded query. The
+// same validators are used by direct tools, MCP, and account chat.
+func canonicalChatArgs(name string, args json.RawMessage) (string, error) {
+	if name != "search_travel_mail" {
+		return "{}", decodeToolArgs(args, &struct{}{})
+	}
+	query, err := travelMailQuery(args)
+	if err != nil || query == "" {
+		return "{}", err
+	}
+	canonical, err := json.Marshal(map[string]string{"query": query})
+	return string(canonical), err
+}
+
 // --- get_traveler_profile -------------------------------------------------
 
 var toolGetTravelerProfile = &toolDef{
@@ -183,13 +214,20 @@ var toolListCalendarEvents = &toolDef{
 		to := from.AddDate(0, 0, calendarWindowDays)
 		events, err := e.s.google.ListCalendarEvents(ctx, tok, from, to)
 		if err != nil {
-			return toolErr("provider_unavailable"), nil
+			return e.googleReadError(err), nil
 		}
-		return toolOK(map[string]any{
+		if err := e.checkGoogleReadDelivery(ctx, tok.generation, ScopeCalendarReadonly); err != nil {
+			return toolErr(err.Error()), nil
+		}
+		data := map[string]any{
 			"window_start": from.Format(time.RFC3339),
 			"window_end":   to.Format(time.RFC3339),
 			"events":       events,
-		}, "google_calendar"), nil
+		}
+		if e.forModel {
+			data["partial"] = len(events) >= maxCalendarEvents
+		}
+		return toolOK(data, "google_calendar"), nil
 	},
 }
 
@@ -200,23 +238,9 @@ var toolSearchTravelMail = &toolDef{
 	description: "Search at most 10 travel-related messages from the last 30 days (selected headers and snippets only; no bodies or attachments). Optional keyword filter only.",
 	inputSchema: mailArgSchema,
 	run: func(ctx context.Context, e *toolEnv, args json.RawMessage) (ToolResult, error) {
-		var a struct {
-			Query *string `json:"query"`
-		}
-		if err := decodeToolArgs(args, &a); err != nil {
+		query, err := travelMailQuery(args)
+		if err != nil {
 			return ToolResult{}, err
-		}
-		query := ""
-		if a.Query != nil {
-			// Present-but-blank is an invalid input, never a silent default.
-			if strings.TrimSpace(*a.Query) == "" {
-				return ToolResult{}, errInvalidArgs
-			}
-			q, err := sanitizeMailQuery(*a.Query)
-			if err != nil {
-				return ToolResult{}, err
-			}
-			query = q
 		}
 		tok, err := e.googleReady(ctx, ScopeGmailReadonly)
 		if err != nil {
@@ -225,7 +249,10 @@ var toolSearchTravelMail = &toolDef{
 		after := e.s.now().UTC().AddDate(0, 0, -mailWindowDays)
 		msgs, partial, err := e.s.google.SearchTravelMail(ctx, tok, query, after)
 		if err != nil {
-			return toolErr("provider_unavailable"), nil
+			return e.googleReadError(err), nil
+		}
+		if err := e.checkGoogleReadDelivery(ctx, tok.generation, ScopeGmailReadonly); err != nil {
+			return toolErr(err.Error()), nil
 		}
 		// Partial results are labelled explicitly so the model never mistakes
 		// incomplete data for an exhaustive answer.
@@ -235,6 +262,34 @@ var toolSearchTravelMail = &toolDef{
 			"partial":  partial,
 		}, "google_mail"), nil
 	},
+}
+
+func (e *toolEnv) checkGoogleReadDelivery(ctx context.Context, generation int64, scope string) error {
+	profile, err := e.s.store.GetProfile(ctx, e.ident.ID)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return errors.New("store_unavailable")
+	}
+	if !profile.AIContextConsent {
+		return errors.New("consent_required")
+	}
+	tokens, err := e.s.store.GetTokens(ctx, e.ident.ID)
+	if errors.Is(err, ErrNotFound) || (err == nil && tokens.Generation != generation) {
+		return errors.New("connection_changed")
+	}
+	if err != nil {
+		return errors.New("store_unavailable")
+	}
+	if !(TokenSet{Scopes: tokens.Scopes}).HasScope(scope) {
+		return errors.New("missing_scope")
+	}
+	return nil
+}
+
+func (e *toolEnv) googleReadError(err error) ToolResult {
+	if e.forModel && errors.Is(err, errGoogleUnauthorized) {
+		return toolErr("reauthorization_required")
+	}
+	return toolErr("provider_unavailable")
 }
 
 // googleReady enforces the consent + connection + scope gate shared by the
@@ -260,9 +315,15 @@ func (e *toolEnv) googleReady(ctx context.Context, scope string) (TokenSet, erro
 	if err != nil {
 		return TokenSet{}, errors.New("store_unavailable")
 	}
+	if e.googleGeneration != nil && st.Generation != *e.googleGeneration {
+		return TokenSet{}, errors.New("connection_changed")
+	}
 	tok, err := e.s.decryptTokens(e.ident.ID, st)
 	if err != nil {
 		return TokenSet{}, errors.New("token_unavailable")
+	}
+	if e.forModel && !tok.HasScope(scope) {
+		return TokenSet{}, errors.New("missing_scope")
 	}
 	if e.s.now().Add(time.Minute).After(tok.Expiry) {
 		tok, err = e.refreshTokens(ctx, st, tok)
@@ -328,7 +389,23 @@ func (e *toolEnv) refreshTokens(ctx context.Context, st StoredTokens, tok TokenS
 		}
 		return TokenSet{}, errors.New("store_unavailable")
 	}
-	return fresh, nil
+	// A concurrent refresh may have narrowed scopes under the same generation.
+	// Use the persisted intersection rather than this response's earlier view.
+	effective, err := e.s.store.GetTokens(ctx, e.ident.ID)
+	if errors.Is(err, ErrNotFound) {
+		return TokenSet{}, errors.New("google_not_connected")
+	}
+	if err != nil {
+		return TokenSet{}, errors.New("store_unavailable")
+	}
+	if effective.Generation != st.Generation {
+		return TokenSet{}, errors.New("connection_changed")
+	}
+	tokens, err := e.s.decryptTokens(e.ident.ID, effective)
+	if err != nil {
+		return TokenSet{}, errors.New("token_unavailable")
+	}
+	return tokens, nil
 }
 
 // ExecuteTool runs one registry tool for a verified identity. The error
