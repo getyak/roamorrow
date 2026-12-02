@@ -1023,7 +1023,8 @@ public final class VoiceAgentToolRouter {
     func execute(
         _ call: VoiceAgentSession.ToolCall,
         isCurrent: @escaping @MainActor () -> Bool,
-        origin: AgentToolOriginSnapshot?
+        origin: AgentToolOriginSnapshot?,
+        allowsMemoryRecall: Bool = true
     ) async -> String {
         guard !Task.isCancelled, isCurrent() else {
             return Self.cancelledJSON
@@ -1077,7 +1078,7 @@ public final class VoiceAgentToolRouter {
             case "recall_local_scene":
                 return try executeRecallLocalScene(args: call.argumentsJSON)
             case "recall_memory":
-                return try executeRecallMemory(args: call.argumentsJSON)
+                return try executeRecallMemory(args: call.argumentsJSON, allowed: allowsMemoryRecall)
 
             // City OS v2 kit / events.
             case "get_city_kit":
@@ -2231,7 +2232,7 @@ public final class VoiceAgentToolRouter {
     /// user's query. Returns a `retryable` outcome with a widen-scope hint
     /// on an empty hit set — that's the whole reason to use structured
     /// outcomes: the model gets a concrete next move instead of "no data".
-    private func executeRecallMemory(args: String) throws -> String {
+    private func executeRecallMemory(args: String, allowed: Bool) throws -> String {
         let parsed: RecallMemoryArgs = try Self.decode(args, tool: "recall_memory")
 
         let trimmed = parsed.query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2243,8 +2244,7 @@ public final class VoiceAgentToolRouter {
         }
         let limit = max(1, min(5, parsed.limit ?? 3))
 
-        let memoryStatus = memoryProvider.context(for: .init(id: "router-memory-status", scope: memoryScope))
-        guard memoryStatus.isAvailable else {
+        guard allowed, memoryProvider.context(for: .init(id: "router-memory-status", scope: memoryScope)).isAvailable else {
             let outcome: ToolOutcome<RecallMemoryPayload> = .fatal(
                 reason: .dependencyUnavailable,
                 hint: "Device conversation memory is unavailable. This is not an empty search and does not mean prior conversations never happened. Do not claim history was checked."

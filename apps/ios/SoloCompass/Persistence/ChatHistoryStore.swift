@@ -25,6 +25,7 @@ public final class ChatHistoryStore {
     private let saveSnapshot: () throws -> Void
     var recoveryJournal = FileAgentExecutionJournal.shared
     var recoveryMemory: any AgentMemoryProviding = DeviceAgentMemoryStore.shared
+    var transcriptAccount: () -> (scope: AgentTranscriptScope, generation: UInt64) = { (.init(owner: nil), 0) }
 
     /// `saveDeletion` is an optional pre-commit failure hook for tests. The
     /// store always commits deletions with its own isolated ModelContext; the
@@ -42,6 +43,11 @@ public final class ChatHistoryStore {
     /// Convenience init using the shared on-disk container.
     public convenience init() {
         self.init(context: ModelContext(SoloCompassModelContainer.shared))
+        transcriptAccount = {
+            let account = EmailAccountService.shared
+            let owner = account.identity.flatMap { UUID(uuidString: $0.userID) }
+            return (AgentTranscriptScope(owner: owner), account.identityGeneration)
+        }
     }
 
     private static func nowISO() -> String {
@@ -60,6 +66,7 @@ public final class ChatHistoryStore {
         scopedExperienceId: String?,
         createdAt: String? = nil
     ) -> Bool {
+        guard transcriptAccount().scope.ownsSession(sessionId) else { return false }
         // Only persist conversations the user actually had — at least one user
         // message present.
         let conversational = messages.filter { $0.role == .user || $0.role == .assistant }
@@ -143,7 +150,11 @@ public final class ChatHistoryStore {
     /// Saved sessions, most-recently-updated first, capped at `limit`.
     public func recentSessions(limit: Int = 30) -> [ChatSessionRecord] {
         guard limit > 0 else { return [] }
+        let scope = transcriptAccount().scope
+        let prefix = scope.sessionPrefix
+        let hasOwner = scope.owner != nil
         var descriptor = FetchDescriptor<ChatSessionRecord>(
+            predicate: #Predicate { $0.id.starts(with: prefix) == hasOwner },
             sortBy: [SortDescriptor(\.updatedAt, order: .reverse)]
         )
         descriptor.fetchLimit = limit
@@ -153,6 +164,7 @@ public final class ChatHistoryStore {
     /// All non-system messages for a session, in stored order, as domain values
     /// ready to seed back into a `VoiceAgentSession`.
     public func messages(sessionId: String) -> [VoiceAgentSession.Message] {
+        guard transcriptAccount().scope.ownsSession(sessionId) else { return [] }
         let descriptor = FetchDescriptor<ChatMessageRecord>(
             predicate: #Predicate { $0.sessionId == sessionId },
             // #85: secondary sort on createdAt so two messages that ended up
@@ -177,6 +189,7 @@ public final class ChatHistoryStore {
     /// The deletion uses its own context, so failure never marks caller models
     /// deleted and saving the target cannot flush unrelated caller edits.
     public func deletePersisted(sessionId: String) throws {
+        guard transcriptAccount().scope.ownsSession(sessionId) else { throw DeletionError.wrongAccount }
         guard recoveryJournal.forget(sessionID: sessionId) else {
             throw DeletionError.recoveryCleanupFailed
         }
@@ -214,7 +227,7 @@ public final class ChatHistoryStore {
         postChange()
     }
 
-    private enum DeletionError: Error { case recoveryCleanupFailed }
+    private enum DeletionError: Error { case recoveryCleanupFailed, wrongAccount }
 
     // MARK: - Private helpers
 

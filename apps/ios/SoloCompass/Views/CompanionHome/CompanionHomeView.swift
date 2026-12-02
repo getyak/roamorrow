@@ -13,7 +13,8 @@ struct CompanionHomeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var scenePhase
-    @State private var store = CompanionHomeStore()
+    @State private var store: CompanionHomeStore
+    private let accountGeneration: UInt64
     @State private var surface: CompanionPrimaryTab = .now
     @State private var visitedTabs: Set<CompanionPrimaryTab> = [.now]
     @State private var sheet: CompanionHomePresentation?
@@ -30,6 +31,16 @@ struct CompanionHomeView: View {
     @State private var recordAfterDismiss = false
     @State private var routeSession = CompanionRouteSession()
     @State private var returnNotice: String?
+
+    init() {
+        let account = EmailAccountService.shared
+        let generation = account.identityGeneration
+        let scope = AgentTranscriptScope(owner: account.identity.flatMap { UUID(uuidString: $0.userID) })
+        accountGeneration = generation
+        _store = State(initialValue: CompanionHomeStore(transcriptScope: scope, isCurrentAccount: {
+            account.identityGeneration == generation
+        }))
+    }
 
     private var desktop: Bool {
         #if DEBUG && targetEnvironment(simulator)
@@ -184,6 +195,7 @@ struct CompanionHomeView: View {
             if id != nil, let recording = mediaAudio.takeCompletedRecording() { _ = store.stageAttachment(recording) }
         }
         .onDisappear {
+            if EmailAccountService.shared.identityGeneration != accountGeneration { store.cancel() }
             store.invalidateForegroundNearbySearch()
             store.cancelVoiceTranscription(); messageTranscriber.cancel()
             _ = store.savePresentation()

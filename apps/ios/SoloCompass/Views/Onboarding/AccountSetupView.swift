@@ -54,7 +54,9 @@ struct AccountSetupView: View {
         .confirmationDialog(accountText("account.delete.title"), isPresented: $confirmAccountDeletion, titleVisibility: .visible) {
             Button(accountText("account.delete.submit"), role: .destructive) {
                 run {
+                    let owner = account.identity.flatMap { UUID(uuidString: $0.userID) }
                     try await client.requestAccountDeletion()
+                    if let owner { DeviceAgentMemoryStore.shared.discardDeletedAccount(owner) }
                     deletionRequested = true
                 }
             }

@@ -2485,6 +2485,10 @@ struct CompassMapContentView: View {
     /// lifetime. Viewing the map or discovery must never discard a live
     /// conversation, so this no longer tears the orchestrator down on close.
     private func ensureOrchestrator(viewModel vm: MapViewModel) {
+        if voiceOrchestrator?.isTranscriptAccountCurrent == false {
+            voiceOrchestrator?.stop()
+            voiceOrchestrator = nil
+        }
         if voiceOrchestrator == nil {
             let orch = VoiceAgentOrchestrator(
                 aiService: aiService,
@@ -2555,7 +2559,7 @@ struct CompassMapContentView: View {
 
     @ViewBuilder
     private var chatSurface: some View {
-        if let orch = voiceOrchestrator {
+        if let orch = voiceOrchestrator, orch.isTranscriptAccountCurrent {
             chatSheetContent(orch)
         }
     }
