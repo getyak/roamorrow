@@ -3865,6 +3865,11 @@
 "dailyBrief.cafeNeedsDestination" = "选择推荐城市后可查询咖啡馆。";
 "dailyBrief.cafeDestinationNeedsDetail" = "请补充城市和地区，以便核对咖啡馆。";
 "dailyBrief.pushReady" = "你的旅行晨报已就绪。";
+"appUpdate.available" = "有新版本";
+"appUpdate.open.hint" = "在 TestFlight 中打开 Roamorrow";
+"appUpdate.open.failure.title" = "无法打开 TestFlight";
+"appUpdate.open.failure.message" = "请打开 TestFlight，选择 Roamorrow 进行更新。";
+"appUpdate.open.failure.dismiss" = "好";
 
 "companion.desktop.write" = "写消息";
 "companion.desktop.closeSearch" = "关闭搜索";

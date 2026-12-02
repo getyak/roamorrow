@@ -316,17 +316,22 @@ struct CompanionHomeView: View {
             HStack {
                 headerActions
                 Spacer(minLength: 0)
-                if isEditingConversation {
-                    Button { dismissKeyboard(reason: "header-keyboard") } label: {
-                        Image(systemName: "keyboard.chevron.compact.down")
-                            .frame(width: 44, height: 44).contentShape(Circle())
+                ZStack {
+                    TestFlightUpdateButton()
+                        .opacity(isEditingConversation ? 0 : 1)
+                        .allowsHitTesting(!isEditingConversation)
+                        .accessibilityHidden(isEditingConversation)
+                    if isEditingConversation {
+                        Button { dismissKeyboard(reason: "header-keyboard") } label: {
+                            Image(systemName: "keyboard.chevron.compact.down")
+                                .frame(width: 44, height: 44).contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(companionText("companion.keyboard.hide", "收起键盘"))
+                        .accessibilityIdentifier("companion.keyboard.dismiss")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(companionText("companion.keyboard.hide", "收起键盘"))
-                    .accessibilityIdentifier("companion.keyboard.dismiss")
-                } else {
-                    Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
                 }
+                .frame(width: 44, height: 44)
             }
             identityButton
                 .frame(maxWidth: 210)
