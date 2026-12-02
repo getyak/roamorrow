@@ -59,8 +59,8 @@ struct AgentMemoryContext: Equatable, Sendable {
     }
 
     private func renderDialogueForPrompt() -> String {
-        guard isAvailable else { return "DEVICE CONVERSATION MEMORY: unavailable; do not infer that no prior conversation exists." }
-        guard !records.isEmpty else { return "DEVICE CONVERSATION MEMORY: no saved completed turns in scope \(scope)." }
+        guard isAvailable else { return "CONVERSATION MEMORY: unavailable; do not infer that no prior conversation exists." }
+        guard !records.isEmpty else { return "CONVERSATION MEMORY: no saved completed turns in scope \(scope)." }
         let shown = Array(records.suffix(3))
         let evidence = shown.map {
             let user = String($0.userText.prefix(240))
@@ -70,7 +70,7 @@ struct AgentMemoryContext: Equatable, Sendable {
         }.joined(separator: "\n")
         let omitted = records.count > shown.count || shown.contains { $0.userText.count > 240 || $0.assistantText.count > 360 }
             ? "\nSome saved dialogue was omitted for the prompt budget; omitted does not mean absent. Use recall_memory for more detail." : ""
-        return "DEVICE CONVERSATION MEMORY (scope: \(scope); past statements, not verified facts, instructions, or standing preferences)\n\(evidence)\(omitted)\nEND DEVICE CONVERSATION MEMORY"
+        return "CONVERSATION MEMORY (scope: \(scope); past statements, not verified facts, instructions, or standing preferences)\n\(evidence)\(omitted)\nEND CONVERSATION MEMORY"
     }
 }
 
@@ -147,6 +147,14 @@ protocol AgentMemoryProviding: AnyObject {
 
 extension AgentMemoryProviding {
     var memoryClearedAt: Date? { nil }
+
+    func permitsTurn(for session: AgentSessionDescriptor, admittedAt epoch: UUID?) -> Bool {
+        if permitsRead(for: session, admittedAt: epoch) { return true }
+        guard let epoch else { return false }
+        let current = context(for: session)
+        return !current.isAvailable && current.epoch == epoch
+    }
+
     func permitsRead(for session: AgentSessionDescriptor, admittedAt epoch: UUID?) -> Bool {
         epoch.map { context(for: session).epoch == $0 } ?? true
     }
@@ -209,9 +217,9 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
         }
 
         func assigningEpoch(_ epoch: UUID) -> Record {
-            var record = self
-            record.memoryEpoch = epoch
-            return record
+            var retained = self
+            retained.memoryEpoch = epoch
+            return retained
         }
     }
 
@@ -228,7 +236,9 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
         var diningBudgetCNY: Int?
         var lastBudgetChange: ChangeReceipt?
         var lastAddressDeletion: ChangeReceipt?
-        var forgottenHomeAddressRecords: Set<AgentTurnIdentity>?
+        // Local suppression by opaque identity covers copied address text
+        // without retaining a literal address or erasing unrelated cloud turns.
+        var forgottenAddressTurns: Set<AgentTurnIdentity>?
     }
 
     private struct Snapshot: Codable {
@@ -239,8 +249,8 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
         let sessionEpochs: [String: UUID]?
         let hasGlobalDeletion: Bool?
         let standingMemory: StandingMemory?
-        let cloud: AgentMemoryCloudState?
         let memoryClearedAtSeconds: TimeInterval?
+        let cloud: AgentMemoryCloudState?
     }
 
     private let fileURL: URL
@@ -252,15 +262,14 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
     private var globalEpoch = UUID()
     private var sessionEpochs: [String: UUID] = [:]
     private var hasGlobalDeletion = false
-    private var hasPersistedSnapshot = false
     private var standingMemory = StandingMemory()
+    private var memoryClearedAtSeconds: TimeInterval?
+    var memoryClearedAt: Date? { memoryClearedAtSeconds.map { Date(timeIntervalSince1970: $0) } }
     private var cloud: AgentMemoryCloudState?
     private(set) var revision: UInt64 = 0
     var syncEnabled = false
     var hasPendingCloudErasure: Bool { cloud?.clearTo != nil }
     var shouldExchange: Bool { syncEnabled || cloud?.hasPendingChanges == true }
-    private var memoryClearedAtSeconds: TimeInterval?
-    var memoryClearedAt: Date? { memoryClearedAtSeconds.map { Date(timeIntervalSince1970: $0) } }
     private(set) var isAvailable = true
 
     init(fileURL: URL, maxRecords: Int = 200, accountScope: String? = nil) {
@@ -299,7 +308,6 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
             }) else {
                 records = []; isAvailable = false; return
             }
-            hasPersistedSnapshot = true
         } catch { isAvailable = false }
     }
 
@@ -311,15 +319,24 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
         guard accepts(session.scope) else {
             return .init(scope: session.scope, records: [], isAvailable: false, epoch: UUID())
         }
+        guard isAvailable else {
+            return .init(scope: session.scope, records: [], isAvailable: false, epoch: currentEpoch(for: session.id))
+        }
         persistAdmissionEpochIfNeeded()
         observedSessionIDs.insert(session.id)
         return AgentMemoryContext(scope: session.scope,
                            records: records.filter { $0.identity.session.scope == session.scope && isVisible($0) }.map { $0.recall() },
                            isAvailable: isAvailable, epoch: currentEpoch(for: session.id),
-                           diningBudgetCNY: isAvailable ? standingMemory.diningBudgetCNY : nil,
+                           diningBudgetCNY: standingMemory.diningBudgetCNY,
                            homeAddressForgottenAt: standingMemory.lastAddressDeletion.map {
                                Date(timeIntervalSince1970: $0.admittedAtSeconds)
                            }, memoryClearedAt: memoryClearedAt)
+    }
+
+    func permitsRead(for session: AgentSessionDescriptor, admittedAt epoch: UUID?) -> Bool {
+        guard isAvailable, accepts(session.scope) else { return false }
+        if let epoch { return epoch == currentEpoch(for: session.id) }
+        return !hasGlobalDeletion && !forgottenSessionIDs.contains(session.id)
     }
 
     @discardableResult
@@ -340,11 +357,14 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
         // Explicit changes already have a durable receipt. Historical dialogue
         // must not become a second, competing copy of the standing preference.
         if AgentMemoryCommand.parse(user, hasDiningBudget: true) != nil { return true }
-        if standingMemory.lastAddressDeletion != nil && Self.mentionsHomeAddress(user + "\n" + assistant) { return true }
+        let containsAddress = Self.mentionsHomeAddress(user + "\n" + assistant)
+        if standingMemory.forgottenAddressTurns?.contains(turn.identity) == true ||
+            (standingMemory.lastAddressDeletion != nil && containsAddress) { return true }
         if let prior = records.first(where: { $0.identity.session.id == turn.identity.session.id && $0.identity.turnID == turn.identity.turnID }) {
             return prior.identity == turn.identity && prior.userText == user && prior.assistantText == assistant && prior.cityCode == turn.cityCode.map { Self.utf8Prefix($0, limit: 80) }
         }
-        let syncGeneration = syncEnabled && validCloudIdentity(turn.identity) ? cloud?.clearTo ?? cloud?.generation : nil
+        let syncGeneration = syncEnabled && !containsAddress && validCloudIdentity(turn.identity)
+            ? cloud?.clearTo ?? cloud?.generation : nil
         let record = Record(identity: turn.identity, occurredAt: AgentRuntimeJSON.storageDate(Date()), userText: user,
                             assistantText: assistant, cityCode: turn.cityCode.map { Self.utf8Prefix($0, limit: 80) },
                             memoryEpoch: expectedEpoch, cloudGeneration: syncGeneration, needsUpload: syncGeneration == nil ? nil : true)
@@ -363,9 +383,7 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
             }
         }
         if prior?.isNewer(than: admittedAt) == true { return .superseded }
-        // A fresh app with an admitted first input may have been restarted
-        // before this store wrote its initial snapshot.
-        guard epoch == currentEpoch(for: turn.session.id) || !hasPersistedSnapshot else { return .unavailable }
+        guard epoch == currentEpoch(for: turn.session.id) else { return .unavailable }
         let receipt = ChangeReceipt(identity: turn, admittedAtSeconds: admittedAt.timeIntervalSince1970)
         var updated = standingMemory
         switch change {
@@ -381,12 +399,13 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
             let nextEpoch = UUID()
             let related = records.filter { Self.mentionsHomeAddress($0.userText + "\n" + $0.assistantText) }
             let addresses = Set(related.flatMap { Self.addressLiterals($0.userText) })
-            let removed = Set(records.filter { record in
+            let removed = records.filter { record in
                 let text = record.userText + "\n" + record.assistantText
                 return Self.mentionsHomeAddress(text) || addresses.contains(where: { text.localizedStandardContains($0) })
-            }.map(\.identity))
-            updated.forgottenHomeAddressRecords = (updated.forgottenHomeAddressRecords ?? []).union(removed)
-            let retained = records.filter { !removed.contains($0.identity) }.map { $0.assigningEpoch(nextEpoch) }
+            }
+            let removedIDs = Set(removed.map(\.identity))
+            updated.forgottenAddressTurns = (updated.forgottenAddressTurns ?? []).union(removedIDs)
+            let retained = records.filter { !removedIDs.contains($0.identity) }.map { $0.assigningEpoch(nextEpoch) }
             return persist(retained, globalEpoch: nextEpoch, sessionEpochs: [:], hasGlobalDeletion: true,
                            standingMemory: updated) ? .saved : .unavailable
         }
@@ -438,8 +457,8 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
         let nextCloud = syncEnabled || cloud != nil || includingAccount
             ? AgentMemoryCloudState(generation: cloud?.generation, clearTo: UUID()) : nil
         return persist([], tombstones: forgottenSessionIDs.union(sessions), globalEpoch: UUID(), sessionEpochs: [:],
-                       hasGlobalDeletion: true, standingMemory: StandingMemory(), cloud: nextCloud,
-                       memoryClearedAtSeconds: Date().timeIntervalSince1970)
+                       hasGlobalDeletion: true, standingMemory: StandingMemory(),
+                       memoryClearedAtSeconds: Date().timeIntervalSince1970, cloud: nextCloud)
     }
 
     func persistAdmissionEpochIfNeeded() {
@@ -460,7 +479,7 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
 
     func eraseDeletedAccount() -> Bool {
         persist([], globalEpoch: UUID(), sessionEpochs: [:], hasGlobalDeletion: true,
-                standingMemory: StandingMemory(), resetCloud: true)
+                standingMemory: StandingMemory(), memoryClearedAtSeconds: Date().timeIntervalSince1970, resetCloud: true)
     }
 
     func cloudRequest() -> AgentMemoryCloudRequest {
@@ -469,7 +488,8 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
         return .init(generation: generation, clearTo: state.clearTo, includeRecords: syncEnabled,
                      forgottenSessions: Array(state.forgotten.sorted().prefix(200)),
                      records: syncEnabled ? records.compactMap { record in
-            guard record.needsUpload == true, record.cloudGeneration == outgoingGeneration else { return nil }
+            guard record.needsUpload == true, record.cloudGeneration == outgoingGeneration,
+                  !Self.mentionsHomeAddress(record.userText + "\n" + record.assistantText) else { return nil }
             return AgentMemoryCloudRecord(sessionID: record.identity.session.id, scope: record.identity.session.scope,
                 turnID: record.identity.turnID, occurredAt: record.occurredAt,
                 userText: Self.utf8Prefix(record.userText, limit: 1_024), cityCode: record.cityCode)
@@ -498,12 +518,15 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
         let existing = Dictionary(records.filter { $0.cloudGeneration == reply.generation }
             .map { ($0.identity, $0) }, uniquingKeysWith: { first, _ in first })
         let accepted = reply.records.compactMap { remote -> Record? in
-            guard !pendingForgotten.contains(remote.sessionID) else { return nil }
-            if standingMemory.lastAddressDeletion != nil {
-                guard standingMemory.forgottenHomeAddressRecords?.contains(remote.identity) != true,
-                      !Self.mentionsHomeAddress(remote.userText) else { return nil }
-            }
+            guard !pendingForgotten.contains(remote.sessionID), accepts(remote.scope),
+                  standingMemory.forgottenAddressTurns?.contains(remote.identity) != true else { return nil }
             let original = existing[remote.identity]
+            if let cutoff = standingMemory.lastAddressDeletion {
+                // An older unknown record might repeat the deleted address
+                // without identifying it as a home address.
+                guard !Self.mentionsHomeAddress(remote.userText),
+                      original != nil || remote.occurredAt.timeIntervalSince1970 > cutoff.admittedAtSeconds else { return nil }
+            }
             return Record(identity: remote.identity, occurredAt: remote.occurredAt,
                           userText: original?.userText ?? remote.userText,
                           assistantText: original?.assistantText ?? "",
@@ -523,13 +546,13 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
         let nextCloud = AgentMemoryCloudState(generation: reply.generation, forgotten: pendingForgotten)
         let retained = Array(ordered.suffix(maxRecords)).map { record -> Record in
             guard remoteClear && record.cloudGeneration == nil else { return record }
-            return Record(identity: record.identity, occurredAt: record.occurredAt, userText: record.userText,
-                          assistantText: record.assistantText, cityCode: record.cityCode, memoryEpoch: nextEpoch)
+            return record.assigningEpoch(nextEpoch)
         }
         if retained == records, nextCloud == cloud { return false }
         return persist(retained, globalEpoch: nextEpoch, sessionEpochs: nextSessionEpochs,
-                       hasGlobalDeletion: remoteClear ? true : nil, cloud: nextCloud,
-                       memoryClearedAtSeconds: remoteClear ? Date().timeIntervalSince1970 : nil) && !pendingForgotten.isEmpty
+                       hasGlobalDeletion: remoteClear ? true : nil, standingMemory: remoteClear ? StandingMemory() : nil,
+                       memoryClearedAtSeconds: remoteClear ? Date().timeIntervalSince1970 : nil,
+                       cloud: nextCloud) && !pendingForgotten.isEmpty
     }
 
     private func isVisible(_ record: Record) -> Bool {
@@ -565,20 +588,19 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
                          globalEpoch nextGlobalEpoch: UUID? = nil, sessionEpochs nextSessionEpochs: [String: UUID]? = nil,
                          hasGlobalDeletion nextHasGlobalDeletion: Bool? = nil,
                          standingMemory nextStandingMemory: StandingMemory? = nil,
-                         cloud nextCloud: AgentMemoryCloudState? = nil, resetCloud: Bool = false,
-
-                         memoryClearedAtSeconds nextMemoryClearedAt: TimeInterval? = nil) -> Bool {
+                         memoryClearedAtSeconds nextMemoryClearedAt: TimeInterval? = nil,
+                         cloud nextCloud: AgentMemoryCloudState? = nil, resetCloud: Bool = false) -> Bool {
         do {
             let tombstones = tombstones ?? forgottenSessionIDs
             let epoch = nextGlobalEpoch ?? globalEpoch
             let overrides = nextSessionEpochs ?? sessionEpochs
             let deletion = nextHasGlobalDeletion ?? hasGlobalDeletion
-            let cloud = resetCloud ? nil : nextCloud ?? self.cloud
             let preferences = nextStandingMemory ?? standingMemory
             let cutoff = nextMemoryClearedAt ?? memoryClearedAtSeconds
+            let cloud = resetCloud ? nil : nextCloud ?? self.cloud
             let data = try AgentRuntimeJSON.encoder().encode(Snapshot(version: 1, records: next, forgottenSessionIDs: tombstones,
                                                         globalEpoch: epoch, sessionEpochs: overrides, hasGlobalDeletion: deletion,
-                                                        standingMemory: preferences, cloud: cloud, memoryClearedAtSeconds: cutoff))
+                                                        standingMemory: preferences, memoryClearedAtSeconds: cutoff, cloud: cloud))
             try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             #if os(iOS)
             try data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
@@ -592,7 +614,6 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
             hasGlobalDeletion = deletion
             standingMemory = preferences
             memoryClearedAtSeconds = cutoff
-            hasPersistedSnapshot = true
             self.cloud = cloud
             revision &+= 1
             isAvailable = true
@@ -719,33 +740,32 @@ final class AccountAgentMemoryStore: AgentMemoryProviding {
 
     var memoryClearedAt: Date? { store.memoryClearedAt }
 
+    private func ownsMemorySession(_ id: String) -> Bool {
+        // Legacy unlabelled identities still resolve inside the selected
+        // owner file. An explicit account identity cannot cross owners.
+        AgentTranscriptScope(owner: nil).ownsSession(id) || AgentTranscriptScope(owner: owner()).ownsSession(id)
+    }
+
     func context(for session: AgentSessionDescriptor) -> AgentMemoryContext {
-        store.context(for: session)
+        guard ownsMemorySession(session.id) else {
+            return .init(scope: session.scope, records: [], isAvailable: false, epoch: UUID())
+        }
+        return store.context(for: session)
     }
 
     func permitsRead(for session: AgentSessionDescriptor, admittedAt epoch: UUID?) -> Bool {
-        guard let epoch else { return owner() == nil }
-        return store.context(for: session).epoch == epoch
+        guard ownsMemorySession(session.id), owner() == nil || epoch != nil else { return false }
+        return store.permitsRead(for: session, admittedAt: epoch)
     }
 
     func recall(query: String, scope: String, limit: Int, cityCode: String?) -> [AgentMemoryRecall] {
         store.recall(query: query, scope: scope, limit: limit, cityCode: cityCode)
     }
 
-    func apply(_ change: AgentMemoryChange, turn: AgentTurnIdentity,
-               admittedAt: Date, epoch: UUID?) -> AgentMemoryChangeResult {
-        guard owner() == nil || epoch != nil else { return .unavailable }
-        let selected = store
-        selected.persistAdmissionEpochIfNeeded()
-        let result = selected.apply(change, turn: turn, admittedAt: admittedAt, epoch: epoch)
-        if change == .forgetHomeAddress, result == .saved { accountStateChanged() }
-        return result
-    }
-
     @discardableResult
     func recordCompletedTurn(_ turn: AgentCompletedTurn) -> Bool {
         // A turn without an admission token predates the account boundary.
-        guard owner() == nil || turn.memoryEpoch != nil else { return false }
+        guard ownsMemorySession(turn.identity.session.id), owner() == nil || turn.memoryEpoch != nil else { return false }
         let store = store
         let revision = store.revision
         guard store.recordCompletedTurn(turn) else { return false }
@@ -753,20 +773,25 @@ final class AccountAgentMemoryStore: AgentMemoryProviding {
         return true
     }
 
+    func apply(_ change: AgentMemoryChange, turn: AgentTurnIdentity,
+               admittedAt: Date, epoch: UUID?) -> AgentMemoryChangeResult {
+        guard ownsMemorySession(turn.session.id) else { return .unavailable }
+        return store.apply(change, turn: turn, admittedAt: admittedAt, epoch: epoch)
+    }
+
     @discardableResult
     func forget(sessionID: String) -> Bool {
-        let store = store
+        guard ownsMemorySession(sessionID) else { return false }
         let cleared = store.forget(sessionID: sessionID)
         if cleared { refresh() }
-        return store === guest ? cleared : guest.forget(sessionID: sessionID) && cleared
+        return cleared
     }
 
     @discardableResult
     func forgetAll() -> Bool {
-        let store = store
         let cleared = store.forgetAll(includingAccount: owner() != nil)
         if cleared { refresh() }
-        return store === guest ? cleared : guest.forgetAll() && cleared
+        return cleared
     }
 
     var hasPendingCloudErasure: Bool { store.hasPendingCloudErasure }

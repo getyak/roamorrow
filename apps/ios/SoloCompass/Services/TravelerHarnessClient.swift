@@ -112,6 +112,13 @@ final class TravelerHarnessClient {
         return try await call("chat", method: "POST", body: body)
     }
 
+    func syncAgentMemory(owner: UUID, request: AgentMemoryCloudRequest) async throws -> AgentMemoryCloudResponse {
+        guard account.identity.flatMap({ UUID(uuidString: $0.userID) }) == owner else { throw Failure.signInRequired }
+        let payload = try AgentRuntimeJSON.encoder().encode(request)
+        return try await call("agent-memory/sync", method: "POST", body: payload,
+                              maxResponseBytes: 3 * 1_024 * 1_024, decoder: AgentRuntimeJSON.decoder())
+    }
+
     func chatRunsAvailable() async throws -> Bool {
         let response: ChatRunCapabilities = try await call("chat-runs/capabilities")
         return response.available
@@ -161,13 +168,6 @@ final class TravelerHarnessClient {
         guard url.scheme == "https", url.host == "accounts.google.com", url.port == nil || url.port == 443,
               url.user == nil, url.password == nil else { throw Failure.rejected }
         return result
-    }
-
-    func syncAgentMemory(owner: UUID, request: AgentMemoryCloudRequest) async throws -> AgentMemoryCloudResponse {
-        guard account.identity.flatMap({ UUID(uuidString: $0.userID) }) == owner else { throw Failure.signInRequired }
-        let payload = try AgentRuntimeJSON.encoder().encode(request)
-        return try await call("agent-memory/sync", method: "POST", body: payload,
-                              maxResponseBytes: 3 * 1_024 * 1_024, decoder: AgentRuntimeJSON.decoder())
     }
 
     private func call<T: Decodable>(_ path: String, method: String = "GET", body: Data? = nil,

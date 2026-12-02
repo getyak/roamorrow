@@ -434,10 +434,10 @@ final class AgentMemoryRuntimeTests: XCTestCase {
 
     func testCompanionAccountSwitchFencesLateToolAndModelDelivery() async throws {
         let snapshot = directory.appendingPathComponent("account-companion.json")
-        let ownerA = TravelScope(owner: "fixture-owner-a", generation: 1)
-        let ownerB = TravelScope(owner: "fixture-owner-b", generation: 2)
+        let ownerA = TravelScope(owner: UUID().uuidString, generation: 1)
+        let ownerB = TravelScope(owner: UUID().uuidString, generation: 2)
         var active = ownerA
-        let storeA = CompanionHomeStore(url: snapshot, scope: active, currentScope: { active })
+        let storeA = CompanionHomeStore(url: snapshot, transcriptScope: .init(owner: UUID(uuidString: active.owner)), isCurrentAccount: { [expected = active] in active == expected })
         let agentA = CompanionHomeAgent(aiService: AIService(useSharedCache: false),
                                         experienceService: ExperienceService(seed: []))
         storeA.configure(agent: agentA)
@@ -465,7 +465,7 @@ final class AgentMemoryRuntimeTests: XCTestCase {
         let continuation = try XCTUnwrap(release)
 
         active = ownerB
-        let storeB = CompanionHomeStore(url: snapshot, scope: active, currentScope: { active })
+        let storeB = CompanionHomeStore(url: snapshot, transcriptScope: .init(owner: UUID(uuidString: active.owner)), isCurrentAccount: { [expected = active] in active == expected })
         XCTAssertTrue(storeB.entries.isEmpty)
         XCTAssertThrowsError(try storeA.exportedSnapshotData())
         release = nil
@@ -486,11 +486,11 @@ final class AgentMemoryRuntimeTests: XCTestCase {
         XCTAssertFalse(exportB.contains(late))
 
         active = .init(owner: ownerA.owner, generation: 3)
-        let reopenedA = CompanionHomeStore(url: snapshot, scope: active, currentScope: { active })
+        let reopenedA = CompanionHomeStore(url: snapshot, transcriptScope: .init(owner: UUID(uuidString: active.owner)), isCurrentAccount: { [expected = active] in active == expected })
         XCTAssertEqual(reopenedA.entries.map(\.text), [original])
         let first = try XCTUnwrap(reopenedA.entries.first)
         XCTAssertFalse(reopenedA.toolJournal(for: first.id).flatMap(\.calls).contains { $0.resultJSON?.contains(late) == true })
-        XCTAssertFalse(storeA.hasScopeAuthority)
+        XCTAssertFalse(storeA.isTranscriptAccountCurrent)
     }
 
     func testCompanionExplicitBudgetChangeUsesLocalStoreBeforeModel() async throws {
@@ -513,8 +513,8 @@ final class AgentMemoryRuntimeTests: XCTestCase {
     func testSignedInMemoryResetDoesNotReplayPreservedTranscript() async throws {
         let scope = TravelScope(owner: UUID().uuidString, generation: 1)
         let journal = directory.appendingPathComponent("companion.json")
-        let memory = DeviceAgentMemoryStore(fileURL: url, accountScope: scope.reference)
-        let store = CompanionHomeStore(url: journal, memory: memory, scope: scope, currentScope: { scope })
+        let memory = DeviceAgentMemoryStore(fileURL: url, accountScope: "global")
+        let store = CompanionHomeStore(url: journal, memory: memory, transcriptScope: .init(owner: UUID(uuidString: scope.owner)))
         let agent = CompanionHomeAgent(aiService: AIService(useSharedCache: false), experienceService: ExperienceService(seed: []))
         store.configure(agent: agent)
         var modelCalls = 0
@@ -547,8 +547,8 @@ final class AgentMemoryRuntimeTests: XCTestCase {
         XCTAssertFalse(store.isWorking)
         XCTAssertFalse(store.entries.contains { $0.text.contains("旧请求的延迟结果") })
 
-        let reopenedMemory = DeviceAgentMemoryStore(fileURL: url, accountScope: scope.reference)
-        let reopened = CompanionHomeStore(url: journal, memory: reopenedMemory, scope: scope, currentScope: { scope })
+        let reopenedMemory = DeviceAgentMemoryStore(fileURL: url, accountScope: "global")
+        let reopened = CompanionHomeStore(url: journal, memory: reopenedMemory, transcriptScope: .init(owner: UUID(uuidString: scope.owner)))
         let reopenedAgent = CompanionHomeAgent(aiService: AIService(useSharedCache: false), experienceService: ExperienceService(seed: []))
         reopened.configure(agent: reopenedAgent)
         XCTAssertTrue(reopened.entries.contains { $0.text.contains(address) })

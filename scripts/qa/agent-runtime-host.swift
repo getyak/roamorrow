@@ -479,6 +479,13 @@ struct AgentRuntimeHost {
         let localAdmission = DeviceAgentMemoryStore(fileURL: localURL).context(for: session).epoch
         try check(DeviceAgentMemoryStore(fileURL: localURL).permitsRead(for: session, admittedAt: localAdmission),
                   "a guest checkpoint admitted before the first memory record survives a relaunch")
+        try Data("unreadable memory".utf8).write(to: localURL)
+        let inaccessible = DeviceAgentMemoryStore(fileURL: localURL)
+        let independent = inaccessible.context(for: session)
+        try check(!independent.isAvailable && independent.records.isEmpty, "unreadable memory exposes no private context")
+        try check(inaccessible.permitsTurn(for: session, admittedAt: independent.epoch), "a new independent request can proceed without memory")
+        try check(!inaccessible.permitsRead(for: session, admittedAt: independent.epoch), "independent work grants no memory access")
+        try check(!inaccessible.permitsTurn(for: session, admittedAt: localAdmission), "an older frozen prompt cannot replay while memory is unreadable")
         func turn(epoch: UUID, text: String) -> AgentCompletedTurn {
             .init(identity: .init(session: session, turnID: UUID()), userText: text,
                   assistantText: "A remembered preference", memoryEpoch: epoch)

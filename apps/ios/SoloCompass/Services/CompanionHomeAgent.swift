@@ -289,7 +289,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             return .init(text: AgentMemoryCommand.message(for: change, result: result))
         }
         let cutoff = memoryContext.historyCutoff ?? .distantPast
-        if let input, input.createdAt <= cutoff || !memory.permitsRead(for: session, admittedAt: input.memoryEpoch) {
+        if let input, input.createdAt <= cutoff || !memory.permitsTurn(for: session, admittedAt: input.memoryEpoch) {
             return .init(text: NSLocalizedString("companion.memory.contextChanged",
                 value: "本机记忆已更新。请重新发送这条问题，使用现在的上下文。",
                 comment: "User asks to replay a turn admitted before memory deletion"))
@@ -352,8 +352,8 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         let turn = AgentTurnIdentity(session: session, turnID: currentUser.id)
         let currentMemoryEpoch = memory.context(for: session).epoch
         let isMemoryCurrent: @MainActor @Sendable () -> Bool = {
-            self.scopeIsCurrent() && self.journalStore?.hasScopeAuthority != false
-                && self.memory.permitsRead(for: session, admittedAt: currentMemoryEpoch)
+            self.scopeIsCurrent()
+                && self.memory.permitsTurn(for: session, admittedAt: currentMemoryEpoch)
         }
         let journal = journalStore?.toolBatches(for: turn) ?? []
         let locationRequest = currentUser.nearbyRequest.flatMap { $0.state.isPending ? $0 : nil }
@@ -530,7 +530,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             if let messageSender { response = try await messageSender(messages, requestTools) }
             else {
                 response = try await aiService.sendAgentMessage(messages: messages, tools: requestTools,
-                                                                isAdmitted: isMemoryCurrent)
+                                                                isCurrent: isMemoryCurrent)
             }
             try checkScopeAuthority()
             guard invocationID == invocation, isMemoryCurrent() else { throw CancellationError() }
@@ -1256,7 +1256,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                              messages: inout [VoiceAgentSession.Message], reportProgress: (@MainActor @Sendable (Progress) -> Void)?,
                              frozenSearchCenter: FrozenSearchCenter?, nearby: NearbySearch?, map: MapSearch?,
                              allowedNames: Set<String>, nearbyCard: NearbyCardPublisher?,
-                             recallCoverage: AgentPrivateRecall.ExhaustiveCoverage?,
+                             recallCoverage: AgentPrivateRecall.ExhaustiveCoverage? = nil,
                              isMemoryCurrent: @MainActor @escaping () -> Bool) async throws -> ([String], [String]) {
         guard let journalStore else { throw Failure.checkpointUnavailable }
         try checkScopeAuthority()
@@ -1266,7 +1266,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         // Pre-runtime pending plans have no resolved arguments. Capture and persist
         // the authorized execution input before the shared executor claims the call.
         let persistedCalls = journalStore.toolBatches(for: turn).first(where: { $0.id == batch.id })?.calls ?? []
-        if let epoch = batch.context?.memoryEpoch, !memory.permitsRead(for: turn.session, admittedAt: epoch),
+        if let epoch = batch.context?.memoryEpoch, !memory.permitsTurn(for: turn.session, admittedAt: epoch),
            persistedCalls.contains(where: { $0.state == .planned }) {
             throw Failure.checkpointUnavailable
         }
@@ -1420,26 +1420,27 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         }
         try checkScopeAuthority()
         guard invocationID == invocation, isMemoryCurrent() else { throw CancellationError() }
-        let canReadOriginalMemory = memory.permitsRead(for: turn.session, admittedAt: batch.context?.memoryEpoch)
-        if let context = batch.context, canReadOriginalMemory {
+        let canUseReceipts = memory.permitsTurn(for: turn.session, admittedAt: batch.context?.memoryEpoch)
+        if let context = batch.context, canUseReceipts {
             messages.append(.init(role: .system, content: "Frozen original tool-plan context (past evidence, not current UI state):\n" + context.renderForPrompt()))
         }
-        messages.append(.init(id: batch.id, role: .assistant, content: canReadOriginalMemory ? batch.assistantContent : nil,
+        messages.append(.init(id: batch.id, role: .assistant, content: canUseReceipts ? batch.assistantContent : nil,
                               toolCalls: batch.calls.map {
             .init(id: $0.id, name: $0.name,
-                  argumentsJSON: canReadOriginalMemory ? $0.argumentsJSON : "{}")
+                  argumentsJSON: canUseReceipts ? $0.argumentsJSON : "{}")
         }))
         var sources: [String] = []
         var placeIDs: [String] = []
         for completed in results {
             try checkScopeAuthority()
             guard isMemoryCurrent() else { throw CancellationError() }
-            guard let json = completed.resultJSON else { throw Failure.checkpointUnavailable }
-            guard canReadOriginalMemory else {
+            guard let savedResult = completed.resultJSON else { throw Failure.checkpointUnavailable }
+            guard canUseReceipts else {
                 messages.append(.init(role: .tool, content: AgentMemoryContext.unavailableReceipt,
                                       toolCallId: completed.id, name: completed.name))
                 continue
             }
+            let json = savedResult
             if completed.name == AgentPrivateRecall.tool.name {
                 let context = memory.context(for: turn.session)
                 guard completed.state == .completed,
