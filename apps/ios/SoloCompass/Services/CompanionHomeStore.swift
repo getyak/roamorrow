@@ -196,7 +196,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     func researchAdmission(for inputID: UUID) -> UUID? {
         guard hasTurnAuthority, activeID == inputID, isWorking,
               let input = entries.first(where: { $0.id == inputID && $0.role == .user }),
-              memory.permitsRead(for: agentSession, admittedAt: input.memoryEpoch) else { return nil }
+              memory.permitsTurn(for: agentSession, admittedAt: input.memoryEpoch) else { return nil }
         return activeAttemptID
     }
 

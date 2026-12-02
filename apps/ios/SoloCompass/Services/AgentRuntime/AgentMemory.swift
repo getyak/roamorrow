@@ -148,6 +148,13 @@ protocol AgentMemoryProviding: AnyObject {
 extension AgentMemoryProviding {
     var memoryClearedAt: Date? { nil }
 
+    func permitsTurn(for session: AgentSessionDescriptor, admittedAt epoch: UUID?) -> Bool {
+        if permitsRead(for: session, admittedAt: epoch) { return true }
+        guard let epoch else { return false }
+        let current = context(for: session)
+        return !current.isAvailable && current.epoch == epoch
+    }
+
     func permitsRead(for session: AgentSessionDescriptor, admittedAt epoch: UUID?) -> Bool {
         epoch.map { context(for: session).epoch == $0 } ?? true
     }
@@ -309,9 +316,13 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
     }
 
     func context(for session: AgentSessionDescriptor) -> AgentMemoryContext {
-        guard isAvailable, accepts(session.scope) else {
+        guard accepts(session.scope) else {
             return .init(scope: session.scope, records: [], isAvailable: false, epoch: UUID())
         }
+        guard isAvailable else {
+            return .init(scope: session.scope, records: [], isAvailable: false, epoch: currentEpoch(for: session.id))
+        }
+        persistAdmissionEpochIfNeeded()
         observedSessionIDs.insert(session.id)
         return AgentMemoryContext(scope: session.scope,
                            records: records.filter { $0.identity.session.scope == session.scope && isVisible($0) }.map { $0.recall() },
@@ -739,9 +750,7 @@ final class AccountAgentMemoryStore: AgentMemoryProviding {
         guard ownsMemorySession(session.id) else {
             return .init(scope: session.scope, records: [], isAvailable: false, epoch: UUID())
         }
-        let selected = store
-        selected.persistAdmissionEpochIfNeeded()
-        return selected.context(for: session)
+        return store.context(for: session)
     }
 
     func permitsRead(for session: AgentSessionDescriptor, admittedAt epoch: UUID?) -> Bool {
