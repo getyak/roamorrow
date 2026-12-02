@@ -394,7 +394,7 @@ import MapKit
         let scope = currentScope
         let result = try await gateway.call("google/start", method: "POST", body: .object(["calendarWrite": .bool(true)]))
         guard scope == currentScope, let url = URL(string: result["authorization_url"].string), url.scheme == "https", url.host == "accounts.google.com", url.user == nil, url.password == nil else { throw TravelResearchError.unavailable }
-        try await GoogleAccountAuthorization().authorize(url)
+        try await AccountBrowserAuthorization().authorize(url)
     }
     static func displayURL(_ raw: String) -> String {
         guard var c = URLComponents(string: raw) else { return "" }; c.user = nil; c.password = nil; c.query = nil; c.fragment = nil

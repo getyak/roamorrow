@@ -27,7 +27,7 @@ def main():
     revision, fingerprint = api.source_identity(ROOT)
     source = ROOT / 'apps/ios/SoloCompass'
     files = [source / 'Services/AgentRuntime' / name for name in ['AgentRuntimeModels.swift', 'AgentToolPolicy.swift', 'AgentToolExecutor.swift', 'FileAgentExecutionJournal.swift']]
-    files += [source / 'Models/TravelResearch.swift', source / 'Services/KeychainStore.swift', source / 'Services/GoogleAccountAuthorization.swift']
+    files += [source / 'Models/TravelResearch.swift', source / 'Services/KeychainStore.swift', source / 'Services/AccountBrowserAuthorization.swift']
     files += sorted((source / 'Services/TravelResearch').glob('*.swift'))
     files += sorted((source / 'Views/CompanionHome').glob('Travel*.swift'))
     for name in ['Boundaries.swift', 'ProbeApp.swift', 'ProbeTests.swift']:
