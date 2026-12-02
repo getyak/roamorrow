@@ -877,10 +877,11 @@ final class CompanionHomeStore: AgentExecutionJournal {
                   commitments[index].status == .active else { return .init(success: false, error: "active_id_required") }
             var item = commitments[index]
             let isReminder = item.reminderEnabled == true
-            if isReminder, !Self.explicitReminderChange(reminderInstruction) {
+            let clockEdit = isReminder ? Self.reminderClockEdit(reminderInstruction, item: item) : nil
+            if isReminder, !permitsReminderChange(.update, target: target, text: reminderInstruction, clockOnly: clockEdit != nil) {
                 return .init(success: false, error: "explicit_reminder_change_required")
             }
-            if isReminder, let edit = Self.reminderClockEdit(reminderInstruction, item: item) {
+            if let edit = clockEdit {
                 guard let due = edit.date, due > now else {
                     return .init(success: false, error: "reminder_needs_future_time")
                 }
@@ -903,7 +904,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         case .complete, .cancel:
             guard let target = request.id else { return .init(success: false, error: "id_required") }
             if commitments.first(where: { $0.id == target })?.reminderEnabled == true,
-               !Self.explicitReminderChange(reminderInstruction) {
+               !permitsReminderChange(request.action, target: target, text: reminderInstruction) {
                 return .init(success: false, error: "explicit_reminder_change_required")
             }
             let success = request.action == .complete ? completeCommitment(id: target) : cancelCommitment(id: target)
@@ -924,9 +925,51 @@ final class CompanionHomeStore: AgentExecutionJournal {
         return text?.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
-    private static func explicitReminderChange(_ text: String?) -> Bool {
-        let pattern = #"^(?:(?:请|帮我|麻烦|please)\s*)?(?:把.{0,30}(?:提醒|闹钟|时间).{0,10}(?:改|设|取消|删除)|改成|改为|改到|取消|删除提醒|完成提醒|change\b|move\b|reschedule\b|cancel\b|delete reminder\b|mark reminder\b)"#
-        return text?.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+    private func permitsReminderChange(_ action: CompanionHomeFollowUpRequest.Action, target: UUID,
+                                       text: String?, clockOnly: Bool = false) -> Bool {
+        guard let text else { return false }
+        let reminders = activeCommitments.filter { $0.reminderEnabled == true }
+        if clockOnly { return reminders.count == 1 && reminders.first?.id == target }
+
+        let named = reminders.filter { Self.matchesReminderCommand(text, action: action, title: $0.title) }
+        if !named.isEmpty { return named.count == 1 && named.first?.id == target }
+        return reminders.count == 1 && reminders.first?.id == target &&
+            Self.matchesReminderCommand(text, action: action)
+    }
+
+    private static func matchesReminderCommand(_ text: String, action: CompanionHomeFollowUpRequest.Action,
+                                               title: String? = nil) -> Bool {
+        let reminder = "(?:提醒|闹钟)"
+        let article = #"(?:(?:the|my|this|that)\s+)?"#
+        let chinese: String
+        let english: String
+        if let title {
+            let escaped = NSRegularExpression.escapedPattern(for: title)
+            let name = #"["'“‘「]?\#(escaped)["'”’」]?"#
+            chinese = #"(?:\#(name)(?:的)?\#(reminder)|\#(reminder)(?:我)?\s*[：:]?\s*\#(name))"#
+            english = #"\#(article)(?:\#(name)\s+reminder|reminder\s+(?:for|to|named)\s+\#(name))"#
+        } else {
+            chinese = "(?:(?:这个|这条|该|我的)?\(reminder))"
+            english = article + "reminder"
+        }
+
+        let chineseCommand: String
+        let englishCommand: String
+        switch action {
+        case .create: return false
+        case .cancel:
+            chineseCommand = #"(?:取消|删除)\s*\#(chinese)"#
+            englishCommand = #"(?:cancel|delete|remove)\s+\#(english)"#
+        case .complete:
+            chineseCommand = #"完成\s*\#(chinese)|(?:把|将)\s*\#(chinese)\s*标(?:记)?为完成"#
+            englishCommand = #"(?:complete|finish)\s+\#(english)|mark\s+\#(english)\s+(?:as\s+)?(?:done|complete)"#
+        case .update:
+            let value = #"[^ \t\r\n。！？.!?][^\r\n。！？!?]{0,119}"#
+            chineseCommand = #"(?:把|将)\s*\#(chinese)(?:的?(?:时间|标题|备注))?\s*(?:改成|改为|改到|重新设为)\s*\#(value)"#
+            englishCommand = #"(?:change|move|reschedule)\s+\#(english)(?:(?:['’]s)?\s+(?:time|title|note))?\s+to\s+\#(value)"#
+        }
+        let pattern = #"^(?:(?:请|帮我|麻烦|please)\s*)?(?:\#(chineseCommand)|\#(englishCommand))[。！？.!?]?$"#
+        return text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     private struct ReminderClockEdit {
