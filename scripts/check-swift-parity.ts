@@ -19,7 +19,6 @@ import {
 } from "./parity/ts-extractor.js";
 import { extractSwiftStructs } from "./parity/swift-extractor.js";
 import { compareStructs, formatReport } from "./parity/comparator.js";
-import { checkDbParity, formatDbParityReport } from "./parity/db-parity.js";
 import { checkSqlSwiftParity } from "./parity/sql-swift-parity.js";
 import { extractSwiftDataModels, checkSwiftDataParity } from "./parity/swiftdata-parity.js";
 
@@ -103,23 +102,6 @@ function main(): void {
   const swiftResult = compareStructs(tsStructs, swiftStructs, SCHEMA_INTERFACES);
   process.stdout.write(formatReport(swiftResult));
 
-  // ── TS ↔ DB (Drizzle) parity ─────────────────────────────────────────────
-
-  if (VERBOSE) {
-    console.log("🔍 Checking TS↔DB (Drizzle) parity...");
-  }
-
-  let dbResult;
-  try {
-    dbResult = checkDbParity(ROOT, VERBOSE);
-  } catch (err) {
-    console.error("❌ Failed to run DB parity check:");
-    console.error(err instanceof Error ? err.message : String(err));
-    process.exit(1);
-  }
-
-  process.stdout.write(formatDbParityReport(dbResult));
-
   // ── Supabase SQL ↔ Swift sync-payload parity (Epic F US-035) ─────────────
 
   if (VERBOSE) {
@@ -168,7 +150,7 @@ function main(): void {
 
   // ── Exit ─────────────────────────────────────────────────────────────────
 
-  if (!swiftResult.ok || !dbResult.ok || !sqlSwiftResult.passed || !swiftDataResult.ok) {
+  if (!swiftResult.ok || !sqlSwiftResult.passed || !swiftDataResult.ok) {
     process.exit(1);
   }
 }

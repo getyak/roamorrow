@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gin-gonic/gin"
 )
 
 type travelGoogleFake struct{ *fakeGoogle }
@@ -104,5 +106,33 @@ func TestTravelA10AnonymousPublicReaderKeepsAccountRoutesAuthenticated(t *testin
 		if tc.status == 200 && !strings.Contains(response.Body.String(), `"status":"blocked"`) {
 			t.Fatal("anonymous reader did not block internal URL")
 		}
+	}
+}
+
+func TestTravelOwnerHandlerForwardsVerifiedOwnerAndGinPathParameter(t *testing.T) {
+	srv := NewServer(Config{RatePerMin: 10, MaxConcurrentUser: 2, MaxConcurrentTotal: 4}, nil, nil)
+	router := gin.New()
+	router.GET("/v1/travel/plans/:id", func(c *gin.Context) {
+		if c.GetHeader("x-test-owner") == "owner-a" {
+			c.Set(identityKey, Identity{ID: "owner-a"})
+		}
+	}, srv.travelOwnerHandler(func(w http.ResponseWriter, r *http.Request, owner string) {
+		if owner != "owner-a" || r.PathValue("id") != "plan-42" {
+			t.Fatalf("unexpected owner/id: %q/%q", owner, r.PathValue("id"))
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	request := httptest.NewRequest(http.MethodGet, "/v1/travel/plans/plan-42", nil)
+	missing := httptest.NewRecorder()
+	router.ServeHTTP(missing, request)
+	if missing.Code != http.StatusUnauthorized {
+		t.Fatalf("missing verified owner got %d", missing.Code)
+	}
+	request.Header.Set("x-test-owner", "owner-a")
+	allowed := httptest.NewRecorder()
+	router.ServeHTTP(allowed, request)
+	if allowed.Code != http.StatusNoContent {
+		t.Fatalf("verified owner got %d", allowed.Code)
 	}
 }

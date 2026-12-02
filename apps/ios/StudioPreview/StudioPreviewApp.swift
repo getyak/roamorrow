@@ -1,22 +1,25 @@
 import SwiftUI
-import Observation
 
 /// Standalone, offline preview of the SAME Studio views used by SoloCompassApp.
 /// Travel/account dependencies are explicitly unavailable, never simulated.
 @main struct StudioPreviewApp: App {
-    @State private var notifications = NotificationService()
+    @State private var showMap = false
+
     var body: some Scene {
-        WindowGroup { StudioHomeView().environment(notifications) }
-    }
-}
-
-@MainActor @Observable final class NotificationService {
-    var pendingDeepLink: String?
-}
-
-struct CompassMapView: View {
-    var body: some View {
-        ContentUnavailableView("studio.preview.map", systemImage: "map", description: Text("studio.preview.boundary"))
+        WindowGroup {
+            StudioHomeView(onOpenMap: { showMap = true })
+                .fullScreenCover(isPresented: $showMap) {
+                    NavigationStack {
+                        ContentUnavailableView("studio.preview.map", systemImage: "map",
+                                               description: Text("studio.preview.boundary"))
+                            .toolbar {
+                                ToolbarItem(placement: .confirmationAction) {
+                                    Button("studio.back") { showMap = false }
+                                }
+                            }
+                    }
+                }
+        }
     }
 }
 

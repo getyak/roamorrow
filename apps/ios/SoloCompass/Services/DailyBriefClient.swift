@@ -160,5 +160,6 @@ final class DailyBriefClient {
 }
 
 func dailyBriefText(_ key: String) -> String {
-    NSLocalizedString("dailyBrief." + key, comment: "Daily travel brief")
+    let localizationKey = "dailyBrief." + key
+    return NSLocalizedString(localizationKey, comment: "Daily travel brief")
 }

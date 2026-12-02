@@ -34,10 +34,18 @@ final class StudioStore {
     private(set) var isReadable = true
     private let url: URL
 
-    init(url: URL? = nil) {
-        self.url = url ?? URL.applicationSupportDirectory
+    private static var savedDocumentURL: URL {
+        URL.applicationSupportDirectory
             .appendingPathComponent("LifeStudio", isDirectory: true)
             .appendingPathComponent("composition.json")
+    }
+
+    static var hasSavedDocument: Bool {
+        FileManager.default.fileExists(atPath: savedDocumentURL.path)
+    }
+
+    init(url: URL? = nil) {
+        self.url = url ?? Self.savedDocumentURL
         guard FileManager.default.fileExists(atPath: self.url.path) else { return }
         do {
             let decoded = try JSONDecoder().decode(StudioDocument.self, from: Data(contentsOf: self.url))

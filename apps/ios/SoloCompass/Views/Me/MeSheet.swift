@@ -3,15 +3,30 @@ import SwiftUI
 /// The personal hub: identity, travel archive, people, then preferences.
 struct MeSheet: View {
     var pendingRequestCount: Int = 0
-    var deepLinkConversationId: String? = nil
     var embedded = false
     var onOpenSettings: (() -> Void)? = nil
     var onExplore: (() -> Void)? = nil
+    var onOpenStudio: (() -> Void)? = nil
+    var onOpenSavedChats: (() -> Void)? = nil
+    var socialRequest: SocialRequest? = nil
+
+    struct SocialRequest: Equatable {
+        enum Destination: Equatable {
+            case messages(String), friends
+        }
+        private let id = UUID()
+        let destination: Destination
+
+        init(destination: Destination) {
+            self.destination = destination
+        }
+    }
 
     @Environment(\.dismiss) private var dismiss
     @Environment(UserPreferences.self) private var preferences
     @Environment(\.modelContext) private var modelContext
     @State private var showingSettings = false
+    @State private var hasSavedChats = false
     @State private var admin = AdminService.shared
     @State private var path: [MeDestination] = []
     @State private var handledInitialDestination = false
@@ -37,6 +52,19 @@ struct MeSheet: View {
                                    explored: preferences.completedExperiences.count)
 
                     archiveEntry
+                    if let onOpenStudio, StudioStore.hasSavedDocument {
+                        Button(action: onOpenStudio) {
+                            MeHubRow(symbol: "rectangle.on.rectangle", title: text("me.archive.studio"))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if let onOpenSavedChats, hasSavedChats {
+                        Button(action: onOpenSavedChats) {
+                            MeHubRow(symbol: "bubble.left.and.text.bubble.right", title: text("me.archive.savedChats"))
+                        }
+                        .buttonStyle(.plain)
+                    }
 
                     if preferences.favoritedExperiences.isEmpty {
                         emptyGuidance
@@ -94,8 +122,12 @@ struct MeSheet: View {
                 }
             }
             .task {
+                refreshSavedChats()
                 await admin.refreshRole()
                 if admin.canModerate { await admin.refreshReports() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: ChatHistoryStore.didChange)) { _ in
+                refreshSavedChats()
             }
             .navigationDestination(for: MeDestination.self) { destination in
                 switch destination {
@@ -113,9 +145,6 @@ struct MeSheet: View {
             .onAppear {
                 guard !handledInitialDestination else { return }
                 handledInitialDestination = true
-                if let conversationId = deepLinkConversationId, path.isEmpty {
-                    path = [.messages(deepLinkConversationId: conversationId)]
-                }
                 #if DEBUG
                 if ProcessInfo.processInfo.arguments.contains("-openFriends"), path.isEmpty {
                     path = [.friends]
@@ -126,10 +155,19 @@ struct MeSheet: View {
                 if ProcessInfo.processInfo.arguments.contains("-openSettings") { openSettings() }
                 #endif
             }
-            .onChange(of: deepLinkConversationId) { _, conversationId in
-                if let conversationId { path = [.messages(deepLinkConversationId: conversationId)] }
+            .onChange(of: socialRequest, initial: true) { _, request in
+                switch request?.destination {
+                case .messages(let id): path = [.messages(deepLinkConversationId: id)]
+                case .friends: path = [.friends]
+                case nil: break
+                }
             }
         }
+    }
+
+    private func refreshSavedChats() {
+        guard onOpenSavedChats != nil else { return }
+        hasSavedChats = !ChatHistoryStore(context: modelContext).recentSessions(limit: 1).isEmpty
     }
 
     private var archiveEntry: some View {

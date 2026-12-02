@@ -60,15 +60,15 @@ final class DailyBriefTests: XCTestCase {
     func testNotificationRoutesOnlyValidReportIDs() {
         let service = NotificationService.shared
         let id = UUID()
-        defer { _ = service.takeDailyBriefReportID() }
-        _ = service.takeDailyBriefReportID()
+        defer { _ = service.takeDeepLink(whenReady: true) }
+        _ = service.takeDeepLink(whenReady: true)
         service.handleRemotePayload(["type": "daily_travel_brief", "reportId": "bad/id"])
-        XCTAssertNil(service.pendingDailyBriefReportID)
+        XCTAssertNil(service.pendingDeepLink)
 
         service.handleRemotePayload(["type": "daily_travel_brief", "reportId": id.uuidString.lowercased()])
-        XCTAssertEqual(service.pendingDailyBriefReportID, id)
-        XCTAssertEqual(service.takeDailyBriefReportID(), id)
-        XCTAssertNil(service.pendingDailyBriefReportID)
+        XCTAssertEqual(service.pendingDeepLink, .dailyBrief(reportID: id))
+        XCTAssertEqual(service.takeDeepLink(whenReady: true), .dailyBrief(reportID: id))
+        XCTAssertNil(service.pendingDeepLink)
     }
 
     func testConfirmedScheduleUsesVerifiedTransportAndReadsBackServerTime() async throws {
@@ -196,20 +196,22 @@ final class DailyBriefTests: XCTestCase {
 
     func testEvalP01SyntheticNotificationTapReadsTheSameCommittedReport() async throws {
         let service = NotificationService.shared
-        _ = service.takeDailyBriefReportID()
-        defer { _ = service.takeDailyBriefReportID() }
+        _ = service.takeDeepLink(whenReady: true)
+        defer { _ = service.takeDeepLink(whenReady: true) }
         let id = UUID()
         let payload = ["type": "daily_travel_brief", "reportId": id.uuidString.lowercased()]
-        XCTAssertTrue(NotificationDelegate.routeDailyBriefTap(action: UNNotificationDismissActionIdentifier, payload: payload))
-        XCTAssertNil(service.pendingDailyBriefReportID)
-        XCTAssertTrue(NotificationDelegate.routeDailyBriefTap(action: UNNotificationDefaultActionIdentifier, payload: payload))
-        let tappedID = try XCTUnwrap(service.takeDailyBriefReportID())
+        service.handleActionResponse(actionIdentifier: UNNotificationDismissActionIdentifier, userInfo: payload)
+        XCTAssertNil(service.pendingDeepLink)
+        service.handleActionResponse(actionIdentifier: UNNotificationDefaultActionIdentifier, userInfo: payload)
+        guard case .dailyBrief(let tappedID) = service.takeDeepLink(whenReady: true) else {
+            return XCTFail("Expected the tapped Daily Brief report")
+        }
         AccountTestURLProtocol.reset([(200, reportBody(id))])
         let (client, _) = try makeClient()
         let report = try await client.report(tappedID)
         XCTAssertEqual(report.id, id)
         XCTAssertEqual(AccountTestURLProtocol.requests.last?.url?.lastPathComponent, id.uuidString.lowercased())
-        XCTAssertNil(service.takeDailyBriefReportID())
+        XCTAssertNil(service.takeDeepLink(whenReady: true))
     }
 
     func testEvalP02DisabledReminderLeavesReportReadable() async throws {
@@ -223,12 +225,14 @@ final class DailyBriefTests: XCTestCase {
 
     func testEvalP03SharedDeviceTapUsesNewAccountAndCannotReadOldReport() async throws {
         let service = NotificationService.shared
-        _ = service.takeDailyBriefReportID()
-        defer { _ = service.takeDailyBriefReportID() }
+        _ = service.takeDeepLink(whenReady: true)
+        defer { _ = service.takeDeepLink(whenReady: true) }
         let oldReportID = UUID()
         let payload = ["type": "daily_travel_brief", "reportId": oldReportID.uuidString]
-        XCTAssertTrue(NotificationDelegate.routeDailyBriefTap(action: UNNotificationDefaultActionIdentifier, payload: payload))
-        let tappedID = try XCTUnwrap(service.takeDailyBriefReportID())
+        service.handleActionResponse(actionIdentifier: UNNotificationDefaultActionIdentifier, userInfo: payload)
+        guard case .dailyBrief(let tappedID) = service.takeDeepLink(whenReady: true) else {
+            return XCTFail("Expected the tapped Daily Brief report")
+        }
         AccountTestURLProtocol.reset([(404, Data())])
         let (newClient, _) = try makeClient(accessToken: "synthetic-new-owner")
         do {

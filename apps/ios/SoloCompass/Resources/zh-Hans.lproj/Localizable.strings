@@ -404,7 +404,7 @@
 
 /* Settings data */
 "settings.data.header" = "我的数据";
-"settings.clearData" = "清除全部数据";
+"settings.clearData" = "清除旅行数据";
 "settings.clearData.confirm.title" = "清除全部数据？";
 "settings.clearData.confirm.action" = "清除一切";
 "settings.clearData.confirm.message" = "这会删除你的已完成体验、收藏与偏好。无法恢复。";
@@ -2255,12 +2255,8 @@
 "dev.flag.webSearchEnrichment.subtitle" = "额外发起一次 AI 调用，核实营业时间、网址与电话。";
 "dev.flag.companion.title" = "同行模式";
 "dev.flag.companion.subtitle" = "好友、私信与同行发现。";
-"dev.flag.companionLayer.title" = "同行地图图层";
-"dev.flag.companionLayer.subtitle" = "地图内的附近在场单元开关。";
 "dev.flag.cityOS.title" = "城市 OS";
 "dev.flag.cityOS.subtitle" = "落地包、在地活动、合规横幅与城市模式。";
-"dev.flag.todayHome.title" = "Today 首页";
-"dev.flag.todayHome.subtitle" = "全新 Today 首页流，地图降级为上拉图层。";
 
 /* City OS v2: visa-expiry local reminder (PRD §5.2) */
 "cityos.visa.reminder.title" = "签证提醒";
@@ -2429,35 +2425,15 @@
 "settings.theme.obsidian" = "曜石黑";
 
 /* Nomad OS B1 — Today 首页容器 (nomad-os-b1-today-home-20260719) */
-"today.scaffold.placeholder" = "你的一天、你的城市、你的账本——即将在这里呈现。";
-"today.map.open" = "打开地图";
-"today.map.backToToday" = "返回 Today";
 
 /* B1-c — 今日三件事 */
-"today.threeThings.empty" = "这里还没有可呈现的内容——打开地图探索一下来填满它。";
-"today.card.work.eyebrow" = "今日办公";
-"today.card.now.eyebrow" = "此刻最值得";
-"today.card.tonight.eyebrow" = "今晚";
 
 /* B1-f — 一次性「新家」横幅 */
-"today.newHome.title" = "你的地图有了新家";
-"today.newHome.subtitle" = "随时下拉即可回到地图。";
-"today.newHome.dismiss" = "知道了";
 
 /* Nomad OS B1-b — Today 状态头 */
-"today.header.noCity" = "选择城市";
-"today.header.dayInCity" = "在城第 %d 天";
-"today.header.firstDay" = "刚抵达";
-"today.header.visaRemaining" = "签证剩 %d 天";
 "today.header.setEntryDate" = "填入境日";
 
 /* Nomad OS B1-d — Today 谁在附近 + 封存回执 */
-"today.nearby.count" = "%d 位游民在附近";
-"today.nearby.beFirst" = "这座城还没有游民 · 成为第一个";
-"today.seal.yesterdayTitle" = "昨天你封存了一个瞬间";
-"today.seal.type.photo" = "一张照片，等待重现";
-"today.seal.type.voice" = "一段语音，等待重现";
-"today.seal.type.text" = "一段文字，等待重现";
 
 /* 本地化门禁修复 + 仪式感页面 */
 "agent.step.clarify" = "正在确认你的需要";
@@ -2743,13 +2719,9 @@
 
 "today.entry.personalCountdown" = "个人停留倒计时";
 
-"today.receipt.saved" = "封存日期";
 
-"today.receipt.return" = "最早重逢日期";
 
-"today.receipt.explanation" = "这一刻仍在封存中。到上述日期后，回到原地点附近，它才会再次浮现。";
 
-"today.receipt.title" = "封存回执";
 
 "cityos.kit.link.failed" = "未能打开 %@。请确认已安装对应应用，再试一次。";
 
@@ -2970,7 +2942,7 @@
 "companion.storage_failed" = "暂时无法保存到本机，请保留当前页面后重试。";
 "companion.clear_failed" = "本机记录未能全部清除，请稍后重试。";
 "companion.clear_partial" = "部分文件未能恢复，清空未完成。当前记录仍在页面中，请先导出并稍后重试。";
-"companion.clear_confirm" = "这会清除本机的对话、未发送文字、待办、同行选择、邀约草稿，以及已完成体验、收藏与偏好。无法恢复；不会删除已经分享出去的副本。";
+"companion.clear_confirm" = "这会永久清除当前旅行对话、草稿、待办、同行选择、已完成体验、收藏与偏好。归档对话和 Studio 作品可从「我的」单独管理。已分享的副本仍在接收方。";
 
 "companion.photo.cancel" = "取消图片文字提取";
 "companion.photo.draft_changed" = "草稿已更改，保留了当前文字；需要时可以重新选择图片。";
@@ -3865,3 +3837,13 @@
 "dailyBrief.cafeNeedsDestination" = "选择推荐城市后可查询咖啡馆。";
 "dailyBrief.cafeDestinationNeedsDetail" = "请补充城市和地区，以便核对咖啡馆。";
 "dailyBrief.pushReady" = "你的旅行晨报已就绪。";
+
+"companion.link.title" = "打开链接";
+"companion.link.missingPlace" = "这个地点当前不在本机资料中。";
+"companion.link.missingRoute" = "这条路线当前不在本机资料中。";
+"companion.route.empty" = "这条路线还没有停靠点。";
+"me.archive.studio" = "已保存的 Studio 作品";
+"me.archive.savedChats" = "已保存的对话";
+"chat.archive.you" = "你";
+"chat.archive.assistant" = "助手";
+"companion.link.noActiveRoute" = "当前没有进行中的路线。";

@@ -388,7 +388,7 @@ func newTestHarness(t *testing.T) *testHarness {
 		MaxConcurrentTotal: 16,
 	}
 	store := newMemStore()
-	srv := NewServer(cfg, store)
+	srv := NewServer(cfg, store, nil)
 	fv := &fakeVerifier{tokens: map[string]Identity{}}
 	fg := &fakeGoogle{}
 	fd := &fakeDeepSeek{}

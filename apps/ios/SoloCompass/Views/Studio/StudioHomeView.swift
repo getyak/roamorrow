@@ -1,9 +1,11 @@
 import SwiftUI
 import PhotosUI
 
-/// Life Studio is a local-first front door; the existing map still owns travel services.
+/// The stored composition editor, also used by the standalone Studio preview.
 struct StudioHomeView: View {
-    @Environment(NotificationService.self) private var notifications
+    var onOpenMap: (() -> Void)? = nil
+    var isArchived = false
+    @Environment(\.dismiss) private var dismiss
     @State private var store = StudioStore()
     @State private var selection: StudioPiece?
     @State private var sheet: StudioSheet?
@@ -11,7 +13,6 @@ struct StudioHomeView: View {
     @State private var useAsBackground = false
     @State private var importing = false
     @State private var showPicker = false
-    @State private var showMap = false
     @State private var showReset = false
     @State private var importError: String?
     @State private var pendingPhotoBackground: Bool?
@@ -40,7 +41,7 @@ struct StudioHomeView: View {
                     canvas
                     canvasTools
                     collection
-                    exploreInvitation
+                    if onOpenMap != nil { exploreInvitation }
                 }
                 .padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 24)
             }
@@ -64,18 +65,6 @@ struct StudioHomeView: View {
         }
         .photosPicker(isPresented: $showPicker, selection: $photo, matching: .images)
         .task(id: photo) { await importPhoto() }
-        .fullScreenCover(isPresented: $showMap) {
-            CompassMapView()
-                .overlay(alignment: .topLeading) {
-                    Button { showMap = false } label: {
-                        Label("studio.back", systemImage: "arrow.left").font(.subheadline.weight(.medium))
-                            .padding(.horizontal, 14).padding(.vertical, 11).background(.regularMaterial, in: Capsule())
-                    }.padding(.leading, 16).padding(.top, 4)
-                }
-        }
-        .onChange(of: notifications.pendingDeepLink, initial: true) { _, value in
-            if value != nil { sheet = nil; selection = nil; showMap = true }
-        }
         .alert("studio.error.title", isPresented: Binding(
             get: { importError != nil || store.error != nil },
             set: { if !$0 { importError = nil; store.clearError() } }
@@ -94,9 +83,13 @@ struct StudioHomeView: View {
                 Text("studio.brand").font(.system(size: 24, weight: .medium, design: .serif)).tracking(3)
             }
             Spacer()
-            Button { sheet = .account } label: {
-                Image(systemName: "person.crop.circle").font(.system(size: 23, weight: .ultraLight)).frame(width: 44, height: 44)
-            }.accessibilityLabel(Text("studio.account"))
+            if isArchived {
+                Button("studio.done") { dismiss() }
+            } else {
+                Button { sheet = .account } label: {
+                    Image(systemName: "person.crop.circle").font(.system(size: 23, weight: .ultraLight)).frame(width: 44, height: 44)
+                }.accessibilityLabel(Text("studio.account"))
+            }
         }
     }
 
@@ -187,8 +180,12 @@ struct StudioHomeView: View {
         }
     }
 
+    private func openMap() {
+        onOpenMap?()
+    }
+
     private var exploreInvitation: some View {
-        Button { showMap = true } label: {
+        Button(action: openMap) {
             HStack(spacing: 16) {
                 Image(systemName: "map").font(.system(size: 25, weight: .ultraLight))
                 VStack(alignment: .leading, spacing: 5) {
@@ -203,9 +200,11 @@ struct StudioHomeView: View {
 
     private var collectBar: some View {
         HStack(spacing: 16) {
-            Button { showMap = true } label: {
-                Image(systemName: "map").font(.system(size: 20, weight: .light)).frame(width: 48, height: 50)
-            }.accessibilityLabel(Text("studio.explore"))
+            if onOpenMap != nil {
+                Button(action: openMap) {
+                    Image(systemName: "map").font(.system(size: 20, weight: .light)).frame(width: 48, height: 50)
+                }.accessibilityLabel(Text("studio.explore"))
+            }
             Button { sheet = .collect } label: {
                 HStack(spacing: 9) {
                     if importing { ProgressView().tint(.white) } else { Image(systemName: "plus") }

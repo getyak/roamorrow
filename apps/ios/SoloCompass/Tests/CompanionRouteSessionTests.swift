@@ -33,6 +33,27 @@ final class CompanionRouteSessionTests: XCTestCase {
         XCTAssertTrue(outcome2)
         XCTAssertEqual(store.all().count, 1)
     }
+    func testStartingLinkedRouteAndRevealingItsCurrentStopPreservesProgress() async throws {
+        let (store, publisher, first) = fixture()
+        let second = ExperienceService.hardcodedSeed[1]
+        let session = CompanionRouteSession(routeStore: store, publisher: publisher)
+        await session.refresh(experiences: [first, second])
+        let route = Route(id: RouteId(rawValue: "linked-itinerary"), title: "Two stops", summary: "",
+                          experienceIds: [first.id, second.id], cityCode: "cmi", region: "",
+                          estimatedDuration: 60, distanceMeters: 600, pace: .relaxed, source: .userCreated)
+        let didStart = await session.start(route: route)
+        XCTAssertTrue(didStart)
+        let didArrive = await session.arrived()
+        XCTAssertTrue(didArrive)
+
+        let didReopen = await session.start(experience: second, cityCode: "cmi")
+        XCTAssertTrue(didReopen)
+        XCTAssertEqual(session.active?.routeID, route.id.rawValue)
+        XCTAssertEqual(session.active?.stopIndex, 1)
+        XCTAssertTrue(session.wantsRoutePresentation)
+        XCTAssertEqual(store.all().map(\.id), [route.id])
+    }
+
     func testFailedStartDoesNotLeavePhantomProgressOrPublishAnActivity() async {
         let (store, publisher, place) = fixture()
         let session = CompanionRouteSession(routeStore: store, publisher: publisher,

@@ -9,18 +9,19 @@ public struct ChatHistoryListView: View {
     /// Called with a chosen session's id, restored messages, and the stored
     /// `scopedExperienceId` so the host can restore the conversation under the
     /// exact scope it was saved with (a place chat must not reopen as global).
-    let onSelect: (_ sessionId: String, _ messages: [VoiceAgentSession.Message], _ scopedExperienceId: String?) -> Void
+    let onSelect: ((String, [VoiceAgentSession.Message], String?) -> Void)?
     let onDismiss: () -> Void
 
     @State private var sessions: [ChatSessionRecord] = []
     @State private var displayTitles: [String: String] = [:]
+    @State private var selectedSessionID: String?
     @State private var pendingDeletionIds: [String] = []
     @State private var deleteFailed = false
     @Environment(\.colorScheme) private var colorScheme
 
     public init(
         store: ChatHistoryStore,
-        onSelect: @escaping (_ sessionId: String, _ messages: [VoiceAgentSession.Message], _ scopedExperienceId: String?) -> Void,
+        onSelect: ((String, [VoiceAgentSession.Message], String?) -> Void)? = nil,
         onDismiss: @escaping () -> Void
     ) {
         self.store = store
@@ -45,6 +46,7 @@ public struct ChatHistoryListView: View {
                 }
             }
             .background(backgroundColor)
+            .navigationDestination(item: $selectedSessionID, destination: transcript)
         }
         .onAppear(perform: reload)
         .confirmationDialog(
@@ -74,8 +76,11 @@ public struct ChatHistoryListView: View {
         List {
             ForEach(sessions, id: \.id) { session in
                 Button {
-                    let restored = store.messages(sessionId: session.id)
-                    onSelect(session.id, restored, session.scopedExperienceId)
+                    if let onSelect {
+                        onSelect(session.id, store.messages(sessionId: session.id), session.scopedExperienceId)
+                    } else {
+                        selectedSessionID = session.id
+                    }
                 } label: {
                     row(for: session)
                 }
@@ -85,6 +90,23 @@ public struct ChatHistoryListView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+    }
+
+    private func transcript(_ sessionID: String) -> some View {
+        let messages = store.messages(sessionId: sessionID).filter { $0.role == .user || $0.role == .assistant }
+        return List(messages, id: \.id) { message in
+            VStack(alignment: .leading, spacing: 6) {
+                Text(message.role == .user
+                     ? String(localized: "chat.archive.you")
+                     : String(localized: "chat.archive.assistant"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text(ChatDisplayText.removingContextEnvelopes(message.content ?? ""))
+                    .textSelection(.enabled)
+            }
+        }
+        .navigationTitle(displayTitles[sessionID] ?? String(localized: "chat.history.title"))
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func row(for session: ChatSessionRecord) -> some View {

@@ -97,13 +97,12 @@ func (s *Server) registerFootprints(r *gin.Engine) {
 }
 
 func (s *Server) footprintDB(c *gin.Context) *sql.DB {
-	store, ok := s.store.(*PostgresStore)
-	if !ok || store == nil || store.db == nil {
+	if s.domainDB == nil {
 		failJSON(c, http.StatusServiceUnavailable, "footprints unavailable")
 		return nil
 	}
 	c.Header("Cache-Control", "no-store")
-	return store.db
+	return s.domainDB
 }
 
 func (s *Server) footprintStatus(c *gin.Context) {

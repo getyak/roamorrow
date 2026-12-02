@@ -206,7 +206,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             let sources = experience.sources.prefix(3).map {
                 "source: \($0.attribution ?? $0.type.rawValue); verified: \($0.verifiedAt.ISO8601Format()); url: \($0.url?.absoluteString ?? "unavailable")"
             }.joined(separator: "\n")
-            return String(VoiceAgentOrchestrator.renderExperienceContext(experience).prefix(500)) + "\n" + String(sources.prefix(220))
+            return String(AgentExperienceContext.renderExperienceContext(experience).prefix(500)) + "\n" + String(sources.prefix(220))
         }.joined(separator: "\n")
         let omittedExperiences = max(0, provider.totalCandidates - provider.candidates.count)
         // Include every active ID within the 50-item store limit, even when detailed
@@ -398,11 +398,10 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         if journalStore != nil, allowedNames.contains(Self.followUpTool.name) { tools.append(Self.followUpTool) }
         // Once a mutation plan exists, recovery finishes that exact plan and requests
         // only a final response. A failed continuation cannot replan a renamed create.
-        let recoveringMutation = journal.flatMap(\.calls).contains {
-            $0.name == "manage_follow_up" || $0.state == .started || $0.state == .uncertain
-                || Self.legacySearchNeedsConfirmation($0, frozenSearchCenter: frozenSearchCenter)
+        var toolPolicy = AgentTurnToolPolicy(restoring: journal) {
+            Self.legacySearchNeedsConfirmation($0, frozenSearchCenter: frozenSearchCenter)
         }
-        if recoveringMutation {
+        if !toolPolicy.permitsPlanning {
             messages.insert(.init(role: .system, content: "Resume the persisted tool plan and results below. Actions already recorded must not be replanned. Give a final honest response only; no additional tool calls are available on this recovery."), at: 1)
         }
         var sourceTitles: [String] = candidates.flatMap { experience in
@@ -420,7 +419,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             placeID = placeID ?? restored.1.first
             placeIDs += restored.1
         }
-        let modelRounds = VoiceAgentSession.recursionDepthMax + (routeEnabled ? 1 : 0)
+        let modelRounds = AgentTurnToolPolicy.maximumModelRounds + (routeEnabled ? 1 : 0)
         for round in 0..<modelRounds {
             try Task.checkCancellation()
             guard invocationID == invocation else { throw CancellationError() }
@@ -429,7 +428,8 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                 return Self.nearbyLocationUnavailable
             }
             let hasScopedReceipt = !routeEnabled && (nearby != nil || requestsMap) && messages.contains { $0.role == .tool }
-            let canCallTools = !recoveringMutation && !hasScopedReceipt
+            if hasScopedReceipt { toolPolicy.finishPlanning() }
+            let canCallTools = toolPolicy.permitsPlanning
             let requestTools = canCallTools ? tools : []
             let response: AIService.AgentResponse
             reportProgress?(.thinking)
@@ -1227,7 +1227,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                     return ["id": experience.id, "name": String(experience.shortName.prefix(200)),
                             "confidence_level": experience.confidence.level,
                             "confidence_reason": String(experience.confidence.reason.prefix(300)),
-                            "record": String(VoiceAgentOrchestrator.renderExperienceContext(experience).prefix(1_000)), "sources": references]
+                            "record": String(AgentExperienceContext.renderExperienceContext(experience).prefix(1_000)), "sources": references]
                 }
                 payload["returned_experience_count"] = actual.count
                 payload["more_records_omitted"] = experiences.count > 5

@@ -15,8 +15,8 @@ const ScopeCalendarEventsOwned = "https://www.googleapis.com/auth/calendar.event
 
 func (s *Server) registerTravel(r *gin.Engine) {
 	var service *travel.Service
-	if store, ok := s.store.(*PostgresStore); ok && store != nil {
-		service = travel.NewService(travel.NewPostgresStore(store.db))
+	if s.domainDB != nil {
+		service = travel.NewService(travel.NewPostgresStore(s.domainDB))
 		if s.google != nil && s.crypto != nil {
 			service.SetCalendarProvider(travel.NewGoogleCalendarProvider(func(ctx context.Context, owner string, write bool) (string, error) {
 				scope := ScopeCalendarReadonly
@@ -50,28 +50,29 @@ func (s *Server) registerTravel(r *gin.Engine) {
 	})
 	group := r.Group("/v1/travel", s.AuthMiddleware)
 	group.POST("/google/start", s.handleTravelGoogleStart)
-	serve := func(c *gin.Context) {
+	handler.RegisterOwnerRoutes(func(method, path string, next travel.OwnerHandler) {
+		group.Handle(method, path, s.travelOwnerHandler(next))
+	})
+}
+
+func (s *Server) travelOwnerHandler(next travel.OwnerHandler) gin.HandlerFunc {
+	return func(c *gin.Context) {
 		identity, ok := IdentityFrom(c)
 		if !ok {
-			c.AbortWithStatus(401)
+			c.AbortWithStatus(http.StatusUnauthorized)
 			return
 		}
 		release, err := s.limiter.Acquire(identity.ID)
 		if err != nil {
 			c.Header("Retry-After", "60")
-			failJSON(c, 429, "rate limit exceeded")
+			failJSON(c, http.StatusTooManyRequests, "rate limit exceeded")
 			return
 		}
 		defer release()
-		handler.ServeOwner(c.Writer, c.Request, identity.ID)
-	}
-	for _, route := range []struct{ method, path string }{
-		{"GET", "/capabilities"}, {"POST", "/source"}, {"POST", "/tools/call"},
-		{"POST", "/plans/preview-user-edit"}, {"POST", "/plans/preview"}, {"POST", "/proposals/confirm"}, {"GET", "/plans"}, {"GET", "/plans/:id"},
-		{"POST", "/calendar/bindings/preview-delete"}, {"POST", "/calendar/list"}, {"POST", "/calendar/preview"}, {"POST", "/calendar/confirm"}, {"GET", "/calendar/bindings"},
-		{"GET", "/proposals/:id/operation"}, {"GET", "/operations"}, {"GET", "/operations/:id"}, {"POST", "/operations/:id/reconcile"},
-	} {
-		group.Handle(route.method, route.path, serve)
+		if id := c.Param("id"); id != "" {
+			c.Request.SetPathValue("id", id)
+		}
+		next(c.Writer, c.Request, identity.ID)
 	}
 }
 

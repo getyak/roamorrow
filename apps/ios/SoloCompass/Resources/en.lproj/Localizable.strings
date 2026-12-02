@@ -734,7 +734,7 @@
 
 /* Settings data */
 "settings.data.header" = "My Data";
-"settings.clearData" = "Clear all data";
+"settings.clearData" = "Clear trip data";
 "settings.clearData.confirm.title" = "Clear all data?";
 "settings.clearData.confirm.action" = "Clear everything";
 "settings.clearData.confirm.message" = "This removes your completed experiences, favorites, and preferences. It cannot be undone.";
@@ -2244,12 +2244,8 @@
 "dev.flag.webSearchEnrichment.subtitle" = "Extra AI call to verify hours, website, and phone.";
 "dev.flag.companion.title" = "Companion mode";
 "dev.flag.companion.subtitle" = "Friends, DMs, and companion discovery.";
-"dev.flag.companionLayer.title" = "Companion map layer";
-"dev.flag.companionLayer.subtitle" = "In-map toggle for nearby presence cells.";
 "dev.flag.cityOS.title" = "City OS";
 "dev.flag.cityOS.subtitle" = "Landing kit, local events, compliance banner, and city modes.";
-"dev.flag.todayHome.title" = "Today Home";
-"dev.flag.todayHome.subtitle" = "New Today home flow with the map demoted to a pull-up layer.";
 
 /* City OS v2: visa-expiry local reminder (PRD §5.2) */
 "cityos.visa.reminder.title" = "Visa reminder";
@@ -2418,35 +2414,15 @@
 "settings.theme.obsidian" = "Obsidian";
 
 /* Nomad OS B1 — Today home container (nomad-os-b1-today-home-20260719) */
-"today.scaffold.placeholder" = "Your day, your city, your ledger — coming here soon.";
-"today.map.open" = "Open map";
-"today.map.backToToday" = "Back to Today";
 
 /* B1-c — today's three things */
-"today.threeThings.empty" = "Nothing to surface here yet — open the map and explore to fill this in.";
-"today.card.work.eyebrow" = "Work today";
-"today.card.now.eyebrow" = "Worth it now";
-"today.card.tonight.eyebrow" = "Tonight";
 
 /* B1-f — one-shot "new home" banner */
-"today.newHome.title" = "Your map has a new home";
-"today.newHome.subtitle" = "Pull down any time to get back to the map.";
-"today.newHome.dismiss" = "Dismiss";
 
 /* Nomad OS B1-b — Today status header */
-"today.header.noCity" = "Pick a city";
-"today.header.dayInCity" = "Day %d in this city";
-"today.header.firstDay" = "Just arrived";
-"today.header.visaRemaining" = "%d visa days left";
 "today.header.setEntryDate" = "Set entry";
 
 /* Nomad OS B1-d — Today nearby row + seal receipt */
-"today.nearby.count" = "%d nomads nearby";
-"today.nearby.beFirst" = "No nomads here yet — be the first";
-"today.seal.yesterdayTitle" = "Yesterday you sealed a moment";
-"today.seal.type.photo" = "a photo, waiting to resurface";
-"today.seal.type.voice" = "a voice note, waiting to resurface";
-"today.seal.type.text" = "a note, waiting to resurface";
 
 /* Localization gate repairs + ritual surfaces */
 "agent.step.clarify" = "Clarifying what you need";
@@ -2732,13 +2708,9 @@
 
 "today.entry.personalCountdown" = "Personal stay countdown";
 
-"today.receipt.saved" = "Sealed";
 
-"today.receipt.return" = "Ready from";
 
-"today.receipt.explanation" = "Your moment stays sealed here. After the date above, return near the original place to let it resurface.";
 
-"today.receipt.title" = "Sealed receipt";
 
 "cityos.kit.link.failed" = "Couldn’t open %@. Check that its app is installed, then try again.";
 
@@ -2959,7 +2931,7 @@
 "companion.storage_failed" = "Unable to save on this device. Keep this screen open and try again.";
 "companion.clear_failed" = "Some local records could not be cleared. Please try again.";
 "companion.clear_partial" = "Some files could not be restored, so clearing is incomplete. Your records remain on screen. Export them before trying again.";
-"companion.clear_confirm" = "This clears local conversations, unsent text, follow-ups, companion selections, invitation drafts, completed experiences, favorites, and preferences. This cannot be undone and does not delete copies you have already shared.";
+"companion.clear_confirm" = "This permanently clears the current travel chat, drafts, follow-ups, companion selections, completed experiences, favorites, and preferences. Manage saved conversations and Studio compositions separately in Me. Recipients keep copies you already shared.";
 
 "companion.photo.cancel" = "Cancel image text extraction";
 "companion.photo.draft_changed" = "Your draft changed, so your current words were kept. Choose the image again if needed.";
@@ -3854,3 +3826,13 @@
 "dailyBrief.cafeNeedsDestination" = "Choose a recommendation city to get café options.";
 "dailyBrief.cafeDestinationNeedsDetail" = "Specify the city and region to find matching cafés.";
 "dailyBrief.pushReady" = "Your travel brief is ready.";
+
+"companion.link.title" = "Open link";
+"companion.link.missingPlace" = "This place is currently unavailable on this device.";
+"companion.link.missingRoute" = "This route is currently unavailable on this device.";
+"companion.route.empty" = "This route has no stops yet.";
+"me.archive.studio" = "Saved Studio composition";
+"me.archive.savedChats" = "Saved conversations";
+"chat.archive.you" = "You";
+"chat.archive.assistant" = "Assistant";
+"companion.link.noActiveRoute" = "There is no route in progress.";

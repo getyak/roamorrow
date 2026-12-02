@@ -6,20 +6,6 @@ import Foundation
 /// fall back to the defaults defined here. Override per-build by
 /// editing the plist or setting the matching env var prefixed `FF_`.
 public enum FeatureFlags {
-    /// Reversible companion entry; no existing Studio or map data is migrated.
-    public static var continuousCompanion: Bool {
-        readBool("FF_CONTINUOUS_COMPANION", default: true)
-    }
-
-    /// Reversible Life Studio product experiment; travel remains available inside it.
-    public static var lifeStudio: Bool {
-        #if DEBUG
-        readBool("FF_LIFE_STUDIO", default: true)
-        #else
-        readBool("FF_LIFE_STUDIO", default: false)
-        #endif
-    }
-
     /// Master switch for all Supabase-backed code paths (auth, sync,
     /// Edge Functions). When false, every backend call is a no-op
     /// returning empty / .success — the app must remain fully usable
@@ -144,56 +130,16 @@ public enum FeatureFlags {
         #endif
     }
 
-    /// Nomad OS B1 gate (design nomad-os-b1-today-home-20260719 §0 decision B):
-    /// when true, the app root is `TodayContainer` — a vertical Today home flow
-    /// (status header → three things → who's nearby → yesterday's seal) with the
-    /// map demoted to a pull-up full-screen layer. When false, the root falls
-    /// straight through to `CompassMapView`, i.e. today's map-first form with
-    /// zero behavioural change — this is the rollback safety net for a form
-    /// pivot that touches the app's loading point.
-    ///
-    /// Default OFF everywhere (including DEBUG) so the map-first form stays the
-    /// shipping default until Today is content-complete and staged. Flip on in
-    /// DEBUG without rebuilding:
-    ///
-    ///     defaults write <app-bundle-id> FF_TODAY_HOME -bool YES
-    ///
-    /// or via the Developer Options panel. Env var `FF_TODAY_HOME=1` wins in
-    /// CI / test schemes.
-    public static var todayHome: Bool {
-        #if DEBUG
-        if UserDefaults.standard.object(forKey: "FF_TODAY_HOME") != nil {
-            return UserDefaults.standard.bool(forKey: "FF_TODAY_HOME")
-        }
-        if let env = ProcessInfo.processInfo.environment["FF_TODAY_HOME"] {
-            return env == "1" || env.lowercased() == "true"
-        }
-        #endif
-        return readBool("FF_TODAY_HOME", default: false)
-    }
-
-    /// US-009: Master gate for the in-map Companion *layer* toggle (the
-    /// floating control that overlays nearby blurred presence cells). The
-    /// underlying discovery still returns nil today, so the toggle is a dead
-    /// button — hide it by default so users don't tap a control that never
-    /// does anything (decision A).
-    ///
-    /// Default off. In DEBUG you can flip it on without rebuilding by setting
-    /// the `FF_COMPANION_LAYER_ENABLED` UserDefaults key:
-    ///
-    ///     defaults write <app-bundle-id> FF_COMPANION_LAYER_ENABLED -bool YES
-    ///
-    /// or, in a test / debug menu, `UserDefaults.standard.set(true, forKey:
-    /// "FF_COMPANION_LAYER_ENABLED")`. The override is compiled out of Release
-    /// builds so production always reads the plist/env value (default false).
+    #if DEBUG
+    /// Toggles the presence overlay fixture in the previous map.
     public static var companionLayerEnabled: Bool {
-        #if DEBUG
-        if UserDefaults.standard.object(forKey: "FF_COMPANION_LAYER_ENABLED") != nil {
-            return UserDefaults.standard.bool(forKey: "FF_COMPANION_LAYER_ENABLED")
+        let key = "FF_COMPANION_LAYER_ENABLED"
+        if UserDefaults.standard.object(forKey: key) != nil {
+            return UserDefaults.standard.bool(forKey: key)
         }
-        #endif
-        return readBool("FF_COMPANION_LAYER_ENABLED", default: false)
+        return readBool(key, default: false)
     }
+    #endif
 
     // MARK: - Developer override registry
     //
@@ -230,12 +176,8 @@ public enum FeatureFlags {
                       subtitleKey: "dev.flag.webSearchEnrichment.subtitle", defaultValue: false),
         DeveloperFlag(key: "FF_COMPANION", titleKey: "dev.flag.companion.title",
                       subtitleKey: "dev.flag.companion.subtitle", defaultValue: false),
-        DeveloperFlag(key: "FF_COMPANION_LAYER_ENABLED", titleKey: "dev.flag.companionLayer.title",
-                      subtitleKey: "dev.flag.companionLayer.subtitle", defaultValue: false),
         DeveloperFlag(key: "FF_CITY_OS", titleKey: "dev.flag.cityOS.title",
                       subtitleKey: "dev.flag.cityOS.subtitle", defaultValue: false),
-        DeveloperFlag(key: "FF_TODAY_HOME", titleKey: "dev.flag.todayHome.title",
-                      subtitleKey: "dev.flag.todayHome.subtitle", defaultValue: false),
     ]
 
     /// The developer override currently stored for `key`, or nil when the

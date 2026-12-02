@@ -8,6 +8,17 @@ import (
 	"testing"
 )
 
+func serveOwner(h *HTTP, w http.ResponseWriter, r *http.Request, owner string) {
+	mux := http.NewServeMux()
+	h.RegisterOwnerRoutes(func(method, path string, handler OwnerHandler) {
+		pattern := method + " /v1/travel" + strings.ReplaceAll(path, ":id", "{id}")
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			handler(w, r, owner)
+		})
+	})
+	mux.ServeHTTP(w, r)
+}
+
 func TestHTTPA26A43RejectsMissingIdentityAndUnknownOwnerFields(t *testing.T) {
 	s, _ := testService()
 	h := NewHTTP(s, NewSourceReader())
@@ -21,7 +32,7 @@ func TestHTTPA26A43RejectsMissingIdentityAndUnknownOwnerFields(t *testing.T) {
 	} {
 		request := httptest.NewRequest("POST", "/v1/travel/source", strings.NewReader(test.body))
 		response := httptest.NewRecorder()
-		h.ServeOwner(response, request, test.owner)
+		serveOwner(h, response, request, test.owner)
 		if response.Code != test.status {
 			t.Fatalf("got %d want %d", response.Code, test.status)
 		}
@@ -33,7 +44,7 @@ func TestHTTPA26ModelToolRouteCannotConfirmChanges(t *testing.T) {
 	h := NewHTTP(s, NewSourceReader())
 	request := httptest.NewRequest("POST", "/v1/travel/tools/call", bytes.NewBufferString(`{"name":"apply_itinerary_change","arguments":{}}`))
 	response := httptest.NewRecorder()
-	h.ServeOwner(response, request, "verified-a")
+	serveOwner(h, response, request, "verified-a")
 	if response.Code != http.StatusForbidden {
 		t.Fatalf("mutation exposed through model registry: %d", response.Code)
 	}
@@ -46,7 +57,7 @@ func TestHTTPA49AbsentAuthorityCannotSilentlySaveAnAccountPlan(t *testing.T) {
 	h := NewHTTP(nil, NewSourceReader())
 	request := httptest.NewRequest("POST", "/v1/travel/plans/preview", strings.NewReader(`{}`))
 	response := httptest.NewRecorder()
-	h.ServeOwner(response, request, "verified-a")
+	serveOwner(h, response, request, "verified-a")
 	if response.Code != 503 {
 		t.Fatalf("absent authoritative repository falsely saved: %d", response.Code)
 	}

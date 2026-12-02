@@ -31,23 +31,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         Task { @MainActor in PushTokenService.shared.handleRegistrationFailure(error) }
     }
 
-    // US-023: a friend-request push delivered while the app is running (or woken
-    // in the background). Route its payload to a deep link so the UI can present
-    // the inbox. The completion handler is called once routing is dispatched.
-    func application(
-        _ application: UIApplication,
-        didReceiveRemoteNotification userInfo: [AnyHashable: Any],
-        fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
-    ) {
-        Task { @MainActor in
-            if userInfo["type"] as? String == "daily_travel_brief" {
-                completionHandler(.noData)
-                return
-            }
-            NotificationService.shared.handleRemotePayload(userInfo)
-            completionHandler(.newData)
-        }
-    }
+
 }
 
 /// US-023: bridges UNUserNotificationCenter tap/foreground callbacks to the
@@ -55,15 +39,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 /// inbox, and a banner shown while the app is foregrounded is still visible.
 final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationDelegate()
-
-    @MainActor
-    static func routeDailyBriefTap(action: String, payload: [AnyHashable: Any]) -> Bool {
-        guard payload["type"] as? String == "daily_travel_brief" else { return false }
-        if action == UNNotificationDefaultActionIdentifier {
-            NotificationService.shared.handleRemotePayload(payload)
-        }
-        return true
-    }
 
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
@@ -73,16 +48,7 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
         let userInfo = response.notification.request.content.userInfo
         let actionId = response.actionIdentifier
         Task { @MainActor in
-            // US-026: a quick-action tap ("我已出发 / 查看路线 / 接受 / 查看申请")
-            // routes through handleActionResponse; a plain banner tap
-            // (UNNotificationDefaultActionIdentifier) keeps the prior behavior.
-            if !Self.routeDailyBriefTap(action: actionId, payload: userInfo) {
-                if actionId == UNNotificationDefaultActionIdentifier || actionId == UNNotificationDismissActionIdentifier {
-                    NotificationService.shared.handleRemotePayload(userInfo)
-                } else {
-                    NotificationService.shared.handleActionResponse(actionIdentifier: actionId, userInfo: userInfo)
-                }
-            }
+            NotificationService.shared.handleActionResponse(actionIdentifier: actionId, userInfo: userInfo)
             completionHandler()
         }
     }
@@ -131,6 +97,7 @@ struct SoloCompassApp: App {
     @State private var locationService = LocationService.shared
     @State private var experienceService = ExperienceService()
     @State private var routeStore = RouteStore()
+    @State private var didPrepareRoutes = false
     // Traveler co-build layer (notes + corrections). Shares the global SwiftData
     // container; the detail page reads it via @Environment.
     @State private var travelerNoteStore = TravelerNoteStore()
@@ -168,9 +135,7 @@ struct SoloCompassApp: App {
 
     @State private var firstLaunchCover: FirstLaunchCover? = {
         #if DEBUG
-        // Goal-audit entry point: `-forceOnboarding` pops the onboarding
-        // cover on cold-launch regardless of `hasCompletedOnboarding` so
-        // vibe / city steps can be screenshotted with `-onboardingStep <n>`.
+        // Reopen the account setup for debug launch audits.
         if ProcessInfo.processInfo.arguments.contains("-forceOnboarding") {
             return .onboarding
         }
@@ -190,13 +155,13 @@ struct SoloCompassApp: App {
 
     var body: some Scene {
         WindowGroup {
-            // The companion shares the existing service graph and consent gate.
-            // Prior roots remain available through reversible feature flags.
             Group {
-                if !TermsConsentSheet.hasAccepted { CompanionHomeStyle.paper.ignoresSafeArea() }
-                else if FeatureFlags.continuousCompanion { CompanionHomeView() }
-                else if FeatureFlags.lifeStudio { StudioHomeView() }
-                else { TodayContainer() }
+                if TermsConsentSheet.hasAccepted {
+                    CompanionHomeView(navigationReady: firstLaunchCover == nil &&
+                        preferences.hasCompletedOnboarding && didPrepareRoutes)
+                } else {
+                    CompanionHomeStyle.paper.ignoresSafeArea()
+                }
             }
                 .modifier(FootprintSession(ready: firstLaunchCover == nil && TermsConsentSheet.hasAccepted && preferences.hasCompletedOnboarding))
                 .environment(locationService)
@@ -214,10 +179,7 @@ struct SoloCompassApp: App {
                 .environment(supabaseClient)
                 .environment(\.themeService, themeService)
                 .onOpenURL { url in
-                    // solocompass:// share-sheet / paste-link entry. Routes
-                    // through the same pendingDeepLink mechanism APNs uses
-                    // so CompassMapView's existing observer handles them.
-                    NotificationService.shared.handleURL(url)
+                    notificationService.handleURL(url)
                 }
                 .fullScreenCover(item: $firstLaunchCover) { cover in
                     // Terms + data-use disclosure — App Store 5.1.1 / PIPL /
@@ -237,17 +199,6 @@ struct SoloCompassApp: App {
                                 // that race is exactly what hid onboarding on
                                 // fresh installs.
                                 firstLaunchCover = preferences.hasCompletedOnboarding ? nil : .onboarding
-                                // First user-initiated tap is the right moment to
-                                // ask for push permission — the iOS prompt now has
-                                // context ("I just said yes to Solo Compass, of
-                                // course it wants to notify me"). PushTokenService
-                                // is idempotent so a re-grant on later launches
-                                // is a no-op. Without this hook, push was never
-                                // requested cold-start and the user discovered it
-                                // only after opening Friends or Settings.
-                                if !FeatureFlags.continuousCompanion && !FeatureFlags.lifeStudio {
-                                    Task { await PushTokenService.shared.requestAuthorizationAndRegister() }
-                                }
                             },
                             onDecline: {
                                 // Per Apple 5.1.1 / PIPL / GDPR: refusal must NOT
@@ -259,30 +210,9 @@ struct SoloCompassApp: App {
                             }
                         )
                     case .onboarding:
-                        if FeatureFlags.continuousCompanion {
-                            AccountSetupView {
-                                preferences.completeOnboarding()
-                                firstLaunchCover = nil
-                            }
-                        } else if FeatureFlags.lifeStudio {
-                            StudioWelcomeView {
-                                preferences.completeOnboarding()
-                                firstLaunchCover = nil
-                            }
-                        } else {
-                            OnboardingView {
-                                // OnboardingView sets preferences.hasCompletedOnboarding
-                                // internally via preferences.completeOnboarding().
-                                firstLaunchCover = nil
-                            }
-                            .environment(locationService)
-                            .environment(preferences)
-                            // OnboardingView reads `SubscriptionService` on the
-                            // paywall step; without this injection SwiftUI hits
-                            // a fatal "No Observable of type SubscriptionService"
-                            // as soon as the view resolves environment.
-                            .environment(subscriptionService)
-                            .environment(aiService)
+                        AccountSetupView {
+                            preferences.completeOnboarding()
+                            firstLaunchCover = nil
                         }
                     }
                 }
@@ -353,22 +283,6 @@ struct SoloCompassApp: App {
         // / non-throwing; tips just no-op on failure.
         SoloCompassTips.bootstrap()
 
-        // Location wiring stays inline: it is cheap, must happen before any
-        // region monitoring fires, and requestPermission() already hands off
-        // to the system asynchronously.
-        locationService.preferences = preferences
-        locationService.notificationService = notificationService
-        // P0 (UX audit 2026-07-16 #1): only fire the location prompt once
-        // onboarding is also done. Bootstrap is terms-gated (the legal line),
-        // but a warm re-entry where terms were accepted yet onboarding never
-        // finished would otherwise pop the system location alert *above* the
-        // re-presented onboarding cover — the exact stacking the audit flagged.
-        // CompassMapView's `onChange(of: hasCompletedOnboarding)` still fires
-        // the request the moment onboarding completes, so nothing is lost.
-        if preferences.hasCompletedOnboarding && !FeatureFlags.continuousCompanion && !FeatureFlags.lifeStudio {
-            locationService.requestPermission()
-        }
-
         // P1.1 #110: passive visit recorder. Chains onto LocationService's
         // region enter/exit callbacks; the model container injection lets it
         // write VisitRecord rows from a foreground geofence dwell.
@@ -427,6 +341,7 @@ struct SoloCompassApp: App {
         Task { @MainActor in
             let knownExperienceIds = Set(experienceService.allExperiences.map(\.id))
             routeStore.importSeedIfNeeded(knownExperienceIds: knownExperienceIds)
+            didPrepareRoutes = true
         }
     }
 }

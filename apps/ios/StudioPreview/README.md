@@ -51,6 +51,6 @@ shared Studio sources/resources, and its CI/selector inputs. It uses no account,
 signing credentials, archive, or TestFlight/App Store upload step. A green SoloCompass job alone does
 not establish that these separate targets compile or that their tests ran.
 
-The standalone target opens Studio directly. In the main app, the continuous companion entry takes priority: set `FF_CONTINUOUS_COMPANION=false` and `FF_LIFE_STUDIO=true` for a deliberate Studio review. The Studio flag defaults to enabled only in Debug; Release keeps it disabled until the product experiment is validated.
+The preview opens Studio directly. In the main app, an existing local Studio composition is available under Me → Saved Studio composition.
 
 The browser review at `docs/prototypes/life-studio/index.html` uses separate browser storage. Serve that folder locally for PNG export. It is not the native app and has no Vision extraction or travel services.

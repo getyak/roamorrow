@@ -87,6 +87,18 @@ public struct SettingsView: View {
                                     title: "footprints.settingsTitle", detail: footprintSettingsSummary)
                     }
                     .accessibilityIdentifier("settings.footprints")
+
+                    if preferences.visaEntryDate != nil || preferences.visaReminderEnabled {
+                        NavigationLink {
+                            List {
+                                StayCountdownControl(preferences: preferences,
+                                                     complianceService: ComplianceService(preferences: preferences))
+                            }
+                            .navigationTitle(Text("today.entry.personalCountdown"))
+                        } label: {
+                            overviewRow("calendar", title: "today.entry.personalCountdown")
+                        }
+                    }
                 }
 
                 Section {
@@ -674,7 +686,7 @@ public struct SettingsView: View {
             } message: {
                 Text(onClearAdditionalData == nil
                      ? NSLocalizedString("settings.clearData.confirm.message", comment: "Clear all data message")
-                     : NSLocalizedString("companion.clear_confirm", value: "这会清除本机的对话、未发送文字、待办、同行选择、邀约草稿，以及已完成体验、收藏与偏好。无法恢复；不会删除已经分享出去的副本。", comment: "Companion clear scope"))
+                     : NSLocalizedString("companion.clear_confirm", value: "这会永久清除当前旅行对话、草稿、待办、同行选择、已完成体验、收藏与偏好。归档对话和 Studio 作品可从「我的」单独管理。已分享的副本仍在接收方。", comment: "Companion clear scope"))
             }
         }
         Section { LegalDocumentLinks() }

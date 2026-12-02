@@ -172,7 +172,7 @@ jobs:
             --memory-swap 256m --shm-size 32m \
             -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=postgres \
             postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5 postgres -c shared_buffers=16MB \
-            -c max_connections=10 -c maintenance_work_mem=16MB
+            -c max_connections=10 -c maintenance_work_mem=16MB -c wal_level=logical
           for attempt in $(seq 1 60); do
             # The image's temporary initialization server only uses a Unix socket.
             if docker exec "$POSTGIS_CONTAINER" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then break; fi
@@ -180,9 +180,13 @@ jobs:
             sleep 1
           done
           docker exec "$POSTGIS_CONTAINER" createdb -U postgres --template template0 roamorrow_geo_test
-          docker exec -i "$POSTGIS_CONTAINER" psql -U postgres -d roamorrow_geo_test -v ON_ERROR_STOP=1 < scripts/tests/nearby-postgis-bootstrap.sql
-          docker exec -i "$POSTGIS_CONTAINER" psql -U postgres -d roamorrow_geo_test -v ON_ERROR_STOP=1 < infra/supabase/migrations/0020_nearby_experiences.sql
+          docker exec -i "$POSTGIS_CONTAINER" psql -U postgres -d roamorrow_geo_test -v ON_ERROR_STOP=1 < scripts/tests/supabase-postgis-bootstrap.sql
+          for migration in infra/supabase/migrations/*.sql; do
+            echo "Applying $migration"
+            docker exec -i "$POSTGIS_CONTAINER" psql -U postgres -d roamorrow_geo_test -v ON_ERROR_STOP=1 < "$migration"
+          done
           docker exec -i "$POSTGIS_CONTAINER" psql -U postgres -d roamorrow_geo_test -v ON_ERROR_STOP=1 < infra/supabase/test_nearby_experiences.sql
+          docker exec -i "$POSTGIS_CONTAINER" psql -U postgres -d roamorrow_geo_test -v ON_ERROR_STOP=1 < infra/supabase/test_work_sessions.sql
       - name: Report disposable database startup failures
         if: failure()
         run: |

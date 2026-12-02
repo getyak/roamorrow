@@ -6190,7 +6190,7 @@ final class VoiceAgentOrchestratorUnconfiguredTests: XCTestCase {
                       "must include soloScore.overall formatted to one decimal")
 
         // bestTimes summary: either explicit windows or the "none" sentinel.
-        let bestTimesSummary = VoiceAgentOrchestrator.summarizeBestTimes(exp.bestTimes)
+        let bestTimesSummary = AgentExperienceContext.summarizeBestTimes(exp.bestTimes)
         XCTAssertTrue(prompt.contains("bestTimes: \(bestTimesSummary)"))
 
         // No coordinate substring may appear inside the <experience_context>
@@ -6250,7 +6250,7 @@ final class VoiceAgentOrchestratorUnconfiguredTests: XCTestCase {
     @MainActor
     func testRenderExperienceContextCarriesDisplayName() throws {
         let exp = try XCTUnwrap(ExperienceService.hardcodedSeed.first)
-        let block = VoiceAgentOrchestrator.renderExperienceContext(exp)
+        let block = AgentExperienceContext.renderExperienceContext(exp)
         XCTAssertTrue(block.contains("name: \(exp.shortName)"),
                       "experience_context must surface the place's display name")
         XCTAssertTrue(block.contains("<experience_context>"))

@@ -19,7 +19,6 @@ update:
 overrides:
   "brace-expansion@2": "2.1.7"
   "brace-expansion@>=3 <6": "5.0.12"
-  "@esbuild-kit/core-utils@3>esbuild": "0.25.12"
   "form-data@": "4.0.6"
   postcss: "8.5.26"
   "fast-uri@3": "3.1.9"

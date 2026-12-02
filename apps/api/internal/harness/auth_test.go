@@ -198,7 +198,7 @@ func TestNoRedirectClientAborts(t *testing.T) {
 // verifier in the test.
 func TestAuthMiddlewareNilVerifierNoPanic(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	srv := NewServer(Config{}, newMemStore())
+	srv := NewServer(Config{}, newMemStore(), nil)
 	engine := gin.New() // deliberately no recovery: a panic fails the test
 	srv.Register(engine)
 

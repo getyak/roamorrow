@@ -1,99 +1,71 @@
-# Architecture
+# Roamorrow architecture
 
-The iOS companion and legacy map conversation share device-session, context,
-tool-journal recovery and memory contracts. See the [unified Agent runtime
-design](architecture/unified-agent-runtime.md) for execution guarantees,
-compatibility and the boundary around interrupted side effects. UI history
-adapters stay separate; this does not join account Harness context or the map MCP.
+Roamorrow uses `Experience` as the recommendation and discovery unit. A place
+anchors geographic evidence. The app composes this evidence with the current
+conversation, map, itinerary and account surfaces.
 
-The Go service in `apps/api` also exposes the email/context Harness and its
-authenticated MCP tools. The native account page uses a separate verified
-Supabase session; Harness profiles and encrypted Google tokens live in a private
-PostgreSQL schema. See the [Harness architecture](architecture/deepseek-onboarding-harness.md),
-[runtime guide](development/harness-backend.md) and
-[acceptance record](qa/harness-ios-20261024/README.md) for the exact boundary and pending validation.
+## iOS entry and navigation
 
-## Layered diagram
+`SoloCompassApp` opens `CompanionHomeView` after terms acceptance. Account
+setup and the route seed must be ready before the home consumes the newest
+pending navigation request.
 
-```
-┌──────────────────────────────────────────────────────────────────┐
-│                          apps/                                    │
-│   ┌──────────────┐  ┌──────────────┐  ┌──────────────┐           │
-│   │   web/       │  │   ios/       │  │   bot/       │           │
-│   │   Next.js    │  │   SwiftUI    │  │   Telegraf   │           │
-│   └──────────────┘  └──────────────┘  └──────────────┘           │
-│         │                  │                   │                  │
-│         └────────┬─────────┴─────────┬─────────┘                  │
-└──────────────────┼───────────────────┼────────────────────────────┘
-                   │                   │
-┌──────────────────▼───────────────────▼────────────────────────────┐
-│                       packages/                                   │
-│   ┌──────────────┐  ┌──────────────┐  ┌──────────────┐           │
-│   │   ai/        │  │   data/      │  │   ui/        │           │
-│   │  prompts,    │  │  ingestion,  │  │  design      │           │
-│   │  ranking,    │  │  storage,    │  │  tokens      │           │
-│   │  DeepSeek    │  │  queries     │  │  (web only)  │           │
-│   └──────┬───────┘  └──────┬───────┘  └──────────────┘           │
-│          │                  │                                     │
-│          └────────┬─────────┘                                     │
-│                   ▼                                               │
-│   ┌──────────────────────────┐                                    │
-│   │   core/                  │                                    │
-│   │   domain types           │                                    │
-│   │   Experience, Confidence │                                    │
-│   │   geo primitives         │                                    │
-│   │   ZERO runtime deps      │                                    │
-│   └──────────────────────────┘                                    │
-└───────────────────────────────────────────────────────────────────┘
-                   │                   │
-┌──────────────────▼───────────────────▼────────────────────────────┐
-│                       External services                          │
-│   DeepSeek API · Mapbox · Supabase · OSM · Wikivoyage · Reddit   │
-└───────────────────────────────────────────────────────────────────┘
-```
+- `NotificationService` accepts the registered app URL scheme and explicit
+  notification taps. Background delivery and dismiss actions do not navigate.
+- The home owns one sheet and the tab selection. Location and route links open
+  a local record. Friends and messages route into Me. Daily Brief opens the
+  report and reads it using the current verified account.
+- Starting a saved route uses `CompanionRouteSession` and the existing durable
+  RouteStore progress. A repeated start reveals the current stop. An active
+  route continues from its saved progress. A late result cannot override a
+  newer navigation decision.
+- The previous Today and onboarding experiments are retired. Existing Studio
+  documents and previous conversations remain accessible in Me. The previous
+  map and voice-chat screens are compiled only for Debug fixtures. Release
+  builds use the companion home.
 
-## Dependency rules (enforced by review, eventually by tooling)
+The active map view owns its camera and screen composition. The footprint map
+state owns the selected journal, filters and draw data. A filter or account
+reset invalidates in-flight results, including a return to an earlier filter.
+Map gestures and meaningful viewport changes use the shared
+`MapInteractionCoordinator`.
 
-| Layer    | May import from | Must NOT import    |
-| -------- | --------------- | ------------------ |
-| `core`   | (nothing)       | anything else      |
-| `ai`     | `core`          | `data`, `ui`, apps |
-| `data`   | `core`          | `ai`, `ui`, apps   |
-| `ui`     | `core`          | `ai`, `data`, apps |
-| `apps/*` | any package     | other apps         |
+## Agent execution
 
-The asymmetry is deliberate: `core` is the most-shared, slowest-to-change layer. `data` and `ai` are sister layers that don't talk to each other directly — they communicate via `core` types or via apps composing them.
+The companion and debug map adapters share the device Agent models, bounded
+model-planning policy, durable tool executor and memory interfaces. The scoped
+nearby and route flows keep their own smaller tool catalogs. A completed
+operation retains its receipt and interrupted effects remain uncertain. The
+service running the tool owns consent, scope checks and execution.
 
-## Why the iOS app is outside the pnpm workspace
+See the [device execution design](architecture/unified-agent-runtime.md) and
+[account Harness architecture](architecture/deepseek-onboarding-harness.md).
+The account Harness remains a separate trust boundary.
 
-iOS uses Swift Package Manager and Xcode project files. Mixing them into a Node monorepo is more pain than it's worth. The TypeScript `core` types are mirrored as Swift models in `apps/ios/SoloCompass/Models/`, kept in sync by:
+## Backend and schema ownership
 
-- `scripts/check-swift-parity.ts`, run by the schema parity CI gate
-- review of matching TypeScript and Swift changes
+- Web, the evidence Worker and iOS sync use the Supabase API. Shared business
+  tables and policies are defined in
+  [Supabase migrations](../infra/supabase/migrations). The local stack starts
+  from the same migration history. The old developer Drizzle history is
+  recoverable from Git for one-off export of legacy data.
+- Go runs account Harness, travel planning, footprints and Daily Brief in a
+  single process. Startup injects the private database explicitly. Its
+  migration history lives under `apps/api/migrations/harness`.
+- The travel HTTP package declares each owner route once. Gin mounts those
+  handlers with verified identity and rate limiting. Public source reads have
+  a separate entry point and do not access account storage.
+- The evidence Worker adds its OSM adapter at startup. Source interfaces and
+  provenance remain shared across the Worker and the AI parsing packages.
+- Web API handlers compose the data and AI packages. Core domain types are
+  platform-agnostic. Apps consume shared packages independently.
 
-When the schema changes, the PR title must mention "schema" so the iOS dev knows to mirror.
+## Verification boundaries
 
-## Data flow at runtime (Phase 2 web)
-
-```
-User opens https://roamorrow.com
-  ↓
-Browser geolocation: lng/lat
-  ↓
-[Web app]    GET /api/experiences/nearby?lng=...&lat=...
-  ↓
-[API route]  experiencesRepo.findNearby(coords, radius)   ← packages/data
-  ↓
-[Supabase]   PostGIS ST_DWithin query → 50 candidates
-  ↓
-[API route]  rankCandidates(candidates, userIntent)        ← packages/ai
-  ↓
-[DeepSeek]   Reads candidate descriptions + user voice intent
-             Returns ranked list with reasons
-  ↓
-[Web app]    Renders ranked experiences as map markers
-             User taps one → detail card shows confidence,
-             real inconveniences, how-to steps
-```
-
-The API route is thin — it composes `data` + `ai` and adds nothing of its own. This way iOS can call the same route during Phase 3.
+`pnpm parity:check` checks TypeScript against Swift and SwiftData and checks
+Supabase sync fields against Swift payloads. The PostgreSQL CI job replays the
+full canonical history in an isolated database and tests geographic queries,
+owner access and deletion constraints. Go integration
+tests use a separate isolated Harness database. The simulator suites cover
+native navigation and durable route behavior independently of service
+deployment.

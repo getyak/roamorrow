@@ -61,7 +61,7 @@ func main() {
 		privateDB = hdb
 	}
 
-	srv := harness.NewServer(cfg, store)
+	srv := harness.NewServer(cfg, store, privateDB)
 
 	r := gin.New()
 	// Query-free access log + request-dump-free recovery: OAuth callback codes

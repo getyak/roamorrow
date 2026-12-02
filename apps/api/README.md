@@ -1,13 +1,10 @@
 # Roamorrow API
 
-Go service that provides the RAG (retrieval-augmented generation) pipeline for Roamorrow. It aggregates real user reviews into Solo Score calculations and exposes them to the mobile app.
+Go service for account context, travel planning, footprints, Daily Brief and the mobile Solo Score lookup.
 
 ## Purpose
 
-- Persist and query per-experience reviews from a PostgreSQL database.
-- Compute aggregate Solo Scores from real review data.
-- Extract structured solo metrics from review text via DeepSeek's
-  OpenAI-compatible chat/completions API (`internal/reviews/extractor.go`).
+- Compute aggregate Solo Scores from existing review records in PostgreSQL.
 - Read public travel sources and retain versioned account plans with separate
   previews, confirmations and operation receipts (`internal/travel`).
 

@@ -23,6 +23,7 @@ public struct RouteDetailView: View {
     /// the detail posts the unified `RouteNavigationRequest`, which
     /// CompassMapView consumes (dismissing any presenting surface first).
     var onStartRoute: ((Route) -> Void)?
+    private let dismissOnStart: Bool
 
     @Environment(ExperienceService.self) private var service
     @Environment(AIService.self) private var aiService
@@ -52,12 +53,14 @@ public struct RouteDetailView: View {
     public init(
         route: Route,
         onTapStop: ((Experience) -> Void)? = nil,
-        onStartRoute: ((Route) -> Void)? = nil
+        onStartRoute: ((Route) -> Void)? = nil,
+        dismissOnStart: Bool = true
     ) {
         self.route = route
         self._liveRoute = State(initialValue: route)
         self.onTapStop = onTapStop
         self.onStartRoute = onStartRoute
+        self.dismissOnStart = dismissOnStart
     }
 
     // MARK: - Companion recruiting helpers
@@ -579,7 +582,7 @@ public struct RouteDetailView: View {
                     } else {
                         RouteNavigationRequest.requestStart(route: liveRoute)
                     }
-                    dismiss()
+                    if dismissOnStart { dismiss() }
                 }
             )
         }

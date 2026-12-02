@@ -19,6 +19,20 @@ struct AgentRuntimeHost {
         let executor = AgentToolExecutor()
         let call = AgentToolCheckpoint(id: "save", name: "save_to_favorites", argumentsJSON: #"{"place_id":"p"}"#)
         let batch = AgentToolBatch(calls: [call])
+        var policy = AgentTurnToolPolicy()
+        try check(policy.permitsPlanning, "a fresh turn can plan tools")
+        policy.finishPlanning()
+        try check(!policy.permitsPlanning, "finishing planning allows a text-only response")
+        try check(!AgentTurnToolPolicy(resumingInterruptedTurn: true).permitsPlanning,
+                  "an interrupted turn cannot introduce a new tool plan")
+        var started = call
+        started.state = .started
+        try check(!AgentTurnToolPolicy(restoring: [.init(calls: [started])], needsConfirmation: { _ in false }).permitsPlanning,
+                  "a started checkpoint turns a resumed response into final-only")
+        try check(AgentTurnToolPolicy(restoring: [batch], needsConfirmation: { _ in false }).permitsPlanning,
+                  "an admitted existing plan can continue")
+        try check(!AgentTurnToolPolicy(restoring: [batch], needsConfirmation: { _ in true }).permitsPlanning,
+                  "adapter confirmation is preserved by the shared policy")
         var dispatched = 0
         func result(_ call: AgentToolCheckpoint) -> AgentToolCheckpoint {
             var receipt = call

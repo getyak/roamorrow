@@ -1,53 +1,9 @@
+#if DEBUG
 import SwiftUI
 import MapKit
 import CoreLocation
 import SwiftData
 import os
-
-enum MapStyleChoice: String, CaseIterable {
-    case standard
-    case imagery
-    case hybrid
-
-    var coordinateStyle: MapKitCoordinateSpace.Style {
-        switch self {
-        case .standard: return .standard
-        case .imagery: return .imagery
-        case .hybrid: return .hybrid
-        }
-    }
-
-    var label: String {
-        switch self {
-        case .standard: return NSLocalizedString("map.style.standard", comment: "Standard map")
-        case .imagery:  return NSLocalizedString("map.style.satellite", comment: "Satellite map")
-        case .hybrid:   return NSLocalizedString("map.style.hybrid", comment: "Hybrid map")
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .standard: return "map"
-        case .imagery:  return "globe.americas"
-        case .hybrid:   return "square.on.square"
-        }
-    }
-
-    var mapStyle: MapStyle {
-        let diningPointsOfInterest = PointOfInterestCategories.including([.cafe, .restaurant, .bakery])
-        switch self {
-        case .standard: return .standard(elevation: .flat, pointsOfInterest: diningPointsOfInterest)
-        case .imagery:  return .imagery(elevation: .flat)
-        case .hybrid:   return .hybrid(elevation: .flat, pointsOfInterest: diningPointsOfInterest)
-        }
-    }
-
-    mutating func cycle() {
-        let all = Self.allCases
-        guard let idx = all.firstIndex(of: self) else { return }
-        self = all[(idx + 1) % all.count]
-    }
-}
 
 /// Which route-related sheet is currently presented over the map. A single
 /// `.sheet(item:)` keyed on this enum replaces the two stacked
@@ -85,140 +41,6 @@ enum BaseFollowUp {
     case pin(Experience)
     /// Open the chat seeded with a pre-trip research question.
     case askSolo(String)
-}
-
-/// Quantitative gate for viewport-driven data refresh. A tiny finger wobble or
-/// MapKit settling correction should not re-filter the entire experience set;
-/// a meaningful move or zoom still refreshes immediately when the gesture ends.
-enum MapViewportRefreshPolicy {
-    /// Refresh after the center moves by 12% of the visible viewport. This is
-    /// early enough that new edge content arrives before it feels stale, while
-    /// filtering out sub-block jitter at walking/district zoom.
-    static let centerTravelFraction = 0.12
-    /// Refresh after an 8% zoom change even when the center is unchanged.
-    static let zoomChangeFraction = 0.08
-
-    static func shouldRefresh(
-        from previous: MKCoordinateRegion?,
-        to current: MKCoordinateRegion
-    ) -> Bool {
-        guard let previous else { return true }
-
-        let latSpan = max(abs(previous.span.latitudeDelta), 0.000_001)
-        let lonSpan = max(abs(previous.span.longitudeDelta), 0.000_001)
-        let centerTravel = max(
-            abs(current.center.latitude - previous.center.latitude) / latSpan,
-            abs(current.center.longitude - previous.center.longitude) / lonSpan
-        )
-        if centerTravel >= centerTravelFraction { return true }
-
-        let latitudeZoomChange = abs(current.span.latitudeDelta - previous.span.latitudeDelta) / latSpan
-        let longitudeZoomChange = abs(current.span.longitudeDelta - previous.span.longitudeDelta) / lonSpan
-        return max(latitudeZoomChange, longitudeZoomChange) >= zoomChangeFraction
-    }
-}
-
-/// Coalesces MapKit's high-frequency `.continuous` callbacks into two observed
-/// state changes per gesture: active and settled. Timestamps and the fallback
-/// task deliberately live outside SwiftUI observation, preventing dozens of
-/// root-view invalidations during a single pan.
-@MainActor
-final class MapInteractionCoordinator {
-    private static let performanceLog = OSLog(
-        subsystem: "com.solocompass",
-        category: .pointsOfInterest
-    )
-
-    private let fallbackIdleSeconds: TimeInterval
-    private var lastContinuousEventAt: Date = .distantPast
-    private var fallbackTask: Task<Void, Never>?
-    private var panSignpostID: OSSignpostID?
-    private var lastRefreshedRegion: MKCoordinateRegion?
-
-    private(set) var isActive = false
-    #if DEBUG
-    private(set) var fallbackTaskStartCount = 0
-    #endif
-
-    init(fallbackIdleSeconds: TimeInterval = 0.25) {
-        self.fallbackIdleSeconds = fallbackIdleSeconds
-    }
-
-    func noteContinuous(
-        at now: Date = Date(),
-        onStateChange: @MainActor @escaping (Bool) -> Void
-    ) {
-        lastContinuousEventAt = now
-        if !isActive {
-            isActive = true
-            onStateChange(true)
-            let signpostID = OSSignpostID(log: Self.performanceLog)
-            panSignpostID = signpostID
-            os_signpost(.begin, log: Self.performanceLog, name: "Map interaction", signpostID: signpostID)
-        }
-
-        guard fallbackTask == nil else { return }
-        #if DEBUG
-        fallbackTaskStartCount += 1
-        #endif
-        fallbackTask = Task { @MainActor [weak self] in
-            while let self {
-                do {
-                    try await Task.sleep(for: .milliseconds(50))
-                } catch {
-                    return
-                }
-                if self.settleIfIdle(at: Date(), onStateChange: onStateChange) {
-                    return
-                }
-            }
-        }
-    }
-
-    /// MapKit's `.onEnd` is the primary settle signal. The time-based path is a
-    /// safety net for interrupted gestures where `.onEnd` is not delivered.
-    @discardableResult
-    func noteEnded(onStateChange: @MainActor (Bool) -> Void) -> Bool {
-        let wasActive = isActive
-        fallbackTask?.cancel()
-        fallbackTask = nil
-        transitionToSettled(onStateChange: onStateChange)
-        return wasActive
-    }
-
-    @discardableResult
-    func settleIfIdle(
-        at now: Date,
-        onStateChange: @MainActor (Bool) -> Void
-    ) -> Bool {
-        guard isActive,
-              now.timeIntervalSince(lastContinuousEventAt) >= fallbackIdleSeconds else {
-            return false
-        }
-        fallbackTask = nil
-        transitionToSettled(onStateChange: onStateChange)
-        return true
-    }
-
-    /// Returns true once per meaningfully different viewport and records that
-    /// region as the next comparison baseline.
-    func consumeRefresh(for region: MKCoordinateRegion) -> Bool {
-        guard MapViewportRefreshPolicy.shouldRefresh(from: lastRefreshedRegion, to: region) else {
-            return false
-        }
-        lastRefreshedRegion = region
-        return true
-    }
-
-    private func transitionToSettled(onStateChange: @MainActor (Bool) -> Void) {
-        guard isActive else { return }
-        isActive = false
-        onStateChange(false)
-        if let panSignpostID {
-            os_signpost(.end, log: Self.performanceLog, name: "Map interaction", signpostID: panSignpostID)
-        }
-        panSignpostID = nil
-    }
 }
 
 /// THE root view. Map-first means: this is what the app *is*. No tabs. No
@@ -422,7 +244,6 @@ struct CompassMapContentView: View {
     // US-024: when a `message` push is tapped, the personal hub opens with this
     // conversation id so its Messages list auto-pushes the matching ChatView.
     // `nil` when the hub was opened any other way (avatar bubble, inbox).
-    @State private var deepLinkConversationId: String?
     @State private var friendService = FriendService.shared
 
     // Direction 2: on the first frame after the map loads, only the 3 AI
@@ -1191,35 +1012,6 @@ struct CompassMapContentView: View {
                     voiceOrchestrator?.isSpeechSuppressed = false
                 }
             }
-            // US-023: a tapped friend-request push deep-links to the inbox. The
-            // friend-request inbox lives inside the personal hub (MeSheet), so
-            // surface it and consume the link so a re-render won't re-open it.
-            .onChange(of: notificationService.pendingDeepLink, initial: true) { _, link in
-                switch link {
-                case .friendRequestInbox:
-                    deepLinkConversationId = nil
-                    isShowingMe = true
-                    notificationService.pendingDeepLink = nil
-                case .chatConversation(let conversationId):
-                    // US-024: a tapped message push opens the personal hub's
-                    // Messages list, which auto-pushes the matching ChatView.
-                    deepLinkConversationId = conversationId
-                    isShowingMe = true
-                    notificationService.pendingDeepLink = nil
-                case .experienceDetail(let experienceId):
-                    if let exp = experienceService.getExperience(id: experienceId) {
-                        viewModel.openExperienceDetail(exp)
-                    }
-                    notificationService.pendingDeepLink = nil
-                case .routePreview(let routeId):
-                    if let route = routeStore.get(RouteId(rawValue: routeId)) {
-                        routeSheet = .detail(route)
-                    }
-                    notificationService.pendingDeepLink = nil
-                case .none:
-                    break
-                }
-            }
             .onChange(of: viewModel.selectedCity) { _, cityCode in
                 refreshNearbyRoutes(cityCode: cityCode)
                 // Clear an active route that belongs to the city we just left —
@@ -1334,8 +1126,7 @@ struct CompassMapContentView: View {
             // US-007: personal hub presented from the top-right map avatar bubble.
             .sheet(isPresented: $isShowingMe, onDismiss: consumePendingCitySelection) {
                 MeSheet(
-                    pendingRequestCount: friendService.incomingRequests.count,
-                    deepLinkConversationId: deepLinkConversationId
+                    pendingRequestCount: friendService.incomingRequests.count
                 )
             }
             .modifier(ExploreConsentSheetModifier(viewModel: viewModel, preferences: preferences))
@@ -3186,12 +2977,6 @@ struct CompassMapContentView: View {
 
 // Internal (not `private`) so module siblings such as `VoiceProcessingToast`
 // can reuse the same single-line truncation helper.
-extension String {
-    func truncated(limit: Int) -> String {
-        guard count > limit else { return self }
-        return String(prefix(limit)) + "…"
-    }
-}
 
 private struct MapChromeBottomKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
@@ -4840,4 +4625,5 @@ private struct SmartPickHighlightModifier: ViewModifier {
     return NowEmptyOverlay(viewModel: vm)
         .padding()
 }
+#endif
 #endif
