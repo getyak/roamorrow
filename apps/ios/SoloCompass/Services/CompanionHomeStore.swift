@@ -136,6 +136,28 @@ final class CompanionHomeStore: AgentExecutionJournal {
         var consumedDraftRevision: UInt64?
     }
 
+    private static weak var activeAccountStore: CompanionHomeStore?
+
+    private static var deviceStorageURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Roamorrow/CompanionHome/v1.json")
+    }
+
+    private static func accountStorageURL(_ ownerReference: String, relativeTo deviceURL: URL) -> URL {
+        deviceURL.deletingLastPathComponent().appendingPathComponent("accounts", isDirectory: true)
+            .appendingPathComponent(ownerReference, isDirectory: true).appendingPathComponent(deviceURL.lastPathComponent)
+    }
+
+    static func forgetAccountMemory(in scope: TravelScope) -> Bool {
+        guard scope.isAccount else { return true }
+        if let store = activeAccountStore, store.scope == scope, store.hasScopeAuthority {
+            return store.memory.forgetAll()
+        }
+        let memoryURL = accountStorageURL(scope.reference, relativeTo: deviceStorageURL).appendingPathExtension("memory.json")
+        guard FileManager.default.fileExists(atPath: memoryURL.path) else { return true }
+        return DeviceAgentMemoryStore(fileURL: memoryURL, accountScope: scope.reference).forgetAll()
+    }
+
     init(url: URL? = nil, memory: (any AgentMemoryProviding)? = nil,
          snapshotWriter: CompanionSnapshotWriter? = nil, historyEncoder: CompanionHistoryEncoder? = nil,
          scope: TravelScope? = nil, currentScope: @escaping @MainActor () -> TravelScope? = { nil }) {
@@ -144,19 +166,15 @@ final class CompanionHomeStore: AgentExecutionJournal {
         let admitted = scope == nil || scope == currentScope()
         self.scope = scope
         self.currentScope = admitted ? currentScope : { nil }
-        let legacyURL = url ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Roamorrow/CompanionHome/v1.json")
+        let legacyURL = url ?? Self.deviceStorageURL
         let ownerReference = scope.flatMap { $0.isAccount ? $0.reference : nil }
-        let storageURL = ownerReference.map {
-            legacyURL.deletingLastPathComponent().appendingPathComponent("accounts", isDirectory: true)
-                .appendingPathComponent($0, isDirectory: true).appendingPathComponent(legacyURL.lastPathComponent)
-        } ?? legacyURL
+        let storageURL = ownerReference.map { Self.accountStorageURL($0, relativeTo: legacyURL) } ?? legacyURL
         let memoryScope = ownerReference ?? "global"
         self.memoryScope = memoryScope
         self.agentSession = .init(id: UUID().uuidString, scope: memoryScope)
         if let memory { self.memory = memory }
         else if admitted, url != nil || ownerReference != nil {
-            self.memory = DeviceAgentMemoryStore(fileURL: storageURL.appendingPathExtension("memory.json"))
+            self.memory = DeviceAgentMemoryStore(fileURL: storageURL.appendingPathExtension("memory.json"), accountScope: ownerReference)
         }
         else { self.memory = DeviceAgentMemoryStore.shared }
         self.url = storageURL
@@ -174,6 +192,9 @@ final class CompanionHomeStore: AgentExecutionJournal {
     /// instance owned by the map, so tools resolve actual visible Experience data.
     func configure(aiService: AIService, experienceService: ExperienceService) {
         guard hasScopeAuthority else { return }
+        if let scope, scope.isAccount, originalURL == Self.accountStorageURL(scope.reference, relativeTo: Self.deviceStorageURL) {
+            Self.activeAccountStore = self
+        }
         self.experienceService = experienceService
         let production = CompanionHomeAgent(aiService: aiService, experienceService: experienceService)
         production.journalStore = self
@@ -790,8 +811,9 @@ final class CompanionHomeStore: AgentExecutionJournal {
         guard scope.owner != currentScope()?.owner else { return }
         // Keep the durable intent. Signing in again restores pending reminders
         // through the same serial OS queue.
-        for item in commitments where item.reminderEnabled == true {
-            NotificationService.shared.removeCompanionReminder(item.id)
+        let activeScope = currentScope
+        for item in commitments {
+            NotificationService.shared.removeCompanionReminder(item.id) { activeScope()?.owner != scope.owner }
         }
     }
 
@@ -1054,6 +1076,14 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     private func restoreReminders() async {
+        guard hasScopeAuthority, !storageBlocked else { return }
+        if scope != nil {
+            await NotificationService.shared.removeCompanionRemindersOutsideScope(contains: { [weak self] id in
+                self?.commitments.contains { $0.id == id } == true
+            }, isCurrent: { [weak self] in
+                self?.hasScopeAuthority == true && self?.storageBlocked == false
+            })
+        }
         for item in commitments where item.reminderEnabled == true {
             _ = await scheduleReminder(item, askPermission: false)?.value
         }

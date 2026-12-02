@@ -379,8 +379,10 @@ public final class NotificationService {
 
 
 extension NotificationService {
+    private static let companionReminderPrefix = "companion-reminder-"
+
     static func companionReminderIdentifier(_ id: UUID) -> String {
-        "companion-reminder-" + id.uuidString.lowercased()
+        companionReminderPrefix + id.uuidString.lowercased()
     }
 
     /// A single stable OS request replaces the previous time when the user edits it.
@@ -393,11 +395,34 @@ extension NotificationService {
         return UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
     }
 
-    func removeCompanionReminder(_ id: UUID) {
+    @discardableResult
+    func removeCompanionReminder(_ id: UUID,
+                                 isCurrent: @escaping @MainActor () -> Bool = { true }) -> Task<CompanionReminderStatus, Never> {
         companionReminders.enqueue(id) {
-            self.removePendingCompanionReminder(id)
+            guard isCurrent() else { return .superseded }
+            let identifiers = [Self.companionReminderIdentifier(id)]
+            self.center.removePendingNotificationRequests(withIdentifiers: identifiers)
+            self.center.removeDeliveredNotifications(withIdentifiers: identifiers)
             return .removed
         }
+    }
+
+    /// Reconcile OS state after a cold launch that interrupted account retirement.
+    func removeCompanionRemindersOutsideScope(contains: @escaping @MainActor (UUID) -> Bool,
+                                               isCurrent: @escaping @MainActor () -> Bool) async {
+        let pending = await center.pendingNotificationRequests()
+        guard isCurrent() else { return }
+        let delivered = await center.deliveredNotifications()
+        guard isCurrent() else { return }
+        let identifiers = pending.map(\.identifier) + delivered.map(\.request.identifier)
+        let ids = Set(identifiers.compactMap { value -> UUID? in
+            guard value.hasPrefix(Self.companionReminderPrefix) else { return nil }
+            return UUID(uuidString: String(value.dropFirst(Self.companionReminderPrefix.count)))
+        })
+        let removals = ids.filter { !contains($0) }.map { id in
+            removeCompanionReminder(id) { isCurrent() && !contains(id) }
+        }
+        for removal in removals { _ = await removal.value }
     }
 
     @discardableResult
@@ -447,7 +472,12 @@ extension NotificationService {
         content.sound = .default
         // This request may be superseded while the OS is handling add. Remove
         // that stale request before the next update for this ID starts.
-        defer { if !isCurrent() { removePendingCompanionReminder(item.id) } }
+        defer {
+            if !isCurrent() {
+                removePendingCompanionReminder(item.id)
+                center.removeDeliveredNotifications(withIdentifiers: [id])
+            }
+        }
         do {
             try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
             let requested = await center.pendingNotificationRequests().first { $0.identifier == id }
