@@ -20,7 +20,9 @@ struct LocationPickerSheet: View {
     @State private var coordinateNotice: String?
     @State private var showCoordinateError = false
     @State private var searchService = LocationSearchService()
-    @State private var searchDebounceTask: Task<Void, Never>? = nil
+    @State private var searchTask: Task<Void, Never>?
+    @State private var searchSelectionTask: Task<Void, Never>?
+    @State private var isResolvingSearchResult = false
     @State private var userLocation: CLLocation?
     @State private var customCityStore = CustomCityStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -72,6 +74,7 @@ struct LocationPickerSheet: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(NSLocalizedString("common.cancel", comment: "Cancel")) {
+                        cancelSearchWork()
                         onDismiss()
                     }
                 }
@@ -82,10 +85,14 @@ struct LocationPickerSheet: View {
         .onAppear {
             userLocation = LocationService.shared.currentLocation
         }
-        .onDisappear {
-            searchService.cancelAll()
-            searchDebounceTask?.cancel()
+        .onChange(of: state.selectedTab) { _, tab in
+            if tab != .search {
+                cancelSearchWork()
+            } else if state.searchResults.isEmpty {
+                scheduleSearch()
+            }
         }
+        .onDisappear { cancelSearchWork() }
         // Save-city alert for Search tab
         .alert(
             NSLocalizedString("locationPicker.search.saveCity.title", comment: "Save as custom city"),
@@ -258,16 +265,14 @@ struct LocationPickerSheet: View {
                 .textInputAutocapitalization(.words)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
-                .onSubmit { triggerSearch() }
-                .onChange(of: state.searchQuery) { _, _ in scheduleSearchDebounce() }
+                .onSubmit { scheduleSearch(debounce: false) }
+                .onChange(of: state.searchQuery) { _, _ in scheduleSearch() }
 
                 if state.isSearching {
                     ProgressView().scaleEffect(0.8)
                 } else if !state.searchQuery.isEmpty {
                     Button {
                         state.searchQuery = ""
-                        state.searchResults = []
-                        state.searchError = nil
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(.secondary)
@@ -293,16 +298,22 @@ struct LocationPickerSheet: View {
             }
 
             Divider()
-            if let coordinateNotice {
+            if isResolvingSearchResult {
+                ProgressView(NSLocalizedString("locationPicker.search.locating", comment: "Locating selected result"))
+                    .font(.caption)
+                    .padding(12)
+            } else if let coordinateNotice {
                 Text(coordinateNotice).font(.caption).padding(12)
             }
 
             if let error = state.searchError {
-                ContentUnavailableView(
-                    NSLocalizedString("locationPicker.search.error.title", comment: "Search failed"),
-                    systemImage: "exclamationmark.triangle",
-                    description: Text(error)
-                )
+                ContentUnavailableView {
+                    Label("locationPicker.search.error.title", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(error)
+                } actions: {
+                    Button("common.retry") { scheduleSearch(debounce: false) }
+                }
                 .padding(.top, 40)
             } else if state.searchResults.isEmpty && !state.isSearching && !state.searchQuery.isEmpty {
                 ContentUnavailableView.search(text: state.searchQuery)
@@ -474,20 +485,27 @@ struct LocationPickerSheet: View {
 
     private func selectSearchResult(_ item: MKMapItem) {
         commitHaptic()
-        guard let coord = MapKitCoordinateSpace.shared.canonicalSearchCoordinate(item.placemark.coordinate, countryCode: item.placemark.isoCountryCode) else {
-            coordinateNotice = MapKitCoordinateSpace.CalibrationError.unavailable.localizedDescription
-            return
+        let query = state.searchQuery
+        searchSelectionTask?.cancel()
+        coordinateNotice = nil
+        isResolvingSearchResult = true
+        searchSelectionTask = Task {
+            defer { if !Task.isCancelled { isResolvingSearchResult = false } }
+            do {
+                let coordinate = try await searchService.resolvedSearchCoordinate(for: item)
+                try Task.checkCancellation()
+                guard state.selectedTab == .search, state.searchQuery == query else { return }
+                let label = item.name ?? item.placemark.locality ?? item.placemark.administrativeArea
+                    ?? NSLocalizedString("locationPicker.custom.fallbackName", comment: "Custom location")
+                viewModel.selectCustomLocation(coordinate: coordinate, label: label, cityCode: customCode(for: coordinate))
+                onDismiss()
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, state.selectedTab == .search, state.searchQuery == query else { return }
+                coordinateNotice = MapKitCoordinateSpace.CalibrationError.unavailable.localizedDescription
+            }
         }
-        let label = item.name
-            ?? item.placemark.locality
-            ?? item.placemark.administrativeArea
-            ?? NSLocalizedString("locationPicker.custom.fallbackName", comment: "Custom location")
-        viewModel.selectCustomLocation(
-            coordinate: coord,
-            label: label,
-            cityCode: customCode(for: coord)
-        )
-        onDismiss()
     }
 
     private func promptSaveSearchResult(_ item: MKMapItem) {
@@ -591,33 +609,39 @@ struct LocationPickerSheet: View {
         scheduleReverseGeocode()
     }
 
-    private func scheduleSearchDebounce() {
-        searchDebounceTask?.cancel()
-        guard !state.searchQuery.trimmingCharacters(in: .whitespaces).isEmpty else {
-            state.searchResults = []
-            state.searchError = nil
-            return
-        }
-        searchDebounceTask = Task {
-            try? await Task.sleep(for: .milliseconds(400))
-            guard !Task.isCancelled else { return }
-            triggerSearch()
-        }
+    private func cancelSearchWork() {
+        searchTask?.cancel()
+        searchTask = nil
+        searchSelectionTask?.cancel()
+        searchSelectionTask = nil
+        searchService.cancelAll()
+        state.isSearching = false
+        isResolvingSearchResult = false
     }
 
-    private func triggerSearch() {
-        let query = state.searchQuery.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return }
-        state.isSearching = true
+    private func scheduleSearch(debounce: Bool = true) {
+        cancelSearchWork()
+        coordinateNotice = nil
+        state.searchResults = []
         state.searchError = nil
-        Task {
+        let input = state.searchQuery
+        let query = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard state.selectedTab == .search, !query.isEmpty else { return }
+        state.isSearching = true
+        searchTask = Task {
+            defer { if !Task.isCancelled { state.isSearching = false } }
             do {
+                if debounce { try await Task.sleep(for: .milliseconds(400)) }
                 let results = try await searchService.search(query)
+                try Task.checkCancellation()
+                guard state.selectedTab == .search, state.searchQuery == input else { return }
                 state.searchResults = results
+            } catch is CancellationError {
+                return
             } catch {
+                guard !Task.isCancelled, state.selectedTab == .search, state.searchQuery == input else { return }
                 state.searchError = error.localizedDescription
             }
-            state.isSearching = false
         }
     }
 

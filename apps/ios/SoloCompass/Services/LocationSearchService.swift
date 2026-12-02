@@ -13,7 +13,8 @@ final class LocationSearchService {
     /// Cancels any in-flight search before starting a new one.
     /// - Throws: MKLocalSearch errors (network, no results → empty array)
     func search(_ query: String) async throws -> [MKMapItem] {
-        activeSearch?.cancel()
+        try Task.checkCancellation()
+        cancelAll()
 
         let request = MKLocalSearch.Request()
         request.naturalLanguageQuery = query
@@ -21,25 +22,36 @@ final class LocationSearchService {
 
         let search = MKLocalSearch(request: request)
         activeSearch = search
+        defer { if activeSearch === search { activeSearch = nil } }
 
         do {
             let response = try await search.start()
-            calibrationTask?.cancel()
+            try Task.checkCancellation()
+            guard activeSearch === search else { throw CancellationError() }
             calibrationTask = Task { @MainActor in
                 for item in response.mapItems.prefix(5) {
                     guard !Task.isCancelled else { return }
                     try? await MapKitCoordinateSpace.shared.prepare(near: item.placemark.coordinate, countryCode: item.placemark.isoCountryCode)
                 }
             }
-            try Task.checkCancellation()
             return response.mapItems
         } catch MKError.placemarkNotFound {
-            return []
-        } catch MKError.loadingThrottled {
-            // Throttled → return empty rather than propagating; the UI will retry on next keystroke.
+            try Task.checkCancellation()
+            guard activeSearch === search else { throw CancellationError() }
             return []
         }
-        // Other errors (network, cancelled) propagate to the caller.
+    }
+
+    func resolvedSearchCoordinate(for item: MKMapItem, using coordinateSpace: MapKitCoordinateSpace? = nil) async throws -> CLLocationCoordinate2D {
+        let space = coordinateSpace ?? .shared
+        let coordinate = item.placemark.coordinate
+        let countryCode = item.placemark.isoCountryCode
+        try await space.prepare(near: coordinate, countryCode: countryCode)
+        try Task.checkCancellation()
+        guard let canonical = space.canonicalSearchCoordinate(coordinate, countryCode: countryCode) else {
+            throw MapKitCoordinateSpace.CalibrationError.unavailable
+        }
+        return canonical
     }
 
     func cancelAll() {

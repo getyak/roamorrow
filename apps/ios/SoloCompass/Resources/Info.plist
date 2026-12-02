@@ -63,7 +63,7 @@
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>Roamorrow uses background location to record your routes and stops when you turn on Footprints, and to notify you near saved experiences.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Roamorrow uses your location to show experiences near you on the map.</string>
+	<string>Roamorrow uses your location to find nearby places and plan routes from your current location.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Roamorrow uses the microphone to record voice messages you choose to send or for voice input.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

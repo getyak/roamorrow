@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/getyak/solo-compass/api/internal/dailybrief"
 	"github.com/gin-gonic/gin"
 )
 
@@ -82,6 +83,7 @@ func (p footprint) valid(now time.Time) bool {
 func (s *Server) registerFootprints(r *gin.Engine) {
 	group := r.Group("/v1/footprints", s.AuthMiddleware)
 	group.POST("/sync", s.syncFootprints)
+	group.POST("/day-receipt", s.receiveFootprintDayReceipt)
 	group.GET("/status", s.footprintStatus)
 	group.GET("/history", s.restoreFootprints)
 	group.DELETE("/routes", s.clearFootprintRoutes)
@@ -321,11 +323,23 @@ func (s *Server) deleteFootprints(c *gin.Context) {
 		failJSON(c, 503, "delete unavailable")
 		return
 	}
+	if err = lockFootprintJournal(ctx, tx, owner.ID); err != nil {
+		failJSON(c, 503, "delete unavailable")
+		return
+	}
+	if err = dailybrief.ClearFootprintDerived(ctx, tx, owner.ID, s.now()); err != nil {
+		failJSON(c, 503, "delete unavailable")
+		return
+	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM harness.footprint_oauth_sessions WHERE user_id=$1`, owner.ID); err != nil {
 		failJSON(c, 503, "delete unavailable")
 		return
 	}
-	for _, query := range []string{`DELETE FROM harness.footprint_grants WHERE user_id=$1`, `DELETE FROM harness.footprints WHERE user_id=$1`} {
+	for _, query := range []string{
+		`DELETE FROM harness.footprint_grants WHERE user_id=$1`,
+		`DELETE FROM harness.footprints WHERE user_id=$1`,
+		`DELETE FROM harness.footprint_day_receipt_transitions WHERE user_id=$1`,
+	} {
 		if _, err = tx.ExecContext(ctx, query, owner.ID); err != nil {
 			failJSON(c, 503, "delete unavailable")
 			return

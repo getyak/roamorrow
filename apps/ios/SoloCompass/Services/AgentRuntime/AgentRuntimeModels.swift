@@ -72,6 +72,8 @@ struct AgentToolOriginSnapshot: Codable, Equatable, Sendable {
     var longitude: Double
     var selectedCity: String? = nil
     var interactionRevision: UInt64? = nil
+    /// Set only for an in-memory foreground origin. Never write that origin to a journal.
+    var foregroundExpiresAt: Date? = nil
 }
 
 /// The original model arguments identify a call; resolved arguments freeze device inputs.

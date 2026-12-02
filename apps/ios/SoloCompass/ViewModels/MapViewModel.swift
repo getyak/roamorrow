@@ -461,7 +461,13 @@ public final class MapViewModel {
         let cityCode = constrainWorkspaceResults ? Self.cityCode(for: coordinate) : (selectedCity ?? "")
         let skeletons = pois.map { AIService.skeletonExperience(from: $0, cityCode: cityCode) }
         let added = experienceService.appendGenerated(skeletons)
-        if constrainWorkspaceResults { openMessageResults(skeletons.map(\.id)) }
+        if constrainWorkspaceResults {
+            openMessageResults(skeletons.map(\.id), selectFirst: false)
+            if visibleExperiences.count == 1, let match = visibleExperiences.first, match.coordinate != nil {
+                selectWorkspaceExperience(match)
+                focusOnExperience(match, maximumSpan: MapZoom.streetLevel)
+            }
+        }
         let status: POISearchOutcome.Status
         if constrainWorkspaceResults {
             // Only canonical, durably available IDs can become visible query
@@ -1785,7 +1791,7 @@ public final class MapViewModel {
     /// A message or explicit query owns ordered canonical IDs. Never copy its
     /// prose or manufacture missing places; unavailable IDs simply render empty.
     /// This is an explicit open, so it fits once. Ordinary tab visits do not.
-    public func openMessageResults(_ ids: [String], selectedID: String? = nil) {
+    public func openMessageResults(_ ids: [String], selectedID: String? = nil, selectFirst: Bool = true) {
         setMapBrowseMode(.nearby)
         mapWorkspaceRevision &+= 1
         if !isProgrammaticCityAdoption { agentSearchInteractionRevision &+= 1 }
@@ -1797,7 +1803,7 @@ public final class MapViewModel {
         isFavoriteFilter = false
         refreshWorkspaceMapPreservingCamera()
         selectedExperience = selectedID.flatMap { id in visibleExperiences.first { $0.id == id } }
-            ?? visibleExperiences.first
+            ?? (selectFirst ? visibleExperiences.first : nil)
         isShowingDetail = false
         frameMessageResultsOnce()
     }
@@ -1823,18 +1829,25 @@ public final class MapViewModel {
               region.span.latitudeDelta > 0, region.span.longitudeDelta > 0 else { return }
         workspaceViewportUnverified = false
         if userInteraction,
-           lastVisibleMapCenter?.latitude != region.center.latitude || lastVisibleMapCenter?.longitude != region.center.longitude {
+           lastVisibleMapCenter?.latitude != region.center.latitude || lastVisibleMapCenter?.longitude != region.center.longitude
+            || currentSpanLatitudeDelta != region.span.latitudeDelta {
             agentSearchInteractionRevision &+= 1
+        }
+        if userInteraction { companionSelectedViewport = region.center }
+        else if companionSelectedViewport?.latitude != region.center.latitude || companionSelectedViewport?.longitude != region.center.longitude {
+            companionSelectedViewport = nil
         }
         lastVisibleMapCenter = region.center
         currentSpanLatitudeDelta = region.span.latitudeDelta
     }
 
     private(set) var workspaceViewportUnverified = false
+    @ObservationIgnored private var companionSelectedViewport: CLLocationCoordinate2D?
 
     func invalidateWorkspaceViewport() {
         guard !workspaceViewportUnverified else { return }
         workspaceViewportUnverified = true
+        companionSelectedViewport = nil
         lastVisibleMapCenter = nil
         workspaceUsesVisibleArea = false
         agentSearchInteractionRevision &+= 1
@@ -2474,12 +2487,19 @@ public final class MapViewModel {
     /// of the full screen height. We shift the map center southward (decrease
     /// latitude) by the delta needed to move the pin from screen-center to the
     /// 40% position within the exposed area.
-    public func focusOnExperience(_ experience: Experience) {
+    public func focusOnExperience(_ experience: Experience, maximumSpan: CLLocationDegrees? = nil) {
         guard let coord = experience.coordinate else { return }
         let region: MKCoordinateRegion = cameraPosition.region ?? MKCoordinateRegion(
             center: coord,
             span: MKCoordinateSpan(latitudeDelta: 0.04, longitudeDelta: 0.04)
         )
+        let span: MKCoordinateSpan
+        if let maximumSpan {
+            span = .init(latitudeDelta: min(region.span.latitudeDelta, maximumSpan),
+                         longitudeDelta: min(region.span.longitudeDelta, maximumSpan))
+        } else {
+            span = region.span
+        }
         let sheetFraction = max(0, min(0.95, activeSheetHeightFraction))
         // Pin should appear at 40% from top of the visible area above the sheet.
         // Visible fraction: (1 - sheetFraction). Target pin position from top of screen:
@@ -2489,12 +2509,15 @@ public final class MapViewModel {
         //   = 0.5 - 0.4 + 0.4*sheetFraction = 0.1 + 0.4*sheetFraction
         // Convert to degrees: shift * latitudeDelta
         let centerShiftFraction = 0.1 + 0.4 * sheetFraction
-        let latOffset = centerShiftFraction * region.span.latitudeDelta
-        let newCenter = CLLocationCoordinate2D(
+        let latOffset = centerShiftFraction * span.latitudeDelta
+        let offsetCenter = CLLocationCoordinate2D(
             latitude: coord.latitude - latOffset,
             longitude: coord.longitude
         )
-        let newRegion = MKCoordinateRegion(center: newCenter, span: region.span)
+        // Near a boundary the sheet offset can leave the verified map area.
+        let newCenter = maximumSpan != nil && MapKitCoordinateSpace.shared.mapCoordinate(offsetCenter) == nil
+            ? coord : offsetCenter
+        let newRegion = MKCoordinateRegion(center: newCenter, span: span)
         withAnimation(Self.cameraAnimation) {
             cameraPosition = .region(newRegion)
         }
@@ -2547,6 +2570,7 @@ public final class MapViewModel {
     /// reacting to user pan/zoom — that would create a feedback loop where
     /// every gesture resets the zoom level.
     public func recenter(on coordinate: CLLocationCoordinate2D) {
+        companionSelectedViewport = nil
         lastVisibleMapCenter = coordinate
         // Wrap in withAnimation so the camera glides in, matching
         // focusOnExperience — a bare assignment snaps instantly and reads
@@ -3845,6 +3869,15 @@ public final class MapViewModel {
     /// startup placeholder city into the traveler's current location.
     var agentSearchOrigin: (coordinate: CLLocationCoordinate2D, source: String)? {
         guard !workspaceViewportUnverified else { return nil }
+        if let publicOrigin = publicAgentSearchOrigin { return publicOrigin }
+        if let fix = locationService.foregroundFix(), fix.quality == .reliable {
+            return (fix.location.coordinate, "authorized_location")
+        }
+        return nil
+    }
+
+    var publicAgentSearchOrigin: (coordinate: CLLocationCoordinate2D, source: String)? {
+        guard !workspaceViewportUnverified else { return nil }
         func valid(_ coordinate: CLLocationCoordinate2D) -> Bool {
             coordinate.latitude.isFinite && coordinate.longitude.isFinite && CLLocationCoordinate2DIsValid(coordinate)
         }
@@ -3858,10 +3891,14 @@ public final class MapViewModel {
                 ?? availableCities.first(where: { Self.cityCodeMatches($0.code, selected: city) })?.center
             if let center, valid(center) { return (center, "selected_city") }
         }
-        if let fix = locationService.foregroundFix(), fix.quality == .reliable {
-            return (fix.location.coordinate, "authorized_location")
-        }
         return nil
+    }
+
+    var explicitCompanionMapSearchOrigin: (coordinate: CLLocationCoordinate2D, source: String)? {
+        guard !workspaceViewportUnverified,
+              let selected = companionSelectedViewport, let visible = lastVisibleMapCenter,
+              selected.latitude == visible.latitude, selected.longitude == visible.longitude else { return nil }
+        return (selected, "map_viewport")
     }
 
     // MARK: - US-011 auto-explore on empty category

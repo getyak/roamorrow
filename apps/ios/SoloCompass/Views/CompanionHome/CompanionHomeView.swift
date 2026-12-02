@@ -119,6 +119,10 @@ struct CompanionHomeView: View {
                     .presentationDragIndicator(.visible)
             case .cities(let model, let onSelect):
                 CompanionCitySheet(model: model, onSelectCity: onSelect)
+            case .dailyBrief(let presentation):
+                DailyBriefPanel(presentation: presentation, destination: dailyBriefDestination) { sourceDraft in
+                    if store.composerDraft == sourceDraft { store.composerDraft = "" }
+                }
             }
         }
         .task {
@@ -152,6 +156,7 @@ struct CompanionHomeView: View {
             if id != nil, let recording = mediaAudio.takeCompletedRecording() { _ = store.stageAttachment(recording) }
         }
         .onDisappear {
+            store.invalidateForegroundNearbySearch()
             store.cancelVoiceTranscription(); messageTranscriber.cancel()
             _ = store.savePresentation()
             TravelResearchService.shared.setForeground(false)
@@ -162,6 +167,7 @@ struct CompanionHomeView: View {
         }
         .onChange(of: EmailAccountService.shared.generation) { _, _ in
             TravelResearchService.shared.invalidate()
+            store.invalidateForegroundNearbySearch()
             _ = store.setNextTurnResearch(nil)
             Task { await refreshResearchIdentity() }
         }
@@ -169,12 +175,21 @@ struct CompanionHomeView: View {
             TravelResearchService.shared.setForeground(phase == .active)
             // A Speech authorization alert temporarily makes the scene inactive.
             // Revoke only on actual backgrounding, so consent can finish.
-            if phase == .background { store.cancelVoiceTranscription(); messageTranscriber.cancel() }
+            if phase == .background {
+                store.invalidateForegroundNearbySearch()
+                store.cancelVoiceTranscription()
+                messageTranscriber.cancel()
+            }
             if phase == .background { _ = store.savePresentation(); mediaAudio.stopPlayback() }
             if phase == .active { Task { await routeSession.refresh(experiences: experiences.allExperiences) } }
         }
         .onChange(of: liveActivities.current?.id) { _, _ in
             Task { await routeSession.refresh(experiences: experiences.allExperiences) }
+        }
+        .onChange(of: NotificationService.shared.pendingDailyBriefReportID, initial: true) { _, pending in
+            guard pending != nil, let id = NotificationService.shared.takeDailyBriefReportID() else { return }
+            selectTab(.now)
+            sheet = .dailyBrief(.report(id))
         }
         .onOpenURL { url in
             guard url.scheme == "solocompass", url.host == "companion", url.path == "/route" else { return }
@@ -221,6 +236,7 @@ struct CompanionHomeView: View {
             CompanionComposer(text: $store.composerDraft, isWorking: store.isWorking, isActive: surface == .now && sheet == nil,
                 onSend: { Task {
                     guard surface == .now, sheet == nil, scenePhase == .active else { return }
+                    if openDailyBriefPreviewForDraft() { return }
                     await store.send()
                 } }, onCancel: { store.cancel() }, store: store, companionName: preferences.agentIdentity.displayName,
                 onAddMedia: { sheet = .addMedia }, onOpenMedia: openMedia,
@@ -294,12 +310,32 @@ struct CompanionHomeView: View {
                 Button(active.placeName, systemImage: "figure.walk") { selectTab(.nearby); routeSession.reveal() }
             }
             Button(companionText("companion.journey.open", "行程与约定"), systemImage: "calendar") { sheet = .journey }
+            Button(dailyBriefText("title"), systemImage: "sunrise") {
+                dismissKeyboard(reason: "daily-brief")
+                sheet = .dailyBrief(.overview)
+            }
+            .accessibilityIdentifier("dailyBrief.open")
             Button(companionText("companion.settings.open", "偏好与设置"), systemImage: "slider.horizontal.3") { sheet = .settings }
         } label: {
             Image(systemName: "line.3.horizontal").font(.system(size: 20, weight: .medium))
                 .frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .accessibilityLabel(companionText("companion.more", "更多")).accessibilityIdentifier("companion.more")
+    }
+
+    private var dailyBriefDestination: String {
+        guard let model = mapModel, let code = model.selectedCity,
+              let city = model.availableCities.first(where: { $0.code == code }) else { return "" }
+        return CompanionPlacePresentation.cityName(code: city.code, fallback: city.name)
+    }
+
+    private func openDailyBriefPreviewForDraft() -> Bool {
+        guard store.draftAttachments.isEmpty, store.draftQuote == nil, store.nextTurnResearchReference == nil,
+              var draft = DailyBriefChatIntent.schedule(store.composerDraft) else { return false }
+        draft.destination = dailyBriefDestination
+        dismissKeyboard(reason: "daily-brief")
+        sheet = .dailyBrief(.preview(draft, sourceText: store.composerDraft))
+        return true
     }
 
     private func selectTab(_ value: CompanionPrimaryTab) {
@@ -364,6 +400,10 @@ struct CompanionHomeView: View {
     }
 
     private func showMessageOnMap(_ entry: CompanionHomeEntry, _ selectedID: String?) {
+        if entry.requestsSearchArea == true && selectedID == nil {
+            selectTab(.nearby)
+            return
+        }
         let ids = entry.mapPlaceIDs
         guard store.captureMapSource(messageID: entry.id, experienceIDs: ids) else { return }
         mapModel?.openMessageResults(ids, selectedID: selectedID)
@@ -417,7 +457,10 @@ struct CompanionHomeView: View {
         TravelResearchService.shared.configure(aiService: aiService)
         store.configureResearch(responder: { [weak store] entries, area in
             guard let store, let input = entries.last(where: { $0.role == .user }), let admission = store.researchAdmission(for: input.id) else { throw CancellationError() }
-            return try await TravelResearchService.shared.respond(entries: entries, area: area, progress: { _ in }, locationHint: { authorizedResearchCityHint() },
+            return try await TravelResearchService.shared.respond(entries: entries, area: area, progress: { _ in }, locationHint: {
+                guard !CompanionNearbySearch.declinesLocation(CompanionHomeAgent.locationIntentText(input)) else { return nil }
+                return authorizedResearchCityHint()
+            },
                 isAdmitted: { [weak store] in store?.researchAdmission(for: input.id) == admission },
                 onAccepted: { [weak store] reference in
                     guard await store?.retainResearchCard(reference, replyTo: input.id, admission: admission) == true else { throw CancellationError() }
