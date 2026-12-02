@@ -358,6 +358,7 @@ final class AgentMemoryRuntimeTests: XCTestCase {
 
         let unresolvedProject = try XCTUnwrap(AgentPrivateRecall.authorize("我之前为什么暂停那个项目？"))
         XCTAssertTrue(unresolvedProject.requiredPhrases.isEmpty)
+        XCTAssertEqual(AgentPrivateRecall.authorize("我之前为什么暂停了那个项目？")?.requiredPhrases, [])
         let namedYear = try XCTUnwrap(AgentPrivateRecall.authorize("Find my notes from 2024 about Kyoto"))
         XCTAssertEqual(AgentPrivateRecall.read("{}", authorized: namedYear, memory: memory) { notes }
             .citations.map(\.id), ["historical-note"])
@@ -366,6 +367,11 @@ final class AgentMemoryRuntimeTests: XCTestCase {
             XCTFail("an unsupported date range read the private store")
             return notes
         }.citations.isEmpty)
+        for question in ["Find my notes from November 2024 about Kyoto", "Find my notes from before 2024 about Kyoto"] {
+            XCTAssertEqual(AgentPrivateRecall.authorize(question)?.requiredPhrases, [])
+        }
+        XCTAssertEqual(AgentPrivateRecall.authorize("Find my notes about Kyoto for Alice")?.requiredPhrases,
+                       ["Kyoto for Alice"])
         let exactWord = try XCTUnwrap(AgentPrivateRecall.authorize("Find my notes about Paris"))
         XCTAssertEqual(AgentPrivateRecall.read("{}", authorized: exactWord, memory: memory) { notes }
             .citations.map(\.id), ["kyoto-note", "paris-note"])

@@ -148,7 +148,7 @@ enum AgentPrivateRecall {
         let year = capture(#"(?i)\b(?:from|in|during)\s+(20\d{2})\b(?![-/])|(20\d{2})\s*年(?!\d)"#, in: trimmed)
             .flatMap(Int.init)
         let unresolvedDates = trimmed.range(
-            of: #"(?i)\b(?:this (?:week|month|year)|last (?:week|year|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day)|yesterday|20\d{2}[-/]\d{1,2}|(?:through|to|until)\s+20\d{2})\b|今年|去年|上周|上星期|昨天|前天|今天|本月|这个月|20\d{2}\s*年\s*\d"#,
+            of: #"(?i)\b(?:this (?:week|month|year)|last (?:week|year|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day)|yesterday|20\d{2}[-/]\d{1,2}|(?:through|to|until|before|after|since)\s+20\d{2}|(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+20\d{2})\b|今年|去年|上周|上星期|昨天|前天|今天|本月|这个月|20\d{2}\s*年\s*\d"#,
             options: .regularExpression
         ) != nil || (lastMonth && year != nil)
         let dates: DateInterval?
@@ -168,11 +168,16 @@ enum AgentPrivateRecall {
         ) != nil
         let topic = capture(#"(?:关于|对)\s*(.{1,100}?)(?=\s*(?:的(?:所有|全部)?(?:旅行记录|笔记|记录|游记|想法)|有(?:哪|什)|怎么想|[。？！?!]|$))"#,
                             in: trimmed)
-            ?? capture(#"(?i)\b(?:notes|records|conversations|journal)\b.{0,50}?\b(?:about|regarding|on)\s+(.{1,100}?)(?=\s+(?:from\s+)?last month|[.?!]?$)"#,
+            ?? capture(#"(?i)\b(?:notes|records|conversations|journal)\s+(?:(?:(?:from\s+)?last month|(?:from|in|during)\s+20\d{2})\s+)?(?:about|regarding|on)\s+(.{1,100}?)(?=\s+(?:(?:from\s+)?last month|(?:from|in|during)\s+20\d{2})[.?!]?$|[.?!]?$)"#,
                        in: trimmed)
         let pausedProject = capture(#"(?:暂停|搁置|停止)\s*(.{1,80}?项目)(?=[？?。!]|$)"#, in: trimmed)
-            .flatMap { ["了项目", "那个项目", "这个项目", "该项目", "原来的项目"].contains($0) ? nil : $0 }
-        let phrases = person.map { [$0] + (action.map { [$0] } ?? []) } ?? (topic ?? pausedProject).map { [$0] } ?? []
+            .map { $0.replacingOccurrences(of: #"^(?:了|过)\s*"#, with: "", options: .regularExpression) }
+            .flatMap { ["项目", "那个项目", "这个项目", "该项目", "原来的项目"].contains($0) ? nil : $0 }
+        var phrases = (topic ?? pausedProject).map { [$0] } ?? []
+        if !notes, let person {
+            phrases.append(person)
+            if let action { phrases.append(action) }
+        }
         return Authorization(requiredPhrases: exhaustive || unresolvedDates ? [] : phrases, dates: dates,
                              source: notes ? .travelerNote : .dialogue, exhaustive: exhaustive && !unresolvedDates)
     }
