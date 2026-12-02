@@ -111,6 +111,7 @@ import MapKit
             // Retrying the original persisted input restores its journal rather than starting new actions.
             followUp = (existing.activeMessageID ?? existing.messageID) == user.id ? nil : context.message
         } else { return nil }
+        try await checkCalendarAvailability(taskID: task.id, workspace: workspace, isAdmitted: isCurrent)
         // Capability changes are host-owned. Refresh them on admission without
         // replacing the task's frozen destination/map/location snapshot.
         try workspace.update(task.id) {
@@ -141,7 +142,11 @@ import MapKit
                                           toolCallId: message.callID, name: message.name)
             }
             let result = try await aiService.sendAgentMessage(messages: transport,
-                tools: TravelResearchTools.all.filter { names.contains($0.name) }, maxOutputTokens: 4096, isCurrent: isCurrent)
+                tools: TravelResearchTools.all.filter { names.contains($0.name) }, maxOutputTokens: 4096, isCurrent: {
+                    do { try await self.checkCalendarAvailability(taskID: task.id, workspace: workspace, isAdmitted: isCurrent) }
+                    catch { return false }
+                    return isCurrent()
+                })
             guard isCurrent(), !Task.isCancelled else { throw CancellationError() }
             return .init(text: result.content, calls: result.toolCalls.map { .init(id: $0.id, name: $0.name, arguments: $0.argumentsJSON) })
         }, provider: { [weak self] name, args, task in
@@ -161,6 +166,7 @@ import MapKit
         activeRun = run
         defer { if invocation == attempt { activeRun = nil } }
         _ = try await withTaskCancellationHandler { try await run.value } onCancel: { run.cancel() }
+        try await checkCalendarAvailability(taskID: task.id, workspace: workspace, isAdmitted: isCurrent)
         guard isCurrent() else { throw CancellationError() }
         return .init(taskID: task.id, scopeRef: scope.reference)
     }
@@ -231,7 +237,14 @@ import MapKit
             guard args["calendarRefs"].isNull || args["calendarRefs"].array == [.string("primary")] else { throw TravelResearchError.invalidArguments }
             let availability = try await gateway.call("calendar/availability", method: "POST",
                 body: .object(["range": args["range"]]), isAdmitted: isAdmitted)
-            return .result(availability)
+            let revision = availability["grantRevision"].string
+            guard isAdmitted(), let workspace, workspace.scope == currentScope else { throw CancellationError() }
+            guard !revision.isEmpty, !availability["busy"].isNull, !availability["queriedRange"].isNull else { throw TravelResearchError.unavailable }
+            try workspace.update(task.id) { saved in
+                guard saved.calendarAvailabilityRevision == nil || saved.calendarAvailabilityRevision == revision else { throw TravelResearchError.scopeChanged }
+                saved.calendarAvailabilityRevision = revision
+            }
+            return .result(.object(["busy": availability["busy"], "queriedRange": availability["queriedRange"]]))
         case "preview_calendar_changes":
             guard args["provider"].string == "google", args["calendarRef"].string == "primary", try await calendarConsent() else { return .problem("permission_required", status: "blocked") }
             guard let draft = task.draft, args["source"]["kind"].string == "draft", args["source"]["id"].string == draft.id,
@@ -250,6 +263,21 @@ import MapKit
         default: return .problem("capability_unsupported", status: "blocked")
         }
     }
+    private func checkCalendarAvailability(taskID: UUID, workspace: TravelResearchWorkspace,
+                                           isAdmitted: @MainActor () -> Bool) async throws {
+        guard isAdmitted(), let task = workspace.task(taskID) else { throw CancellationError() }
+        if let expected = task.calendarAvailabilityRevision {
+            let current = try await gateway.call("calendar/availability-revision", isAdmitted: isAdmitted)
+            guard current["grantRevision"].string == expected else { throw TravelResearchError.scopeChanged }
+        } else if task.usedCalendarContext == true, task.steps.lazy.flatMap({ $0.batch?.calls ?? [] }).contains(where: { call in
+            guard call.name == "list_calendar_events", let json = call.resultJSON, let result = try? TravelJSON.parse(json) else { return false }
+            return !result["data"].isNull
+        }) {
+            // Older availability receipts did not retain a grant version.
+            throw TravelResearchError.scopeChanged
+        }
+    }
+
     private func calendarConsent() async throws -> Bool {
         let profile = try await TravelerHarnessClient().profile()
         return profile.ai_context_consent

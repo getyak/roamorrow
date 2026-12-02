@@ -24,7 +24,7 @@ func googleFixture(t *testing.T, handler http.HandlerFunc) *GoogleCalendarProvid
 		if owner != "verified-owner" {
 			return CalendarCredential{}, ErrPermissionRequired
 		}
-		return CalendarCredential{AccessToken: "test-token", CheckScope: func(context.Context) error { return nil }}, nil
+		return CalendarCredential{AccessToken: "test-token", GrantRevision: "17", CheckScope: func(context.Context) error { return nil }}, nil
 	})
 	p.baseURL = server.URL
 	p.client.Transport = server.Client().Transport
@@ -64,7 +64,7 @@ func TestAvailabilityReturnsOnlyMergedBusyWindowsForVerifiedOwner(t *testing.T) 
 		if owner != "verified-owner" || write {
 			return CalendarCredential{}, ErrPermissionRequired
 		}
-		return CalendarCredential{AccessToken: "test-token", CheckScope: func(context.Context) error {
+		return CalendarCredential{AccessToken: "test-token", GrantRevision: "17", CheckScope: func(context.Context) error {
 			deliveryChecks++
 			return nil
 		}}, nil
@@ -76,11 +76,11 @@ func TestAvailabilityReturnsOnlyMergedBusyWindowsForVerifiedOwner(t *testing.T) 
 	request := httptest.NewRequest(http.MethodPost, "/v1/travel/calendar/availability", strings.NewReader(body))
 	handler.ServeOwner(w, request, "verified-owner")
 	var result CalendarAvailability
-	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || w.Code != http.StatusOK || tokenChecks != 1 || deliveryChecks != 1 {
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || w.Code != http.StatusOK || tokenChecks != 1 || deliveryChecks != 2 {
 		t.Fatalf("expected availability and a delivery-time authorization check: status=%d admission=%d delivery=%d body=%s", w.Code, tokenChecks, deliveryChecks, w.Body)
 	}
 	want := []BusyWindow{{Start: "2026-12-03T00:00:00Z", End: "2026-12-03T02:00:00Z"}, {Start: "2026-12-03T04:00:00Z", End: "2026-12-03T06:00:00Z"}}
-	if !slices.Equal(want, result.Busy) || result.QueriedRange.Timezone != "Asia/Singapore" {
+	if !slices.Equal(want, result.Busy) || result.QueriedRange.Timezone != "Asia/Singapore" || result.GrantRevision != "17" {
 		t.Fatalf("wrong merged intervals: %+v", result)
 	}
 	for _, private := range []string{"hidden-owner", "Private meeting", "hidden-event-id", "Private office"} {
@@ -93,6 +93,12 @@ func TestAvailabilityReturnsOnlyMergedBusyWindowsForVerifiedOwner(t *testing.T) 
 	handler.ServeOwner(denied, forged, "verified-owner")
 	if denied.Code != http.StatusBadRequest || tokenChecks != 1 {
 		t.Fatalf("caller-selected calendars must fail before a provider request: status=%d checks=%d", denied.Code, tokenChecks)
+	}
+	current := httptest.NewRecorder()
+	handler.ServeOwner(current, httptest.NewRequest(http.MethodGet, "/v1/travel/calendar/availability-revision", nil), "verified-owner")
+	var revision map[string]string
+	if err := json.Unmarshal(current.Body.Bytes(), &revision); err != nil || current.Code != http.StatusOK || len(revision) != 1 || revision["grantRevision"] != result.GrantRevision {
+		t.Fatalf("the host-only receipt check exceeded its scope: %d %s", current.Code, current.Body)
 	}
 }
 
@@ -117,9 +123,14 @@ func TestGoogleAvailabilityDoesNotReportUnknownCalendarsAsFree(t *testing.T) {
 	if err != nil || available.Busy == nil || len(available.Busy) != 0 {
 		t.Fatalf("the verified empty calendar should be free: %+v %v", available, err)
 	}
+	var checks int
 	provider.token = func(_ context.Context, _ string, _ bool) (CalendarCredential, error) {
-		return CalendarCredential{AccessToken: "test-token", CheckScope: func(context.Context) error {
-			return ErrPermissionRequired
+		return CalendarCredential{AccessToken: "test-token", GrantRevision: "17", CheckScope: func(context.Context) error {
+			checks++
+			if checks == 2 {
+				return ErrPermissionRequired
+			}
+			return nil
 		}}, nil
 	}
 	if _, err = provider.Availability(context.Background(), "verified-owner", window); !errors.Is(err, ErrPermissionRequired) {

@@ -40,12 +40,14 @@ type BusyWindow struct {
 }
 
 type CalendarAvailability struct {
-	Busy         []BusyWindow  `json:"busy"`
-	QueriedRange CalendarRange `json:"queriedRange"`
+	Busy          []BusyWindow  `json:"busy"`
+	QueriedRange  CalendarRange `json:"queriedRange"`
+	GrantRevision string        `json:"grantRevision"`
 }
 
 type calendarAvailabilityProvider interface {
 	Availability(context.Context, string, CalendarRange) (CalendarAvailability, error)
+	AvailabilityRevision(context.Context, string) (string, error)
 }
 
 type CalendarChange struct {

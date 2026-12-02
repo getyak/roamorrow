@@ -716,7 +716,7 @@ public final class AIService {
         messages: [VoiceAgentSession.Message],
         tools: [AgentTool],
         maxOutputTokens: Int = 512,
-        isCurrent: (@MainActor @Sendable () -> Bool)? = nil
+        isCurrent: (@MainActor @Sendable () async -> Bool)? = nil
     ) async throws -> AgentResponse {
         await MainActor.run { self.isProcessing = true }
         defer { Task { @MainActor [weak self] in self?.isProcessing = false } }

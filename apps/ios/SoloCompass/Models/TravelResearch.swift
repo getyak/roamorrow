@@ -189,6 +189,7 @@ struct TravelResearchTask: Codable, Equatable, Identifiable, Sendable {
     var research: TravelJSON = .null
     var researchVersion: Int = 0
     var usedCalendarContext: Bool?
+    var calendarAvailabilityRevision: String?
     var draft: TravelDraft?
     var userEditedDraft: Bool?
     var proposals: [String: TravelJSON] = [:]

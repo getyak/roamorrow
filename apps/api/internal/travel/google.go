@@ -14,8 +14,9 @@ import (
 )
 
 type CalendarCredential struct {
-	AccessToken string
-	CheckScope  func(context.Context) error
+	AccessToken   string
+	GrantRevision string
+	CheckScope    func(context.Context) error
 }
 
 type CalendarTokenProvider func(context.Context, string, bool) (CalendarCredential, error)
@@ -51,6 +52,22 @@ func (p *GoogleCalendarProvider) credential(ctx context.Context, owner string, w
 		return CalendarCredential{}, ErrPermissionRequired
 	}
 	return credential, nil
+}
+
+func (p *GoogleCalendarProvider) availabilityCredential(ctx context.Context, owner string) (CalendarCredential, error) {
+	credential, err := p.credential(ctx, owner, false)
+	if err != nil {
+		return CalendarCredential{}, err
+	}
+	if credential.GrantRevision == "" || credential.CheckScope == nil || credential.CheckScope(ctx) != nil {
+		return CalendarCredential{}, ErrPermissionRequired
+	}
+	return credential, nil
+}
+
+func (p *GoogleCalendarProvider) AvailabilityRevision(ctx context.Context, owner string) (string, error) {
+	credential, err := p.availabilityCredential(ctx, owner)
+	return credential.GrantRevision, err
 }
 
 type googleDate struct {
@@ -157,12 +174,9 @@ func (p *GoogleCalendarProvider) Availability(ctx context.Context, owner string,
 	if err := ValidateCalendarRange(window); err != nil {
 		return CalendarAvailability{}, err
 	}
-	credential, err := p.credential(ctx, owner, false)
+	credential, err := p.availabilityCredential(ctx, owner)
 	if err != nil {
 		return CalendarAvailability{}, err
-	}
-	if credential.CheckScope == nil {
-		return CalendarAvailability{}, ErrPermissionRequired
 	}
 	data, err := p.requestWithCredential(ctx, http.MethodPost, googleAvailabilityPath, map[string]any{
 		"timeMin": window.Start, "timeMax": window.End, "timeZone": window.Timezone,
@@ -221,7 +235,7 @@ func (p *GoogleCalendarProvider) Availability(ctx context.Context, owner string,
 			merged = append(merged, interval{Start: from, End: to})
 		}
 	}
-	result := CalendarAvailability{Busy: make([]BusyWindow, 0, len(merged)), QueriedRange: window}
+	result := CalendarAvailability{Busy: make([]BusyWindow, 0, len(merged)), QueriedRange: window, GrantRevision: credential.GrantRevision}
 	for _, busy := range merged {
 		result.Busy = append(result.Busy, BusyWindow{
 			Start: busy.Start.UTC().Format(time.RFC3339Nano), End: busy.End.UTC().Format(time.RFC3339Nano),

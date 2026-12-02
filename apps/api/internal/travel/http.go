@@ -147,6 +147,20 @@ func (h *HTTP) ServeOwner(w http.ResponseWriter, r *http.Request, owner string) 
 		travelJSON(w, 200, availability)
 		return
 	}
+	if r.Method == http.MethodGet && path == "/calendar/availability-revision" {
+		provider, ok := h.service.calendar.(calendarAvailabilityProvider)
+		if !ok {
+			travelError(w, ErrUnavailable)
+			return
+		}
+		revision, err := provider.AvailabilityRevision(r.Context(), owner)
+		if err != nil {
+			travelError(w, err)
+			return
+		}
+		travelJSON(w, 200, map[string]string{"grantRevision": revision})
+		return
+	}
 	if r.Method == http.MethodPost && path == "/calendar/list" {
 		var body struct {
 			CalendarRef string        `json:"calendarRef"`
