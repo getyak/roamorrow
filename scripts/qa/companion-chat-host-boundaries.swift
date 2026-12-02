@@ -86,7 +86,7 @@ struct CompanionHomeAgentResult: Sendable {
     static let shared = NotificationService()
     func removeCompanionReminder(_ id: UUID) {}
     func syncCompanionReminder(_ item: CompanionHomeCommitment, askPermission: Bool,
-                               isCurrent: () -> Bool) async -> CompanionReminderStatus {
-        isCurrent() ? .unavailable : .superseded
+                               isCurrent: @escaping @MainActor () -> Bool) -> Task<CompanionReminderStatus, Never> {
+        Task { isCurrent() ? .unavailable : .superseded }
     }
 }

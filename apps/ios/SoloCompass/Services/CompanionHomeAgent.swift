@@ -124,7 +124,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
 
     static let followUpTool = AIService.AgentTool(
         name: "manage_follow_up",
-        description: "Record a user's explicit follow-up intention locally, update its details, or mark an existing ID done/cancelled only when the user says so. An explicit on-device reminder needs a future dueAt. Only notificationStatus=scheduled proves a notification. This never contacts anyone, sends invitations, pays, or monitors anything. Do not infer completion from message delivery. Ask one short question if essential details or the target ID are ambiguous. Before create, reuse an existing matching active item; never duplicate it. dueAt is optional ISO8601 with timezone; do not invent a deadline. Missing dueAt leaves it unchanged on update; explicit null clears it.",
+        description: "Record explicit local follow-ups. For edits and repeats, reuse the matching active ID. Ask if the target or required time is ambiguous. Send future reminder dueAt as ISO 8601 with the intended local UTC offset. On update, omit dueAt to keep it or pass null to clear it. Only notificationStatus=scheduled confirms a system notification. Mark done or cancelled only on user instruction.",
         parametersJSON: #"""
         {"type":"object","additionalProperties":false,"required":["action"],"properties":{
           "action":{"type":"string","enum":["create","update","complete","cancel"]},
@@ -408,6 +408,9 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         } else {
             areaDirections = "This is a USER-SELECTED PUBLIC CITY/MAP CENTER, not device GPS or the user's current physical location. For searches near this selected city, pass the selected coordinates to search_places. An explicitly requested destination takes priority."
         }
+        let localTime = ISO8601DateFormatter()
+        let deviceZone = TimeZone.current
+        localTime.timeZone = deviceZone
         let prompt = """
         You are Roamorrow's travel companion. Reply in the user's language. A simple reply takes one bubble or two short sentences. Separate distinct ideas with a blank line. Expand only when the request needs it.
         Answer the actual question. Ask at most one focused question when a required detail is missing. Mention app state only when it affects the answer.
@@ -416,12 +419,12 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         Attachments provide only explicit extracted text or selected public place data. Use only the supplied content.
         The search tool's origin_source governs location. Only authorized_location represents device position. Use an explicit search area or ask when its origin is unavailable.
         Keep a nearby answer short when map and route cards already show details. Invitations remain local drafts. Booking, payment and message delivery are unavailable.
-        Use manage_follow_up for explicit to-dos and reminders. Only notificationStatus=scheduled confirms a reminder. If permission is missing, report the saved item and missing notification. A time-only edit keeps the original date and timezone.
+        Use manage_follow_up for explicit to-dos and reminders. Only notificationStatus=scheduled confirms a reminder. Give the date and time from reminderLocalTime. If permission is missing, report the saved item and missing notification. A time-only edit keeps the original date and timezone.
         Use recall_memory for explicitly requested on-device records. State partial coverage and use openable citations. Keep temporary or attributed preferences local to the request.
         Selected map search area:
         \(selectedAreaContext)
         \(areaDirections)
-        Current time: \(turnContext.capturedAt.ISO8601Format()). Traveler device timezone: \(TimeZone.current.identifier).
+        Current local time: \(localTime.string(from: turnContext.capturedAt)) (\(deviceZone.identifier)).
         \(turnContext.renderForPrompt())
         """
         var messages = [VoiceAgentSession.Message(role: .system, content: prompt)]

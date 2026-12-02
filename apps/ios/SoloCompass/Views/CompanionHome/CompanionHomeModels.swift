@@ -151,6 +151,7 @@ struct CompanionHomeFollowUpResult: Codable, Sendable {
     var commitment: CompanionHomeCommitment?
     var error: String?
     var notificationStatus: CompanionReminderStatus? = nil
+    var reminderLocalTime: String? = nil
 }
 
 /// Compatibility names keep existing snapshots and UI callers on the common runtime contract.
