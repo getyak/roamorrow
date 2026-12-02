@@ -175,7 +175,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     func researchAdmission(for inputID: UUID) -> UUID? {
-        activeID == inputID && isWorking ? activeAttemptID : nil
+        isCurrentAccount() && activeID == inputID && isWorking ? activeAttemptID : nil
     }
 
     func retainResearchCard(_ reference: TravelResearchReference, replyTo inputID: UUID, admission: UUID) async -> Bool {

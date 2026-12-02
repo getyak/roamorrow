@@ -25,6 +25,7 @@ public struct SettingsView: View {
     @State private var showingForgetMeConfirm = false
     @State private var forgetMeToast: String?
     @State private var agentMemorySyncEnabled = false
+    @State private var agentMemorySyncUpdateFailed = false
     // Data-sovereignty export twin of "Forget me". Renders the four
     // high-stickiness personal assets (visits / capsules / notes / taste) to
     // temp files and hands them to a share sheet so they survive device
@@ -526,7 +527,10 @@ public struct SettingsView: View {
                     Toggle(isOn: Binding(
                         get: { agentMemorySyncEnabled },
                         set: { enabled in
-                            guard DeviceAgentMemoryStore.shared.setSyncEnabled(enabled, for: owner) else { return }
+                            guard DeviceAgentMemoryStore.shared.setSyncEnabled(enabled, for: owner) else {
+                                agentMemorySyncUpdateFailed = true
+                                return
+                            }
                             agentMemorySyncEnabled = enabled
                         }
                     )) {
@@ -561,6 +565,10 @@ public struct SettingsView: View {
         .listStyle(.insetGrouped)
         .navigationTitle(NSLocalizedString("settings.privacy.title", comment: "Data & Privacy"))
         .navigationBarTitleDisplayMode(.inline)
+        .alert(NSLocalizedString("settings.agentMemorySync.updateFailed", comment: "Sync preference update failed"),
+               isPresented: $agentMemorySyncUpdateFailed) {
+            Button(NSLocalizedString("common.ok", comment: "OK"), role: .cancel) { }
+        }
         // P2.0 #204: forget-me result toast. Writable-binding pattern (see
         // the restoreToast alert above for why `.constant` was wrong).
         .alert(

@@ -2180,6 +2180,7 @@
 "settings.agentMemorySync" = "同步 Agent 记忆";
 "settings.agentMemorySync.detail" = "在各设备开启后，Roamorrow 会将你发给 Agent 的新消息摘录同步到你的账号。首次连接成功后开始同步。旧记忆和聊天记录保留在本机。";
 "settings.agentMemorySync.erasurePending" = "本机记忆已清除。重新连接后将清除账号中的记忆。";
+"settings.agentMemorySync.updateFailed" = "无法保存同步设置，请重试。";
 "settings.forgetMe" = "忘记我";
 "settings.forgetMe.confirm.title" = "忘记你的口味和记忆？";
 "settings.forgetMe.confirm.message" = "清空本地口味画像与 Roamorrow 关于你的所有记忆。你的收藏、路线和偏好会保留。";

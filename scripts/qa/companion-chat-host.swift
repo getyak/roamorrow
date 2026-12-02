@@ -95,7 +95,13 @@ import Observation
         await first.send(text: "What do you remember?")
         require(first.entries.contains { $0.text == remotePreference }, "account A records its memory-derived reply")
         firstAgent.reply = "A late reply from the old session"
-        firstAgent.onResponse = { activeOwner = secondOwner; generation += 1 }
+        firstAgent.onResponse = {
+            let inputID = first.entries.last?.id ?? UUID()
+            require(first.researchAdmission(for: inputID) != nil, "the current account can execute a research admission")
+            activeOwner = secondOwner
+            generation += 1
+            require(first.researchAdmission(for: inputID) == nil, "an old research admission is revoked immediately on account switch")
+        }
         await first.send(text: "This response is still in flight when I switch accounts")
 
         let second = openStore()
