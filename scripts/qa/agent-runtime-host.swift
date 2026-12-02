@@ -491,6 +491,25 @@ struct AgentRuntimeHost {
                   assistantText: "A remembered preference", memoryEpoch: epoch)
         }
 
+        let invalidURL = root.appendingPathComponent("invalid-memory-epoch.json")
+        let seeded = DeviceAgentMemoryStore(fileURL: invalidURL)
+        let priorEpoch = seeded.context(for: session).epoch
+        try check(seeded.recordCompletedTurn(turn(epoch: priorEpoch, text: "private invalid checkpoint")),
+                  "the incompatible-snapshot fixture contains a prior admission")
+        guard var invalidSnapshot = try JSONSerialization.jsonObject(with: Data(contentsOf: invalidURL)) as? [String: Any],
+              var invalidRecords = invalidSnapshot["records"] as? [[String: Any]], !invalidRecords.isEmpty else {
+            throw Failure.assertion("expected a saved snapshot with one record")
+        }
+        invalidRecords[0]["memoryEpoch"] = UUID().uuidString
+        invalidSnapshot["records"] = invalidRecords
+        try JSONSerialization.data(withJSONObject: invalidSnapshot).write(to: invalidURL)
+        let rejected = DeviceAgentMemoryStore(fileURL: invalidURL)
+        let freshAdmission = rejected.context(for: session)
+        try check(!freshAdmission.isAvailable && freshAdmission.records.isEmpty &&
+                    !rejected.permitsTurn(for: session, admittedAt: priorEpoch) &&
+                    rejected.permitsTurn(for: session, admittedAt: freshAdmission.epoch),
+                  "late snapshot validation cannot re-admit an earlier private checkpoint")
+
         let guestTurn = turn(epoch: accounts.context(for: session).epoch, text: "guest-only coffee")
         try check(accounts.recordCompletedTurn(guestTurn), "guest memory is still saved locally")
         owner = firstOwner
@@ -527,8 +546,9 @@ struct AgentRuntimeHost {
                   "switching sync off preserves the account's locally recorded memory")
 
         let deviceAURL = root.appendingPathComponent("device-a.json")
+        let deviceBURL = root.appendingPathComponent("device-b.json")
         let deviceA = DeviceAgentMemoryStore(fileURL: deviceAURL)
-        let deviceB = DeviceAgentMemoryStore(fileURL: root.appendingPathComponent("device-b.json"))
+        let deviceB = DeviceAgentMemoryStore(fileURL: deviceBURL)
         deviceA.syncEnabled = true
         deviceB.syncEnabled = true
         let firstRequest = deviceA.cloudRequest()
@@ -547,13 +567,15 @@ struct AgentRuntimeHost {
         let sharedHits = deviceB.recall(query: "博物馆", scope: "global", limit: 3)
         try check(sharedHits.map(\.identity) == [sharedTurn.identity] && sharedHits.first?.assistantText == "",
                   "another device recalls the user's words without any assistant reply")
-        let reopenedB = DeviceAgentMemoryStore(fileURL: root.appendingPathComponent("device-b.json"))
+        let reopenedB = DeviceAgentMemoryStore(fileURL: deviceBURL)
         reopenedB.syncEnabled = true
         try check(reopenedB.recall(query: "博物馆", scope: "global", limit: 3).count == 1,
                   "downloaded excerpts without assistant replies survive app relaunch")
         let address = AgentMemoryCloudRecord(sessionID: session.id, scope: session.scope, turnID: UUID(),
                                             occurredAt: Date(), userText: "My home address is 1 Synthetic Road.", cityCode: nil)
-        let withAddress = AgentMemoryCloudResponse(generation: generation, records: upload.records + [address])
+        let copiedAddress = AgentMemoryCloudRecord(sessionID: session.id, scope: session.scope, turnID: UUID(),
+            occurredAt: Date().addingTimeInterval(3600), userText: "Start the walk at 1 Synthetic Road.", cityCode: nil)
+        let withAddress = AgentMemoryCloudResponse(generation: generation, records: upload.records + [address, copiedAddress])
         _ = deviceB.acceptCloud(withAddress, to: deviceB.cloudRequest())
         try check(deviceB.context(for: session).records.contains { $0.identity == address.identity },
                   "the opted-in account sees its downloaded address before deletion")
@@ -564,6 +586,20 @@ struct AgentRuntimeHost {
         _ = deviceB.acceptCloud(withAddress, to: deviceB.cloudRequest())
         try check(deviceB.context(for: session).records.map(\.identity) == [sharedTurn.identity],
                   "a repeated cloud response cannot rehydrate the locally forgotten address")
+        let legacyAddressURL = root.appendingPathComponent("legacy-address-suppression.json")
+        guard var legacySnapshot = try JSONSerialization.jsonObject(with: Data(contentsOf: deviceBURL)) as? [String: Any],
+              var legacyStandingMemory = legacySnapshot["standingMemory"] as? [String: Any] else {
+            throw Failure.assertion("expected a saved snapshot with standing memory")
+        }
+        legacyStandingMemory["forgottenHomeAddressRecords"] = legacyStandingMemory.removeValue(forKey: "forgottenAddressTurns")
+            ?? legacyStandingMemory["forgottenHomeAddressRecords"]
+        legacySnapshot["standingMemory"] = legacyStandingMemory
+        try JSONSerialization.data(withJSONObject: legacySnapshot).write(to: legacyAddressURL)
+        let legacyAddressStore = DeviceAgentMemoryStore(fileURL: legacyAddressURL)
+        legacyAddressStore.syncEnabled = true
+        _ = legacyAddressStore.acceptCloud(withAddress, to: legacyAddressStore.cloudRequest())
+        try check(legacyAddressStore.context(for: session).records.map(\.identity) == [sharedTurn.identity],
+                  "the old suppression key keeps a copied address deleted even with a later device clock")
         deviceB.syncEnabled = false
         try check(deviceB.context(for: session).records.isEmpty, "disabling sync hides the cloud memory on this device")
         deviceB.syncEnabled = true

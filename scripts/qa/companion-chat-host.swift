@@ -258,6 +258,30 @@ import Observation
         require(activeOwner == nil && generation == 4, "all account boundaries are exercised")
     }
 
+    @MainActor static func legacyTranscriptPathChecks(root: URL) async throws {
+        let unowned = root.appendingPathComponent("legacy-account/v1.json")
+        let owner = UUID()
+        let scope = AgentTranscriptScope(owner: owner)
+        let legacyReference = TravelScope(owner: owner.uuidString, generation: 1).reference
+        let canonicalDirectory = scope.companionSnapshotURL(unowned: unowned).deletingLastPathComponent()
+        let legacyDirectory = unowned.deletingLastPathComponent().appendingPathComponent("accounts").appendingPathComponent(legacyReference)
+        let initial = CompanionHomeStore(url: unowned, transcriptScope: scope)
+        initial.configure(agent: Agent())
+        await initial.send(text: "previously stored account conversation")
+        initial.composerDraft = "previously stored account draft"
+        try FileManager.default.createDirectory(at: legacyDirectory.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: canonicalDirectory, to: legacyDirectory)
+
+        let recovered = CompanionHomeStore(url: unowned, transcriptScope: scope, legacyOwnerReference: legacyReference)
+        require(recovered.entries.contains { $0.text == "previously stored account conversation" }, "reuse the owner-hash path for existing history")
+        require(recovered.composerDraft == "previously stored account draft", "reuse the owner-hash path for existing drafts")
+
+        let canonical = CompanionHomeStore(url: unowned, transcriptScope: scope)
+        canonical.composerDraft = "canonical account draft"
+        let reopened = CompanionHomeStore(url: unowned, transcriptScope: scope, legacyOwnerReference: legacyReference)
+        require(reopened.composerDraft == "canonical account draft", "the UUID path takes precedence when it exists")
+    }
+
     @MainActor static func persistenceChecks(root: URL) async throws {
         let writer = CompanionSnapshotWriter()
         let old = writer.reserve()
@@ -727,6 +751,7 @@ import Observation
         try await persistenceChecks(root: root)
         try await accountScopeChecks(root: root)
         await transcriptAccountChecks(root: root)
+        try await legacyTranscriptPathChecks(root: root)
         try await researchCardChecks(root: root)
         scrollChecks(entries: entries)
         print("Companion chat host: \(checks) checks, \(failures) failures")
