@@ -2166,6 +2166,9 @@
 "onboarding.city.continue" = "Continue";
 
 /* Settings — Forget me (P2.0 #204) */
+"settings.agentMemorySync" = "Sync Agent memory";
+"settings.agentMemorySync.detail" = "Turn on sync on each device to share excerpts of messages you send to the Agent with your Roamorrow account. Sync begins after the first connection. Earlier memories and chat history stay on this device.";
+"settings.agentMemorySync.erasurePending" = "Memory was cleared on this device. Account memory will be cleared when sync connects.";
 "settings.forgetMe" = "Forget me";
 "settings.forgetMe.confirm.title" = "Forget your taste and memory?";
 "settings.forgetMe.confirm.message" = "Clears the on-device taste profile and everything Roamorrow remembers about you. Your favorites, routes, and preferences stay intact.";

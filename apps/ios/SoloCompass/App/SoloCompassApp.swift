@@ -100,6 +100,7 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
 struct SoloCompassApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var scenePhase
+    @State private var memoryAccount = EmailAccountService.shared
 
     init() {
         // #68: ExperienceCardView uses bare `AsyncImage(url:)`, which talks to
@@ -327,6 +328,17 @@ struct SoloCompassApp: App {
                     // runBootstrapIfConsented re-entry-safe.
                     if cover == nil { runBootstrapIfConsented() }
                 }
+                .onChange(of: memoryAccount.identityGeneration) { _, _ in
+                    DeviceAgentMemoryStore.shared.accountStateChanged()
+                }
+                .task(id: scenePhase) {
+                    guard scenePhase == .active else { return }
+                    while !Task.isCancelled {
+                        DeviceAgentMemoryStore.shared.refresh()
+                        do { try await Task.sleep(for: .seconds(30)) }
+                        catch { return }
+                    }
+                }
                 .onChange(of: scenePhase) { _, phase in
                     guard phase == .active, firstLaunchCover == nil,
                           TermsConsentSheet.hasAccepted, preferences.hasCompletedOnboarding else { return }
@@ -380,6 +392,13 @@ struct SoloCompassApp: App {
         // fresh system prompt, and update it after each completed turn.
         // Same setModelContainer pattern as VisitTrackingService.
         MemoryDigestService.shared.setModelContainer(SoloCompassModelContainer.shared)
+        let memory = DeviceAgentMemoryStore.shared
+        let account = memoryAccount
+        let client = TravelerHarnessClient(account: account)
+        memory.configure(owner: { account.identity.flatMap { UUID(uuidString: $0.userID) } },
+                         isEnabled: AgentMemorySyncPreference.isEnabled,
+                         exchange: client.syncAgentMemory)
+        memory.refresh()
 
         // P2.4 #243: capsule persistence wrapper. Same setModelContainer
         // pattern; consumed by CapsuleComposeView (#241), CapsuleOpenView

@@ -24,6 +24,7 @@ public struct SettingsView: View {
     // favorites / preferences.
     @State private var showingForgetMeConfirm = false
     @State private var forgetMeToast: String?
+    @State private var agentMemorySyncEnabled = false
     // Data-sovereignty export twin of "Forget me". Renders the four
     // high-stickiness personal assets (visits / capsules / notes / taste) to
     // temp files and hands them to a share sheet so they survive device
@@ -520,6 +521,27 @@ public struct SettingsView: View {
 
     private var dataPage: some View {
         List {
+            if let owner = account.identity.flatMap({ UUID(uuidString: $0.userID) }) {
+                Section {
+                    Toggle(isOn: Binding(
+                        get: { agentMemorySyncEnabled },
+                        set: { enabled in
+                            guard account.identity.flatMap({ UUID(uuidString: $0.userID) }) == owner else { return }
+                            AgentMemorySyncPreference.setEnabled(enabled, for: owner)
+                            agentMemorySyncEnabled = enabled
+                            DeviceAgentMemoryStore.shared.accountStateChanged()
+                        }
+                    )) {
+                        Text(NSLocalizedString("settings.agentMemorySync", comment: "Agent memory sync toggle"))
+                    }
+                    .accessibilityIdentifier("settings.agentMemorySync")
+                } footer: {
+                    Text(NSLocalizedString("settings.agentMemorySync.detail", comment: "What Agent memory sync uploads"))
+                }
+                .onChange(of: owner, initial: true) { _, owner in
+                    agentMemorySyncEnabled = AgentMemorySyncPreference.isEnabled(owner)
+                }
+            }
             dataAboutSection
             if FeatureFlags.backendSync, DeviceIdentityService.shared.anonymousUserId != nil,
                account.identity == nil {
@@ -634,9 +656,13 @@ public struct SettingsView: View {
             ) {
                 Button(NSLocalizedString("settings.forgetMe.confirm.action", comment: "Forget me action"), role: .destructive) {
                     let ok = MemoryDigestService.shared.forgetMe()
-                    forgetMeToast = ok
-                        ? NSLocalizedString("settings.forgetMe.toast.success", comment: "Forget me success")
-                        : NSLocalizedString("settings.forgetMe.toast.failure", comment: "Forget me failure")
+                    if !ok {
+                        forgetMeToast = NSLocalizedString("settings.forgetMe.toast.failure", comment: "Forget me failure")
+                    } else if DeviceAgentMemoryStore.shared.hasPendingCloudErasure {
+                        forgetMeToast = NSLocalizedString("settings.agentMemorySync.erasurePending", comment: "Cloud erasure queued")
+                    } else {
+                        forgetMeToast = NSLocalizedString("settings.forgetMe.toast.success", comment: "Forget me success")
+                    }
                 }
                 Button(NSLocalizedString("common.cancel", comment: "Cancel"), role: .cancel) {}
             } message: {

@@ -182,6 +182,40 @@ final class LegacyAgentRecoveryTests: XCTestCase {
         XCTAssertEqual(value.deviceMemory.context(for: descriptor).records.map(\.userText), ["New words"])
     }
 
+    func testAccountReplacementRedactsEarlierRecallReceiptAtModelDispatch() async throws {
+        let value = try orchestrator(history: store())
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("account-memory-\(UUID())")
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let memory = AccountAgentMemoryStore(directory: root)
+        var currentOwner = UUID()
+        memory.configure(owner: { currentOwner }, isEnabled: { _ in false }) { _, _ in throw Failure.unavailable }
+        value.deviceMemory = memory
+        let privateMarker = "private-synced-evidence-marker"
+        var rounds = 0
+        value.toolExecutionProvider = { _ in (#"{"outcome":"ok","evidence":"\#(privateMarker)"}"#, nil) }
+        value.responseProvider = { _, _ in
+            rounds += 1
+            if rounds == 1 {
+                return .init(content: nil,
+                             toolCalls: [.init(id: "account-recall", name: "recall_memory", argumentsJSON: #"{"query":"museum"}"#)])
+            }
+            return .init(content: "Acknowledged", toolCalls: [])
+        }
+        XCTAssertEqual(value.handleTextInput("Recall a museum preference"), .accepted)
+        await value.waitForCurrentTurn()
+        XCTAssertTrue(value.session.transcript.contains { $0.role == .tool && $0.content?.contains(privateMarker) == true })
+
+        currentOwner = UUID()
+        value.responseProvider = { messages, _ in
+            XCTAssertFalse(messages.contains { $0.content?.contains(privateMarker) == true })
+            XCTAssertTrue(messages.contains { $0.role == .tool && $0.content == AgentMemoryContext.unavailableReceipt })
+            return .init(content: "New account response", toolCalls: [])
+        }
+        XCTAssertEqual(value.handleTextInput("Suggest an outing"), .accepted)
+        await value.waitForCurrentTurn()
+        XCTAssertEqual(value.session.lastAssistantText, "New account response")
+    }
+
     func testReopenRetainsAcceptedContextEpochBeforeAnyToolWasPlanned() async throws {
         let history = try store()
         let first = try orchestrator(history: history)

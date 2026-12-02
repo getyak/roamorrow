@@ -10,7 +10,7 @@ else
 fi
 CORE="$ROOT/apps/ios/SoloCompass/Services/AgentRuntime"
 swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors -parse-as-library \
-  "$CORE/AgentRuntimeModels.swift" "$CORE/AgentToolPolicy.swift" \
+  "$CORE/AgentRuntimeModels.swift" "$CORE/AgentToolPolicy.swift" "$CORE/AgentMemory.swift" \
   "$CORE/AgentToolExecutor.swift" "$CORE/FileAgentExecutionJournal.swift" \
   "$ROOT/scripts/qa/agent-runtime-host.swift" -o "$OUT/agent-runtime-host"
 "$OUT/agent-runtime-host"
