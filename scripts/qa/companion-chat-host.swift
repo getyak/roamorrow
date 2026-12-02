@@ -118,10 +118,22 @@ import Observation
             restored.configure(agent: nearbyAgent)
             require(restored.entries.first?.text == dinner && restored.nearbyRequest(for: originalID)?.state == .consent,
                     "relaunch preserves the waiting request and original question")
+            let turn = AgentTurnIdentity(session: restored.agentSession, turnID: originalID)
+            let dinnerCall = AgentToolCheckpoint(id: "restaurant-search", name: "search_places",
+                argumentsJSON: #"{"query":"restaurants"}"#)
+            let dinnerPlan = AgentToolBatch(calls: [dinnerCall])
+            require(restored.savePlan(dinnerPlan, for: turn) && restored.saveStarted(callID: dinnerCall.id, for: turn),
+                    "previous nearby query has a durable started checkpoint")
             let change = "改成找适合办公的咖啡馆，预算不变"
             await restored.send(text: change)
             require(nearbyAgent.calls == 1 && restored.nearbyRequest(for: originalID)?.amendments == [change],
                     "requirement update is durable without starting the location-dependent search")
+            let cafeCall = AgentToolCheckpoint(id: "cafe-search", name: "search_places",
+                argumentsJSON: #"{"query":"cafes"}"#)
+            require(restored.savePlan(.init(calls: [cafeCall]), for: turn), "revised query can checkpoint without an old result")
+            var late = dinnerCall
+            late.resultJSON = #"{"ok":true}"#
+            require(!restored.saveResult(late, for: turn), "late results cannot restore the previous search")
             nearbyAgent.response = .init(text: "Search centered on Jing'an Temple", placeIDs: ["cafe"])
             await restored.send(text: "就在静安寺附近找")
             require(nearbyAgent.calls == 2 && nearbyAgent.lastInput?.nearbyRequest?.manualArea == "静安寺",

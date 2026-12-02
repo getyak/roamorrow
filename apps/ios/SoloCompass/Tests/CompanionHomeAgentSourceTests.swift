@@ -337,18 +337,30 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
         let turnID = try XCTUnwrap(fixture.store.entries.first?.id)
         let action = Task { await fixture.store.provideNearbyLocation(turnID: turnID) }
         await fulfillment(of: [oldSearch], timeout: 3)
-        let revision = Task { await fixture.store.send(text: "改成找适合办公的咖啡馆，预算不变") }
+        let originalCall = try XCTUnwrap(fixture.checkpoints(for: turnID).first)
+        XCTAssertEqual(originalCall.state, .started)
+        XCTAssertNil(originalCall.resultJSON)
+
+        let change = "改成找适合办公的咖啡馆，预算不变"
+        let revision = Task { await fixture.store.send(text: change) }
         for _ in 0..<200 where fixture.store.nearbyRequest(for: turnID)?.amendments.isEmpty != false {
             try await Task.sleep(for: .milliseconds(5))
         }
+        XCTAssertEqual(fixture.store.nearbyRequest(for: turnID)?.amendments, [change])
         let old = try XCTUnwrap(finishOld)
         old.resume(returning: [Self.venue(1523, "Late Dinner", price: 30, solo: true)])
         await action.value
         await revision.value
+
         XCTAssertEqual(queries, ["restaurants", "cafes"])
         XCTAssertEqual(fixture.store.entries.last?.replyToID, turnID)
         XCTAssertEqual(fixture.store.entries.last?.mapPlaceIDs, ["exp_osm_1520"])
         XCTAssertNil(fixture.experiences.getExperience(id: "exp_osm_1523"))
+        let revisedCalls = try fixture.checkpoints(for: turnID)
+        XCTAssertEqual(revisedCalls.count, 1)
+        XCTAssertNotEqual(revisedCalls.first?.id, originalCall.id)
+        XCTAssertEqual(revisedCalls.first?.state, .completed)
+        XCTAssertEqual(revisedCalls.first?.placeIDs, ["exp_osm_1520"])
     }
 
     func testCancelledNearbyRequestIgnoresLatePermissionResult() async throws {

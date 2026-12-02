@@ -107,7 +107,7 @@ final class CompanionRuntimeRecoveryTests: XCTestCase {
         XCTAssertEqual(store.entries.last?.text, "The article is about walking tours.")
     }
 
-    func testLargeContextKeepsFollowUpIDsAndMemoryInsideClosedBoundedBlocks() async throws {
+    func testLargeContextKeepsFollowUpIDsAndStandingPreferencesWithoutPrivateDialogue() async throws {
         let seed = try XCTUnwrap(ExperienceService.hardcodedSeed.first)
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(seed)) as? [String: Any])
         object["title"] = String(repeating: "large-record-", count: 500)
@@ -115,11 +115,17 @@ final class CompanionRuntimeRecoveryTests: XCTestCase {
         let large = try JSONDecoder().decode(Experience.self, from: JSONSerialization.data(withJSONObject: object))
         let agent = CompanionHomeAgent(aiService: AIService(useSharedCache: false),
                                        experienceService: ExperienceService(seed: Array(repeating: large, count: 20)))
-        let memory = DeviceAgentMemoryStore(fileURL: location())
+        let memoryURL = location()
+        defer { try? FileManager.default.removeItem(at: memoryURL.deletingLastPathComponent()) }
+        let memory = DeviceAgentMemoryStore(fileURL: memoryURL)
         let session = AgentSessionDescriptor(id: UUID().uuidString, scope: "global")
         XCTAssertTrue(memory.recordCompletedTurn(.init(identity: .init(session: session, turnID: UUID()),
                                                        userText: "memory-evidence-marker " + String(repeating: "past ", count: 500),
                                                        assistantText: String(repeating: "past reply ", count: 500))))
+        let saved = memory.context(for: session)
+        XCTAssertTrue(saved.records.contains { $0.userText.contains("memory-evidence-marker") })
+        XCTAssertEqual(memory.apply(.setDiningBudgetCNY(50), turn: .init(session: session, turnID: UUID()),
+                                    admittedAt: Date(), epoch: saved.epoch), .saved)
         agent.memory = memory
         agent.searchArea = { .init(name: "杭州", latitude: 30.2741, longitude: 120.1551) }
         let active = (0..<50).map { index in
@@ -130,11 +136,13 @@ final class CompanionRuntimeRecoveryTests: XCTestCase {
         let context = await agent.snapshot(for: session)
         let rendered = context.renderForPrompt()
         XCTAssertLessThan(context.facts.count, 12_000)
-        XCTAssertTrue(rendered.contains("memory-evidence-marker"))
+        XCTAssertTrue(rendered.contains("<standing_preferences>Explicit standing dining budget: 50 CNY per person."))
+        XCTAssertFalse(rendered.contains("memory-evidence-marker"))
+        XCTAssertFalse(rendered.contains("<past_device_dialogue>"))
         XCTAssertTrue(rendered.contains("omittedDetailCount"))
         XCTAssertTrue(rendered.contains("Additional local experience records omitted: 15"))
         for item in active { XCTAssertTrue(rendered.contains(item.id.uuidString)) }
-        for tag in ["local_experience_records", "active_local_follow_ups", "past_device_dialogue"] {
+        for tag in ["local_experience_records", "active_local_follow_ups", "standing_preferences"] {
             XCTAssertTrue(rendered.contains("<" + tag + ">"))
             XCTAssertTrue(rendered.contains("</" + tag + ">"))
         }

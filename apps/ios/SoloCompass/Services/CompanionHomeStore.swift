@@ -597,9 +597,20 @@ final class CompanionHomeStore: AgentExecutionJournal {
         guard previous?.state.isPending == true || (previous == nil && canEditActive) else { return false }
         var request = previous ?? .init(state: .consent)
         edit(&request)
+        let journalKey = turnID.uuidString
+        let previousJournal = toolJournals[journalKey]
+        if request.attemptID != previous?.attemptID {
+            // Retire the previous search and route when the user revises this task.
+            // Their receipts belong to the previous requirements, and late results
+            // cannot write back once those call identities leave the journal.
+            toolJournals[journalKey] = previousJournal?.filter { batch in
+                !batch.calls.allSatisfy { $0.name == "search_places" || $0.name == CompanionCurrentLocationRoute.tool.name }
+            }
+        }
         entries[index].nearbyRequest = request
         guard persist() else {
             entries[index].nearbyRequest = previous
+            toolJournals[journalKey] = previousJournal
             return false
         }
         return true
