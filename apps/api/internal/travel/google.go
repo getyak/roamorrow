@@ -22,7 +22,14 @@ type CalendarCredential struct {
 // calendarGrantKey pins coordination provider traffic to the confirming
 // account's original credential generation throughout dispatch and readback.
 type calendarGrantKey struct{}
-type calendarDispatchKey struct{}
+type calendarTransportFenceKey struct{}
+
+// PinnedCalendarGrant lets the credential resolver reject a relink before
+// decrypting or refreshing a replacement account's credentials.
+func PinnedCalendarGrant(ctx context.Context) string {
+	revision, _ := ctx.Value(calendarGrantKey{}).(string)
+	return revision
+}
 
 type CalendarTokenProvider func(context.Context, string, bool) (CalendarCredential, error)
 
@@ -56,7 +63,7 @@ func (p *GoogleCalendarProvider) credential(ctx context.Context, owner string, w
 	if credential.AccessToken == "" {
 		return CalendarCredential{}, ErrPermissionRequired
 	}
-	if expected, scoped := ctx.Value(calendarGrantKey{}).(string); scoped &&
+	if expected := PinnedCalendarGrant(ctx); expected != "" &&
 		(expected != credential.GrantRevision || credential.CheckScope == nil || credential.CheckScope(ctx) != nil) {
 		return CalendarCredential{}, ErrPermissionRequired
 	}
@@ -108,16 +115,25 @@ type googleEvent struct {
 	} `json:"reminders"`
 }
 
+func checkCalendarTransportFence(ctx context.Context) error {
+	authorize, _ := ctx.Value(calendarTransportFenceKey{}).(func(context.Context) error)
+	if authorize != nil {
+		return authorize(ctx)
+	}
+	return nil
+}
+
 func (p *GoogleCalendarProvider) request(ctx context.Context, owner, method, path string, value any, etag string) ([]byte, error) {
+	if err := checkCalendarTransportFence(ctx); err != nil {
+		return nil, err
+	}
 	write := method != http.MethodGet
 	credential, err := p.credential(ctx, owner, write)
 	if err != nil {
 		return nil, err
 	}
-	if authorize, scoped := ctx.Value(calendarDispatchKey{}).(func(context.Context) error); write && scoped {
-		if err := authorize(ctx); err != nil {
-			return nil, err
-		}
+	if err := checkCalendarTransportFence(ctx); err != nil {
+		return nil, err
 	}
 	return p.requestWithCredential(ctx, method, path, value, etag, credential.AccessToken, write)
 }
@@ -188,8 +204,14 @@ func (p *GoogleCalendarProvider) Availability(ctx context.Context, owner string,
 	if err := ValidateCalendarRange(window); err != nil {
 		return CalendarAvailability{}, err
 	}
+	if err := checkCalendarTransportFence(ctx); err != nil {
+		return CalendarAvailability{}, err
+	}
 	credential, err := p.availabilityCredential(ctx, owner)
 	if err != nil {
+		return CalendarAvailability{}, err
+	}
+	if err := checkCalendarTransportFence(ctx); err != nil {
 		return CalendarAvailability{}, err
 	}
 	data, err := p.requestWithCredential(ctx, http.MethodPost, googleAvailabilityPath, map[string]any{
@@ -293,6 +315,30 @@ func fromGoogle(value googleEvent, fallbackZone string) (CalendarEvent, error) {
 		}
 	}
 	return CalendarEvent{ID: value.ID, Title: value.Summary, Start: start, End: end, Timezone: zone, AllDay: allDay, Location: value.Location, Version: value.ETag, HasAttendees: len(value.Attendees) > 0, Recurring: value.RecurringEventID != "" || len(value.Recurrence) > 0, Private: value.ExtendedProperties.Private, ReminderMinutes: reminders, UseDefaultReminders: value.Reminders.UseDefault}, nil
+}
+
+// Read only the calendar fields needed to verify the earlier booking. This
+// adapter deliberately never requests event titles or participant metadata.
+func (p *GoogleCalendarProvider) checkCoordinationEvent(ctx context.Context, owner, eventID, operationID string, window CalendarRange) error {
+	if eventID == "" || operationID == "" {
+		return ErrInvalidArguments
+	}
+	query := url.Values{"fields": {"id,status,start,end,extendedProperties(private)"}}
+	data, err := p.request(ctx, owner, http.MethodGet, googlePath("primary", eventID)+"?"+query.Encode(), nil, "")
+	if err != nil {
+		return err
+	}
+	var event googleEvent
+	if json.Unmarshal(data, &event) != nil || event.ID != eventID || event.Status == "cancelled" ||
+		event.ExtendedProperties.Private["roamorrow_operation"] != operationID {
+		return ErrVersionConflict
+	}
+	start, end, valid := parseWindow(event.Start.DateTime, event.End.DateTime)
+	expectedStart, expectedEnd, _ := parseWindow(window.Start, window.End)
+	if !valid || !start.Equal(expectedStart) || !end.Equal(expectedEnd) {
+		return ErrVersionConflict
+	}
+	return nil
 }
 
 func (p *GoogleCalendarProvider) List(ctx context.Context, owner, calendarRef string, rangeValue CalendarRange) (CalendarPage, error) {

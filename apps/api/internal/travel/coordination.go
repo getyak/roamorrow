@@ -39,17 +39,22 @@ type coordinationSnapshot struct {
 	CapturedAt time.Time    `json:"capturedAt"`
 }
 
+type coordinationBookingRef struct {
+	ProposalID    string `json:"proposalId"`
+	GrantRevision string `json:"grantRevision"`
+}
+
 type coordination struct {
-	ID         string                  `json:"id"`
-	Owners     [2]string               `json:"owners"`
-	Range      CalendarRange           `json:"range"`
-	ExpiresAt  time.Time               `json:"expiresAt"`
-	Snapshots  [2]coordinationSnapshot `json:"snapshots"`
-	Slot       *BusyWindow             `json:"slot,omitempty"`
-	Calculated bool                    `json:"calculated"`
-	Booking    [2]string               `json:"booking"`
-	Revoked    bool                    `json:"revoked"`
-	Version    uint64                  `json:"version"`
+	ID         string                    `json:"id"`
+	Owners     [2]string                 `json:"owners"`
+	Range      CalendarRange             `json:"range"`
+	ExpiresAt  time.Time                 `json:"expiresAt"`
+	Snapshots  [2]coordinationSnapshot   `json:"snapshots"`
+	Slot       *BusyWindow               `json:"slot,omitempty"`
+	Calculated bool                      `json:"calculated"`
+	Booking    [2]coordinationBookingRef `json:"booking"`
+	Revoked    bool                      `json:"revoked"`
+	Version    uint64                    `json:"version"`
 }
 
 func parseWindow(start, end string) (time.Time, time.Time, bool) {
@@ -139,8 +144,8 @@ func (s *Service) GetCoordination(ctx context.Context, owner, id string) (Coordi
 func (s *Service) projectCoordination(ctx context.Context, store coordinationStore, owner string, entry coordination) (CoordinationStatus, error) {
 	member := entry.member(owner)
 	booking := [2]string{"pending_confirmation", "pending_confirmation"}
-	for i, proposalID := range entry.Booking {
-		if proposalID == "" {
+	for i, ref := range entry.Booking {
+		if ref.ProposalID == "" {
 			continue
 		}
 		_, op, err := s.coordinationBooking(ctx, entry, i)
@@ -205,6 +210,14 @@ func (s *Service) ShareCoordination(ctx context.Context, owner, id string) (Coor
 		return CoordinationStatus{}, ErrProposalExpired
 	}
 	member := entry.member(owner)
+	checkActive := func(checkCtx context.Context) error {
+		current, err := store.readCoordination(checkCtx, owner, id)
+		if err != nil || current.Revoked || !s.now().Before(current.ExpiresAt) {
+			return ErrPermissionRequired
+		}
+		return nil
+	}
+	ctx = context.WithValue(ctx, calendarTransportFenceKey{}, checkActive)
 	// An ordinary retry reuses the same existing consent snapshot. Recheck its
 	// provider revision before accepting it as current.
 	if entry.Snapshots[member].fresh(s.now()) {
@@ -212,7 +225,7 @@ func (s *Service) ShareCoordination(ctx context.Context, owner, id string) (Coor
 			return s.projectCoordination(ctx, store, owner, entry)
 		}
 	}
-	if entry.Booking[0] != "" || entry.Booking[1] != "" {
+	if entry.Booking[0].ProposalID != "" || entry.Booking[1].ProposalID != "" {
 		return s.resharePinnedSlot(ctx, store, calendar, owner, entry)
 	}
 	captured := s.now()
@@ -231,7 +244,7 @@ func (s *Service) ShareCoordination(ctx context.Context, owner, id string) (Coor
 		if current.Revoked || !now.Before(current.ExpiresAt) {
 			return ErrProposalExpired
 		}
-		if current.Booking[0] != "" || current.Booking[1] != "" {
+		if current.Booking[0].ProposalID != "" || current.Booking[1].ProposalID != "" {
 			return nil
 		}
 		// A retry cannot overwrite a fresher sample by the same member. It can

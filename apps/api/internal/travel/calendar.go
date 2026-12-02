@@ -20,8 +20,10 @@ func (s *Service) previewCalendar(ctx context.Context, owner string, request Cal
 		return result, ErrUnavailable
 	}
 	validSource := request.SourceKind == "draft" || request.SourceKind == "itinerary" || request.SourceKind == "binding"
+	var approvalGrant string
 	if coordination {
-		validSource = request.SourceKind == "coordination"
+		approvalGrant, _ = ctx.Value(calendarGrantKey{}).(string)
+		validSource = request.SourceKind == "coordination" && approvalGrant != ""
 	}
 	if !validKey(key) || ValidatePlan(request.Plan) != nil || request.SourceID == "" || request.SourceVersion < 1 || !validSource || request.CalendarRef == "" || len(request.CalendarRef) > 256 || len(request.Changes) < 1 || len(request.Changes) > 10 {
 		return result, ErrInvalidArguments
@@ -169,6 +171,9 @@ func (s *Service) previewCalendar(ctx context.Context, owner string, request Cal
 			}
 		}
 		current.Proposals[result.ID] = result
+		if coordination {
+			current.CoordinationGrants[result.ID] = approvalGrant
+		}
 		current.Keys["calendar_preview:"+key] = IdempotencyRecord{Hash: hash, Ref: result.ID}
 		return nil
 	})
@@ -210,6 +215,12 @@ func (s *Service) confirmCalendar(ctx context.Context, owner string, request Con
 		if proposal.Kind != "calendar" || proposal.Calendar == nil ||
 			(proposal.Calendar.SourceKind == "coordination") != (beforeDispatch != nil) {
 			return ErrUnsupported
+		}
+		if beforeDispatch != nil {
+			grant, _ := ctx.Value(calendarGrantKey{}).(string)
+			if grant == "" || state.CoordinationGrants[proposal.ID] != grant {
+				return ErrPermissionRequired
+			}
 		}
 		if proposal.OperationID != "" {
 			operation = state.Operations[proposal.OperationID]
@@ -418,6 +429,11 @@ func (s *Service) executeCalendarItem(ctx context.Context, owner, calendarRef, o
 	if err != nil {
 		return fail(err)
 	}
+	// The writer can establish their own outcome even if shared availability
+	// was revoked after dispatch. The original provider grant is still pinned.
+	if ctx.Value(calendarTransportFenceKey{}) != nil {
+		ctx = context.WithValue(ctx, calendarTransportFenceKey{}, (func(context.Context) error)(nil))
+	}
 	current, err := s.calendar.Read(ctx, owner, calendarRef, after.ID)
 	if err != nil || !sameCalendarFields(current, after) || current.Private["roamorrow_operation"] != operationID {
 		return fail(ErrUncertain)
@@ -472,9 +488,6 @@ func (s *Service) Reconcile(ctx context.Context, owner, operationID string) (Ope
 	if s.calendar == nil {
 		return op, ErrUnavailable
 	}
-	if err = s.calendar.CheckAccess(ctx, owner, false); err != nil {
-		return op, err
-	}
 	state, err := s.store.Read(ctx, owner)
 	if err != nil {
 		return op, err
@@ -482,6 +495,15 @@ func (s *Service) Reconcile(ctx context.Context, owner, operationID string) (Ope
 	proposal, ok := state.Proposals[op.ProposalID]
 	if !ok || proposal.Calendar == nil {
 		return op, ErrUnsupported
+	}
+	if proposal.Calendar.SourceKind == "coordination" {
+		grant := state.CoordinationGrants[proposal.ID]
+		if grant == "" {
+			return op, ErrPermissionRequired
+		}
+		ctx = context.WithValue(ctx, calendarGrantKey{}, grant)
+	} else if err = s.calendar.CheckAccess(ctx, owner, false); err != nil {
+		return op, err
 	}
 	// Close only items which are still undispatched under the same owner lock
 	// used by Confirm's pending -> started claim. A concurrent dispatcher that

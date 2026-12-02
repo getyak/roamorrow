@@ -47,7 +47,7 @@ func TestPostgresCalendarCoordination(t *testing.T) {
 		}
 	}
 	for _, scenario := range []string{"both_booked", "one_side_failure", "revoked", "calendar_changed", "peer_busy_before_first",
-		"authorization_renewed", "validation_interrupted"} {
+		"authorization_renewed", "validation_interrupted", "pending_grant_changed", "revoked_during_validation", "peer_event_removed"} {
 		t.Run(scenario, func(t *testing.T) {
 			testCoordinationJourney(t, store, scenario)
 		})
@@ -114,7 +114,7 @@ func testCoordinationJourney(t *testing.T, store *PostgresStore, scenario string
 	reads, writes := map[string]int{}, map[string]int{}
 	events := map[string]googleEvent{}
 	revisions := map[string]string{a: "1", b: "4"}
-	var interrupt context.CancelFunc
+	var interrupt func()
 	var interruptOnce sync.Once
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -148,7 +148,7 @@ func testCoordinationJourney(t *testing.T, store *PostgresStore, scenario string
 					busy = append(busy, map[string]string{"start": want.End, "end": req.End, "summary": privateB})
 				}
 			} else if req.Start == want.Start && req.End == want.End {
-				if scenario == "validation_interrupted" && interrupt != nil {
+				if interrupt != nil {
 					interruptOnce.Do(interrupt)
 				}
 				if owner == b && (scenario == "peer_busy_before_first" || scenario == "calendar_changed" && events[a].ID != "") {
@@ -177,6 +177,9 @@ func testCoordinationJourney(t *testing.T, store *PostgresStore, scenario string
 			events[owner] = event
 			_ = json.NewEncoder(w).Encode(event)
 		case r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/calendars/primary/events/"):
+			if fields := r.URL.Query().Get("fields"); fields != "" && fields != "id,status,start,end,extendedProperties(private)" {
+				t.Errorf("unexpected peer receipt field mask: %s", fields)
+			}
 			event, ok := events[owner]
 			if !ok || !strings.HasSuffix(r.URL.Path, "/"+event.ID) {
 				w.WriteHeader(http.StatusNotFound)
@@ -290,7 +293,27 @@ func testCoordinationJourney(t *testing.T, store *PostgresStore, scenario string
 		}
 		return
 	}
-	if scenario == "validation_interrupted" {
+	if scenario == "revoked_during_validation" {
+		mu.Lock()
+		interrupt = func() {
+			// Projecting a revoked request reads persisted statuses only.
+			req := httptest.NewRequest("DELETE", path, nil)
+			response := httptest.NewRecorder()
+			handler.ServeOwner(response, req, b)
+			if response.Code != 200 {
+				t.Errorf("revoke during first calendar read returned %d", response.Code)
+			}
+		}
+		mu.Unlock()
+		call(a, "POST", path+"/confirm-booking", confirmA, 200, &operation)
+		mu.Lock()
+		defer mu.Unlock()
+		if operation.State != "failed" || reads[b] != 1 || len(writes) != 0 {
+			t.Fatalf("revocation crossed a protected provider boundary: op=%s reads=%d writes=%d", operation.State, reads[b], len(writes))
+		}
+		return
+	}
+	if scenario == "validation_interrupted" || scenario == "pending_grant_changed" {
 		var cancel context.CancelFunc
 		requestContext, cancel = context.WithCancel(t.Context())
 		mu.Lock()
@@ -303,19 +326,37 @@ func testCoordinationJourney(t *testing.T, store *PostgresStore, scenario string
 		}
 		handler = newHTTP()
 		requestContext = t.Context()
-		draft.IdempotencyKey = "competing-request"
-		call(a, "POST", base, draft, 200, &status)
-		competing := base + "/" + status.ID
-		call(a, "POST", competing+"/share", consent, 200, &status)
-		call(b, "POST", competing+"/share", consent, 200, &status)
-		var competingPreview Proposal
-		call(a, "POST", competing+"/preview-booking", struct{}{}, 200, &competingPreview)
-		other := ConfirmRequest{ProposalID: competingPreview.ID, Digest: competingPreview.Digest, IdempotencyKey: "competing-confirm"}
-		call(a, "POST", competing+"/confirm-booking", other, 409, nil)
-		operation = Operation{}
-		call(a, "POST", path+"/confirm-booking", confirmA, 200, &operation)
-		if operation.ID != pendingID {
-			t.Fatal("resume changed the original confirmed operation")
+		if scenario == "pending_grant_changed" {
+			mu.Lock()
+			revisions[a] = "2"
+			mu.Unlock()
+			call(a, "POST", path+"/share", consent, 200, &status)
+			call(a, "POST", path+"/confirm-booking", confirmA, 403, nil)
+			var renewed Proposal
+			call(a, "POST", path+"/preview-booking", struct{}{}, 200, &renewed)
+			if renewed.ID == previewA.ID {
+				t.Fatal("grant change did not replace the old write approval")
+			}
+			confirmA = ConfirmRequest{ProposalID: renewed.ID, Digest: renewed.Digest, IdempotencyKey: "new-grant-confirm"}
+			call(a, "POST", path+"/confirm-booking", confirmA, 200, &operation)
+			if operation.ID == pendingID {
+				t.Fatal("the old confirmed operation crossed an OAuth grant change")
+			}
+		} else {
+			draft.IdempotencyKey = "competing-request"
+			call(a, "POST", base, draft, 200, &status)
+			competing := base + "/" + status.ID
+			call(a, "POST", competing+"/share", consent, 200, &status)
+			call(b, "POST", competing+"/share", consent, 200, &status)
+			var competingPreview Proposal
+			call(a, "POST", competing+"/preview-booking", struct{}{}, 200, &competingPreview)
+			other := ConfirmRequest{ProposalID: competingPreview.ID, Digest: competingPreview.Digest, IdempotencyKey: "competing-confirm"}
+			call(a, "POST", competing+"/confirm-booking", other, 409, nil)
+			operation = Operation{}
+			call(a, "POST", path+"/confirm-booking", confirmA, 200, &operation)
+			if operation.ID != pendingID {
+				t.Fatal("resume changed the original confirmed operation")
+			}
 		}
 	} else {
 		call(a, "POST", path+"/confirm-booking", confirmA, 200, &operation)
@@ -363,15 +404,26 @@ func testCoordinationJourney(t *testing.T, store *PostgresStore, scenario string
 		call(b, "POST", path+"/confirm-booking", confirmB, 404, nil)
 		confirmB = ConfirmRequest{ProposalID: renewed.ID, Digest: renewed.Digest, IdempotencyKey: "renewed-b"}
 	}
+	if scenario == "peer_event_removed" {
+		mu.Lock()
+		delete(events, a)
+		mu.Unlock()
+	}
 	call(b, "POST", path+"/confirm-booking", confirmB, 200, &operation)
 	call(b, "GET", path, nil, 200, &status)
 	mu.Lock()
 	defer mu.Unlock()
+	if scenario == "peer_event_removed" {
+		if status.YourBooking != "failed" || writes[a] != 1 || writes[b] != 0 {
+			t.Fatalf("the remaining member wrote after the first event disappeared: %+v", status)
+		}
+		return
+	}
 	if status.PeerBooking != "booked" || writes[a] != 1 || events[a].ID == "" {
 		t.Fatalf("incorrect organizer receipt or duplicate write: %+v count=%d", status, writes[a])
 	}
 	switch scenario {
-	case "both_booked", "authorization_renewed", "validation_interrupted":
+	case "both_booked", "authorization_renewed", "validation_interrupted", "pending_grant_changed":
 		if status.YourBooking != "booked" || events[b].ID == "" || events[b].ID == events[a].ID || writes[b] != 1 {
 			t.Fatalf("each owner should have one distinct verified event: %+v count=%d", status, writes[b])
 		}

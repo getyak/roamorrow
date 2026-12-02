@@ -25,6 +25,13 @@ func (s *Server) registerTravel(r *gin.Engine) {
 					scope = ScopeCalendarEventsOwned
 				}
 				environment := &toolEnv{s: s, ident: Identity{ID: owner}, forModel: true}
+				if revision := travel.PinnedCalendarGrant(ctx); revision != "" {
+					generation, err := strconv.ParseInt(revision, 10, 64)
+					if err != nil {
+						return travel.CalendarCredential{}, travel.ErrPermissionRequired
+					}
+					environment.googleGeneration = &generation
+				}
 				token, err := environment.googleReady(ctx, scope)
 				if err != nil {
 					return travel.CalendarCredential{}, travel.ErrPermissionRequired

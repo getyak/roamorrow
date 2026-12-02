@@ -21,14 +21,14 @@ func (s *Service) coordinationBookable(ctx context.Context, entry coordination) 
 }
 
 func (s *Service) coordinationBooking(ctx context.Context, entry coordination, member int) (Proposal, Operation, error) {
-	if entry.Booking[member] == "" {
+	if entry.Booking[member].ProposalID == "" {
 		return Proposal{}, Operation{}, nil
 	}
 	store, ok := s.store.(coordinationStore)
 	if !ok {
 		return Proposal{}, Operation{}, ErrUnavailable
 	}
-	proposal, operation, err := store.readCoordinationBooking(ctx, entry.Owners[member], entry.Booking[member])
+	proposal, operation, err := store.readCoordinationBooking(ctx, entry.Owners[member], entry.Booking[member].ProposalID)
 	if err != nil {
 		return Proposal{}, Operation{}, err
 	}
@@ -61,6 +61,19 @@ func recheckCoordinationSlot(ctx context.Context, calendar calendarAvailabilityP
 	return nil
 }
 
+type coordinationEvidenceProvider interface {
+	checkCoordinationEvent(context.Context, string, string, string, CalendarRange) error
+}
+
+func (s *Service) checkCoordinationReceipt(ctx context.Context, owner, revision string, op Operation, window CalendarRange) error {
+	provider, ok := s.calendar.(coordinationEvidenceProvider)
+	if !ok {
+		return ErrUnavailable
+	}
+	pinned := context.WithValue(ctx, calendarGrantKey{}, revision)
+	return provider.checkCoordinationEvent(pinned, owner, op.Items[0].EventRef, op.ID, window)
+}
+
 func (s *Service) resharePinnedSlot(ctx context.Context, store coordinationStore, calendar calendarAvailabilityProvider, owner string, entry coordination) (CoordinationStatus, error) {
 	if entry.Slot == nil {
 		return CoordinationStatus{}, ErrProposalExpired
@@ -82,14 +95,8 @@ func (s *Service) resharePinnedSlot(ctx context.Context, store coordinationStore
 	if verifiedCoordinationBooking(op) {
 		// Re-attest the original linked event without requiring the owner to
 		// remove it just to answer FreeBusy for the other member.
-		item := op.Items[0]
-		pinned := context.WithValue(ctx, calendarGrantKey{}, revision)
-		current, err := s.calendar.Read(pinned, owner, "primary", item.EventRef)
-		if err != nil {
+		if err := s.checkCoordinationReceipt(ctx, owner, revision, op, entry.bookingWindow()); err != nil {
 			return CoordinationStatus{}, err
-		}
-		if item.After == nil || !sameCalendarFields(current, *item.After) || current.Private["roamorrow_operation"] != op.ID {
-			return CoordinationStatus{}, ErrVersionConflict
 		}
 	} else if err = recheckCoordinationSlot(ctx, calendar, owner, revision, entry.bookingWindow()); err != nil {
 		return CoordinationStatus{}, err
@@ -150,18 +157,22 @@ func (s *Service) PreviewCoordinationBooking(ctx context.Context, owner, id stri
 	if err != nil {
 		return Proposal{}, err
 	}
-	if operation.ID != "" && calendarOperationPending(operation) && !s.now().Before(operation.AuthorizedTill) {
+	revision := entry.Snapshots[member].Revision
+	sameGrant := entry.Booking[member].GrantRevision == revision
+	if operation.ID != "" && calendarOperationPending(operation) && (!sameGrant || !s.now().Before(operation.AuthorizedTill)) {
 		// An expired validation checkpoint cannot dispatch. Close the
 		// definitely undispatched receipt before accepting a new approval.
 		if operation, err = s.Reconcile(ctx, owner, operation.ID); err != nil {
 			return Proposal{}, err
 		}
 	}
-	if operation.ID != "" && operation.State != "failed" || previous.ID != "" && s.now().Before(previous.ExpiresAt) && operation.ID == "" {
+	if (operation.ID != "" && operation.State != "failed") ||
+		(previous.ID != "" && s.now().Before(previous.ExpiresAt) && operation.ID == "" && sameGrant) {
 		return previous, nil
 	}
-	previewKey := "coordination:" + canonicalHash([]any{id, entry.Slot, previous.ID})
-	proposal, err := s.previewCalendar(ctx, owner, request, previewKey, true)
+	previewKey := "coordination:" + canonicalHash([]any{id, entry.Slot, previous.ID, revision})
+	pinned := context.WithValue(ctx, calendarGrantKey{}, revision)
+	proposal, err := s.previewCalendar(pinned, owner, request, previewKey, true)
 	if err != nil {
 		return Proposal{}, err
 	}
@@ -170,11 +181,12 @@ func (s *Service) PreviewCoordinationBooking(ctx context.Context, owner, id stri
 			!sameCoordinationSnapshots(*current, entry) {
 			return ErrVersionConflict
 		}
-		if current.Booking[member] != previous.ID && current.Booking[member] != proposal.ID {
+		ref := coordinationBookingRef{ProposalID: proposal.ID, GrantRevision: revision}
+		if current.Booking[member] != entry.Booking[member] && current.Booking[member] != ref {
 			return ErrVersionConflict
 		}
-		if current.Booking[member] != proposal.ID {
-			current.Booking[member] = proposal.ID
+		if current.Booking[member] != ref {
+			current.Booking[member] = ref
 			current.Version++
 		}
 		return nil
@@ -208,7 +220,7 @@ func (s *Service) ConfirmCoordinationBooking(ctx context.Context, owner, id stri
 		return Operation{}, err
 	}
 	member := entry.member(owner)
-	if request.ProposalID == "" || request.ProposalID != entry.Booking[member] {
+	if request.ProposalID == "" || request.ProposalID != entry.Booking[member].ProposalID {
 		return Operation{}, ErrNotFound
 	}
 	if !validKey(request.IdempotencyKey) {
@@ -227,18 +239,25 @@ func (s *Service) ConfirmCoordinationBooking(ctx context.Context, owner, id stri
 	if err := s.coordinationBookable(ctx, entry); err != nil {
 		return Operation{}, err
 	}
+	if entry.Booking[member].GrantRevision != entry.Snapshots[member].Revision {
+		return Operation{}, ErrPermissionRequired
+	}
 	var operation Operation
-	err = store.withCoordinationDispatch(ctx, owner, func() error {
+	err = store.withCoordinationDispatch(ctx, entry.Owners, func() error {
 		pinned := context.WithValue(ctx, calendarGrantKey{}, entry.Snapshots[member].Revision)
 		checkDispatch := func(checkCtx context.Context) error {
 			latest, err := store.readCoordination(checkCtx, owner, id)
-			if err != nil || latest.Booking[member] != proposal.ID || !sameCoordinationSnapshots(entry, latest) ||
+			if err != nil || latest.Booking[member] != entry.Booking[member] || !sameCoordinationSnapshots(entry, latest) ||
 				s.coordinationBookable(checkCtx, latest) != nil {
+				return ErrPermissionRequired
+			}
+			current, err := store.readCoordination(checkCtx, owner, id)
+			if err != nil || current.Version != latest.Version || current.state(s.now(), member) != "slot_found" {
 				return ErrPermissionRequired
 			}
 			return nil
 		}
-		pinned = context.WithValue(pinned, calendarDispatchKey{}, checkDispatch)
+		pinned = context.WithValue(pinned, calendarTransportFenceKey{}, checkDispatch)
 		var err error
 		operation, err = s.confirmCalendar(pinned, owner, request, func(ctx context.Context) error {
 			if err := checkDispatch(ctx); err != nil {
@@ -253,12 +272,15 @@ func (s *Service) ConfirmCoordinationBooking(ctx context.Context, owner, id stri
 				if err != nil {
 					return err
 				}
+				revision := current.Snapshots[i].Revision
 				if i != member && verifiedCoordinationBooking(booked) {
-					continue
+					// Verify the already-booked peer's linked event still
+					// covers the approved time before writing the other side.
+					err = s.checkCoordinationReceipt(ctx, participant, revision, booked, current.bookingWindow())
+				} else {
+					err = recheckCoordinationSlot(ctx, calendar, participant, revision, current.bookingWindow())
 				}
-				// The two explicit grants cover the exact slot in either
-				// owner's validation. Recheck each unbooked calendar.
-				if err := recheckCoordinationSlot(ctx, calendar, participant, current.Snapshots[i].Revision, current.bookingWindow()); err != nil {
+				if err != nil {
 					return err
 				}
 			}

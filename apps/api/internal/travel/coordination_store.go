@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"sort"
 )
 
 type coordinationStore interface {
@@ -12,7 +13,7 @@ type coordinationStore interface {
 	readCoordination(context.Context, string, string) (coordination, error)
 	updateCoordination(context.Context, string, string, func(*coordination) error) (coordination, error)
 	readCoordinationBooking(context.Context, string, string) (Proposal, Operation, error)
-	withCoordinationDispatch(context.Context, string, func() error) error
+	withCoordinationDispatch(context.Context, [2]string, func() error) error
 }
 
 func (s *PostgresStore) coordinationTx(ctx context.Context, owner string, perform func(*sql.Tx) error) error {
@@ -143,22 +144,24 @@ func (s *PostgresStore) readCoordinationBooking(ctx context.Context, owner, prop
 	return proposal, operation, err
 }
 
-// Serialize competing coordination writes for this owner across server
-// instances. Different owners can book independently. A busy lock returns a
-// retryable conflict before any provider call.
-func (s *PostgresStore) withCoordinationDispatch(ctx context.Context, owner string, book func() error) error {
+// Serialize dispatches that share either participating account. A competing
+// task returns a retryable conflict before it can validate stale availability.
+func (s *PostgresStore) withCoordinationDispatch(ctx context.Context, owners [2]string, book func() error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var available bool
-	if err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`,
-		"calendar-coordination:"+owner).Scan(&available); err != nil {
-		return err
-	}
-	if !available {
-		return ErrVersionConflict
+	sort.Strings(owners[:])
+	for _, owner := range owners {
+		var available bool
+		if err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`,
+			"calendar-coordination:"+owner).Scan(&available); err != nil {
+			return err
+		}
+		if !available {
+			return ErrVersionConflict
+		}
 	}
 	return book()
 }
