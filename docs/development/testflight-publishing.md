@@ -4,7 +4,11 @@ Use the [Roamorrow TestFlight release skill](../../.agents/skills/roamorrow-test
 
 Install or refresh the skill from the repository root with `python3 scripts/ios/install_release_skill.py`. The installer copies the package into `~/.local/share/roamorrow/skills/` and links it from `~/.codex/skills/` and `~/.agents/skills/`; it refuses to replace unmanaged installations.
 
-The managed Mac mini exposes these commands:
+Use the [local publisher](../operations/local-publishing.md#publish) for normal
+releases. It deploys the matching backend and refreshes the in-app update feed
+after Apple makes the build available for internal testing.
+
+The managed Mac mini also exposes these archive and recovery commands:
 
 ```bash
 ssh mac-mini '~/.local/bin/roamorrow-testflight check'
@@ -14,6 +18,10 @@ ssh mac-mini '~/.local/bin/roamorrow-testflight status --receipt /absolute/path/
 ```
 
 `check` is the default. `build` creates and verifies a signed archive and IPA without uploading. `publish` uploads the verified IPA and registers its source with an annotated version tag. Upload does not establish Apple processing or tester availability. Only use `publish` when the current request authorizes a release.
+
+After publishing through the recovery launcher or GitHub Actions, follow the
+[exact-build feed sync](../operations/local-publishing.md#in-app-testflight-update-indicator)
+on the backend host.
 
 The launcher reads owner-private `~/.config/roamorrow/testflight/release.env` and uses the named Apple key file, existing signing keychain, and separate app/widget profiles. Runtime client settings come from `ROAMORROW_APP_ENV_FILE`; server credentials must never enter this file. Shared checkouts and other projects' keychains remain untouched.
 

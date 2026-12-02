@@ -3950,3 +3950,9 @@
 "companion.nearby.conflictUnknown" = "目前无法确认营业，已排除这家店。";
 "companion.nearby.authorizing" = "正在等待定位授权…";
 "companion.nearby.resultsCount" = "地图上查到 %d 个地点。";
+
+"appUpdate.available" = "有新版本";
+"appUpdate.open.hint" = "在 TestFlight 中打开 Roamorrow";
+"appUpdate.open.failure.title" = "无法打开 TestFlight";
+"appUpdate.open.failure.message" = "请打开 TestFlight，选择 Roamorrow 进行更新。";
+"appUpdate.open.failure.dismiss" = "好";

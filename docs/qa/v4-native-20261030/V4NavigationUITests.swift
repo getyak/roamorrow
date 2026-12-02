@@ -1,7 +1,6 @@
 import XCTest
 
-/// Exercises the shipping root. The second case requires explicitly marked CI
-/// local history and real bundled IDs; neither case sends a model request.
+/// Exercises the shipping root with seeded local history and bundled IDs where needed.
 @MainActor
 final class V4NavigationUITests: XCTestCase {
     private var app: XCUIApplication!
@@ -68,6 +67,31 @@ final class V4NavigationUITests: XCTestCase {
         }
         draft.typeText(value.isEmpty ? XCUIKeyboardKey.delete.rawValue : value)
         editedDraft = true
+    }
+
+    func testTestFlightUpdateAppearsOnlyWhenAvailable() {
+        app.terminate()
+        app.launchEnvironment.removeValue(forKey: "FF_CONTINUOUS_COMPANION")
+        let baseArguments = app.launchArguments
+        let update = app.buttons["app.testFlightUpdate"]
+        app.launchArguments = baseArguments + ["-testflightUpdateFixture", "current"]
+        app.launch()
+        XCTAssertTrue(tab("now").waitForExistence(timeout: 20))
+        XCTAssertFalse(update.exists)
+        app.terminate()
+        app.launchArguments = baseArguments + ["-testflightUpdateFixture", "99999.0.0"]
+        app.launch()
+
+        XCTAssertTrue(app.descendants(matching: .any)["companion.header"].waitForExistence(timeout: 20))
+        XCTAssertTrue(update.waitForExistence(timeout: 5))
+        XCTAssertTrue(update.isHittable)
+        XCTAssertGreaterThanOrEqual(update.frame.height, 44)
+        XCTAssertEqual(update.label, "有新版本")
+        capture("testflight-update-available")
+        update.tap()
+        XCTAssertTrue(app.alerts["无法打开 TestFlight"].waitForExistence(timeout: 5))
+        app.alerts.buttons["好"].tap()
+        XCTAssertTrue(update.exists)
     }
 
     func testFourDestinationsPreserveTheUnsentDraft() throws {

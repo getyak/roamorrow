@@ -3939,3 +3939,9 @@
 "companion.nearby.conflictUnknown" = "I excluded it because I couldn’t confirm it was open.";
 "companion.nearby.authorizing" = "Waiting for location permission…";
 "companion.nearby.resultsCount" = "Maps found %d places.";
+
+"appUpdate.available" = "Update available";
+"appUpdate.open.hint" = "Opens Roamorrow in TestFlight";
+"appUpdate.open.failure.title" = "Couldn’t open TestFlight";
+"appUpdate.open.failure.message" = "Open TestFlight and choose Roamorrow to update.";
+"appUpdate.open.failure.dismiss" = "OK";
