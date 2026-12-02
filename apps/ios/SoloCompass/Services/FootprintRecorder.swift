@@ -89,6 +89,18 @@ struct FootprintEntry: Codable, Identifiable, Equatable, Sendable {
     static func startsNewSegment(elapsed: TimeInterval, distance: CLLocationDistance) -> Bool {
         elapsed > 10 * 60 || (elapsed > 0 && distance / elapsed > 175)
     }
+    func distance(to other: FootprintEntry) -> CLLocationDistance? {
+        guard let start = coordinate, let finish = other.coordinate else { return nil }
+        let from = CLLocation(latitude: start.latitude, longitude: start.longitude)
+        let to = CLLocation(latitude: finish.latitude, longitude: finish.longitude)
+        return from.distance(from: to)
+    }
+
+    func breaksRoute(from previous: FootprintEntry) -> Bool {
+        guard segment == previous.segment, let distance = distance(to: previous) else { return true }
+        return Self.startsNewSegment(elapsed: date.timeIntervalSince(previous.date), distance: distance)
+    }
+
     var date: Date { Date(timeIntervalSince1970: Double(at) / 1000) }
     var coordinate: CLLocationCoordinate2D? {
         guard let latitude, let longitude, latitude.isFinite, longitude.isFinite else { return nil }
@@ -586,6 +598,24 @@ final class FootprintDisk {
         }
     }
 
+    nonisolated static func reviewEntries(at url: URL, window: FootprintReview.Window) throws -> [FootprintEntry] {
+        try reading(at: url) { handle in
+            try read(handle, """
+                SELECT body FROM entries WHERE deleted=0 AND at<=? AND (
+                    (kind='point' AND at>=?) OR
+                    (kind='visit' AND (at>=? OR json_extract(CAST(body AS TEXT), '$.end')>?))
+                ) ORDER BY at,id
+                """) { statement in
+                sqlite3_bind_int64(statement, 1, FootprintEntry.timestamp(window.now))
+                let previousDay = window.calendar.date(byAdding: .day, value: -3, to: window.now) ?? window.dayBefore
+                let pointStart = window.calendar.startOfDay(for: previousDay)
+                sqlite3_bind_int64(statement, 2, FootprintEntry.timestamp(pointStart))
+                sqlite3_bind_int64(statement, 3, FootprintEntry.timestamp(window.recentStart))
+                sqlite3_bind_int64(statement, 4, FootprintEntry.timestamp(window.recentStart))
+            }
+        }
+    }
+
     nonisolated static func companionVisits(at url: URL, in range: Range<Int64>) throws -> [FootprintEntry] {
         try reading(at: url) { handle in
             try read(handle, """
@@ -886,6 +916,7 @@ final class FootprintRecorder: NSObject {
     private var boundOwner: String?
     private var foreground = false
     private var companionVisitAccessRevision: UInt64 = 0
+    private(set) var reviewAccessRevision: UInt64 = 0
     private var isRunning = false
     private var monitoringBackground = false
     private var retryAfter: Date?
@@ -1179,6 +1210,7 @@ final class FootprintRecorder: NSObject {
 
     private func routesDidClear() {
         companionVisitAccessRevision &+= 1
+        reviewAccessRevision &+= 1
         segment = UUID()
         lastPoint = nil
         revision += 1
@@ -1191,6 +1223,7 @@ final class FootprintRecorder: NSObject {
         let removed = try disk.clearDownloadedCopies()
         if removed > 0 {
             companionVisitAccessRevision &+= 1
+            reviewAccessRevision &+= 1
             nextCloudRead = Date().addingTimeInterval(60)
             revision += 1
         }
@@ -1214,6 +1247,14 @@ final class FootprintRecorder: NSObject {
             let entries = try FootprintDisk.history(at: url, includePhotos: includePhotos, range: range)
             return FootprintMapDay(entries: entries, allowedEntryIDs: allowedEntryIDs)
         } ?? FootprintMapDay()
+    }
+
+    func reviewHistory(now: Date, calendar: Calendar) async throws -> FootprintReview {
+        let window = FootprintReview.Window(now: now, calendar: calendar)
+        return try await readHistory { url in
+            let entries = try FootprintDisk.reviewEntries(at: url, window: window)
+            return FootprintReview(entries: entries, now: now, calendar: calendar)
+        } ?? FootprintReview(entries: [], now: now, calendar: calendar)
     }
 
     func companionVisitHistory(on day: DateInterval) async throws -> [FootprintEntry]? {

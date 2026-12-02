@@ -396,6 +396,7 @@ struct FootprintHistoryJournal: View {
     var body: some View {
         NavigationStack {
             List {
+                Section { FootprintReviewLinks() }
                 Section {
                     ForEach(Array(days.reversed())) { day in
                         NavigationLink {
