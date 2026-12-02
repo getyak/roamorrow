@@ -112,7 +112,7 @@ async function withTaskTeam() {
     const direct = await request('/api/chats', { kind: 'direct', memberIds: [first.id], clientId: 'calendar-direct' });
     assert.equal(direct.status, 201);
     const team = await request('/api/chats/' + direct.body.id + '/task-team', {
-      title: '双账号日历协调', text: '查看共同空闲的半小时及双方回执', clientId: 'calendar-team',
+      title: '双账号日历协调', text: '让我们的 Agent 找下周共同空闲的 30 分钟，并安排日程。', clientId: 'calendar-team',
       steps: [
         { contactId: first.id, instruction: '读取发起方确认回执', expectedIdentity: first.taskTeamIdentity },
         { contactId: second.id, instruction: '根据前序结果核对双方安排', expectedIdentity: second.taskTeamIdentity, sharePrevious: true },

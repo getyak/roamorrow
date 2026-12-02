@@ -94,8 +94,14 @@ func verifyCalendarAgentHandoff(t *testing.T, store *PostgresStore, failPeer boo
 			t.Fatal(err)
 		}
 	}
-	start := time.Now().UTC().Add(26 * time.Hour).Truncate(time.Minute)
-	window := travel.CalendarRange{Start: start.Format(time.RFC3339), End: start.Add(2 * time.Hour).Format(time.RFC3339), Timezone: "Asia/Singapore"}
+	zone, err := time.LoadLocation("Asia/Singapore")
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := time.Now().In(zone)
+	untilNextMonday := (int(time.Monday)-int(local.Weekday())+6)%7 + 1
+	start := time.Date(local.Year(), local.Month(), local.Day()+untilNextMonday, 9, 0, 0, 0, zone).UTC()
+	window := travel.CalendarRange{Start: start.Format(time.RFC3339), End: start.Add(2 * time.Hour).Format(time.RFC3339), Timezone: zone.String()}
 	slot := travel.BusyWindow{Start: start.Add(45 * time.Minute).Format(time.RFC3339), End: start.Add(75 * time.Minute).Format(time.RFC3339)}
 	const private = "PRIVATE APPOINTMENT TITLE sentinel"
 	type event struct {
