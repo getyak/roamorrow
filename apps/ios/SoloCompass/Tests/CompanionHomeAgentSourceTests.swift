@@ -449,6 +449,39 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
         XCTAssertTrue(fixture.store.entries.last?.text.contains(NSLocalizedString("companion.nearby.noVerifiedMatches", comment: "")) == true)
     }
 
+    func testExplicitLocationCanFindVenueOptionsWithoutPlanningARoute() async throws {
+        let fixture = EvaluationFixture()
+        defer { fixture.cleanUp() }
+        fixture.agent.messageSender = { _, _ in
+            XCTFail("A venue-only request should use the deterministic recommendation path")
+            return .init(content: nil, toolCalls: [])
+        }
+        fixture.agent.routeFromCurrentLocation = { _, _, _ in
+            XCTFail("Using the current location to find venues should not request a route")
+            return .init(status: .routeUnavailable)
+        }
+        fixture.router.searchNearbyPlaces = { query, origin, _ in
+            XCTAssertEqual(origin.latitude, EvaluationFixture.current.latitude)
+            return query == "restaurants"
+                ? [Self.venue(1543, "Canal Kitchen")]
+                : [Self.venue(1544, "Station Cafe", amenity: "cafe")]
+        }
+
+        await fixture.store.send(text: "用当前位置找个适合一个人吃饭的地方")
+        let dining = try XCTUnwrap(fixture.store.entries.last)
+        XCTAssertEqual(dining.mapPlaceIDs, ["exp_osm_1543"])
+        XCTAssertNil(dining.nearbyRouteCard)
+        XCTAssertTrue(dining.text.contains(NSLocalizedString("companion.nearby.soloUnverified", comment: "")))
+
+        fixture.store.nextTurnUsesCurrentLocation = true
+        await fixture.store.send(text: "找适合办公的咖啡馆")
+        let work = try XCTUnwrap(fixture.store.entries.last)
+        XCTAssertEqual(work.mapPlaceIDs, ["exp_osm_1544"])
+        XCTAssertNil(work.nearbyRouteCard)
+        XCTAssertTrue(work.text.contains(NSLocalizedString("companion.nearby.workUnverified", comment: "")))
+        XCTAssertEqual(try fixture.checkpoints().map(\.name), ["search_places"])
+    }
+
     func testFailedRouteDoesNotPresentAnEstimatedArrival() async {
         let fixture = EvaluationFixture()
         defer { fixture.cleanUp() }
