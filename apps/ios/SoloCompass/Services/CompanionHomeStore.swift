@@ -44,10 +44,13 @@ final class CompanionHomeStore: AgentExecutionJournal {
     private(set) var invites: [CompanionHomeInvite] = [] { didSet { if !isLoading { rebuildTimeline() } } }
     private(set) var experienceService: ExperienceService?
 
-    private(set) var agentSession = AgentSessionDescriptor(id: UUID().uuidString, scope: "global")
+    private(set) var agentSession: AgentSessionDescriptor
     @ObservationIgnored private let memory: any AgentMemoryProviding
-    @ObservationIgnored private let isCurrentAccount: () -> Bool
-    var isTranscriptAccountCurrent: Bool { isCurrentAccount() }
+    @ObservationIgnored private let scope: TravelScope?
+    @ObservationIgnored private let currentScope: @MainActor () -> TravelScope?
+    @ObservationIgnored private let memoryScope: String
+
+    var hasScopeAuthority: Bool { scope == nil || scope == currentScope() }
 
     @ObservationIgnored private var transcribeAudio: (@MainActor (CompanionMediaAttachment) async throws -> String)?
     @ObservationIgnored private var agent: (any CompanionHomeResponding)?
@@ -59,11 +62,15 @@ final class CompanionHomeStore: AgentExecutionJournal {
     @ObservationIgnored private var nearbyRouteAttempt: UUID?
     @ObservationIgnored private var activeID: UUID?
     @ObservationIgnored private var activeAttemptID: UUID?
+    @ObservationIgnored private var admittedMemoryResetAt: Date?
+    @ObservationIgnored private var activeNearbyLocationConsent: Bool?
     @ObservationIgnored private var isLoading = true
     @ObservationIgnored private var url: URL
     @ObservationIgnored private let originalURL: URL
     @ObservationIgnored private var storageBlocked = false
     @ObservationIgnored private var stagingToolResult = false
+    @ObservationIgnored private var reminderSyncEnabled = false
+    @ObservationIgnored private var reminderReceipts: [UUID: (item: CompanionHomeCommitment, task: Task<CompanionReminderStatus, Never>)] = [:]
     @ObservationIgnored private let snapshotWriter: CompanionSnapshotWriter
     @ObservationIgnored private let historyEncoder: CompanionHistoryEncoder
     @ObservationIgnored private var durableAttachmentIDs: Set<UUID> = []
@@ -130,23 +137,58 @@ final class CompanionHomeStore: AgentExecutionJournal {
         var consumedDraftRevision: UInt64?
     }
 
+    private static var deviceStorageURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Roamorrow/CompanionHome/v1.json")
+    }
+
+    private static func accountStorageURL(_ ownerReference: String, relativeTo deviceURL: URL) -> URL {
+        deviceURL.deletingLastPathComponent().appendingPathComponent("accounts", isDirectory: true)
+            .appendingPathComponent(ownerReference, isDirectory: true).appendingPathComponent(deviceURL.lastPathComponent)
+    }
+
+    static func forgetAccountMemory(in scope: TravelScope) -> Bool {
+        guard scope.isAccount else { return true }
+        let memoryURL = accountStorageURL(scope.reference, relativeTo: deviceStorageURL).appendingPathExtension("memory.json")
+        guard FileManager.default.fileExists(atPath: memoryURL.path) else { return true }
+        return DeviceAgentMemoryStore(fileURL: memoryURL, accountScope: scope.reference).forgetAll()
+    }
+
     init(url: URL? = nil, memory: (any AgentMemoryProviding)? = nil,
          snapshotWriter: CompanionSnapshotWriter? = nil, historyEncoder: CompanionHistoryEncoder? = nil,
-         transcriptScope: AgentTranscriptScope = .init(owner: nil), isCurrentAccount: @escaping () -> Bool = { true }) {
-        self.isCurrentAccount = isCurrentAccount
+         scope: TravelScope? = nil, currentScope: @escaping @MainActor () -> TravelScope? = { nil }) {
         self.snapshotWriter = snapshotWriter ?? CompanionSnapshotWriter()
         self.historyEncoder = historyEncoder ?? CompanionHistoryEncoder()
-        let unownedURL = url ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Roamorrow/CompanionHome/v1.json")
-        let snapshotURL = transcriptScope.companionSnapshotURL(unowned: unownedURL)
+        let admitted = scope == nil || scope == currentScope()
+        self.scope = scope
+        self.currentScope = admitted ? currentScope : { nil }
+        let legacyURL = url ?? Self.deviceStorageURL
+        let ownerReference = scope.flatMap { $0.isAccount ? $0.reference : nil }
+        let previousURL = ownerReference.map { Self.accountStorageURL($0, relativeTo: legacyURL) } ?? legacyURL
+        let storageURL: URL
+        if let scope, scope.isAccount, let owner = UUID(uuidString: scope.owner), url == nil {
+            let publishedURL = AgentTranscriptScope(owner: owner).companionSnapshotURL(unowned: legacyURL)
+            storageURL = !FileManager.default.fileExists(atPath: publishedURL.deletingLastPathComponent().path)
+                && FileManager.default.fileExists(atPath: previousURL.deletingLastPathComponent().path)
+                ? previousURL : publishedURL
+        } else {
+            storageURL = previousURL
+        }
+        let memoryScope = url == nil ? "global" : ownerReference ?? "global"
+        self.memoryScope = memoryScope
+        self.agentSession = .init(id: UUID().uuidString, scope: memoryScope)
         if let memory { self.memory = memory }
-        else if url != nil { self.memory = DeviceAgentMemoryStore(fileURL: snapshotURL.appendingPathExtension("memory.json")) }
+        else if admitted, url != nil {
+            self.memory = DeviceAgentMemoryStore(fileURL: storageURL.appendingPathExtension("memory.json"), accountScope: ownerReference)
+        }
         else { self.memory = DeviceAgentMemoryStore.shared }
-        self.url = snapshotURL
-        self.originalURL = self.url
-        load()
-        loadDraft()
-        loadOutbox()
+        self.url = storageURL
+        self.originalURL = storageURL
+        if admitted {
+            load()
+            loadDraft()
+            loadOutbox()
+        }
         isLoading = false
         rebuildTimeline()
     }
@@ -154,10 +196,12 @@ final class CompanionHomeStore: AgentExecutionJournal {
     /// Call once from the app's existing service graph. Optional router is the same
     /// instance owned by the map, so tools resolve actual visible Experience data.
     func configure(aiService: AIService, experienceService: ExperienceService) {
+        guard hasScopeAuthority else { return }
         self.experienceService = experienceService
         let production = CompanionHomeAgent(aiService: aiService, experienceService: experienceService)
         production.journalStore = self
         production.memory = memory
+        production.scopeIsCurrent = { [weak self] in self?.hasTurnAuthority == true }
         production.searchArea = searchAreaProvider
         production.activeCommitments = { [weak self] in self?.activeCommitments ?? [] }
         production.requestNearbyPermission = CompanionHomeAgent.authorizeChatLocation
@@ -165,6 +209,10 @@ final class CompanionHomeStore: AgentExecutionJournal {
         production.cancelPendingNearbyFix = { LocationService.shared.cancelChatForegroundFix() }
         productionAgent = production
         agent = production
+        if !reminderSyncEnabled {
+            reminderSyncEnabled = true
+            Task { [weak self] in await self?.restoreReminders() }
+        }
     }
 
     @discardableResult
@@ -175,11 +223,19 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     func researchAdmission(for inputID: UUID) -> UUID? {
-        isCurrentAccount() && activeID == inputID && isWorking ? activeAttemptID : nil
+        guard hasTurnAuthority, activeID == inputID, isWorking,
+              let input = entries.first(where: { $0.id == inputID && $0.role == .user }),
+              memory.permitsRead(for: agentSession, admittedAt: input.memoryEpoch) else { return nil }
+        return activeAttemptID
+    }
+
+    func savedDialogue(id: UUID) -> AgentMemoryRecall? {
+        guard hasScopeAuthority else { return nil }
+        return memory.context(for: agentSession).records.first { $0.identity.turnID == id }
     }
 
     func retainResearchCard(_ reference: TravelResearchReference, replyTo inputID: UUID, admission: UUID) async -> Bool {
-        guard isCurrentAccount(), activeID == inputID, activeAttemptID == admission, isWorking,
+        guard researchAdmission(for: inputID) == admission,
               let index = entries.firstIndex(where: { $0.id == inputID && $0.role == .user }) else { return false }
         let neutral = NSLocalizedString("travel.chat.retained", value: "研究任务已保留，可在卡片中查看进展和修改草稿。", comment: "Scoped research summary")
         if let response = entries.firstIndex(where: { $0.replyToID == inputID }) {
@@ -188,7 +244,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
         } else {
             entries.insert(.init(role: .companion, text: neutral, status: .delivered, researchReference: reference, replyToID: inputID), at: index + 1)
         }
-        return await persistAsynchronously()
+        let saved = await persistAsynchronously()
+        return saved && researchAdmission(for: inputID) == admission
     }
 
     func configureResearch(responder: @escaping ([CompanionHomeEntry], CompanionHomeSearchArea?) async throws -> TravelResearchReference?, forget: @escaping () throws -> Void) {
@@ -200,8 +257,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
         productionAgent?.toolRouter = toolRouter
     }
 
-    func invalidateForegroundNearbySearch() {
-        (agent as? CompanionHomeAgent)?.invalidateForegroundNearbySearch()
+    func invalidateForegroundNearbySearch(preservingGrant: Bool = false) {
+        (agent as? CompanionHomeAgent)?.invalidateForegroundNearbySearch(preservingGrant: preservingGrant)
         if nearbyRouteAttempt != nil { cancelNearbyReplan() }
     }
 
@@ -219,7 +276,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     func replanNearbyRoute(turnID: UUID, placeID: String) async {
-        guard !isWorking, let agent = agent as? CompanionHomeAgent,
+        guard hasScopeAuthority, !isWorking, let agent = agent as? CompanionHomeAgent,
               let reply = nearbyReply(for: turnID), var card = reply.nearbyRouteCard,
               card.candidates.contains(where: { $0.id == placeID }) else { return }
         if card.selectedPlaceID == placeID, card.phase == .ready, nearbyRouteAttempt == nil { return }
@@ -235,8 +292,9 @@ final class CompanionHomeStore: AgentExecutionJournal {
         let task = Task { [weak self] in
             _ = await previous?.result
             try Task.checkCancellation()
+            guard self?.hasScopeAuthority == true else { throw CancellationError() }
             return try await agent.replanNearbyRoute(turnID: turnID, placeID: placeID, mode: mode) {
-                guard let self, self.nearbyRouteAttempt == attempt, self.agentSession == session,
+                guard let self, self.hasScopeAuthority, self.nearbyRouteAttempt == attempt, self.agentSession == session,
                       var locating = self.liveNearbyCard else { return }
                 locating.phase = .routing
                 self.consumeNearbyActivity(.init(locating))
@@ -255,7 +313,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         } catch {
             card.phase = .routeUnavailable
         }
-        guard nearbyRouteAttempt == attempt, agentSession == session else { return }
+        guard hasScopeAuthority, nearbyRouteAttempt == attempt, agentSession == session else { return }
         nearbyRouteAttempt = nil
         nearbyRouteTask = nil
         if let index = entries.firstIndex(where: { $0.id == reply.id }) {
@@ -281,11 +339,13 @@ final class CompanionHomeStore: AgentExecutionJournal {
 
     /// Injection seam; does not create a second production credential path.
     func configure(agent: any CompanionHomeResponding) {
+        guard hasScopeAuthority else { return }
         self.agent = agent
         if let companion = agent as? CompanionHomeAgent {
             companion.searchArea = searchAreaProvider
             companion.journalStore = self
             companion.memory = memory
+            companion.scopeIsCurrent = { [weak self] in self?.hasTurnAuthority == true }
         }
     }
 
@@ -525,10 +585,139 @@ final class CompanionHomeStore: AgentExecutionJournal {
         await submit(text: text, attachments: [], quote: nil, consumesDraft: text == composerDraft)
     }
 
+    private var nearbyFollowUpTurnID: UUID? {
+        guard let latest = entries.last(where: { $0.role == .user }) else { return nil }
+        if latest.nearbyRequest?.state.isPending == true { return latest.id }
+        guard latest.id == activeID, latest.nearbyRequest == nil, latest.quotedMessage == nil else { return nil }
+        let text = CompanionHomeAgent.locationIntentText(latest)
+        if latest.usesCurrentLocation == true || CompanionNearbySearch.requestsTurnLocation(text)
+            || (latest.searchArea == nil && latest.placeScope == nil && CompanionNearbySearch.requestsCurrentLocation(text)) {
+            return latest.id
+        }
+        return nil
+    }
+
+    func acceptsNearbyFollowUp(_ text: String) -> Bool {
+        guard nearbyFollowUpTurnID != nil else { return false }
+        return CompanionNearbySearch.Request.isCancellation(text) || CompanionNearbySearch.Request.isRevision(text)
+            || CompanionNearbySearch.Request.namedArea(in: text) != nil
+    }
+
+    func provideNearbyLocation(turnID: UUID) async {
+        guard !isWorking, let request = nearbyRequest(for: turnID),
+              [.consent, .needsFix, .needsAccuracy].contains(request.state) else { return }
+        invalidateForegroundNearbySearch(preservingGrant: true)
+        await run(id: turnID, nearbyLocationConsent: true)
+    }
+
+    func chooseNearbyManualArea(turnID: UUID) {
+        guard !isWorking else { return }
+        _ = editPendingNearbyRequest(turnID: turnID) {
+            $0.state = .manual
+            $0.notice = nil
+            $0.manualArea = nil
+        }
+    }
+
+    func submitNearbyManualArea(_ raw: String, turnID: UUID, consumingDraft draft: String? = nil) async {
+        let area = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !area.isEmpty, area.count <= 120,
+              !(activeID == turnID && nearbyRequest(for: turnID)?.manualArea == area),
+              editPendingNearbyRequest(turnID: turnID, allowActive: true, { request in
+                  request.state = .manual
+                  request.manualArea = area
+                  request.notice = nil
+                  request.attemptID = UUID()
+              }) else { return }
+        consumeNearbyDraft(draft)
+        await continueUpdatedNearbyRequest(turnID: turnID)
+    }
+
+    @discardableResult
+    func cancelNearbyRequest(turnID: UUID) -> Bool {
+        let ownsActiveSearch = activeID == turnID && nearbyFollowUpTurnID == turnID
+        let persisted = editPendingNearbyRequest(turnID: turnID, allowActive: true, {
+            $0.state = .cancelled
+            $0.notice = nil
+        })
+        if ownsActiveSearch { cancel() }
+        return persisted || ownsActiveSearch
+    }
+
+    func nearbyRequest(for turnID: UUID) -> CompanionNearbySearch.Request? {
+        entries.first(where: { $0.id == turnID && $0.role == .user })?.nearbyRequest
+    }
+
+    @discardableResult
+    private func editPendingNearbyRequest(turnID: UUID, allowActive: Bool = false,
+        _ edit: (inout CompanionNearbySearch.Request) -> Void) -> Bool {
+        guard let index = entries.firstIndex(where: { $0.id == turnID && $0.role == .user }) else { return false }
+        let previous = entries[index].nearbyRequest
+        let canEditActive = allowActive && activeID == turnID && nearbyFollowUpTurnID == turnID
+        guard previous?.state.isPending == true || (previous == nil && canEditActive) else { return false }
+        var request = previous ?? .init(state: .consent)
+        edit(&request)
+        let journalKey = turnID.uuidString
+        let previousJournal = toolJournals[journalKey]
+        if request.attemptID != previous?.attemptID {
+            // Retire the previous search and route when the user revises this task.
+            // Their receipts belong to the previous requirements, and late results
+            // cannot write back once those call identities leave the journal.
+            toolJournals[journalKey] = previousJournal?.filter { batch in
+                !batch.calls.allSatisfy { $0.name == "search_places" || $0.name == CompanionCurrentLocationRoute.tool.name }
+            }
+        }
+        entries[index].nearbyRequest = request
+        guard persist() else {
+            entries[index].nearbyRequest = previous
+            toolJournals[journalKey] = previousJournal
+            return false
+        }
+        return true
+    }
+
+    private func continueUpdatedNearbyRequest(turnID: UUID) async {
+        if activeID == turnID {
+            let previous = activeTask
+            let consent = activeNearbyLocationConsent
+            previous?.cancel()
+            invalidateForegroundNearbySearch(preservingGrant: true)
+            await run(id: turnID, nearbyLocationConsent: consent, interruptedNearby: previous)
+        } else if !isWorking, nearbyRequest(for: turnID)?.manualArea != nil {
+            invalidateForegroundNearbySearch(preservingGrant: true)
+            await run(id: turnID, nearbyLocationConsent: false)
+        }
+    }
+
+    private func consumeNearbyDraft(_ draft: String?) {
+        if let draft, composerDraft == draft { composerDraft = "" }
+    }
+
+    private func applyNearbyFollowUp(_ text: String, to turnID: UUID, consumesDraft: Bool) async {
+        let draft = consumesDraft ? text : nil
+        if CompanionNearbySearch.Request.isCancellation(text) {
+            if cancelNearbyRequest(turnID: turnID) { consumeNearbyDraft(draft) }
+        } else if let area = CompanionNearbySearch.Request.namedArea(in: text) {
+            await submitNearbyManualArea(area, turnID: turnID, consumingDraft: draft)
+        } else if (nearbyRequest(for: turnID)?.amendments.count ?? 0) < 8,
+                  nearbyRequest(for: turnID)?.amendments.last != text,
+                  editPendingNearbyRequest(turnID: turnID, allowActive: true, { request in
+                      request.amendments.append(String(text.prefix(500)))
+                      request.attemptID = UUID()
+                  }) {
+            consumeNearbyDraft(draft)
+            await continueUpdatedNearbyRequest(turnID: turnID)
+        }
+    }
+
     private func submit(text: String, attachments: [CompanionMediaAttachment], quote: CompanionQuotedMessage?,
                         consumesDraft: Bool, retryingLocationFor original: CompanionHomeEntry? = nil) async {
-        guard isCurrentAccount(), !isWorking,
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty else { return }
+        guard hasScopeAuthority else { return }
+        if original == nil, attachments.isEmpty, quote == nil, acceptsNearbyFollowUp(text), let turnID = nearbyFollowUpTurnID {
+            await applyNearbyFollowUp(text, to: turnID, consumesDraft: consumesDraft)
+            return
+        }
+        guard !isWorking, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty else { return }
         guard attachments.allSatisfy(\.isValid) else { return }
         let entry = CompanionHomeEntry(
             role: .user, text: text, researchReference: original == nil ? nextTurnResearchReference : nil,
@@ -561,7 +750,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         isWorking = true
         activity = .working(entry.id)
         let saved = await persistAsynchronously()
-        guard isCurrentAccount(), pendingAdmissionID == admissionID, agentSession == session else { return }
+        guard hasScopeAuthority, pendingAdmissionID == admissionID, agentSession == session else { return }
         pendingAdmissionID = nil
         isWorking = false
         guard saved else {
@@ -577,7 +766,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     func retry(id: UUID) async {
-        guard isCurrentAccount(), !isWorking, let entry = entries.first(where: { $0.id == id }), entry.role == .user,
+        guard hasScopeAuthority, !isWorking, let entry = entries.first(where: { $0.id == id }), entry.role == .user,
               entry.status == .failed || entry.status == .queued else { return }
         // A received reply may still be waiting for its final local save. Preserve
         // that exact response and its tool receipts rather than regenerating it.
@@ -600,9 +789,9 @@ final class CompanionHomeStore: AgentExecutionJournal {
     func retryLocation(replyID: UUID) async {
         guard !isWorking, let reply = entries.first(where: { $0.id == replyID && $0.locationProblem != nil }),
               let input = entries.first(where: { $0.id == reply.replyToID && $0.role == .user }) else { return }
-        invalidateForegroundNearbySearch()
+        invalidateForegroundNearbySearch(preservingGrant: true)
         if toolJournal(for: input.id).isEmpty {
-            await run(id: input.id)
+            await run(id: input.id, nearbyLocationConsent: true)
         } else {
             await submit(text: input.text, attachments: input.attachments ?? [], quote: input.quotedMessage,
                          consumesDraft: false, retryingLocationFor: input)
@@ -619,6 +808,19 @@ final class CompanionHomeStore: AgentExecutionJournal {
 
     func cancelVoiceTranscription() {
         if !pendingVoiceIDs.isEmpty { cancel() }
+    }
+
+    func retireScopeIfNeeded() {
+        guard let scope, !hasScopeAuthority else { return }
+        cancel()
+        reminderReceipts.removeAll()
+        guard scope.owner != currentScope()?.owner else { return }
+        // Keep the durable intent. Signing in again restores pending reminders
+        // through the same serial OS queue.
+        let activeScope = currentScope
+        for item in commitments {
+            NotificationService.shared.removeCompanionReminder(item.id) { activeScope()?.owner != scope.owner }
+        }
     }
 
     func cancel() {
@@ -639,10 +841,17 @@ final class CompanionHomeStore: AgentExecutionJournal {
         activeTask?.cancel()
         activeTask = nil
         if let id = activeID, let index = entries.firstIndex(where: { $0.id == id }) {
-            entries[index].status = .failed
+            if entries[index].nearbyRequest?.state.isPending == true || nearbyFollowUpTurnID == id {
+                var request = entries[index].nearbyRequest ?? .init(state: .cancelled)
+                request.state = .cancelled
+                request.notice = nil
+                entries[index].nearbyRequest = request
+            }
+            entries[index].status = entries[index].nearbyRequest?.state == .cancelled ? .delivered : .failed
         }
         activeID = nil
         activeAttemptID = nil
+        activeNearbyLocationConsent = nil
         isWorking = false
         activity = .idle
         persist()
@@ -703,11 +912,17 @@ final class CompanionHomeStore: AgentExecutionJournal {
         commitments[index].status = status
         commitments[index].updatedAt = Date()
         guard persist() else { commitments = previous; return false }
+        if !stagingToolResult, reminderSyncEnabled, commitments[index].reminderEnabled == true {
+            reminderReceipts[id] = nil
+            NotificationService.shared.removeCompanionReminder(id)
+        }
         return true
     }
 
-    /// One bounded, local function call; no contacts, notification or transport effects.
-    func manageFollowUp(_ request: CompanionHomeFollowUpRequest, originEntryID: UUID) -> CompanionHomeFollowUpResult {
+    /// The local mutation and receipt commit together. The OS schedule is checked
+    /// separately before a reply can claim that a notification was scheduled.
+    func manageFollowUp(_ request: CompanionHomeFollowUpRequest, originEntryID: UUID,
+                        reminderInstruction: String? = nil, now: Date = Date()) -> CompanionHomeFollowUpResult {
         let previous = commitments
         let id: UUID
         switch request.action {
@@ -721,19 +936,57 @@ final class CompanionHomeStore: AgentExecutionJournal {
             guard commitments.count < 500, activeCommitments.count < 50 else {
                 return .init(success: false, error: "local_item_limit")
             }
-            let commitment = CompanionHomeCommitment(title: title, note: request.note ?? "", dueAt: request.dueAt, originEntryID: originEntryID)
+            let remind = Self.explicitReminderRequest(reminderInstruction)
+            if remind, request.dueAt.map({ $0 > now }) != true {
+                return .init(success: false, error: "reminder_needs_future_time")
+            }
+            let commitment = CompanionHomeCommitment(title: title, note: request.note ?? "", dueAt: request.dueAt,
+                reminderEnabled: remind ? true : nil, reminderOffsetSeconds: remind ? request.dueOffsetSeconds : nil,
+                originEntryID: originEntryID)
             commitments.append(commitment)
             id = commitment.id
         case .update:
             guard let target = request.id, let index = commitments.firstIndex(where: { $0.id == target }),
                   commitments[index].status == .active else { return .init(success: false, error: "active_id_required") }
+            var item = commitments[index]
+            let isReminder = item.reminderEnabled == true
+            let clockEdit = isReminder ? Self.reminderClockEdit(reminderInstruction, item: item) : nil
+            if isReminder, !permitsReminderChange(.update, target: target, text: reminderInstruction, clockOnly: clockEdit != nil) {
+                return .init(success: false, error: "explicit_reminder_change_required")
+            }
+            if let edit = clockEdit {
+                guard let due = edit.date, due > now else {
+                    return .init(success: false, error: "reminder_needs_future_time")
+                }
+                // A clock-only instruction does not change the original date, zone or title.
+                item.dueAt = due
+            } else {
+                if isReminder, let due = request.dueAt, due <= now {
+                    return .init(success: false, error: "reminder_needs_future_time")
+                }
+                let timeOnly = isReminder && reminderInstruction.map { text in
+                    Self.matchesReminderCommand(text, action: .update, title: item.title, timeOnly: true) ||
+                        Self.matchesReminderCommand(text, action: .update, timeOnly: true)
+                } == true
+                if timeOnly, request.dueAt == nil { return .init(success: false, error: "reminder_time_required") }
+                if !timeOnly {
+                    if let title = request.title { item.title = title }
+                    if let note = request.note { item.note = note }
+                }
+                if request.hasDueAt {
+                    item.dueAt = request.dueAt
+                    if isReminder { item.reminderOffsetSeconds = request.dueOffsetSeconds }
+                }
+            }
             id = target
-            if let title = request.title { commitments[index].title = title }
-            if let note = request.note { commitments[index].note = note }
-            if request.hasDueAt { commitments[index].dueAt = request.dueAt }
-            commitments[index].updatedAt = Date()
+            item.updatedAt = now
+            commitments[index] = item
         case .complete, .cancel:
             guard let target = request.id else { return .init(success: false, error: "id_required") }
+            if commitments.first(where: { $0.id == target })?.reminderEnabled == true,
+               !permitsReminderChange(request.action, target: target, text: reminderInstruction) {
+                return .init(success: false, error: "explicit_reminder_change_required")
+            }
             let success = request.action == .complete ? completeCommitment(id: target) : cancelCommitment(id: target)
             return .init(success: success, commitment: success ? commitments.first { $0.id == target } : nil,
                          error: success ? nil : "not_saved_or_invalid_status")
@@ -742,11 +995,153 @@ final class CompanionHomeStore: AgentExecutionJournal {
             commitments = previous
             return .init(success: false, error: "not_saved")
         }
-        return .init(success: true, commitment: commitments.first { $0.id == id })
+        let saved = commitments.first { $0.id == id }
+        if !stagingToolResult, let saved { prepareReminderReceipt(saved) }
+        return .init(success: true, commitment: saved)
+    }
+
+    private static func explicitReminderRequest(_ text: String?) -> Bool {
+        let pattern = #"^(?:(?:请|帮我|麻烦|please)\s*)?(?:(?:今天|今晚|明天|后天|早上|上午|中午|下午|晚上|周|星期|下周|[0-9０-９]|today\b|tomorrow\b|on\b|at\b)[^\r\n。！？.!?]{0,40})?(?:提醒我|remind me\b)"#
+        return text?.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    private func permitsReminderChange(_ action: CompanionHomeFollowUpRequest.Action, target: UUID,
+                                       text: String?, clockOnly: Bool = false) -> Bool {
+        guard let text else { return false }
+        let reminders = activeCommitments.filter { $0.reminderEnabled == true }
+        if clockOnly { return reminders.count == 1 && reminders.first?.id == target }
+
+        let named = reminders.filter { Self.matchesReminderCommand(text, action: action, title: $0.title) }
+        if !named.isEmpty { return named.count == 1 && named.first?.id == target }
+        return reminders.count == 1 && reminders.first?.id == target &&
+            Self.matchesReminderCommand(text, action: action)
+    }
+
+    private static func matchesReminderCommand(_ text: String, action: CompanionHomeFollowUpRequest.Action,
+                                               title: String? = nil, timeOnly: Bool = false) -> Bool {
+        let reminder = "(?:提醒|闹钟)"
+        let article = #"(?:(?:the|my|this|that)\s+)?"#
+        let chinese: String
+        let english: String
+        if let title {
+            let escaped = NSRegularExpression.escapedPattern(for: title)
+            let name = #"["'“‘「]?\#(escaped)["'”’」]?"#
+            chinese = #"(?:\#(name)(?:的)?\#(reminder)|\#(reminder)(?:我)?\s*[：:]?\s*\#(name))"#
+            english = #"\#(article)(?:\#(name)\s+reminder|reminder\s+(?:for|to|named)\s+\#(name))"#
+        } else {
+            chinese = "(?:(?:这个|这条|该|我的)?\(reminder))"
+            english = article + "reminder"
+        }
+
+        let chineseCommand: String
+        let englishCommand: String
+        switch action {
+        case .create: return false
+        case .cancel:
+            chineseCommand = #"(?:取消|删除)\s*\#(chinese)"#
+            englishCommand = #"(?:cancel|delete|remove)\s+\#(english)"#
+        case .complete:
+            chineseCommand = #"完成\s*\#(chinese)|(?:把|将)\s*\#(chinese)\s*标(?:记)?为完成"#
+            englishCommand = #"(?:complete|finish)\s+\#(english)|mark\s+\#(english)\s+(?:as\s+)?(?:done|complete)"#
+        case .update:
+            let value = #"[^ \t\r\n。！？.!?][^\r\n。！？!?]{0,119}"#
+            let chineseField = timeOnly ? "的?时间" : "(?:的?(?:时间|标题|备注))?"
+            let englishField = timeOnly ? #"(?:['’]s)?\s+time"# : #"(?:(?:['’]s)?\s+(?:time|title|note))?"#
+            chineseCommand = #"(?:把|将)\s*\#(chinese)\#(chineseField)\s*(?:改成|改为|改到|重新设为)\s*\#(value)"#
+            englishCommand = #"(?:change|move|reschedule)\s+\#(english)\#(englishField)\s+to\s+\#(value)"#
+        }
+        let pattern = #"^(?:(?:请|帮我|麻烦|please)\s*)?(?:\#(chineseCommand)|\#(englishCommand))[。！？.!?]?$"#
+        return text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    private struct ReminderClockEdit {
+        var date: Date?
+    }
+
+    private static func reminderClockEdit(_ text: String?, item: CompanionHomeCommitment) -> ReminderClockEdit? {
+        let pattern = #"^(?:改成|改为|改到|(?:change|move|reschedule)\s+(?:it|the reminder)\s+to)\s*(?:(早上|上午|中午|下午|晚上)\s*)?([0-9]{1,2})(?:\s*点(?:\s*([0-9]{1,2})\s*分?)?|:([0-9]{2})|\s*(?=am|pm))\s*(am|pm)?[。.!]?$"#
+        guard let text,
+              let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
+        func component(_ index: Int) -> String? {
+            Range(match.range(at: index), in: text).map { String(text[$0]) }
+        }
+        guard let old = item.dueAt, let offset = item.reminderOffsetSeconds,
+              let zone = TimeZone(secondsFromGMT: offset),
+              let clockHour = component(2).flatMap(Int.init) else { return .init() }
+        let minute = (component(3) ?? component(4)).flatMap(Int.init) ?? 0
+        guard (0..<24).contains(clockHour), (0..<60).contains(minute) else { return .init() }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        var date = calendar.dateComponents([.year, .month, .day], from: old)
+        let period = component(1) ?? component(5)?.lowercased()
+        let afternoon = period.map { ["中午", "下午", "晚上", "pm"].contains($0) } ?? (calendar.component(.hour, from: old) >= 12)
+        date.hour = (1...12).contains(clockHour) ? clockHour % 12 + (afternoon ? 12 : 0) : clockHour
+        date.minute = minute
+        return .init(date: calendar.date(from: date))
+    }
+
+    private func restoreReminders() async {
+        guard hasScopeAuthority else { return }
+        if scope != nil {
+            await NotificationService.shared.removeCompanionRemindersOutsideScope(contains: { [weak self] id in
+                guard let self, !self.storageBlocked else { return false }
+                return self.commitments.contains { $0.id == id }
+            }, isCurrent: { [weak self] in
+                self?.hasScopeAuthority == true
+            })
+        }
+        guard hasScopeAuthority, !storageBlocked else { return }
+        for item in commitments where item.reminderEnabled == true {
+            _ = await scheduleReminder(item, askPermission: false)?.value
+        }
+    }
+
+    private func scheduleReminder(_ item: CompanionHomeCommitment, askPermission: Bool) -> Task<CompanionReminderStatus, Never>? {
+        guard hasScopeAuthority, reminderSyncEnabled, !storageBlocked, item.reminderEnabled == true else { return nil }
+        return NotificationService.shared.syncCompanionReminder(item, askPermission: askPermission) { [weak self] in
+            guard let self else { return false }
+            return self.hasScopeAuthority && !self.storageBlocked && self.commitments.contains(item)
+        }
+    }
+
+    // Reuse the committed revision's OS result even when the notification
+    // has already fired by the time the assistant reads its tool receipt.
+    @discardableResult
+    private func prepareReminderReceipt(_ item: CompanionHomeCommitment) -> Task<CompanionReminderStatus, Never>? {
+        if let pending = reminderReceipts[item.id], pending.item == item { return pending.task }
+        guard let task = scheduleReminder(item, askPermission: true) else { return nil }
+        reminderReceipts[item.id] = (item, task)
+        return task
+    }
+
+    func reminderToolResult(_ json: String) async -> String {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard var outcome = try? decoder.decode(CompanionHomeFollowUpResult.self, from: Data(json.utf8)),
+              outcome.success, let item = outcome.commitment, item.reminderEnabled == true else { return json }
+        let current = commitments.first { $0.id == item.id }
+        let task = current.flatMap(prepareReminderReceipt)
+        let status = await task?.value ?? .unavailable
+        if let task, reminderReceipts[item.id]?.task == task { reminderReceipts[item.id] = nil }
+        // On replay, report the current item. Only claim scheduling if this
+        // particular revision still matches the successful OS readback.
+        let latest = commitments.first { $0.id == item.id }
+        outcome.commitment = latest
+        outcome.notificationStatus = !storageBlocked && current != nil && current == latest ? status : .superseded
+        if let due = latest?.dueAt, let offset = latest?.reminderOffsetSeconds,
+           let zone = TimeZone(secondsFromGMT: offset) {
+            let format = ISO8601DateFormatter()
+            format.timeZone = zone
+            outcome.reminderLocalTime = format.string(from: due)
+        }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        return (try? encoder.encode(outcome)).map { String(decoding: $0, as: UTF8.self) } ?? json
     }
 
     func toolJournal(for entryID: UUID) -> [CompanionHomeToolBatch] {
-        toolJournals[entryID.uuidString] ?? []
+        hasScopeAuthority ? toolJournals[entryID.uuidString] ?? [] : []
     }
 
     func toolBatches(for turn: AgentTurnIdentity) -> [AgentToolBatch] {
@@ -755,14 +1150,14 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     func savePlan(_ batch: AgentToolBatch, for turn: AgentTurnIdentity) -> Bool {
-        guard turn.session == agentSession else { return false }
+        guard hasScopeAuthority, turn.session == agentSession else { return false }
         return checkpointToolPlan(entryID: turn.turnID, batch: batch)
     }
 
     /// Compatibility migration for old planned calls. The original model identity
     /// is unchanged, and the frozen execution arguments reach disk before dispatch.
     func resolvePendingToolArguments(callID: String, argumentsJSON: String, for turn: AgentTurnIdentity) -> Bool {
-        guard !Task.isCancelled, turn.session == agentSession,
+        guard hasScopeAuthority, !Task.isCancelled, turn.session == agentSession,
               (try? AgentToolCheckpoint.canonicalArguments(argumentsJSON)) != nil,
               let position = checkpointPosition(entryID: turn.turnID, callID: callID),
               var call = toolJournals[turn.turnID.uuidString]?[position.0].calls[position.1],
@@ -780,7 +1175,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     func saveStarted(callID: String, for turn: AgentTurnIdentity) -> Bool {
-        guard !Task.isCancelled, turn.session == agentSession,
+        guard hasScopeAuthority, !Task.isCancelled, turn.session == agentSession,
               let position = checkpointPosition(entryID: turn.turnID, callID: callID),
               var call = toolJournals[turn.turnID.uuidString]?[position.0].calls[position.1] else { return false }
         guard call.resultJSON == nil, call.state == .planned else { return false }
@@ -792,14 +1187,14 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     func saveResult(_ result: AgentToolCheckpoint, for turn: AgentTurnIdentity) -> Bool {
-        guard turn.session == agentSession else { return false }
+        guard hasScopeAuthority, turn.session == agentSession else { return false }
         return checkpointToolResult(entryID: turn.turnID, result: result)
     }
 
     /// Compatibility entry point. The executor uses the same atomic journal write.
     @discardableResult
     func checkpointToolPlan(entryID: UUID, batch: CompanionHomeToolBatch) -> Bool {
-        guard !Task.isCancelled, entries.contains(where: { $0.id == entryID && $0.role == .user }) else { return false }
+        guard hasScopeAuthority, !Task.isCancelled, entries.contains(where: { $0.id == entryID && $0.role == .user }) else { return false }
         let previous = toolJournal(for: entryID)
         let existingCalls = previous.flatMap(\.calls)
         guard batch.context == nil || batch.context?.scope == agentSession.scope,
@@ -872,7 +1267,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     /// Commitment change and its exact tool result share one atomic snapshot write.
     /// A failed write restores both, so recovery cannot see an action without its receipt.
     func executeFollowUpCheckpoint(entryID: UUID, callID: String) -> CompanionHomeToolCheckpoint? {
-        guard !Task.isCancelled, let position = checkpointPosition(entryID: entryID, callID: callID),
+        guard hasScopeAuthority, !Task.isCancelled, let position = checkpointPosition(entryID: entryID, callID: callID),
               let planned = toolJournals[entryID.uuidString]?[position.0].calls[position.1],
               planned.name == "manage_follow_up" else { return nil }
         if planned.resultJSON != nil { return planned }
@@ -882,7 +1277,11 @@ final class CompanionHomeStore: AgentExecutionJournal {
         stagingToolResult = true
         do {
             let request = try CompanionHomeFollowUpRequest(argumentsJSON: planned.argumentsJSON)
-            outcome = manageFollowUp(request, originEntryID: entryID)
+            let input = entries.first { $0.id == entryID && $0.role == .user }
+            let instruction = input.flatMap { entry in
+                entry.quotedMessage == nil && entry.attachments?.isEmpty != false ? entry.text.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+            }
+            outcome = manageFollowUp(request, originEntryID: entryID, reminderInstruction: instruction)
         } catch { outcome = .init(success: false, error: "invalid_arguments_ask_for_missing_details") }
         stagingToolResult = false
         let encoder = JSONEncoder()
@@ -900,6 +1299,9 @@ final class CompanionHomeStore: AgentExecutionJournal {
             toolJournals = previousJournals
             return nil
         }
+        // Start applying the durable intent even if the assistant response is
+        // interrupted before it reads the tool result.
+        if outcome.success, let item = outcome.commitment { prepareReminderReceipt(item) }
         return completed
     }
 
@@ -913,7 +1315,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     /// Export only this store's full in-memory state, including unsent text and tool receipts.
     /// No credentials, service configuration, or unrelated local stores are read.
     func exportedSnapshotData() throws -> Data {
-        guard isCurrentAccount() else { throw CancellationError() }
+        guard hasScopeAuthority else { throw CancellationError() }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         return try encoder.encode(currentSnapshot())
@@ -923,7 +1325,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     /// Replace exact known files with valid empty snapshots; never enumerate directories.
     @discardableResult
     func clearLocalData() -> Bool {
-        guard isCurrentAccount() else { return false }
+        guard hasScopeAuthority else { return false }
         do { try forgetResearch?() }
         catch { return false }
         cancel() // Invalidates both attempt identity and the owned task before touching storage.
@@ -945,7 +1347,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         var prepared: [(url: URL, bytes: Data?)] = []
         var attempted: [(url: URL, bytes: Data?)] = []
         do {
-            let clearedSession = AgentSessionDescriptor(id: UUID().uuidString, scope: "global")
+            let clearedSession = AgentSessionDescriptor(id: UUID().uuidString, scope: memoryScope)
             let replacementConversationID = UUID().uuidString
             let empty = Snapshot(entries: [], composerDraft: "", people: [], selectedPeopleIDs: [], invites: [],
                                  commitments: [], toolJournals: [:], agentSessionID: clearedSession.id,
@@ -985,7 +1387,11 @@ final class CompanionHomeStore: AgentExecutionJournal {
             storedPeople = []
             selectedPeopleIDs = []
             invites = []
+            if reminderSyncEnabled {
+                for item in commitments where item.reminderEnabled == true { NotificationService.shared.removeCompanionReminder(item.id) }
+            }
             commitments = []
+            reminderReceipts = [:]
             toolJournals = [:]
             draftAttachments = []
             draftQuote = nil
@@ -1045,12 +1451,19 @@ final class CompanionHomeStore: AgentExecutionJournal {
 
     func clearError() { errorMessage = nil }
 
-    private func isCurrentAttempt(_ id: UUID, attempt: UUID, session: AgentSessionDescriptor) -> Bool {
-        isCurrentAccount() && activeID == id && activeAttemptID == attempt && agentSession == session
+    private var hasTurnAuthority: Bool {
+        hasScopeAuthority && (activeAttemptID == nil || admittedMemoryResetAt == memory.memoryClearedAt)
     }
 
-    private func run(id: UUID) async {
-        guard isCurrentAccount(), let index = entries.firstIndex(where: { $0.id == id }) else { return }
+    private func ownsAttempt(_ id: UUID, _ attemptID: UUID, _ session: AgentSessionDescriptor) -> Bool {
+        guard hasScopeAuthority, activeID == id, activeAttemptID == attemptID, agentSession == session else { return false }
+        guard hasTurnAuthority else { cancel(); return false }
+        return true
+    }
+
+    private func run(id: UUID, nearbyLocationConsent: Bool? = nil,
+                     interruptedNearby: Task<CompanionHomeAgentResult, Error>? = nil) async {
+        guard hasScopeAuthority, let index = entries.firstIndex(where: { $0.id == id }) else { return }
         guard let agent else {
             entries[index].status = .failed
             activity = .failed(id)
@@ -1064,15 +1477,17 @@ final class CompanionHomeStore: AgentExecutionJournal {
         cancelNearbyReplan()
         let memoryEpoch = entries[index].memoryEpoch
         activeAttemptID = attemptID
+        admittedMemoryResetAt = memory.memoryClearedAt
+        activeNearbyLocationConsent = nearbyLocationConsent
         isWorking = true
         workingProgress = .thinking
         activity = .working(id)
         activeID = id
         entries[index].status = .working
         let startedSaved = await persistAsynchronously()
-        guard isCurrentAttempt(id, attempt: attemptID, session: session) else { return }
+        guard ownsAttempt(id, attemptID, session) else { return }
         guard startedSaved else {
-            isWorking = false; activeID = nil; activeAttemptID = nil
+            isWorking = false; activeID = nil; activeAttemptID = nil; activeNearbyLocationConsent = nil
             entries[index].status = .failed; activity = .failed(id)
             return
         }
@@ -1081,7 +1496,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
             // The agent snapshots this callback per attempt. A canceled older
             // request cannot publish progress into a retry or a different turn.
             production.onProgress = { [weak self] progress in
-                guard let self, self.isCurrentAttempt(id, attempt: attemptID, session: session) else { return }
+                guard let self, self.ownsAttempt(id, attemptID, session) else { return }
                 if case .nearbyActivity(let snapshot) = progress {
                     self.consumeNearbyActivity(snapshot)
                 } else {
@@ -1091,9 +1506,10 @@ final class CompanionHomeStore: AgentExecutionJournal {
         }
         let task = Task { [weak self] in
             _ = await interruptedRoute?.result
+            _ = await interruptedNearby?.result
             guard let self else { throw CancellationError() }
             try Task.checkCancellation()
-            guard self.isCurrentAttempt(id, attempt: attemptID, session: session),
+            guard self.ownsAttempt(id, attemptID, session),
                   let input = self.entries.first(where: { $0.id == id }) else { throw CancellationError() }
             // The audio is already durable and visible. Read genuine speech before
             // the model sees this turn; never infer audio contents from metadata.
@@ -1106,12 +1522,12 @@ final class CompanionHomeStore: AgentExecutionJournal {
                     do {
                         let text = try await transcribe(attachment)
                         try Task.checkCancellation()
-                        guard self.isCurrentAttempt(id, attempt: attemptID, session: session) else { throw CancellationError() }
+                        guard self.ownsAttempt(id, attemptID, session) else { throw CancellationError() }
                         let saved = self.setMessageTranscript(entryID: id, attachmentID: attachment.id, text: text)
                         let alreadySaved = self.entries.first(where: { $0.id == id })?.attachments?.first(where: { $0.id == attachment.id })?.extractedText?.isEmpty == false
                         guard saved || alreadySaved else { throw CocoaError(.fileWriteUnknown) }
                     } catch {
-                        guard self.isCurrentAttempt(id, attempt: attemptID, session: session) else { throw CancellationError() }
+                        guard self.ownsAttempt(id, attemptID, session) else { throw CancellationError() }
                         if Task.isCancelled || error is CancellationError {
                             _ = self.setMessageTranscript(entryID: id, attachmentID: attachment.id, text: nil)
                             throw CancellationError()
@@ -1122,9 +1538,12 @@ final class CompanionHomeStore: AgentExecutionJournal {
                 }
             }
             try Task.checkCancellation()
-            guard self.isCurrentAttempt(id, attempt: attemptID, session: session) else { throw CancellationError() }
+            guard self.ownsAttempt(id, attemptID, session) else { throw CancellationError() }
             // Retry a past input with only the history that preceded it.
             let context = Array(self.entries.prefix(index + 1))
+            if let nearbyLocationConsent, let production = agent as? CompanionHomeAgent {
+                return try await production.respond(to: context, acceptsLocationRequest: nearbyLocationConsent)
+            }
             return try await agent.respond(to: context)
         }
         activeTask = task
@@ -1134,7 +1553,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
                 try await task.value
             } onCancel: { task.cancel() }
         } catch {
-            guard isCurrentAttempt(id, attempt: attemptID, session: session) else { return }
+            guard ownsAttempt(id, attemptID, session) else { return }
             if !Task.isCancelled, var card = liveNearbyCard, card.id == id, !card.candidates.isEmpty {
                 if card.phase.isWorking {
                     card.phase = error is CancellationError ? .needsLocation : .routeUnavailable
@@ -1150,23 +1569,37 @@ final class CompanionHomeStore: AgentExecutionJournal {
                 }
             }
         }
-        guard isCurrentAttempt(id, attempt: attemptID, session: session) else { return }
+        guard ownsAttempt(id, attemptID, session) else { return }
         let responded = result != nil && !Task.isCancelled
         if let result, responded { applyResponse(result, to: id, inputIndex: index) }
         else { entries[index].status = .failed }
         let saved = await persistAsynchronously()
-        guard isCurrentAttempt(id, attempt: attemptID, session: session) else { return }
+        guard ownsAttempt(id, attemptID, session) else { return }
         activeTask = nil
         activeID = nil
         activeAttemptID = nil
+        activeNearbyLocationConsent = nil
         liveNearbyCard = nil
         isWorking = false
         if !saved { entries[index].status = .failed }
-        activity = responded && saved ? .completed(id) : .failed(id)
-        if responded && saved { recordCompletedTurn(id: id, memoryEpoch: memoryEpoch) }
+        let waiting = result?.nearbyRequestState?.isPending == true
+        activity = responded && saved ? (waiting ? .idle : .completed(id)) : .failed(id)
+        if responded && saved && !waiting { recordCompletedTurn(id: id, memoryEpoch: memoryEpoch) }
     }
 
     private func applyResponse(_ result: CompanionHomeAgentResult, to id: UUID, inputIndex: Int) {
+        if let waiting = result.nearbyRequestState, waiting.isPending {
+            var request = entries[inputIndex].nearbyRequest ?? .init(state: waiting)
+            request.state = waiting
+            request.notice = result.text.isEmpty ? nil : result.text
+            entries[inputIndex].nearbyRequest = request
+            entries[inputIndex].status = .delivered
+            return
+        }
+        if entries[inputIndex].nearbyRequest?.state.isPending == true {
+            entries[inputIndex].nearbyRequest?.state = .completed
+            entries[inputIndex].nearbyRequest?.notice = nil
+        }
         var card = liveNearbyCard.flatMap { $0.id == id && !$0.candidates.isEmpty ? $0 : nil }
         if let problem = result.locationProblem, card != nil {
             card?.route = nil
@@ -1199,7 +1632,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     private func recordCompletedTurn(id: UUID, memoryEpoch: UUID?) {
-        guard let user = entries.first(where: { $0.id == id && $0.role == .user && $0.status == .delivered }),
+        guard hasScopeAuthority,
+              let user = entries.first(where: { $0.id == id && $0.role == .user && $0.status == .delivered }),
               let reply = entries.first(where: { $0.replyToID == id && $0.role == .companion && $0.status == .delivered }) else { return }
         guard reply.researchReference == nil, reply.locationProblem == nil,
               reply.nearbyRouteCard?.replacesRouteText != true else { return }
@@ -1219,7 +1653,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
             }
             if let sessionID = snapshot.agentSessionID {
                 guard UUID(uuidString: sessionID) != nil else { throw CocoaError(.fileReadCorruptFile) }
-                agentSession = .init(id: sessionID, scope: "global")
+                agentSession = .init(id: sessionID, scope: memoryScope)
             }
             entries = snapshot.entries.map { entry in
                 var restored = entry
@@ -1270,6 +1704,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
 
     @discardableResult
     private func persist() -> Bool {
+        guard hasScopeAuthority else { return false }
         guard !isLoading, !stagingToolResult else { return true }
         guard !storageBlocked else {
             errorMessage = NSLocalizedString("companion.storage_failed", value: "暂时无法保存到本机，请保留当前页面后重试。", comment: "Storage failure")
@@ -1290,6 +1725,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     private func persistAsynchronously() async -> Bool {
+        guard hasScopeAuthority else { return false }
         guard !isLoading, !stagingToolResult else { return true }
         guard !storageBlocked else { return false }
         let ticket = snapshotWriter.reserve()
@@ -1299,14 +1735,17 @@ final class CompanionHomeStore: AgentExecutionJournal {
         let session = agentSession
         do {
             let encoder = historyEncoder
-            let outcome = try await snapshotWriter.writeAsync(snapshot, to: target, ticket: ticket) {
+            let isAdmitted: (@MainActor @Sendable () -> Bool)?
+            if scope == nil { isAdmitted = nil }
+            else { isAdmitted = { [weak self] in self?.hasScopeAuthority == true } }
+            let outcome = try await snapshotWriter.writeAsync(snapshot, to: target, ticket: ticket, isAdmitted: isAdmitted) {
                 try $0.encoded(using: encoder, generation: encodingGeneration)
             }
-            guard session == agentSession, target == url, outcome != .invalidated else { return false }
+            guard hasScopeAuthority, session == agentSession, target == url, outcome != .invalidated else { return false }
             snapshotDidCommit(snapshot, ticket: ticket)
             return true
         } catch {
-            if session == agentSession, target == url {
+            if hasScopeAuthority, session == agentSession, target == url {
                 errorMessage = NSLocalizedString("companion.storage_failed", value: "暂时无法保存到本机，请保留当前页面后重试。", comment: "Storage failure")
             }
             return false
@@ -1326,7 +1765,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     private func saveOutbox(_ entry: CompanionHomeEntry, consumedDraftRevision: UInt64?) -> Bool {
-        guard !storageBlocked, !outboxStorageBlocked else {
+        guard hasScopeAuthority, !storageBlocked, !outboxStorageBlocked else {
             errorMessage = NSLocalizedString("companion.storage_failed", value: "暂时无法保存到本机，请保留当前页面后重试。", comment: "Storage failure")
             return false
         }
@@ -1368,7 +1807,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
             let matchesLegacy = legacySnapshotSignature != nil && pending.legacySnapshotSignature == legacySnapshotSignature
             if !FileManager.default.fileExists(atPath: url.path) || matchesLegacy {
                 conversationID = pending.conversationID
-                agentSession = .init(id: pending.agentSessionID, scope: "global")
+                agentSession = .init(id: pending.agentSessionID, scope: memoryScope)
             }
             guard pending.conversationID == conversationID, pending.agentSessionID == agentSession.id,
                   var entry = pending.entry else { return }
@@ -1408,7 +1847,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     private func persistDraft() {
-        guard !storageBlocked, !draftStorageBlocked else { return }
+        guard hasScopeAuthority, !storageBlocked, !draftStorageBlocked else { return }
         do {
             let draft = DraftSnapshot(conversationID: conversationID, agentSessionID: agentSession.id,
                 revision: draftRevision, text: composerDraft, legacySnapshotSignature: legacySnapshotSignature)
@@ -1432,7 +1871,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
             let matchesLegacy = legacySnapshotSignature != nil && draft.legacySnapshotSignature == legacySnapshotSignature
             if !FileManager.default.fileExists(atPath: url.path) || matchesLegacy {
                 conversationID = draft.conversationID
-                agentSession = .init(id: draft.agentSessionID, scope: "global")
+                agentSession = .init(id: draft.agentSessionID, scope: memoryScope)
                 composerDraft = draft.text
                 draftRevision = draft.revision
             } else if draft.conversationID == conversationID, draft.agentSessionID == agentSession.id,

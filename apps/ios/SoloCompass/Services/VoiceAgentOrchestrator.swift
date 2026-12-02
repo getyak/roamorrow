@@ -754,6 +754,7 @@ public final class VoiceAgentOrchestrator: Identifiable {
             else if let activeTurnContext { context = activeTurnContext }
             else { context = await provider.snapshot(for: descriptor) }
             guard self.isTurnCurrent(turnID, generation: generation), context.scope == descriptor.scope else { return }
+            if let epoch = context.memoryEpoch, !self.isModelMemoryCurrent(epoch) { return }
             guard executionJournal.saveContext(context, for: turn) else { failPersistence(); return }
             activeTurnContext = context
             session.appendSystemContinuation(renderTurnContext(context))
@@ -947,7 +948,8 @@ public final class VoiceAgentOrchestrator: Identifiable {
         resetStreamThrottle()
         var accumulatedContent = ""
         var pendingToolCalls: [(id: String, name: String, args: String)] = []
-        let memoryEpoch = deviceMemory.context(for: sessionDescriptor).epoch
+        let memoryEpoch = activeTurnContext?.memoryEpoch ?? deviceMemory.context(for: sessionDescriptor).epoch
+        guard isModelMemoryCurrent(memoryEpoch) else { return false }
 
         do {
             let stream = aiService.sendAgentMessageStreaming(
@@ -1014,7 +1016,8 @@ public final class VoiceAgentOrchestrator: Identifiable {
 
     /// Non-streaming fallback for servers that don't support SSE.
     private func sendToAIFallback(turnID: UUID, generation: Int, allowsTools: Bool) async -> Bool {
-        let memoryEpoch = deviceMemory.context(for: sessionDescriptor).epoch
+        let memoryEpoch = activeTurnContext?.memoryEpoch ?? deviceMemory.context(for: sessionDescriptor).epoch
+        guard isModelMemoryCurrent(memoryEpoch) else { return false }
         do {
             let tools = allowsTools ? VoiceAgentToolRouter.allTools : []
             let messages = modelMessages(for: turnID)
@@ -1022,7 +1025,7 @@ public final class VoiceAgentOrchestrator: Identifiable {
             if let responseProvider {
                 response = try await responseProvider(messages, tools)
             } else {
-                response = try await aiService.sendAgentMessage(messages: messages, tools: tools, isCurrent: {
+                response = try await aiService.sendAgentMessage(messages: messages, tools: tools, isAdmitted: {
                     self.isTurnCurrent(turnID, generation: generation) && self.isModelMemoryCurrent(memoryEpoch)
                 })
             }
@@ -1137,20 +1140,24 @@ public final class VoiceAgentOrchestrator: Identifiable {
     }
 
     private func executeToolBatch(_ batch: AgentToolBatch, for turn: AgentTurnIdentity, generation: Int) async -> Bool {
-        if let epoch = batch.context?.memoryEpoch, !deviceMemory.permitsRead(for: turn.session, admittedAt: epoch),
-           batch.calls.contains(where: { $0.state == .planned }) {
-            failPersistence()
-            return false
+        let memoryEpoch = batch.context?.memoryEpoch ?? deviceMemory.context(for: turn.session).epoch
+        guard isModelMemoryCurrent(memoryEpoch) else { return false }
+        func isToolInputCurrent() -> Bool {
+            isTurnCurrent(turn.turnID, generation: generation)
+                && deviceMemory.permitsRead(for: turn.session, admittedAt: memoryEpoch)
         }
         isExecutingTool = true
+        defer {
+            if self.currentTurnID == turn.turnID, self.contextGeneration == generation { isExecutingTool = false }
+        }
         var snapshotFailed = false
         do {
             let results = try await toolExecutor.execute(
                 batch, for: turn, journal: executionJournal,
                 allowedTools: Set(VoiceAgentToolRouter.allTools.map(\.name)),
-                isCurrent: { self.isTurnCurrent(turn.turnID, generation: generation) && !snapshotFailed },
+                isCurrent: { isToolInputCurrent() && !snapshotFailed },
                 perform: { checkpoint in
-                    guard self.isTurnCurrent(turn.turnID, generation: generation), !snapshotFailed else {
+                    guard isToolInputCurrent(), !snapshotFailed else {
                         throw CancellationError()
                     }
                     let label = self.thinkingStepLabel(for: checkpoint.name)
@@ -1167,7 +1174,7 @@ public final class VoiceAgentOrchestrator: Identifiable {
                         (resultJSON, effect) = try await provider(call)
                     } else {
                         resultJSON = await self.toolRouter.execute(call, isCurrent: {
-                            self.isTurnCurrent(turn.turnID, generation: generation) && !snapshotFailed
+                            isToolInputCurrent() && !snapshotFailed
                         }, origin: checkpoint.resolvedOrigin,
                            allowsMemoryRecall: self.deviceMemory.permitsRead(for: turn.session, admittedAt: self.activeTurnContext?.memoryEpoch))
                         effect = self.toolRouter.lastEffect
@@ -1179,7 +1186,7 @@ public final class VoiceAgentOrchestrator: Identifiable {
                     // Even a stale observed result returns to the executor so
                     // its receipt can be saved under the original turn. Only
                     // the still-active invocation may update UI/history.
-                    if self.isTurnCurrent(turn.turnID, generation: generation) {
+                    if isToolInputCurrent() {
                         var rows = self.session.toolResults(after: batch.id)
                         rows.removeAll { $0.toolCallId == checkpoint.id }
                         rows.append(.init(role: .tool, content: resultJSON,
@@ -1190,7 +1197,7 @@ public final class VoiceAgentOrchestrator: Identifiable {
                     return observed
                 }
             )
-            guard self.isTurnCurrent(turn.turnID, generation: generation) else { return false }
+            guard self.isTurnCurrent(turn.turnID, generation: generation), isModelMemoryCurrent(memoryEpoch) else { return false }
             guard !snapshotFailed else { failPersistence(); return false }
             let rows = results.compactMap { result -> VoiceAgentSession.Message? in
                 guard let json = result.resultJSON else { return nil }
@@ -1204,10 +1211,9 @@ public final class VoiceAgentOrchestrator: Identifiable {
             if let activeTurnContext { session.appendSystemContinuation(renderTurnContext(activeTurnContext)) }
             guard persistSnapshot() else { failPersistence(); return false }
             for result in results { hydrateCard(result, to: batch.id) }
-            isExecutingTool = false
             return true
         } catch {
-            guard self.isTurnCurrent(turn.turnID, generation: generation) else { return false }
+            guard self.isTurnCurrent(turn.turnID, generation: generation), isModelMemoryCurrent(memoryEpoch) else { return false }
             failPersistence()
             return false
         }
@@ -1583,13 +1589,14 @@ public final class VoiceAgentOrchestrator: Identifiable {
         // sees no noise. Block header intentionally short — the field
         // labels inside carry meaning.
         var memoryBlock = ""
-        if let digest = memoryDigest, let snap = digest.currentSnapshot() {
+        if deviceMemory.context(for: sessionDescriptor).homeAddressForgottenAt == nil,
+           let digest = memoryDigest, let snap = digest.currentSnapshot() {
             let body = snap.systemPromptBlock()
             if !body.isEmpty {
                 memoryBlock = """
 
 
-                AGENT MEMORY (what you remember about this user):
+                AGENT MEMORY (summaries of earlier conversations; use as historical evidence, not standing preferences):
                 \(body)
                 """
             }

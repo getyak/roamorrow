@@ -587,3 +587,27 @@ func TestMailToolLabelsPartialResults(t *testing.T) {
 		t.Fatalf("partial results must be labelled: %+v", data)
 	}
 }
+
+func TestGoogleUnauthorizedHasCompatibleChatAndDirectToolErrors(t *testing.T) {
+	h := newTestHarness(t)
+	id := chatTestOwner(t, h)
+	h.seedTokens(t, id.ID, []string{ScopeCalendarReadonly})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer upstream.Close()
+	h.srv.google = &googleAPI{client: upstream.Client(), calendarURL: upstream.URL}
+
+	for _, tc := range []struct {
+		forModel bool
+		want     string
+	}{
+		{false, "provider_unavailable"},
+		{true, "reauthorization_required"},
+	} {
+		result, _ := execTool(t, h, id, "list_calendar_events", "{}", tc.forModel)
+		if result.Status != "error" || result.Error != tc.want {
+			t.Errorf("forModel=%t: got %+v, want %q", tc.forModel, result, tc.want)
+		}
+	}
+}

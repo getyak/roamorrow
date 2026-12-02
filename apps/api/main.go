@@ -110,6 +110,11 @@ func main() {
 	lifetime, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go srv.RunDailyBrief(lifetime)
+	chatWorkerDone := make(chan struct{})
+	go func() {
+		defer close(chatWorkerDone)
+		srv.RunAgentChats(lifetime)
+	}()
 	drained := make(chan struct{})
 	go func() {
 		<-lifetime.Done()
@@ -124,4 +129,5 @@ func main() {
 	}
 	stop()
 	<-drained
+	<-chatWorkerDone
 }

@@ -21,7 +21,9 @@ struct CompanionMessageRow: View {
     private var isUser: Bool { entry.role == .user }
     private var parts: [String] {
         if !isUser, entry.nearbyRouteCard?.replacesRouteText == true { return [] }
-        let response = isUser ? entry.text : CompanionHomeAgent.userFacingResponse(entry.text)
+        let response = isUser
+            ? ([entry.text] + (entry.nearbyRequest?.amendments ?? [])).filter { !$0.isEmpty }.joined(separator: "\n\n")
+            : CompanionHomeAgent.userFacingResponse(entry.text)
         guard !isUser, (entry.attachments ?? []).isEmpty, entry.quotedMessage == nil,
               replyContext == nil, entry.placeID == nil else { return response.isEmpty ? [] : [response] }
         return CompanionReplyLayout.parts(response)
@@ -144,7 +146,9 @@ struct CompanionMessageRow: View {
                 .companionMessageControl()
             }
         }
-        if !entry.mapPlaceIDs.isEmpty || entry.sourceTitles.contains(where: { $0.hasPrefix("本轮网页检索") || $0.hasPrefix("工具返回资料") }) {
+        if !entry.mapPlaceIDs.isEmpty || entry.sourceTitles.contains(where: {
+            $0.hasPrefix("本轮网页检索") || $0.hasPrefix("工具返回资料") || AgentPrivateRecordReference(label: $0) != nil
+        }) {
             Button(action: onSources) {
                 Label(companionText("companion.sources.open", "查看依据"), systemImage: "text.quote")
                     .font(.footnote).frame(minHeight: 44).contentShape(Rectangle())

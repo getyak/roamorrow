@@ -488,6 +488,9 @@ func (s *Service) Reconcile(ctx context.Context, owner, operationID string) (Ope
 			item.State = "uncertain"
 			item.ReadbackStatus = "pending"
 		}
+		if item.State == "succeeded" {
+			item.ErrorCode = ""
+		}
 		op.Items[index] = item
 	}
 	normalizeCalendarOperation(&op)

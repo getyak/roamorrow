@@ -37,11 +37,19 @@ public final class TravelerNoteStore {
 
     private let saveContext: () throws -> Void
     private let includeDemonstrationContent: Bool
+    private let activeNoteOwner: () -> UUID?
 
-    public init(context: ModelContext, includeDemonstrationContent: Bool = false, saveContext: (() throws -> Void)? = nil) {
+    public convenience init(context: ModelContext, includeDemonstrationContent: Bool = false, saveContext: (() throws -> Void)? = nil) {
+        self.init(context: context, includeDemonstrationContent: includeDemonstrationContent, saveContext: saveContext,
+                  activeNoteOwner: { EmailAccountService.shared.identity.flatMap { UUID(uuidString: $0.userID) } })
+    }
+
+    init(context: ModelContext, includeDemonstrationContent: Bool = false, saveContext: (() throws -> Void)? = nil,
+         activeNoteOwner: @escaping () -> UUID?) {
         self.context = context
         self.includeDemonstrationContent = includeDemonstrationContent
         self.saveContext = saveContext ?? { try context.save() }
+        self.activeNoteOwner = activeNoteOwner
     }
 
     /// Convenience init using the shared on-disk container.
@@ -72,6 +80,28 @@ public final class TravelerNoteStore {
         return (adopted + rest).map(\.asValue)
     }
 
+    /// Recall uses the current account's proven authorship. Legacy notes with
+    /// unknown authorship remain in device history and signed-out recall.
+    func authoredNotesForRecall(limit: Int) throws -> [TravelerNote] {
+        let owner = activeNoteOwner()
+        var descriptor = FetchDescriptor<TravelerNoteRecord>(
+            predicate: #Predicate { $0.isMine && $0.authorAccountID == owner },
+            sortBy: [SortDescriptor(\.createdAt, order: .reverse), SortDescriptor(\.id)]
+        )
+        descriptor.fetchLimit = limit
+        return try context.fetch(descriptor)
+            .filter { !Self.demonstrationNoteIDs.contains($0.id) }
+            .map(\.asValue)
+    }
+
+    func authoredNoteForRecall(id: String) -> TravelerNote? {
+        guard !Self.demonstrationNoteIDs.contains(id) else { return nil }
+        let owner = activeNoteOwner()
+        let descriptor = FetchDescriptor<TravelerNoteRecord>(
+            predicate: #Predicate { $0.id == id && $0.isMine && $0.authorAccountID == owner })
+        return (try? context.fetch(descriptor))?.first?.asValue
+    }
+
     // MARK: - Notes: mutate
 
     /// Insert a new note authored by the current user ("你"). Returns the value
@@ -96,6 +126,7 @@ public final class TravelerNoteStore {
     ) throws -> TravelerNote? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
+        let owner = activeNoteOwner()
         let note = TravelerNote(
             id: "nu_\(UUID().uuidString)",
             experienceId: experienceId,
@@ -109,6 +140,7 @@ public final class TravelerNoteStore {
             isMine: true
         )
         let record = TravelerNoteRecord(from: note)
+        record.authorAccountID = owner
         context.insert(record)
         do { try commit() }
         catch { context.delete(record); throw error }

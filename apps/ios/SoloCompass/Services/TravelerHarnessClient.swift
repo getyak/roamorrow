@@ -33,10 +33,36 @@ final class TravelerHarnessClient {
     struct Disconnection: Decodable { let disconnected: Bool; let provider_revocation_confirmed: Bool }
     private struct DeletionReceipt: Decodable { let status: String }
     struct ChatResponse: Decodable {
-        struct ToolCall: Decodable { let name: String; let status: String }
+        struct ToolCall: Decodable, Equatable, Sendable { let name: String; let status: String }
         let reply: String
         let tool_calls: [ToolCall]
     }
+    struct ChatRun: Decodable, Equatable, Identifiable, Sendable {
+        enum Status: String, Decodable, Sendable {
+            case queued, running, waiting, completed, partial, failed, cancelled
+
+            var canCancel: Bool { self == .queued || self == .running || self == .waiting }
+        }
+        enum Phase: String, Decodable, Sendable {
+            case queued, planning, reading, synthesizing, waiting, finished
+        }
+        struct Output: Decodable, Equatable, Sendable {
+            let reply: String
+            let tool_calls: [ChatResponse.ToolCall]
+            let sources: [String]
+        }
+        let id: UUID
+        let conversation_id: UUID
+        let message: String
+        let status: Status
+        let phase: Phase
+        let tool_calls: Int
+        let error: String?
+        let result: Output?
+    }
+    private struct ChatRunCapabilities: Decodable { let available: Bool }
+    private struct ChatRunHistory: Decodable { let runs: [ChatRun] }
+    private struct ChatRunInput: Encodable { let message: String }
 
     enum Failure: Error, LocalizedError {
         case unconfigured, unavailable, signInRequired, permissionRequired, rejected, network
@@ -76,10 +102,7 @@ final class TravelerHarnessClient {
 
     func startGoogle(calendar: Bool, mail: Bool) async throws -> Authorization {
         let body = try JSONSerialization.data(withJSONObject: ["calendar": calendar, "mail": mail])
-        let result: Authorization = try await call("google/start", method: "POST", body: body)
-        guard result.authorization_url.scheme == "https", result.authorization_url.host == "accounts.google.com",
-              result.authorization_url.user == nil, result.authorization_url.password == nil else { throw Failure.rejected }
-        return result
+        return try await googleAuthorization("google/start", body: body)
     }
 
     func disconnectGoogle() async throws -> Disconnection { try await call("google", method: "DELETE") }
@@ -87,6 +110,57 @@ final class TravelerHarnessClient {
     func ask(_ message: String) async throws -> ChatResponse {
         let body = try JSONSerialization.data(withJSONObject: ["message": message])
         return try await call("chat", method: "POST", body: body)
+    }
+
+    func chatRunsAvailable() async throws -> Bool {
+        let response: ChatRunCapabilities = try await call("chat-runs/capabilities")
+        return response.available
+    }
+
+    func chatRuns(in conversation: UUID) async throws -> [ChatRun] {
+        let response: ChatRunHistory = try await call(chatRunPath(conversation))
+        guard response.runs.allSatisfy({ $0.conversation_id == conversation }),
+              Set(response.runs.map(\.id)).count == response.runs.count else { throw Failure.rejected }
+        return response.runs
+    }
+
+    func startChatRun(in conversation: UUID, id: UUID, message: String) async throws -> ChatRun {
+        let body = try JSONEncoder().encode(ChatRunInput(message: message))
+        let run = try await requestChatRun(in: conversation, id: id, method: "PUT", body: body)
+        guard run.message == message else { throw Failure.rejected }
+        return run
+    }
+
+    func chatRun(in conversation: UUID, id: UUID) async throws -> ChatRun {
+        try await requestChatRun(in: conversation, id: id, method: "GET")
+    }
+
+    func cancelChatRun(in conversation: UUID, id: UUID) async throws -> ChatRun {
+        try await requestChatRun(in: conversation, id: id, method: "DELETE")
+    }
+
+    func reconnectChatRun(in conversation: UUID, id: UUID) async throws -> Authorization {
+        try await googleAuthorization(chatRunPath(conversation, id: id) + "/reconnect")
+    }
+
+    private func requestChatRun(in conversation: UUID, id: UUID, method: String, body: Data? = nil) async throws -> ChatRun {
+        let run: ChatRun = try await call(chatRunPath(conversation, id: id), method: method, body: body)
+        guard run.conversation_id == conversation, run.id == id else { throw Failure.rejected }
+        return run
+    }
+
+    private func chatRunPath(_ conversation: UUID, id: UUID? = nil) -> String {
+        let base = "chat-runs/\(conversation.uuidString.lowercased())"
+        guard let id else { return base }
+        return "\(base)/\(id.uuidString.lowercased())"
+    }
+
+    private func googleAuthorization(_ path: String, body: Data? = nil) async throws -> Authorization {
+        let result: Authorization = try await call(path, method: "POST", body: body)
+        let url = result.authorization_url
+        guard url.scheme == "https", url.host == "accounts.google.com", url.port == nil || url.port == 443,
+              url.user == nil, url.password == nil else { throw Failure.rejected }
+        return result
     }
 
     func syncAgentMemory(owner: UUID, request: AgentMemoryCloudRequest) async throws -> AgentMemoryCloudResponse {
@@ -104,12 +178,17 @@ final class TravelerHarnessClient {
         request.httpMethod = method
         request.httpBody = body
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        try Task.checkCancellation()
         let expectedIdentity = account.identity
+        let identityGeneration = account.identityGeneration
         if authenticated {
             let token: String
             do { token = try await account.accessToken() }
-            catch { throw Failure.signInRequired }
-            guard account.identity == expectedIdentity else { throw Failure.signInRequired }
+            catch { try Task.checkCancellation(); throw Failure.signInRequired }
+            try Task.checkCancellation()
+            guard account.identity == expectedIdentity, account.identityGeneration == identityGeneration else {
+                throw Failure.signInRequired
+            }
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
         let generation = account.generation

@@ -55,11 +55,19 @@ final class CompanionSnapshotWriter: @unchecked Sendable {
 
     func writeAsync<Value: Encodable & Sendable>(
         _ value: Value, to url: URL, ticket: Ticket,
+        isAdmitted: (@MainActor @Sendable () -> Bool)? = nil,
         encode: @escaping @Sendable (Value) throws -> Data = { try JSONEncoder().encode($0) }
     ) async throws -> Outcome {
         try await Task.detached(priority: .userInitiated) { [self] in
             beforeAsyncEncoding()
             let data = try encode(value)
+            if let isAdmitted {
+                // Owner changes are serialized with the final file replacement.
+                return try await MainActor.run {
+                    guard isAdmitted() else { return .invalidated }
+                    return try write(data, to: url, ticket: ticket)
+                }
+            }
             return try write(data, to: url, ticket: ticket)
         }.value
     }

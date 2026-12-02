@@ -447,6 +447,114 @@ final class EmailAccountServiceTests: XCTestCase {
         }
         XCTAssertEqual(TravelerHarnessClient.validatedOrigin("https://example.test:18443/")?.port, 18443)
     }
+
+    func testChatRunUsesTheSameScopedRunForRetryStatusReconnectAndCancellation() async throws {
+        let conversation = try XCTUnwrap(UUID(uuidString: "B6F825F1-5955-4826-9B6B-3626D3836DD3"))
+        let id = try XCTUnwrap(UUID(uuidString: "6EF57248-7BDB-41D9-9B22-F2B6434FCC40"))
+        let question = "What travel is on my calendar?"
+        let waiting: [String: Any] = [
+            "id": id.uuidString.lowercased(), "conversation_id": conversation.uuidString.lowercased(),
+            "message": question, "status": "waiting", "phase": "waiting", "tool_calls": 1,
+            "error": "reauthorization_required"
+        ]
+        var cancelled = waiting
+        cancelled["status"] = "cancelled"
+        cancelled["phase"] = "finished"
+        cancelled.removeValue(forKey: "error")
+        let waitingReceipt = try JSONSerialization.data(withJSONObject: waiting)
+        AccountTestURLProtocol.reset([
+            (200, Data(#"{"available":true}"#.utf8)), (503, Data()), (200, waitingReceipt),
+            (200, try JSONSerialization.data(withJSONObject: ["runs": [waiting]])), (200, waitingReceipt),
+            (200, Data(#"{"authorization_url":"https://accounts.google.com/o/oauth2/v2/auth","expires_at":"2026-12-02T00:00:00Z"}"#.utf8)),
+            (200, try JSONSerialization.data(withJSONObject: cancelled))
+        ])
+        let (client, _) = authenticatedHarness()
+
+        let available = try await client.chatRunsAvailable()
+        XCTAssertTrue(available)
+        do {
+            _ = try await client.startChatRun(in: conversation, id: id, message: question)
+            XCTFail("The first receipt was unavailable")
+        } catch TravelerHarnessClient.Failure.unavailable { }
+        let run = try await client.startChatRun(in: conversation, id: id, message: question)
+        XCTAssertEqual(run.status, .waiting)
+        XCTAssertEqual(run.error, "reauthorization_required")
+        let history = try await client.chatRuns(in: conversation)
+        XCTAssertEqual(history, [run])
+        let readback = try await client.chatRun(in: conversation, id: id)
+        XCTAssertEqual(readback, run)
+        let reconnect = try await client.reconnectChatRun(in: conversation, id: id)
+        XCTAssertEqual(reconnect.authorization_url.host, "accounts.google.com")
+        let cancellation = try await client.cancelChatRun(in: conversation, id: id)
+        XCTAssertEqual(cancellation.status, .cancelled)
+
+        let requests = AccountTestURLProtocol.requests
+        let base = "/v1/harness/chat-runs"
+        let scope = "\(base)/\(conversation.uuidString.lowercased())"
+        let runPath = "\(scope)/\(id.uuidString.lowercased())"
+        XCTAssertEqual(requests.map { $0.url?.path }, [base + "/capabilities", runPath, runPath, scope,
+                                                    runPath, runPath + "/reconnect", runPath])
+        XCTAssertEqual(requests.map(\.httpMethod), ["GET", "PUT", "PUT", "GET", "GET", "POST", "DELETE"])
+        XCTAssertTrue(requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer synthetic" })
+        let submissions = requests.filter { $0.httpMethod == "PUT" }
+        let firstBody = try XCTUnwrap(submissions.first?.httpBody)
+        XCTAssertEqual(firstBody, submissions.last?.httpBody)
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: firstBody) as? [String: String], ["message": question])
+    }
+
+    func testChatRunHistoryRejectsOtherConversationsAndDiscardedAccountSessions() async throws {
+        let conversation = UUID()
+        func history(in scope: UUID) throws -> Data {
+            try JSONSerialization.data(withJSONObject: ["runs": [
+                ["id": UUID().uuidString.lowercased(), "conversation_id": scope.uuidString.lowercased(),
+                 "message": "Synthetic calendar question", "status": "completed", "phase": "finished", "tool_calls": 1,
+                 "result": ["reply": "Synthetic calendar result", "tool_calls": [["name": "list_calendar_events", "status": "ok"]],
+                            "sources": ["google_calendar"]]]
+            ]])
+        }
+        let receipt = try history(in: conversation)
+        AccountTestURLProtocol.reset([(200, try history(in: UUID())), (200, receipt), (200, receipt), (503, Data())])
+        let (client, auth) = authenticatedHarness()
+        do {
+            _ = try await client.chatRuns(in: conversation)
+            XCTFail("History included a different conversation")
+        } catch TravelerHarnessClient.Failure.rejected { }
+
+        let restored = try await client.chatRuns(in: conversation)
+        XCTAssertEqual(restored.first?.status, .completed)
+        XCTAssertEqual(restored.first?.result?.sources, ["google_calendar"])
+        XCTAssertEqual(restored.first?.result?.reply, "Synthetic calendar result")
+
+        let started = expectation(description: "Chat history request started")
+        AccountTestURLProtocol.holdNext(started: started)
+        let pending = Task { try await client.chatRuns(in: conversation) }
+        await fulfillment(of: [started], timeout: 3)
+        await auth.signOut()
+        AccountTestURLProtocol.releaseHeld()
+        do {
+            _ = try await pending.value
+            XCTFail("Chat history escaped its account session")
+        } catch TravelerHarnessClient.Failure.signInRequired { }
+    }
+
+    func testAccountSourceConversationIsStableAndAccountScoped() {
+        let conversation = AccountSourceChatSession.conversationID(for: userID)
+        XCTAssertEqual(conversation, AccountSourceChatSession.conversationID(for: userID.uppercased()))
+        XCTAssertNotEqual(conversation, UUID(uuidString: userID))
+        XCTAssertNotEqual(conversation, AccountSourceChatSession.conversationID(for: "33333333-3333-4333-8333-333333333333"))
+    }
+
+    private func authenticatedHarness() -> (TravelerHarnessClient, EmailAccountService) {
+        let box = SessionBox()
+        box.identity = .init(userID: userID, email: "traveler@example.test")
+        box.session = .init(userId: userID, accessToken: "synthetic", refreshToken: "synthetic", expiresAt: .distantFuture)
+        let auth = service(box)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [AccountTestURLProtocol.self]
+        let client = TravelerHarnessClient(baseURL: URL(string: "https://harness.example.test"),
+                                           transport: URLSession(configuration: configuration), account: auth)
+        return (client, auth)
+    }
 }
 
 /// In-memory synthetic transport. A lock protects URLSession's background callbacks.

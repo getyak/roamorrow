@@ -475,6 +475,10 @@ struct AgentRuntimeHost {
         var syncEnabled = false
         accounts.configure(owner: { owner }, isEnabled: { _ in syncEnabled }) { _, _ in throw Failure.expected }
         let session = AgentSessionDescriptor(id: "first", scope: "global")
+        let localURL = root.appendingPathComponent("local-admission.json")
+        let localAdmission = DeviceAgentMemoryStore(fileURL: localURL).context(for: session).epoch
+        try check(DeviceAgentMemoryStore(fileURL: localURL).permitsRead(for: session, admittedAt: localAdmission),
+                  "a guest checkpoint admitted before the first memory record survives a relaunch")
         func turn(epoch: UUID, text: String) -> AgentCompletedTurn {
             .init(identity: .init(session: session, turnID: UUID()), userText: text,
                   assistantText: "A remembered preference", memoryEpoch: epoch)
@@ -540,6 +544,19 @@ struct AgentRuntimeHost {
         reopenedB.syncEnabled = true
         try check(reopenedB.recall(query: "博物馆", scope: "global", limit: 3).count == 1,
                   "downloaded excerpts without assistant replies survive app relaunch")
+        let address = AgentMemoryCloudRecord(sessionID: session.id, scope: session.scope, turnID: UUID(),
+                                            occurredAt: Date(), userText: "My home address is 1 Synthetic Road.", cityCode: nil)
+        let withAddress = AgentMemoryCloudResponse(generation: generation, records: upload.records + [address])
+        _ = deviceB.acceptCloud(withAddress, to: deviceB.cloudRequest())
+        try check(deviceB.context(for: session).records.contains { $0.identity == address.identity },
+                  "the opted-in account sees its downloaded address before deletion")
+        let deleteAddress = AgentTurnIdentity(session: session, turnID: UUID())
+        let addressEpoch = deviceB.context(for: session).epoch
+        try check(deviceB.apply(.forgetHomeAddress, turn: deleteAddress, admittedAt: Date(), epoch: addressEpoch) == .saved,
+                  "forgetting a home address invalidates old admissions and retains unrelated excerpts")
+        _ = deviceB.acceptCloud(withAddress, to: deviceB.cloudRequest())
+        try check(deviceB.context(for: session).records.map(\.identity) == [sharedTurn.identity],
+                  "a repeated cloud response cannot rehydrate the locally forgotten address")
         deviceB.syncEnabled = false
         try check(deviceB.context(for: session).records.isEmpty, "disabling sync hides the cloud memory on this device")
         deviceB.syncEnabled = true

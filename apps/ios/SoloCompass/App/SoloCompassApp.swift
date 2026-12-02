@@ -140,6 +140,7 @@ struct SoloCompassApp: App {
     // persist. A bare AIService() leaves modelContext nil, silently disabling
     // both — which masks why Explore never escapes skeleton mode.
     @State private var aiService = AIService(useSharedCache: true)
+    @State private var companionAccount = EmailAccountService.shared
     @State private var preferences = UserPreferences()
     @State private var notificationService = NotificationService.shared
     // US-026: Live Activities / Dynamic Island controller. Started/ended from
@@ -195,7 +196,11 @@ struct SoloCompassApp: App {
             // Prior roots remain available through reversible feature flags.
             Group {
                 if !TermsConsentSheet.hasAccepted { CompanionHomeStyle.paper.ignoresSafeArea() }
-                else if FeatureFlags.continuousCompanion { CompanionHomeView() }
+                else if FeatureFlags.continuousCompanion {
+                    let scope = CompanionHomeView.scope(for: companionAccount)
+                    CompanionHomeView(scope: scope, account: companionAccount)
+                        .id("\(scope.reference):\(scope.generation)")
+                }
                 else if FeatureFlags.lifeStudio { StudioHomeView() }
                 else { TodayContainer() }
             }

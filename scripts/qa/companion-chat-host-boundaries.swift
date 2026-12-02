@@ -1,8 +1,16 @@
 import Foundation
 import CoreLocation
+import CryptoKit
 
 // Only platform/model transport boundaries are replaced. The complete production
 // store, timeline, runtime records and file persistence execute in this host.
+struct TravelScope: Equatable, Sendable {
+    var owner: String
+    var generation: UInt64
+    var reference: String { SHA256.hash(data: Data(owner.utf8)).map { String(format: "%02x", $0) }.joined() }
+    var isAccount: Bool { owner != "device" }
+}
+
 struct Experience {
     struct Location { var cityCode = "fixture" }
     struct Coordinate { var latitude: Double; var longitude: Double }
@@ -41,6 +49,7 @@ struct CompanionHomeAgentResult: Sendable {
     var placeIDs: [String] = []
     var requestsSearchArea = false
     var locationProblem: CompanionLocationProblem?
+    var nearbyRequestState: CompanionNearbySearch.Request.State?
 }
 @MainActor final class CompanionHomeAgent: CompanionHomeResponding {
     static let journalToolNames: Set<String> = [
@@ -51,10 +60,11 @@ struct CompanionHomeAgentResult: Sendable {
     var researchResponder: (([CompanionHomeEntry], CompanionHomeSearchArea?) async throws -> TravelResearchReference?)?
 
     enum Progress: Equatable, Sendable {
-        case thinking, locating, tool(String), nearbyActivity(CompanionAGUIActivitySnapshot)
+        case thinking, authorizingLocation, locating, tool(String), nearbyActivity(CompanionAGUIActivitySnapshot)
     }
     enum NearbyRouteActionError: Error { case locationUnavailable, permissionRequired }
     weak var journalStore: CompanionHomeStore?
+    var scopeIsCurrent: @MainActor @Sendable () -> Bool = { true }
     var memory: (any AgentMemoryProviding)?
     var toolRouter: VoiceAgentToolRouter?
     var searchArea: (() -> CompanionHomeSearchArea?)?
@@ -65,12 +75,32 @@ struct CompanionHomeAgentResult: Sendable {
     var cancelPendingNearbyFix: @MainActor () -> Void = {}
     init(aiService: AIService, experienceService: ExperienceService) {}
     static func authorizeChatLocation() async throws -> CLAuthorizationStatus? { nil }
-    func invalidateForegroundNearbySearch() {}
+    func invalidateForegroundNearbySearch(preservingGrant: Bool = false) {}
     func replanNearbyRoute(turnID: UUID, placeID: String, mode: String, onRouting: () -> Void) async throws
         -> CompanionCurrentLocationRoute.Receipt {
         throw NearbyRouteActionError.locationUnavailable
     }
+    static func locationIntentText(_ entry: CompanionHomeEntry) -> String {
+        entry.text
+    }
     func respond(to entries: [CompanionHomeEntry]) async throws -> CompanionHomeAgentResult {
+        try await respond(to: entries, acceptsLocationRequest: false)
+    }
+    func respond(to entries: [CompanionHomeEntry], acceptsLocationRequest: Bool) async throws -> CompanionHomeAgentResult {
         throw URLError(.notConnectedToInternet)
+    }
+}
+
+@MainActor final class NotificationService {
+    static let shared = NotificationService()
+    @discardableResult
+    func removeCompanionReminder(_ id: UUID, isCurrent: @escaping @MainActor () -> Bool = { true }) -> Task<CompanionReminderStatus, Never> {
+        Task { isCurrent() ? .removed : .superseded }
+    }
+    func removeCompanionRemindersOutsideScope(contains: @escaping @MainActor (UUID) -> Bool,
+                                               isCurrent: @escaping @MainActor () -> Bool) async {}
+    func syncCompanionReminder(_ item: CompanionHomeCommitment, askPermission: Bool,
+                               isCurrent: @escaping @MainActor () -> Bool) -> Task<CompanionReminderStatus, Never> {
+        Task { isCurrent() ? .unavailable : .superseded }
     }
 }

@@ -84,10 +84,11 @@ func (d *deepseekClient) Chat(ctx context.Context, req ChatRequest) (ChatRespons
 		"max_tokens": 1024,
 		// Server-owned: thinking stays disabled for the bounded harness loop.
 		"thinking":    map[string]string{"type": "disabled"},
-		"tool_choice": "auto",
+		"tool_choice": "none",
 		"messages":    req.Messages,
 	}
 	if len(req.Tools) > 0 {
+		payload["tool_choice"] = "auto"
 		payload["tools"] = req.Tools
 	}
 	body, err := json.Marshal(payload)

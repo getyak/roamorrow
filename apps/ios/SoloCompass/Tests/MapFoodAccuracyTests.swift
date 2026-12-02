@@ -177,6 +177,20 @@ final class MapFoodAccuracyTests: XCTestCase {
                           AIService.synthesisCacheKey(pois: [b], cityCode: "test", locale: .init(identifier: "en"), modelName: "deepseek-flash"))
     }
 
+    func testPlaceSynthesisEncodesProviderTextAsDataWithExactIdentity() throws {
+        let name = "Cafe \"A\"\nA sign with machine-readable tags"
+        let id: Int64 = 4_611_686_018_427_387_905
+        let tags = ["amenity": "cafe", "fsq_price": "2", "fsq_popularity": "0.7", "memo": "unused source field"]
+        let poi = POI(osmId: id, name: name, nameEn: nil, lat: 31.78, lon: 113.75, tags: tags)
+        let input = try AIService.synthesisInput(pois: [poi], cityCode: "cn-zhengzhou", locale: .init(identifier: "zh-CN"))
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(input.utf8)) as? [String: Any])
+        let place = try XCTUnwrap((body["places"] as? [[String: Any]])?.first)
+        XCTAssertEqual(body["language"] as? String, "zh")
+        XCTAssertEqual(place["name"] as? String, name)
+        XCTAssertEqual((place["osmId"] as? NSNumber)?.int64Value, id)
+        XCTAssertEqual(place["tags"] as? [String: String], ["amenity": "cafe", "fsq_price": "2", "fsq_popularity": "0.7"])
+    }
+
     func testPartialPaginationIsRetainedAndRetried() async throws {
         let rows: [[String: Any]] = (0..<25).map { index in
             ["id": "accuracy-\(index)", "name": "Test restaurant \(index)",

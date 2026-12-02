@@ -1,6 +1,88 @@
 import SwiftUI
 import UIKit
 
+struct CompanionNearbyLocationRequestCard: View {
+    let request: CompanionNearbySearch.Request
+    let enabled: Bool
+    let onLocate: () -> Void
+    let onManual: () -> Void
+    let onArea: (String) -> Void
+    let onCancel: () -> Void
+
+    @State private var area = ""
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(companionText("companion.nearby.requestTitle", "附近查询"), systemImage: "location")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(CompanionHomeStyle.accent)
+            Text(request.notice ?? status)
+                .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
+            if request.state.isPending {
+                if request.state == .manual || request.state == .denied {
+                    TextField(companionText("companion.nearby.manualPlaceholder", "地标、站名或地址"), text: $area)
+                        .textFieldStyle(.roundedBorder).submitLabel(.search).onSubmit(submitArea)
+                        .accessibilityIdentifier("companion.nearby.request.area")
+                    action(companionText("companion.nearby.manualSearch", "在这里查询"),
+                           id: "searchArea", run: submitArea)
+                        .disabled(area.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if request.state == .denied {
+                        action(companionText("companion.location.settings", "打开定位设置"), id: "settings") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                        }
+                    }
+                    action(companionText("companion.nearby.cancelSearch", "取消查询"), id: "cancel", run: onCancel)
+                } else {
+                    action(companionText("companion.nearby.provideLocation", "提供当前位置"), id: "current", run: onLocate)
+                    action(companionText("companion.nearby.enterArea", "手动输入地点"), id: "manual", run: onManual)
+                    action(companionText("companion.nearby.withholdLocation", "暂不提供"), id: "withhold", run: onManual)
+                }
+            }
+        }
+        .disabled(!enabled)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(CompanionHomeStyle.incoming, in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(CompanionHomeStyle.line).allowsHitTesting(false))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("companion.nearby.request")
+    }
+
+    private var status: String {
+        switch request.state {
+        case .consent:
+            return companionText("companion.nearby.requestPurpose", "提供位置后，我会用它查找附近地点并核对步行时间。接下来五分钟内，附近查询也可使用这项授权。")
+        case .manual:
+            return companionText("companion.nearby.requestManual", "输入一个地点，我会以那里为中心查询。")
+        case .denied:
+            return companionText("companion.nearby.requestDenied", "定位权限未开启。可以输入一个地点继续查询。")
+        case .needsFix:
+            return companionText("companion.nearby.requestNoFix", "还没有收到可用的当前位置。可以重新定位或输入一个地点。")
+        case .needsAccuracy:
+            return companionText("companion.nearby.requestAccuracy", "当前位置太模糊，无法核实步行时间。可以重新定位或输入具体地标。")
+        case .cancelled:
+            return companionText("companion.nearby.requestCancelled", "查询已取消。")
+        case .completed:
+            return ""
+        }
+    }
+
+    private func submitArea() {
+        let name = area.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard enabled, !name.isEmpty else { return }
+        onArea(name)
+    }
+
+    private func action(_ label: String, id: String, run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            Text(label).font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityIdentifier("companion.nearby.request.\(id)")
+    }
+}
+
 struct CompanionNearbyRouteCard: View {
     let card: CompanionNearbyCardState
     let canChoose: Bool

@@ -75,6 +75,15 @@ struct CompanionConversation: View {
                                         onTranscript: { attachmentID, text in
                                             store.setMessageTranscript(entryID: entry.id, attachmentID: attachmentID, text: text)
                                         })
+                                    if entry.role == .user, entry.status != .working, let request = entry.nearbyRequest,
+                                       request.state != .completed {
+                                        CompanionNearbyLocationRequestCard(request: request, enabled: isActive && !store.isWorking,
+                                            onLocate: { Task { await store.provideNearbyLocation(turnID: entry.id) } },
+                                            onManual: { store.chooseNearbyManualArea(turnID: entry.id) },
+                                            onArea: { name in Task { await store.submitNearbyManualArea(name, turnID: entry.id) } },
+                                            onCancel: { _ = store.cancelNearbyRequest(turnID: entry.id) })
+                                            .padding(.top, 8)
+                                    }
                                     if entry.role == .user, let card = store.nearbyCard(for: entry.id) {
                                         CompanionNearbyRouteCard(card: card, canChoose: isActive && !store.isWorking,
                                             canOpenMap: store.nearbyReply(for: entry.id) != nil,
@@ -361,6 +370,7 @@ private struct CompanionWorkingIndicator: View {
     private var progressText: String {
         switch store.workingProgress {
         case .thinking: return companionText("companion.progress.thinking", "正在整理回复…")
+        case .authorizingLocation: return companionText("companion.nearby.authorizing", "正在等待定位授权…")
         case .locating: return companionText("companion.location.progress", "正在获取当前位置…")
         case .nearbyActivity: return ""
         case .tool(let name):

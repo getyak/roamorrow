@@ -27,6 +27,29 @@ final class TravelerNoteAcknowledgementTests: XCTestCase {
         XCTAssertEqual(reader.notes(for: "ack-note").map(\.id), [note.id])
     }
 
+    func testAgentRecallListsAndOpensOnlyNotesOwnedByTheActiveAccount() throws {
+        let container = SoloCompassModelContainer.makeInMemory()
+        let first = UUID(), second = UUID()
+        var activeOwner: UUID?
+        let writer = TravelerNoteStore(context: ModelContext(container), activeNoteOwner: { activeOwner })
+        let legacy = try XCTUnwrap(writer.addNotePersisted(experienceId: "recall", text: "Earlier device note"))
+        activeOwner = first
+        let firstNote = try XCTUnwrap(writer.addNotePersisted(experienceId: "recall", text: "First account note"))
+        activeOwner = second
+        let secondNote = try XCTUnwrap(writer.addNotePersisted(experienceId: "recall", text: "Second account note"))
+        let reader = TravelerNoteStore(context: ModelContext(container), activeNoteOwner: { activeOwner })
+        XCTAssertEqual(try reader.authoredNotesForRecall(limit: 1).map(\.id), [secondNote.id])
+        XCTAssertNil(reader.authoredNoteForRecall(id: legacy.id))
+        XCTAssertNil(reader.authoredNoteForRecall(id: firstNote.id))
+        activeOwner = first
+        XCTAssertEqual(try reader.authoredNotesForRecall(limit: 1).map(\.id), [firstNote.id])
+        XCTAssertEqual(reader.authoredNoteForRecall(id: firstNote.id)?.text, firstNote.text)
+        XCTAssertNil(reader.authoredNoteForRecall(id: secondNote.id))
+        activeOwner = nil
+        XCTAssertEqual(try reader.authoredNotesForRecall(limit: 1).map(\.id), [legacy.id])
+        XCTAssertEqual(Set(reader.notes(for: "recall").map(\.id)), Set([legacy.id, firstNote.id, secondNote.id]))
+    }
+
     func testFailedInsertThrowsWithoutDiscardingUnrelatedPendingNote() throws {
         let container = SoloCompassModelContainer.makeInMemory()
         let context = ModelContext(container)

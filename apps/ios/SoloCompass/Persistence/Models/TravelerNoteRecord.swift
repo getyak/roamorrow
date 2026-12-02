@@ -79,6 +79,7 @@ public final class TravelerNoteRecord {
     public var confirms: Int
     public var aiAdopted: Bool
     public var isMine: Bool
+    var authorAccountID: UUID?
 
     public init(
         id: String,

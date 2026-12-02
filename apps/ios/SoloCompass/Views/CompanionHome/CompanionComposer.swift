@@ -299,7 +299,7 @@ struct CompanionComposer: View {
             addMediaButton
             if let store { locationButton(store) }
             messageField
-            if isWorking {
+            if isWorking && store?.acceptsNearbyFollowUp(text) != true {
                 stopButton
             } else if hasContent {
                 Button(action: sendText) {

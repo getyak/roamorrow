@@ -97,6 +97,7 @@ final class DailyBriefRuntimeComparisonTests: XCTestCase {
         let fix = CompanionNearbySearch.Fix(latitude: origin.latitude, longitude: origin.longitude,
                                             expiresAt: Date().addingTimeInterval(60), isApproximate: false)
         agent.nearbyLocationAuthorized = { true }
+        XCTAssertTrue(agent.grantNearbyLocationForCurrentSession())
         agent.currentNearbyFix = { fix }
         if runtime == .baseline {
             // A user-selected public map scope exercises the original search path in the same app build.

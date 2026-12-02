@@ -1297,9 +1297,10 @@ public final class VoiceAgentToolRouter {
 
     func executeCompanionPlaceSearch(_ call: VoiceAgentSession.ToolCall,
                                      isCurrent: @escaping @MainActor () -> Bool,
-                                     origin: AgentToolOriginSnapshot?) async -> CompanionPlaceSearchResult {
+                                     origin: AgentToolOriginSnapshot?, candidateLimit: Int? = nil) async -> CompanionPlaceSearchResult {
         do {
-            return try await executeSearchPlaces(args: call.argumentsJSON, isCurrent: isCurrent, origin: origin)
+            return try await executeSearchPlaces(args: call.argumentsJSON, isCurrent: isCurrent,
+                                                 origin: origin, candidateLimit: candidateLimit)
         } catch is CancellationError {
             return .init(raw: Self.cancelledJSON)
         } catch {
@@ -1308,7 +1309,8 @@ public final class VoiceAgentToolRouter {
     }
 
     private func executeSearchPlaces(args: String, isCurrent: @escaping @MainActor () -> Bool,
-                                      origin trustedOrigin: AgentToolOriginSnapshot? = nil) async throws -> CompanionPlaceSearchResult {
+                                      origin trustedOrigin: AgentToolOriginSnapshot? = nil,
+                                      candidateLimit: Int? = nil) async throws -> CompanionPlaceSearchResult {
         let parsed: SearchPlacesArgs = try Self.decode(args, tool: "search_places")
         let vm = try requireMapVM(tool: "search_places")
         let query = parsed.query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1385,7 +1387,10 @@ public final class VoiceAgentToolRouter {
             // A provider hit that fails the requested category/quality does
             // not satisfy the search. Keep the same query in the next ring.
             guard !matches.isEmpty || stage == radii.count - 1 else { continue }
-            let cards = Array(matches.prefix(Self.maxCardExperiences))
+            // The companion may assess more than the display window before
+            // applying evidence-based eligibility and selecting three results.
+            let limit = min(15, max(Self.maxCardExperiences, candidateLimit ?? Self.maxCardExperiences))
+            let cards = Array(matches.prefix(limit))
             try Self.checkCurrent(dispatchIsCurrent)
             let cardIDs = Set(cards.map(\.id))
             var evidence: [String: CompanionNearbySearch.VenueEvidence] = [:]

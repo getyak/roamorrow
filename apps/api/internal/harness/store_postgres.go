@@ -54,6 +54,16 @@ func (s *PostgresStore) RequestAccountDeletion(ctx context.Context, owner Identi
 			return time.Time{}, err
 		}
 	}
+	// Serialize archived chat removal against new submissions for this owner.
+	if _, err = tx.ExecContext(ctx, `INSERT INTO harness.user_generations (user_id, generation)
+		VALUES ($1, 0) ON CONFLICT (user_id) DO NOTHING`, owner.ID); err != nil {
+		return time.Time{}, err
+	}
+	var generation int64
+	if err = tx.QueryRowContext(ctx, `SELECT generation FROM harness.user_generations WHERE user_id=$1 FOR UPDATE`,
+		owner.ID).Scan(&generation); err != nil {
+		return time.Time{}, err
+	}
 	if hasFootprintIdentity {
 		if err = lockAgentMemory(ctx, tx, owner.ID); err != nil {
 			return time.Time{}, err
@@ -69,6 +79,9 @@ func (s *PostgresStore) RequestAccountDeletion(ctx context.Context, owner Identi
 		ON CONFLICT (user_id) DO UPDATE SET email = EXCLUDED.email
 		RETURNING requested_at`, owner.ID, owner.Email, now).Scan(&requestedAt)
 	if err != nil {
+		return time.Time{}, err
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM harness.agent_chat_runs WHERE owner_id=$1`, owner.ID); err != nil {
 		return time.Time{}, err
 	}
 	if err = dailybrief.ClearOwner(ctx, tx, owner.ID, now); err != nil {
@@ -212,7 +225,12 @@ func (s *PostgresStore) CommitTokens(ctx context.Context, userID string, generat
 		}
 		res, err := tx.ExecContext(ctx, `
 			UPDATE harness.google_tokens
-			SET access_enc = $2, refresh_enc = $3, token_type = $4, scopes = $5::jsonb,
+			SET access_enc = $2, refresh_enc = $3, token_type = $4,
+			    scopes = COALESCE((
+			        SELECT jsonb_agg(requested.scope)
+			        FROM jsonb_array_elements($5::jsonb) AS requested(scope)
+			        WHERE google_tokens.scopes @> jsonb_build_array(requested.scope)
+			    ), '[]'::jsonb),
 			    google_email = $6, expires_at = $7, updated_at = NOW()
 			WHERE user_id = $1 AND generation = $8`,
 			userID, t.AccessEnc, t.RefreshEnc, t.TokenType, string(sc), t.GoogleEmail, t.ExpiresAt, generation)
@@ -236,6 +254,18 @@ func (s *PostgresStore) CommitTokens(ctx context.Context, userID string, generat
 // epoch. Every other pending state is cancelled in the same transaction, so a
 // stale callback or an older in-flight refresh can never win afterwards.
 func (s *PostgresStore) ReplaceConnection(ctx context.Context, userID string, stateGeneration int64, t StoredTokens) error {
+	return s.replaceConnection(ctx, StateRecord{UserID: userID, Generation: stateGeneration}, t, time.Time{})
+}
+
+func (s *PostgresStore) replaceRunConnection(ctx context.Context, state StateRecord, tokens StoredTokens, now time.Time) error {
+	if len(state.ExpectedGoogleAccount) == 0 || state.ExpectedChatConversation == "" || state.ExpectedChatRun == "" {
+		return ErrStaleConnection
+	}
+	return s.replaceConnection(ctx, state, tokens, now)
+}
+
+func (s *PostgresStore) replaceConnection(ctx context.Context, state StateRecord, t StoredTokens, now time.Time) error {
+	userID := state.UserID
 	if t.Scopes == nil {
 		t.Scopes = []string{}
 	}
@@ -244,8 +274,13 @@ func (s *PostgresStore) ReplaceConnection(ctx context.Context, userID string, st
 		return err
 	}
 	return s.withOwnerLock(ctx, userID, func(tx *sql.Tx, epoch int64) error {
-		if epoch != stateGeneration {
+		if epoch != state.Generation {
 			return ErrStaleConnection
+		}
+		if len(state.ExpectedGoogleAccount) != 0 {
+			if err := lockAgentReconnect(ctx, tx, state, now); err != nil {
+				return err
+			}
 		}
 		next := epoch + 1
 		if _, err := tx.ExecContext(ctx,
@@ -255,18 +290,19 @@ func (s *PostgresStore) ReplaceConnection(ctx context.Context, userID string, st
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO harness.google_tokens
-				(user_id, access_enc, refresh_enc, token_type, scopes, google_email, expires_at, generation, updated_at)
-			VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, NOW())
+				(user_id, access_enc, refresh_enc, token_type, scopes, google_email, expires_at, generation, google_subject, updated_at)
+			VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, NOW())
 			ON CONFLICT (user_id) DO UPDATE SET
 				access_enc = EXCLUDED.access_enc,
 				refresh_enc = EXCLUDED.refresh_enc,
 				token_type = EXCLUDED.token_type,
 				scopes = EXCLUDED.scopes,
 				google_email = EXCLUDED.google_email,
+				google_subject = EXCLUDED.google_subject,
 				expires_at = EXCLUDED.expires_at,
 				generation = EXCLUDED.generation,
 				updated_at = NOW()`,
-			userID, t.AccessEnc, t.RefreshEnc, t.TokenType, string(sc), t.GoogleEmail, t.ExpiresAt, next); err != nil {
+			userID, t.AccessEnc, t.RefreshEnc, t.TokenType, string(sc), t.GoogleEmail, t.ExpiresAt, next, t.GoogleSubject); err != nil {
 			return fmt.Errorf("harness: replace connection: %w", err)
 		}
 		// Cancel every other pending state: they were minted under older
@@ -319,6 +355,14 @@ func (s *PostgresStore) Disconnect(ctx context.Context, userID string) (bool, er
 // the owner row lock, so it always reflects the epoch current at start.
 func (s *PostgresStore) CreateState(ctx context.Context, st StateRecord) error {
 	return s.withOwnerLock(ctx, st.UserID, func(tx *sql.Tx, epoch int64) error {
+		if len(st.ExpectedGoogleAccount) != 0 {
+			if st.Generation != epoch {
+				return ErrStaleConnection
+			}
+			if err := lockAgentReconnect(ctx, tx, st, st.ExpiresAt.Add(-stateTTL)); err != nil {
+				return err
+			}
+		}
 		// Opportunistic cleanup of long-expired states keeps the table bounded.
 		if _, err := tx.ExecContext(ctx,
 			`DELETE FROM harness.oauth_states WHERE expires_at < NOW() - interval '1 day'`); err != nil {
@@ -326,9 +370,10 @@ func (s *PostgresStore) CreateState(ctx context.Context, st StateRecord) error {
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO harness.oauth_states
-				(state, user_id, generation, verifier_enc, want_calendar, want_mail, expires_at, want_calendar_write)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-			st.State, st.UserID, epoch, st.VerifierEnc, st.WantCalendar, st.WantMail, st.ExpiresAt, st.WantCalendarWrite); err != nil {
+				(state, user_id, generation, verifier_enc, want_calendar, want_mail, expires_at, want_calendar_write, expected_google_account,
+				 expected_chat_conversation, expected_chat_run)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10,'')::uuid, NULLIF($11,'')::uuid)`,
+			st.State, st.UserID, epoch, st.VerifierEnc, st.WantCalendar, st.WantMail, st.ExpiresAt, st.WantCalendarWrite, st.ExpectedGoogleAccount, st.ExpectedChatConversation, st.ExpectedChatRun); err != nil {
 			return fmt.Errorf("harness: create oauth state: %w", err)
 		}
 		return nil
@@ -345,9 +390,10 @@ func (s *PostgresStore) ConsumeState(ctx context.Context, state string, now time
 		UPDATE harness.oauth_states
 		SET used_at = NOW()
 		WHERE state = $1 AND used_at IS NULL AND expires_at > $2
-		RETURNING user_id, generation, verifier_enc, want_calendar, want_mail, expires_at, want_calendar_write`,
+		RETURNING user_id, generation, verifier_enc, want_calendar, want_mail, expires_at, want_calendar_write, expected_google_account,
+		          COALESCE(expected_chat_conversation::text,''), COALESCE(expected_chat_run::text,'')`,
 		state, now).
-		Scan(&rec.UserID, &rec.Generation, &ver, &rec.WantCalendar, &rec.WantMail, &rec.ExpiresAt, &rec.WantCalendarWrite)
+		Scan(&rec.UserID, &rec.Generation, &ver, &rec.WantCalendar, &rec.WantMail, &rec.ExpiresAt, &rec.WantCalendarWrite, &rec.ExpectedGoogleAccount, &rec.ExpectedChatConversation, &rec.ExpectedChatRun)
 	if err == nil {
 		rec.VerifierEnc = ver
 		return rec, nil

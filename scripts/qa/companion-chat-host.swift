@@ -46,15 +46,19 @@ import Observation
     @MainActor final class Agent: CompanionHomeResponding {
         var calls = 0
         var heardAudio: String?
-        var observedEntries: [CompanionHomeEntry] = []
-        var reply = "A controlled reply"
         var onResponse: (() -> Void)?
+        var beforeResponse: (() async -> Void)?
+        var response = CompanionHomeAgentResult(text: "A controlled reply")
+        var lastInput: CompanionHomeEntry?
+        var history: [CompanionHomeEntry] = []
         func respond(to entries: [CompanionHomeEntry]) async throws -> CompanionHomeAgentResult {
             calls += 1
-            observedEntries = entries
-            heardAudio = entries.last?.attachments?.first?.extractedText
+            history = entries
+            lastInput = entries.last
+            heardAudio = lastInput?.attachments?.first?.extractedText
             onResponse?()
-            return .init(text: reply)
+            await beforeResponse?()
+            return response
         }
     }
 
@@ -68,62 +72,132 @@ import Observation
         }
     }
 
-    @MainActor static func transcriptAccountChecks(root: URL) async {
-        let legacy = root.appendingPathComponent("transcript-scope/v1.json")
-        let firstOwner = UUID(), secondOwner = UUID()
-        var activeOwner: UUID?
-        var generation = 0
-        func openStore() -> CompanionHomeStore {
-            let admitted = generation
-            return CompanionHomeStore(url: legacy, transcriptScope: .init(owner: activeOwner),
-                                      isCurrentAccount: { generation == admitted })
+    @MainActor static func accountScopeChecks(root: URL) async throws {
+        let file = root.appendingPathComponent("companion-account/legacy.json")
+        let ownerA = TravelScope(owner: "fixture-owner-a", generation: 1)
+        let ownerB = TravelScope(owner: "fixture-owner-b", generation: 2)
+        var active = TravelScope(owner: "device", generation: 0)
+        let device = CompanionHomeStore(url: file, scope: active, currentScope: { active })
+        device.composerDraft = "legacy device draft"
+
+        active = ownerA
+        let storeA = CompanionHomeStore(url: file, scope: active, currentScope: { active })
+        require(storeA.composerDraft.isEmpty, "verified account starts without unknown device data")
+        let agentA = Agent()
+        agentA.response = .init(text: "private A prior reply")
+        storeA.configure(agent: agentA)
+        await storeA.send(text: "private A prior request")
+        guard let aInput = storeA.entries.first(where: { $0.role == .user }) else {
+            require(false, "A's original request was stored")
+            return
+        }
+        require(storeA.savedDialogue(id: aInput.id)?.assistantText == "private A prior reply", "A's memory belongs to A")
+        let scopedMemoryURL = root.appendingPathComponent("scoped-standing-memory.json")
+        let scopedMemory = DeviceAgentMemoryStore(fileURL: scopedMemoryURL, accountScope: ownerA.reference)
+        let sessionA = storeA.agentSession
+        let epoch = scopedMemory.context(for: sessionA).epoch
+        let now = Date()
+        require(scopedMemory.apply(.setDiningBudgetCNY(100), turn: .init(session: sessionA, turnID: UUID()),
+            admittedAt: now, epoch: epoch) == .saved, "A can set a standing budget while signed in")
+        require(scopedMemory.apply(.setDiningBudgetCNY(50), turn: .init(session: sessionA, turnID: UUID()),
+            admittedAt: now.addingTimeInterval(1), epoch: epoch) == .saved, "A can replace the signed-in budget")
+        require(scopedMemory.context(for: sessionA).diningBudgetCNY == 50, "A's standing budget replaces the older value")
+        let wrong = AgentSessionDescriptor(id: "other", scope: ownerB.reference)
+        let denied = scopedMemory.context(for: wrong)
+        require(!denied.isAvailable && denied.diningBudgetCNY == nil && denied.records.isEmpty, "a different account cannot read A's standing preference")
+        require(scopedMemory.apply(.setDiningBudgetCNY(5), turn: .init(session: wrong, turnID: UUID()),
+            admittedAt: Date(), epoch: denied.epoch) == .unavailable, "a different account cannot replace A's preference")
+        require(scopedMemory.recordCompletedTurn(.init(identity: .init(session: sessionA, turnID: UUID()),
+            userText: "我住在朝霞路 12 号", assistantText: "已收到。", memoryEpoch: epoch)), "A's address was saved before deletion")
+        require(scopedMemory.apply(.forgetHomeAddress, turn: .init(session: sessionA, turnID: UUID()),
+            admittedAt: now.addingTimeInterval(2), epoch: epoch) == .saved, "A can forget the address in signed-in memory")
+        let afterForget = DeviceAgentMemoryStore(fileURL: scopedMemoryURL, accountScope: ownerA.reference)
+        require(afterForget.context(for: storeA.agentSession).homeAddressForgottenAt != nil, "A's address deletion reached durable memory")
+        require(afterForget.context(for: storeA.agentSession).records.allSatisfy { !$0.userText.contains("朝霞路") }, "A's deleted address is absent from reopened memory")
+        require(afterForget.forgetAll(), "A can clear all account memory")
+        let afterReset = DeviceAgentMemoryStore(fileURL: scopedMemoryURL, accountScope: ownerA.reference).context(for: sessionA)
+        require(afterReset.historyCutoff != nil && afterReset.diningBudgetCNY == nil && afterReset.records.isEmpty,
+                "the account reset retains a prompt boundary after reopening")
+        let resetStore = CompanionHomeStore(url: root.appendingPathComponent("companion-reset/test.json"),
+            memory: afterForget, scope: ownerA, currentScope: { active })
+        let resetAgent = Agent()
+        resetAgent.response = .init(text: "late reply after memory was erased")
+        var entered = false
+        let (waitForRelease, releaseReset) = AsyncStream<Void>.makeStream()
+        resetAgent.beforeResponse = {
+            entered = true
+            for await _ in waitForRelease {}
+        }
+        resetStore.configure(agent: resetAgent)
+        let pausedForReset = Task { await resetStore.send(text: "question before memory reset") }
+        for _ in 0..<200 where !entered { try await Task.sleep(for: .milliseconds(10)) }
+        require(entered, "the turn paused before model delivery")
+        let researchInput = resetStore.entries.last?.id
+        let oldAdmission = researchInput.flatMap { resetStore.researchAdmission(for: $0) }
+        require(afterForget.forgetAll(), "owner clears memory while a turn is waiting")
+        if let researchInput, let oldAdmission {
+            let retained = await resetStore.retainResearchCard(.init(taskID: UUID(), scopeRef: ownerA.reference),
+                replyTo: researchInput, admission: oldAdmission)
+            require(!retained, "a research card cannot attach using a pre-reset admission")
+        } else { require(false, "the held turn had a research admission before the reset") }
+        releaseReset.finish()
+        await pausedForReset.value
+        require(!resetStore.isWorking && !resetStore.entries.contains { $0.role == .companion },
+                "a response admitted before memory reset cannot appear in the preserved transcript")
+        storeA.composerDraft = "private A draft"
+        var release: CheckedContinuation<Void, Never>?
+        agentA.beforeResponse = { await withCheckedContinuation { release = $0 } }
+        agentA.response = .init(text: "late private A reply")
+        let inFlight = Task { await storeA.send(text: "private A in-flight request") }
+        for _ in 0..<200 where release == nil { try await Task.sleep(for: .milliseconds(10)) }
+        guard let continuation = release else {
+            require(false, "A's agent reached a deliberate suspension")
+            inFlight.cancel()
+            return
         }
 
-        let guest = openStore()
-        let guestAgent = Agent()
-        guest.configure(agent: guestAgent)
-        await guest.send(text: "unowned history must stay unowned")
+        active = ownerB
+        let storeB = CompanionHomeStore(url: file, scope: active, currentScope: { active })
+        require(storeB.entries.isEmpty && storeB.composerDraft.isEmpty, "B never inherits A's messages or draft")
+        require(storeA.savedDialogue(id: aInput.id) == nil && storeB.savedDialogue(id: aInput.id) == nil, "A-owned evidence cannot open under B")
+        require((try? storeA.exportedSnapshotData()) == nil && !storeA.clearLocalData(), "stale A actions cannot export or delete records")
+        continuation.resume()
+        await inFlight.value
+        require(!storeA.entries.contains(where: { $0.text == "late private A reply" }), "A's late result cannot enter presentation")
+        let agentB = Agent()
+        storeB.configure(agent: agentB)
+        await storeB.send(text: "B's next question")
+        require(agentB.history.map(\.text) == ["B's next question"], "B's next model context is account-scoped")
+        let exportB = try storeB.exportedSnapshotData()
+        require(!String(decoding: exportB, as: UTF8.self).contains("private A"), "B's export excludes A")
 
-        activeOwner = firstOwner
-        generation += 1
-        let first = openStore()
-        require(first.entries.isEmpty, "a signed-in account does not inherit unowned history")
-        let firstAgent = Agent()
-        let remotePreference = "A's cloud-only preference is the violet observatory"
-        firstAgent.reply = remotePreference
-        first.configure(agent: firstAgent)
-        await first.send(text: "What do you remember?")
-        require(first.entries.contains { $0.text == remotePreference }, "account A records its memory-derived reply")
-        firstAgent.reply = "A late reply from the old session"
-        firstAgent.onResponse = {
-            let inputID = first.entries.last?.id ?? UUID()
-            require(first.researchAdmission(for: inputID) != nil, "the current account can execute a research admission")
-            activeOwner = secondOwner
-            generation += 1
-            require(first.researchAdmission(for: inputID) == nil, "an old research admission is revoked immediately on account switch")
-        }
-        await first.send(text: "This response is still in flight when I switch accounts")
+        active = .init(owner: ownerA.owner, generation: 3)
+        let returned = CompanionHomeStore(url: file, scope: active, currentScope: { active })
+        require(returned.composerDraft == "private A draft" && returned.savedDialogue(id: aInput.id) != nil,
+                "A's stable account path restores its draft and memory in a new session")
+        require(!returned.entries.contains(where: { $0.text == "late private A reply" }), "reopening A never restores discarded results")
+        require(!storeA.hasScopeAuthority, "same owner with a new login does not reactivate the old store")
 
-        let second = openStore()
-        require(second.entries.isEmpty, "account B does not display A's saved reply")
-        let secondAgent = Agent()
-        second.configure(agent: secondAgent)
-        await second.send(text: "Make a new recommendation")
-        require(!secondAgent.observedEntries.contains { $0.text.contains(remotePreference) },
-                "account B's provider request does not replay A's cloud-derived final reply")
-
-        activeOwner = firstOwner
-        generation += 1
-        let reopened = openStore()
-        require(reopened.entries.contains { $0.text == remotePreference }, "switching back restores A's legitimate saved history")
-        require(!reopened.entries.contains { $0.text == firstAgent.reply }, "an in-flight result cannot commit after an account switch")
-        require(!reopened.entries.contains { $0.text == "Make a new recommendation" }, "account A does not inherit B's new turn")
-
-        activeOwner = nil
-        generation += 1
-        require(openStore().entries.map(\.text).contains("unowned history must stay unowned"),
-                "the prior unowned conversation remains readable when signed out")
-        require(activeOwner == nil && generation == 4, "all account boundaries are exercised")
+        let encoderGate = EncodingGate()
+        let staleWriter = CompanionHomeStore(url: file, snapshotWriter: .init(beforeAsyncEncoding: { encoderGate.waitOnce() }),
+                                             scope: active, currentScope: { active })
+        staleWriter.composerDraft = "old snapshot"
+        let pendingWrite = Task { await staleWriter.savePresentationAsynchronously() }
+        let encodingStarted = await encoderGate.waitForStart()
+        require(encodingStarted, "A's asynchronous save reached the encoder")
+        active = .init(owner: ownerB.owner, generation: 4)
+        active = .init(owner: ownerA.owner, generation: 5)
+        let latestA = CompanionHomeStore(url: file, scope: active, currentScope: { active })
+        latestA.composerDraft = "new session snapshot"
+        require(latestA.savePresentation(), "new A session commits its snapshot")
+        encoderGate.release.signal()
+        let staleWrite = await pendingWrite.value
+        require(!staleWrite, "old generation cannot replace a newly reopened account file")
+        let restoredA = CompanionHomeStore(url: file, scope: active, currentScope: { active })
+        require(restoredA.composerDraft == "new session snapshot", "new generation retains its committed draft")
+        active = .init(owner: "device", generation: 6)
+        let signedOut = CompanionHomeStore(url: file, scope: active, currentScope: { active })
+        require(signedOut.composerDraft == "legacy device draft" && signedOut.entries.isEmpty, "sign-out restores the original device path")
     }
 
     @MainActor static func persistenceChecks(root: URL) async throws {
@@ -161,6 +235,120 @@ import Observation
         await send.value
         require(agent.calls == 1 && store.entries.count == 2, "accepted turn calls model once and stores one reply")
         require(CompanionHomeStore(url: root.appendingPathComponent("admission.json")).composerDraft == "new draft while saving", "new draft survives older async writes")
+
+        let nearbyURL = root.appendingPathComponent("nearby-continuation.json")
+        let nearby = CompanionHomeStore(url: nearbyURL)
+        let nearbyAgent = Agent()
+        nearbyAgent.response = .init(text: "", nearbyRequestState: .consent)
+        nearby.configure(agent: nearbyAgent)
+        let dinner = "附近有什么适合一个人吃饭的地方？人均 80 元以内。"
+        await nearby.send(text: dinner)
+        if let originalID = nearby.entries.first?.id {
+            require(nearby.entries.count == 1 && nearby.nearbyRequest(for: originalID)?.state == .consent,
+                    "location request waits without inserting an answer")
+            let restored = CompanionHomeStore(url: nearbyURL)
+            restored.configure(agent: nearbyAgent)
+            require(restored.entries.first?.text == dinner && restored.nearbyRequest(for: originalID)?.state == .consent,
+                    "relaunch preserves the waiting request and original question")
+            let turn = AgentTurnIdentity(session: restored.agentSession, turnID: originalID)
+            let dinnerCall = AgentToolCheckpoint(id: "restaurant-search", name: "search_places",
+                argumentsJSON: #"{"query":"restaurants"}"#)
+            let dinnerPlan = AgentToolBatch(calls: [dinnerCall])
+            require(restored.savePlan(dinnerPlan, for: turn) && restored.saveStarted(callID: dinnerCall.id, for: turn),
+                    "previous nearby query has a durable started checkpoint")
+            let change = "改成找适合办公的咖啡馆，预算不变"
+            await restored.send(text: change)
+            require(nearbyAgent.calls == 1 && restored.nearbyRequest(for: originalID)?.amendments == [change],
+                    "requirement update is durable without starting the location-dependent search")
+            let cafeCall = AgentToolCheckpoint(id: "cafe-search", name: "search_places",
+                argumentsJSON: #"{"query":"cafes"}"#)
+            require(restored.savePlan(.init(calls: [cafeCall]), for: turn), "revised query can checkpoint without an old result")
+            var late = dinnerCall
+            late.resultJSON = #"{"ok":true}"#
+            require(!restored.saveResult(late, for: turn), "late results cannot restore the previous search")
+            nearbyAgent.response = .init(text: "Search centered on Jing'an Temple", placeIDs: ["cafe"])
+            await restored.send(text: "就在静安寺附近找")
+            require(nearbyAgent.calls == 2 && nearbyAgent.lastInput?.nearbyRequest?.manualArea == "静安寺",
+                    "a typed landmark restarts the existing turn with the requested public area")
+            require(restored.entries.count == 2 && restored.entries.last?.replyToID == originalID
+                    && restored.entries.last?.mapPlaceIDs == ["cafe"] && restored.nearbyRequest(for: originalID)?.state == .completed,
+                    "manual result attaches to the original turn once")
+        } else { require(false, "location request retains its original turn") }
+
+        let reminderURL = root.appendingPathComponent("singapore-reminder.json")
+        let reminders = CompanionHomeStore(url: reminderURL)
+        let start = Date(timeIntervalSince1970: 2_157_012_000)
+        let initial = try CompanionHomeFollowUpRequest(argumentsJSON:
+            #"{"action":"create","title":"看方案","dueAt":"2038-05-10T08:00:00+08:00"}"#)
+        let created = reminders.manageFollowUp(initial, originEntryID: UUID(),
+            reminderInstruction: "明天早上 8 点提醒我看方案", now: start)
+        if let original = created.commitment, let oldDue = original.dueAt {
+            let reopened = CompanionHomeStore(url: reminderURL)
+            let request = try CompanionHomeFollowUpRequest(argumentsJSON:
+                #"{"action":"update","id":"\#(original.id)","dueAt":"2038-05-11T09:00:00-07:00"}"#)
+            let updated = reopened.manageFollowUp(request, originEntryID: UUID(), reminderInstruction: "改成 9 点", now: start)
+            require(original.reminderOffsetSeconds == 28_800 && updated.commitment?.id == original.id,
+                    "the explicit reminder retains its identity and original Singapore offset")
+            require(updated.commitment?.dueAt == oldDue.addingTimeInterval(3_600),
+                    "a clock-only change keeps the original date and offset regardless of the model's replacement timezone")
+            require(CompanionHomeStore(url: reminderURL).activeCommitments == reopened.activeCommitments,
+                    "the revised reminder survives app relaunch")
+
+            let cancel = try CompanionHomeFollowUpRequest(argumentsJSON: #"{"action":"cancel","id":"\#(original.id)"}"#)
+            let prior = reopened.commitments
+            let unrelatedCancels = ["取消搜索", "Cancel the search", "改成 9 点", "Complete the reminder"]
+            for text in unrelatedCancels {
+                let result = reopened.manageFollowUp(cancel, originEntryID: UUID(), reminderInstruction: text, now: start)
+                require(!result.success && reopened.commitments == prior, "unrelated cancellation preserves the reminder")
+            }
+            let unrelatedEdits = ["改成找咖啡馆", "把行程时间改到 9 点", "Change the trip", "Move the meeting to 9 am"]
+            for text in unrelatedEdits {
+                let result = reopened.manageFollowUp(request, originEntryID: UUID(), reminderInstruction: text, now: start)
+                require(!result.success && reopened.commitments == prior, "unrelated edits preserve the reminder")
+            }
+
+            let second = try CompanionHomeFollowUpRequest(argumentsJSON:
+                #"{"action":"create","title":"检查行程","dueAt":"2038-05-10T10:00:00+08:00"}"#)
+            let other = reopened.manageFollowUp(second, originEntryID: UUID(),
+                reminderInstruction: "明天早上 10 点提醒我检查行程", now: start)
+            if let otherID = other.commitment?.id {
+                let before = reopened.commitments
+                let clock = reopened.manageFollowUp(request, originEntryID: UUID(), reminderInstruction: "改成 9 点", now: start)
+                require(!clock.success, "bare clock edit cannot select among two reminders")
+                let generic = reopened.manageFollowUp(cancel, originEntryID: UUID(), reminderInstruction: "Cancel the reminder", now: start)
+                require(!generic.success, "generic cancellation cannot select among two reminders")
+                let named = "请取消「检查行程」的提醒。"
+                let wrong = reopened.manageFollowUp(cancel, originEntryID: UUID(), reminderInstruction: named, now: start)
+                require(!wrong.success && reopened.commitments == before, "named cancellation cannot use an unrelated model-selected ID")
+
+                let timeEdit = "把「检查行程」的提醒时间改到 11 点"
+                let timePlan = try CompanionHomeFollowUpRequest(argumentsJSON:
+                    #"{"action":"update","id":"\#(otherID)","dueAt":"2038-05-10T11:00:00+08:00","title":"incorrect title","note":"incorrect note"}"#)
+                let revised = reopened.manageFollowUp(timePlan, originEntryID: UUID(), reminderInstruction: timeEdit, now: start)
+                require(revised.success && revised.commitment?.dueAt == other.commitment?.dueAt?.addingTimeInterval(3_600),
+                        "explicit time edit applies to the named reminder's due instant")
+                require(revised.commitment?.title == other.commitment?.title && revised.commitment?.note == other.commitment?.note,
+                        "a time edit does not apply proposed title or note changes")
+                let detailPlan = try CompanionHomeFollowUpRequest(argumentsJSON:
+                    #"{"action":"update","id":"\#(otherID)","note":"新的备注"}"#)
+                let missingTime = reopened.manageFollowUp(detailPlan, originEntryID: UUID(), reminderInstruction: timeEdit, now: start)
+                require(!missingTime.success, "a time edit needs a due field in the proposed update")
+                let clearTime = try CompanionHomeFollowUpRequest(argumentsJSON:
+                    #"{"action":"update","id":"\#(otherID)","dueAt":null}"#)
+                let clearedTime = reopened.manageFollowUp(clearTime, originEntryID: UUID(), reminderInstruction: timeEdit, now: start)
+                require(!clearedTime.success && reopened.commitments.first { $0.id == otherID }?.dueAt == revised.commitment?.dueAt,
+                        "a model cannot remove the existing schedule while changing its time")
+                let detailed = reopened.manageFollowUp(detailPlan, originEntryID: UUID(),
+                    reminderInstruction: "把「检查行程」的提醒备注改成新的备注", now: start)
+                require(detailed.success && detailed.commitment?.note == "新的备注" &&
+                        detailed.commitment?.dueAt == revised.commitment?.dueAt, "an explicit note edit remains available")
+                let cancelOther = try CompanionHomeFollowUpRequest(argumentsJSON: #"{"action":"cancel","id":"\#(otherID)"}"#)
+                let cancelled = reopened.manageFollowUp(cancelOther, originEntryID: UUID(), reminderInstruction: named, now: start)
+                require(cancelled.success && cancelled.commitment?.status == .cancelled, "named cancellation applies to its exact reminder")
+                require(CompanionHomeStore(url: reminderURL).activeCommitments == [updated.commitment].compactMap { $0 },
+                        "cancelling the named reminder persists the other reminder untouched")
+            } else { require(false, "second reminder was saved for the ambiguity checks") }
+        } else { require(false, "explicit future reminder was saved") }
 
         let clearGate = EncodingGate()
         let clearEncoder = CompanionHistoryEncoder()
@@ -479,7 +667,7 @@ import Observation
         try await messageActionChecks(root: root)
         try voiceTranscriptChecks(root: root)
         try await persistenceChecks(root: root)
-        await transcriptAccountChecks(root: root)
+        try await accountScopeChecks(root: root)
         try await researchCardChecks(root: root)
         scrollChecks(entries: entries)
         print("Companion chat host: \(checks) checks, \(failures) failures")
