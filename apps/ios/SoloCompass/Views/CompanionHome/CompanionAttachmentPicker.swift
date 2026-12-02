@@ -16,6 +16,8 @@ struct CompanionAttachmentPicker: View {
     @State private var showPhotos = false
     @State private var showFiles = false
     @State private var showCamera = false
+    @State private var tripImport: ImportPresentation?
+    @State private var didImportTrip = false
     @State private var places = false
     @State private var favorites = false
     @State private var search = ""
@@ -23,6 +25,11 @@ struct CompanionAttachmentPicker: View {
     @State private var importTask: Task<Void, Never>?
     @State private var error: String?
     @State private var importID = UUID()
+
+    private struct ImportPresentation: Identifiable {
+        let id = UUID()
+        let workspace: TripWorkspace
+    }
 
     var body: some View {
         NavigationStack {
@@ -48,6 +55,11 @@ struct CompanionAttachmentPicker: View {
                     Text(error).font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk).padding()
                 }
             }
+        }
+        .sheet(item: $tripImport, onDismiss: {
+            if didImportTrip { dismiss() }
+        }) { target in
+            TripImportView(workspace: target.workspace, onSaved: { _ in didImportTrip = true })
         }
         .photosPicker(isPresented: $showPhotos, selection: $photo, matching: .images)
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: false) { result in
@@ -102,6 +114,13 @@ struct CompanionAttachmentPicker: View {
                     dismiss(); onRecord()
                 }
                 action("doc", "companion.media.files", "文件或已有音频") { showFiles = true }
+                action("doc.text", "trip.import.action", "导入行程") {
+                    do {
+                        tripImport = .init(workspace: try TripWorkspace.open(scope: TripWorkspace.currentScope))
+                    } catch {
+                        self.error = tripText("import.openError", "Couldn’t open your itineraries.")
+                    }
+                }
                 action("mappin.and.ellipse", "companion.media.place", "地点") { places = true }
                 }
                 Text(companionText("companion.media.localHint", "原件保存在本机。发送后仅提供可识别文字、转写或所选地点资料；未提取的画面和文件内容不会被读取。"))

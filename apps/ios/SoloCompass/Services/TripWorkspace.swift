@@ -11,6 +11,12 @@ final class TripWorkspace {
     private struct Snapshot: Codable {
         var revision: UUID?
         var trips: [String: TripRecord] = [:]
+        var imports: [UUID: ImportedTrip]?
+    }
+
+    static var currentScope: TravelScope {
+        let account = EmailAccountService.shared
+        return .init(owner: account.identity?.userID ?? "device", generation: account.identityGeneration)
     }
 
     let scope: TravelScope
@@ -67,6 +73,39 @@ final class TripWorkspace {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try bytes.write(to: url, options: [.atomic, .completeFileProtection])
         snapshot = next
+    }
+
+    var importedTrips: [ImportedTrip] {
+        (snapshot.imports ?? [:]).values.sorted {
+            let left = $0.days.first?.date ?? "~"
+            let right = $1.days.first?.date ?? "~"
+            return left == right ? $0.id.uuidString < $1.id.uuidString : left < right
+        }
+    }
+
+    func importedTrip(_ id: UUID) -> ImportedTrip? { snapshot.imports?[id] }
+
+    func saveImport(_ draft: ImportedTrip, baseVersion: Int?) throws {
+        var next = snapshot
+        var imports = next.imports ?? [:]
+        guard imports[draft.id]?.version == baseVersion, draft.events.count <= 1_000 else {
+            throw TravelResearchError.versionConflict
+        }
+        var record = draft
+        record.version = (baseVersion ?? 0) + 1
+        imports[draft.id] = record
+        next.imports = imports
+        try commit(next)
+    }
+
+    func deleteImport(_ id: UUID, expectedVersion: Int) throws {
+        var next = snapshot
+        guard var imports = next.imports, imports[id]?.version == expectedVersion else {
+            throw TravelResearchError.versionConflict
+        }
+        imports.removeValue(forKey: id)
+        next.imports = imports
+        try commit(next)
     }
 
     var trips: [TripRecord] {

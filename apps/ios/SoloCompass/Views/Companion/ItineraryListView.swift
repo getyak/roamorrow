@@ -7,13 +7,15 @@ public struct ItineraryListView: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverOn
 
     private let store: ItineraryStore
-    private let travel = TravelResearchService.shared
     private var onClose: (() -> Void)? = nil
     private var sourceCityCode: String? = nil
 
     @State private var itineraries: [Itinerary] = []
     @State private var showingCreateForm = false
     @State private var showingMuse = false
+    @State private var showingImport = false
+    @State private var pendingImportID: UUID?
+    @State private var openedImportID: UUID?
     @State private var plannerScenario: TripAgentScenario?
     @State private var pendingSavedTripID: String?
     @State private var openedTripID: String?
@@ -43,15 +45,31 @@ public struct ItineraryListView: View {
     public var body: some View {
         NavigationStack {
             Group {
-                if itineraries.isEmpty && trips.isEmpty {
+                if itineraries.isEmpty && trips.isEmpty && (workspace?.importedTrips.isEmpty ?? true) {
                     EmptyItineraryView(
                         canPlan: workspace != nil,
                         onPlan: startPlanning,
-                        onManual: { showingCreateForm = true }
+                        onManual: { showingCreateForm = true },
+                        onImport: { showingImport = true }
                     )
                 } else {
                     List {
                         if let workspace {
+                            ForEach(workspace.importedTrips) { trip in
+                                NavigationLink {
+                                    ImportedTripDetail(workspace: workspace, id: trip.id)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Label(trip.title, systemImage: "doc.text")
+                                            .font(.headline)
+                                        Text(tripText("import.label", "Imported itinerary"))
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .padding(.vertical, 6)
+                                }
+                                .accessibilityIdentifier("trip.import.saved.\(trip.id.uuidString)")
+                            }
                             ForEach(trips) { trip in
                                 NavigationLink {
                                     TripDetailView(workspace: workspace, id: trip.id)
@@ -109,6 +127,11 @@ public struct ItineraryListView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        Button { showingImport = true } label: {
+                            Label(tripText("import.action", "Import itinerary"), systemImage: "doc.text")
+                        }
+                        .disabled(workspace == nil)
+                        .accessibilityIdentifier("trip.import.menu")
                         Button {
                             startPlanning(.nearby)
                         } label: {
@@ -141,6 +164,17 @@ public struct ItineraryListView: View {
                     .accessibilityIdentifier("trip.create")
                 }
             }
+            .sheet(isPresented: $showingImport, onDismiss: {
+                openedImportID = pendingImportID
+                pendingImportID = nil
+            }) {
+                if let workspace {
+                    TripImportView(workspace: workspace, onSaved: { pendingImportID = $0 })
+                }
+            }
+            .navigationDestination(item: $openedImportID) { id in
+                if let workspace { ImportedTripDetail(workspace: workspace, id: id) }
+            }
             .sheet(isPresented: $showingCreateForm, onDismiss: loadItineraries) {
                 ItineraryFormView(store: store, sourceCityCode: sourceCityCode)
             }
@@ -156,8 +190,8 @@ public struct ItineraryListView: View {
                 if let workspace { TripDetailView(workspace: workspace, id: id) }
             }
         }
-        .task(id: travel.currentScope) {
-            tripStore = try? TripWorkspace.open(scope: travel.currentScope)
+        .task(id: TripWorkspace.currentScope) {
+            tripStore = try? TripWorkspace.open(scope: TripWorkspace.currentScope)
             #if DEBUG
             if !Task.isCancelled, workspace?.scope.owner == "device",
                ProcessInfo.processInfo.arguments.contains("-roamorrow-trip-examples") {
@@ -165,8 +199,11 @@ public struct ItineraryListView: View {
             }
             #endif
         }
-        .onChange(of: travel.currentScope) { _, _ in
+        .onChange(of: TripWorkspace.currentScope) { _, _ in
             showingMuse = false
+            showingImport = false
+            pendingImportID = nil
+            openedImportID = nil
             plannerScenario = nil
             pendingSavedTripID = nil
             openedTripID = nil
@@ -219,7 +256,7 @@ public struct ItineraryListView: View {
     }
 
     private var workspace: TripWorkspace? {
-        guard tripStore?.scope == travel.currentScope else { return nil }
+        guard tripStore?.scope == TripWorkspace.currentScope else { return nil }
         return tripStore
     }
 
@@ -536,6 +573,7 @@ private struct EmptyItineraryView: View {
     let canPlan: Bool
     let onPlan: (TripAgentScenario) -> Void
     let onManual: () -> Void
+    let onImport: () -> Void
 
     var body: some View {
         ScrollView {
@@ -564,6 +602,17 @@ private struct EmptyItineraryView: View {
                 .buttonStyle(.plain)
                 .disabled(!canPlan)
                 .accessibilityIdentifier("trip.agent.open")
+
+                Button(action: onImport) {
+                    Label(tripText("import.action", "Import itinerary"), systemImage: "doc.text")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                        .padding(.horizontal, 14)
+                        .background(CompanionHomeStyle.incoming, in: RoundedRectangle(cornerRadius: 13))
+                }
+                .buttonStyle(.plain)
+                .disabled(!canPlan)
+                .accessibilityIdentifier("trip.import.empty")
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text(tripText("agent.scenarios", "Ideas to start with"))
