@@ -161,6 +161,39 @@ import Observation
                     "a clock-only change keeps the original date and offset regardless of the model's replacement timezone")
             require(CompanionHomeStore(url: reminderURL).activeCommitments == reopened.activeCommitments,
                     "the revised reminder survives app relaunch")
+
+            let cancel = try CompanionHomeFollowUpRequest(argumentsJSON: #"{"action":"cancel","id":"\#(original.id)"}"#)
+            let prior = reopened.commitments
+            let unrelatedCancels = ["取消搜索", "Cancel the search", "改成 9 点", "Complete the reminder"]
+            for text in unrelatedCancels {
+                let result = reopened.manageFollowUp(cancel, originEntryID: UUID(), reminderInstruction: text, now: start)
+                require(!result.success && reopened.commitments == prior, "unrelated cancellation preserves the reminder")
+            }
+            let unrelatedEdits = ["改成找咖啡馆", "把行程时间改到 9 点", "Change the trip", "Move the meeting to 9 am"]
+            for text in unrelatedEdits {
+                let result = reopened.manageFollowUp(request, originEntryID: UUID(), reminderInstruction: text, now: start)
+                require(!result.success && reopened.commitments == prior, "unrelated edits preserve the reminder")
+            }
+
+            let second = try CompanionHomeFollowUpRequest(argumentsJSON:
+                #"{"action":"create","title":"检查行程","dueAt":"2038-05-10T10:00:00+08:00"}"#)
+            let other = reopened.manageFollowUp(second, originEntryID: UUID(),
+                reminderInstruction: "明天早上 10 点提醒我检查行程", now: start)
+            if let otherID = other.commitment?.id {
+                let before = reopened.commitments
+                let clock = reopened.manageFollowUp(request, originEntryID: UUID(), reminderInstruction: "改成 9 点", now: start)
+                require(!clock.success, "bare clock edit cannot select among two reminders")
+                let generic = reopened.manageFollowUp(cancel, originEntryID: UUID(), reminderInstruction: "Cancel the reminder", now: start)
+                require(!generic.success, "generic cancellation cannot select among two reminders")
+                let named = "请取消「检查行程」的提醒。"
+                let wrong = reopened.manageFollowUp(cancel, originEntryID: UUID(), reminderInstruction: named, now: start)
+                require(!wrong.success && reopened.commitments == before, "named cancellation cannot use an unrelated model-selected ID")
+                let cancelOther = try CompanionHomeFollowUpRequest(argumentsJSON: #"{"action":"cancel","id":"\#(otherID)"}"#)
+                let cancelled = reopened.manageFollowUp(cancelOther, originEntryID: UUID(), reminderInstruction: named, now: start)
+                require(cancelled.success && cancelled.commitment?.status == .cancelled, "named cancellation applies to its exact reminder")
+                require(CompanionHomeStore(url: reminderURL).activeCommitments == [updated.commitment].compactMap { $0 },
+                        "cancelling the named reminder persists the other reminder untouched")
+            } else { require(false, "second reminder was saved for the ambiguity checks") }
         } else { require(false, "explicit future reminder was saved") }
 
         let clearGate = EncodingGate()
