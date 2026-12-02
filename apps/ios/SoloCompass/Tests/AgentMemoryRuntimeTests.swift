@@ -532,7 +532,20 @@ final class AgentMemoryRuntimeTests: XCTestCase {
         await store.send(text: "忘记我的住址")
         XCTAssertEqual(modelCalls, 1)
         XCTAssertNotNil(memory.context(for: store.agentSession).homeAddressForgottenAt)
+        let inFlight = expectation(description: "model is waiting")
+        let (pause, release) = AsyncStream<Void>.makeStream()
+        agent.messageSender = { _, _ in
+            inFlight.fulfill()
+            for await _ in pause {}
+            return .init(content: "旧请求的延迟结果", toolCalls: [])
+        }
+        let send = Task { await store.send(text: "还想了解其他选项") }
+        await fulfillment(of: [inFlight], timeout: 2)
         XCTAssertTrue(memory.forgetAll())
+        release.finish()
+        await send.value
+        XCTAssertFalse(store.isWorking)
+        XCTAssertFalse(store.entries.contains { $0.text.contains("旧请求的延迟结果") })
 
         let reopenedMemory = DeviceAgentMemoryStore(fileURL: url, accountScope: scope.reference)
         let reopened = CompanionHomeStore(url: journal, memory: reopenedMemory, scope: scope, currentScope: { scope })

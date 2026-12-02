@@ -118,6 +118,25 @@ import Observation
         let afterReset = DeviceAgentMemoryStore(fileURL: scopedMemoryURL, accountScope: ownerA.reference).context(for: sessionA)
         require(afterReset.historyCutoff != nil && afterReset.diningBudgetCNY == nil && afterReset.records.isEmpty,
                 "the account reset retains a prompt boundary after reopening")
+        let resetStore = CompanionHomeStore(url: root.appendingPathComponent("companion-reset/test.json"),
+            memory: afterForget, scope: ownerA, currentScope: { active })
+        let resetAgent = Agent()
+        resetAgent.response = .init(text: "late reply after memory was erased")
+        var entered = false
+        let (waitForRelease, releaseReset) = AsyncStream<Void>.makeStream()
+        resetAgent.beforeResponse = {
+            entered = true
+            for await _ in waitForRelease {}
+        }
+        resetStore.configure(agent: resetAgent)
+        let pausedForReset = Task { await resetStore.send(text: "question before memory reset") }
+        for _ in 0..<200 where !entered { try await Task.sleep(for: .milliseconds(10)) }
+        require(entered, "the turn paused before model delivery")
+        require(afterForget.forgetAll(), "owner clears memory while a turn is waiting")
+        releaseReset.finish()
+        await pausedForReset.value
+        require(!resetStore.isWorking && !resetStore.entries.contains { $0.role == .companion },
+                "a response admitted before memory reset cannot appear in the preserved transcript")
         storeA.composerDraft = "private A draft"
         var release: CheckedContinuation<Void, Never>?
         agentA.beforeResponse = { await withCheckedContinuation { release = $0 } }

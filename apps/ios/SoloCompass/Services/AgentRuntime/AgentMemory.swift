@@ -128,6 +128,7 @@ enum AgentMemoryCommand {
 
 @MainActor
 protocol AgentMemoryProviding: AnyObject {
+    var memoryClearedAt: Date? { get }
     func context(for session: AgentSessionDescriptor) -> AgentMemoryContext
     @discardableResult func recordCompletedTurn(_ turn: AgentCompletedTurn) -> Bool
     func recall(query: String, scope: String, limit: Int, cityCode: String?) -> [AgentMemoryRecall]
@@ -138,6 +139,8 @@ protocol AgentMemoryProviding: AnyObject {
 }
 
 extension AgentMemoryProviding {
+    var memoryClearedAt: Date? { nil }
+
     func recall(query: String, scope: String, limit: Int) -> [AgentMemoryRecall] {
         recall(query: query, scope: scope, limit: limit, cityCode: nil)
     }
@@ -211,6 +214,7 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
     private var hasPersistedSnapshot = false
     private var standingMemory = StandingMemory()
     private var memoryClearedAtSeconds: TimeInterval?
+    var memoryClearedAt: Date? { memoryClearedAtSeconds.map { Date(timeIntervalSince1970: $0) } }
     private(set) var isAvailable = true
 
     init(fileURL: URL, maxRecords: Int = 200, accountScope: String? = nil) {
@@ -267,7 +271,7 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
                            diningBudgetCNY: isAvailable ? standingMemory.diningBudgetCNY : nil,
                            homeAddressForgottenAt: standingMemory.lastAddressDeletion.map {
                                Date(timeIntervalSince1970: $0.admittedAtSeconds)
-                           }, memoryClearedAt: memoryClearedAtSeconds.map { Date(timeIntervalSince1970: $0) })
+                           }, memoryClearedAt: memoryClearedAt)
     }
 
     @discardableResult
