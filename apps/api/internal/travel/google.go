@@ -35,17 +35,22 @@ func NewGoogleCalendarProvider(tokens CalendarTokenProvider) *GoogleCalendarProv
 }
 
 func (p *GoogleCalendarProvider) CheckAccess(ctx context.Context, owner string, write bool) error {
+	_, err := p.credential(ctx, owner, write)
+	return err
+}
+
+func (p *GoogleCalendarProvider) credential(ctx context.Context, owner string, write bool) (CalendarCredential, error) {
 	if p.token == nil || owner == "" {
-		return ErrPermissionRequired
+		return CalendarCredential{}, ErrPermissionRequired
 	}
 	credential, err := p.token(ctx, owner, write)
 	if err != nil {
-		return err
+		return CalendarCredential{}, err
 	}
 	if credential.AccessToken == "" {
-		return ErrPermissionRequired
+		return CalendarCredential{}, ErrPermissionRequired
 	}
-	return nil
+	return credential, nil
 }
 
 type googleDate struct {
@@ -78,19 +83,19 @@ type googleEvent struct {
 }
 
 func (p *GoogleCalendarProvider) request(ctx context.Context, owner, method, path string, value any, etag string) ([]byte, error) {
-	availability := method == http.MethodPost && path == googleAvailabilityPath
-	write := method != http.MethodGet && !availability
-	if p.token == nil {
-		return nil, ErrPermissionRequired
-	}
-	credential, err := p.token(ctx, owner, write)
+	write := method != http.MethodGet
+	credential, err := p.credential(ctx, owner, write)
 	if err != nil {
 		return nil, err
 	}
-	if credential.AccessToken == "" || availability && credential.CheckScope == nil {
-		return nil, ErrPermissionRequired
-	}
-	var body []byte
+	return p.requestWithCredential(ctx, method, path, value, etag, credential.AccessToken, write)
+}
+
+func (p *GoogleCalendarProvider) requestWithCredential(ctx context.Context, method, path string, value any, etag, token string, write bool) ([]byte, error) {
+	var (
+		body []byte
+		err  error
+	)
 	if value != nil {
 		body, err = json.Marshal(value)
 		if err != nil || len(body) > 128<<10 {
@@ -101,7 +106,7 @@ func (p *GoogleCalendarProvider) request(ctx context.Context, owner, method, pat
 	if err != nil {
 		return nil, ErrInvalidArguments
 	}
-	req.Header.Set("Authorization", "Bearer "+credential.AccessToken)
+	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
 	if etag != "" {
@@ -124,9 +129,6 @@ func (p *GoogleCalendarProvider) request(ctx context.Context, owner, method, pat
 	}
 	switch response.StatusCode {
 	case 200, 201, 204:
-		if availability && credential.CheckScope(ctx) != nil {
-			return nil, ErrPermissionRequired
-		}
 		return data, nil
 	case 401, 403:
 		return nil, ErrPermissionRequired
@@ -155,10 +157,17 @@ func (p *GoogleCalendarProvider) Availability(ctx context.Context, owner string,
 	if err := ValidateCalendarRange(window); err != nil {
 		return CalendarAvailability{}, err
 	}
-	data, err := p.request(ctx, owner, http.MethodPost, googleAvailabilityPath, map[string]any{
+	credential, err := p.credential(ctx, owner, false)
+	if err != nil {
+		return CalendarAvailability{}, err
+	}
+	if credential.CheckScope == nil {
+		return CalendarAvailability{}, ErrPermissionRequired
+	}
+	data, err := p.requestWithCredential(ctx, http.MethodPost, googleAvailabilityPath, map[string]any{
 		"timeMin": window.Start, "timeMax": window.End, "timeZone": window.Timezone,
 		"items": []map[string]string{{"id": "primary"}}, "calendarExpansionMax": 1,
-	}, "")
+	}, "", credential.AccessToken, false)
 	if err != nil {
 		return CalendarAvailability{}, err
 	}
@@ -217,6 +226,9 @@ func (p *GoogleCalendarProvider) Availability(ctx context.Context, owner string,
 		result.Busy = append(result.Busy, BusyWindow{
 			Start: busy.Start.UTC().Format(time.RFC3339Nano), End: busy.End.UTC().Format(time.RFC3339Nano),
 		})
+	}
+	if ctx.Err() != nil || credential.CheckScope(ctx) != nil {
+		return CalendarAvailability{}, ErrPermissionRequired
 	}
 	return result, nil
 }
