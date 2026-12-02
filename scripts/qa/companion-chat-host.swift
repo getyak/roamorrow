@@ -46,6 +46,7 @@ import Observation
     @MainActor final class Agent: CompanionHomeResponding {
         var calls = 0
         var heardAudio: String?
+        var observedEntries: [CompanionHomeEntry] = []
         var onResponse: (() -> Void)?
         var beforeResponse: (() async -> Void)?
         var response = CompanionHomeAgentResult(text: "A controlled reply")
@@ -57,7 +58,6 @@ import Observation
             heardAudio = lastInput?.attachments?.first?.extractedText
             onResponse?()
             await beforeResponse?()
-            if reply != "A controlled reply" { return .init(text: reply) }
             return response
         }
     }
@@ -222,11 +222,11 @@ import Observation
         require(first.entries.isEmpty, "a signed-in account does not inherit unowned history")
         let firstAgent = Agent()
         let remotePreference = "A's cloud-only preference is the violet observatory"
-        firstAgent.reply = remotePreference
+        firstAgent.response = .init(text: remotePreference)
         first.configure(agent: firstAgent)
         await first.send(text: "What do you remember?")
         require(first.entries.contains { $0.text == remotePreference }, "account A records its memory-derived reply")
-        firstAgent.reply = "A late reply from the old session"
+        firstAgent.response = .init(text: "A late reply from the old session")
         firstAgent.onResponse = {
             let inputID = first.entries.last?.id ?? UUID()
             require(first.researchAdmission(for: inputID) != nil, "the current account can execute a research admission")
@@ -248,7 +248,7 @@ import Observation
         generation += 1
         let reopened = openStore()
         require(reopened.entries.contains { $0.text == remotePreference }, "switching back restores A's legitimate saved history")
-        require(!reopened.entries.contains { $0.text == firstAgent.reply }, "an in-flight result cannot commit after an account switch")
+        require(!reopened.entries.contains { $0.text == firstAgent.response.text }, "an in-flight result cannot commit after an account switch")
         require(!reopened.entries.contains { $0.text == "Make a new recommendation" }, "account A does not inherit B's new turn")
 
         activeOwner = nil

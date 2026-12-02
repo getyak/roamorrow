@@ -562,4 +562,31 @@ final class AgentMemoryRuntimeTests: XCTestCase {
         await reopened.send(text: "帮我想个晚饭计划")
         XCTAssertEqual(modelCalls, 2)
     }
+
+    func testUnreadableMemoryAllowsNewPublicTurnWithoutOldTranscript() async throws {
+        let journal = directory.appendingPathComponent("companion.json")
+        let before = CompanionHomeStore(url: journal, memory: DeviceAgentMemoryStore(fileURL: url))
+        let agent = CompanionHomeAgent(aiService: AIService(useSharedCache: false), experienceService: ExperienceService(seed: []))
+        before.configure(agent: agent)
+        agent.messageSender = { _, _ in .init(content: "previous private reply", toolCalls: []) }
+        await before.send(text: "previous private context")
+
+        try Data("unreadable memory".utf8).write(to: url)
+        let unavailable = DeviceAgentMemoryStore(fileURL: url)
+        let reopened = CompanionHomeStore(url: journal, memory: unavailable)
+        let newAgent = CompanionHomeAgent(aiService: AIService(useSharedCache: false), experienceService: ExperienceService(seed: []))
+        reopened.configure(agent: newAgent)
+        XCTAssertFalse(unavailable.isAvailable)
+        var requests = 0
+        newAgent.messageSender = { messages, tools in
+            requests += 1
+            XCTAssertEqual(messages.filter { $0.role == .user }.compactMap(\.content), ["Tell me what makes a museum accessible."])
+            XCTAssertFalse(messages.compactMap(\.content).contains { $0.contains("previous private") })
+            XCTAssertFalse(tools.contains { $0.name == AgentPrivateRecall.tool.name })
+            return .init(content: "A public answer reached the original turn.", toolCalls: [])
+        }
+        await reopened.send(text: "Tell me what makes a museum accessible.")
+        XCTAssertEqual(requests, 1)
+        XCTAssertEqual(reopened.entries.last?.text, "A public answer reached the original turn.")
+    }
 }
