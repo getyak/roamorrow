@@ -47,7 +47,8 @@ func TestPostgresCalendarCoordination(t *testing.T) {
 		}
 	}
 	for _, scenario := range []string{"both_booked", "one_side_failure", "revoked", "calendar_changed", "peer_busy_before_first",
-		"authorization_renewed", "validation_interrupted", "pending_grant_changed", "revoked_during_validation", "peer_event_removed"} {
+		"authorization_renewed", "validation_interrupted", "pending_grant_changed", "revoked_during_validation", "peer_event_removed",
+		"approval_expires_at_transport"} {
 		t.Run(scenario, func(t *testing.T) {
 			testCoordinationJourney(t, store, scenario)
 		})
@@ -201,9 +202,18 @@ func testCoordinationJourney(t *testing.T, store *PostgresStore, scenario string
 		}
 		return nil
 	}
-	provider := NewGoogleCalendarProvider(func(_ context.Context, owner string, _ bool) (CalendarCredential, error) {
+	writeCredentials := 0
+	provider := NewGoogleCalendarProvider(func(_ context.Context, owner string, write bool) (CalendarCredential, error) {
 		mu.Lock()
 		defer mu.Unlock()
+		if scenario == "approval_expires_at_transport" && owner == a && write {
+			writeCredentials++
+			// Preview and the two preflight checks succeed. The old write
+			// approval expires as the final credentials are resolved.
+			if writeCredentials == 4 {
+				now = now.Add(8 * time.Minute)
+			}
+		}
 		revision := revisions[owner]
 		token := "token-b"
 		if owner == a {
@@ -277,10 +287,25 @@ func testCoordinationJourney(t *testing.T, store *PostgresStore, scenario string
 	}
 	var previewA, previewB Proposal
 	var operation Operation
+	if scenario == "approval_expires_at_transport" {
+		now = now.Add(8 * time.Minute)
+	}
 	call(a, "POST", path+"/preview-booking", struct{}{}, 200, &previewA)
 	call(b, "POST", path+"/preview-booking", struct{}{}, 200, &previewB)
 	confirmA := ConfirmRequest{ProposalID: previewA.ID, Digest: previewA.Digest, IdempotencyKey: "meeting-a"}
 	confirmB := ConfirmRequest{ProposalID: previewB.ID, Digest: previewB.Digest, IdempotencyKey: "meeting-b"}
+	if scenario == "approval_expires_at_transport" {
+		now = now.Add(8 * time.Minute)
+		call(a, "POST", path+"/share", consent, 200, &status)
+		call(b, "POST", path+"/share", consent, 200, &status)
+		call(a, "POST", path+"/confirm-booking", confirmA, 200, &operation)
+		mu.Lock()
+		defer mu.Unlock()
+		if operation.State != "failed" || now.Before(previewA.ExpiresAt) || writeCredentials != 4 || len(writes) != 0 {
+			t.Fatalf("expired approval reached dispatch: state=%s credentials=%d writes=%d", operation.State, writeCredentials, len(writes))
+		}
+		return
+	}
 	call(a, "POST", "/v1/travel/calendar/confirm", confirmA, 409, nil)
 	call(a, "POST", path+"/confirm-booking", confirmB, 404, nil)
 	if scenario == "revoked" {

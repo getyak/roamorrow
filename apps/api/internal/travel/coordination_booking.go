@@ -252,7 +252,9 @@ func (s *Service) ConfirmCoordinationBooking(ctx context.Context, owner, id stri
 				return ErrPermissionRequired
 			}
 			current, err := store.readCoordination(checkCtx, owner, id)
-			if err != nil || current.Version != latest.Version || current.state(s.now(), member) != "slot_found" {
+			now := s.now()
+			if err != nil || current.Version != latest.Version || current.state(now, member) != "slot_found" ||
+				!now.Before(proposal.ExpiresAt) {
 				return ErrPermissionRequired
 			}
 			return nil
