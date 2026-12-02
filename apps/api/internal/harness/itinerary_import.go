@@ -127,6 +127,10 @@ func (r itineraryImportRequest) valid() bool {
 }
 
 func (s *Server) handleItineraryRead(c *gin.Context) {
+	// Include the upload in the document budget and leave time to send the
+	// result before the HTTP server's 180-second write deadline.
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 165*time.Second)
+	defer cancel()
 	ext := c.GetHeader("X-File-Extension")
 	if c.ContentType() != "application/octet-stream" || !importExtension.MatchString(ext) {
 		failJSON(c, http.StatusBadRequest, "invalid itinerary document")
@@ -142,7 +146,7 @@ func (s *Server) handleItineraryRead(c *gin.Context) {
 		}
 		return
 	}
-	result, err := s.itineraryProvider.readItineraryFile(c.Request.Context(), file, ext)
+	result, err := s.itineraryProvider.readItineraryFile(ctx, file, ext)
 	if err != nil || strings.TrimSpace(result.Text) == "" {
 		failJSON(c, http.StatusUnprocessableEntity, "itinerary document unreadable")
 		return
