@@ -712,7 +712,8 @@ public final class AIService {
     public func sendAgentMessage(
         messages: [VoiceAgentSession.Message],
         tools: [AgentTool],
-        maxOutputTokens: Int = 512
+        maxOutputTokens: Int = 512,
+        isAdmitted: (@MainActor @Sendable () -> Bool)? = nil
     ) async throws -> AgentResponse {
         await MainActor.run { self.isProcessing = true }
         defer { Task { @MainActor [weak self] in self?.isProcessing = false } }
@@ -740,6 +741,10 @@ public final class AIService {
             bodyDict: body,
             timeout: 30
         )
+        if let isAdmitted {
+            guard await isAdmitted() else { throw CancellationError() }
+            try Task.checkCancellation()
+        }
 
         let callStart = CFAbsoluteTimeGetCurrent()
         let (data, response) = try await session.data(for: request)

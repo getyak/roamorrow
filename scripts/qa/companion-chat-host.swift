@@ -47,13 +47,17 @@ import Observation
         var calls = 0
         var heardAudio: String?
         var onResponse: (() -> Void)?
+        var beforeResponse: (() async -> Void)?
         var response = CompanionHomeAgentResult(text: "A controlled reply")
         var lastInput: CompanionHomeEntry?
+        var history: [CompanionHomeEntry] = []
         func respond(to entries: [CompanionHomeEntry]) async throws -> CompanionHomeAgentResult {
             calls += 1
+            history = entries
             lastInput = entries.last
             heardAudio = lastInput?.attachments?.first?.extractedText
             onResponse?()
+            await beforeResponse?()
             return response
         }
     }
@@ -66,6 +70,82 @@ import Observation
             await onResponse?()
             throw URLError(.notConnectedToInternet)
         }
+    }
+
+    @MainActor static func accountScopeChecks(root: URL) async throws {
+        let file = root.appendingPathComponent("companion-account/legacy.json")
+        let ownerA = TravelScope(owner: "fixture-owner-a", generation: 1)
+        let ownerB = TravelScope(owner: "fixture-owner-b", generation: 2)
+        var active = TravelScope(owner: "device", generation: 0)
+        let device = CompanionHomeStore(url: file, scope: active, currentScope: { active })
+        device.composerDraft = "legacy device draft"
+
+        active = ownerA
+        let storeA = CompanionHomeStore(url: file, scope: active, currentScope: { active })
+        require(storeA.composerDraft.isEmpty, "verified account starts without unknown device data")
+        let agentA = Agent()
+        agentA.response = .init(text: "private A prior reply")
+        storeA.configure(agent: agentA)
+        await storeA.send(text: "private A prior request")
+        guard let aInput = storeA.entries.first(where: { $0.role == .user }) else {
+            require(false, "A's original request was stored")
+            return
+        }
+        require(storeA.savedDialogue(id: aInput.id)?.assistantText == "private A prior reply", "A's memory belongs to A")
+        storeA.composerDraft = "private A draft"
+        var release: CheckedContinuation<Void, Never>?
+        agentA.beforeResponse = { await withCheckedContinuation { release = $0 } }
+        agentA.response = .init(text: "late private A reply")
+        let inFlight = Task { await storeA.send(text: "private A in-flight request") }
+        for _ in 0..<200 where release == nil { try await Task.sleep(for: .milliseconds(10)) }
+        guard let continuation = release else {
+            require(false, "A's agent reached a deliberate suspension")
+            inFlight.cancel()
+            return
+        }
+
+        active = ownerB
+        let storeB = CompanionHomeStore(url: file, scope: active, currentScope: { active })
+        require(storeB.entries.isEmpty && storeB.composerDraft.isEmpty, "B never inherits A's messages or draft")
+        require(storeA.savedDialogue(id: aInput.id) == nil && storeB.savedDialogue(id: aInput.id) == nil, "A-owned evidence cannot open under B")
+        require((try? storeA.exportedSnapshotData()) == nil && !storeA.clearLocalData(), "stale A actions cannot export or delete records")
+        continuation.resume()
+        await inFlight.value
+        require(!storeA.entries.contains(where: { $0.text == "late private A reply" }), "A's late result cannot enter presentation")
+        let agentB = Agent()
+        storeB.configure(agent: agentB)
+        await storeB.send(text: "B's next question")
+        require(agentB.history.map(\.text) == ["B's next question"], "B's next model context is account-scoped")
+        let exportB = try storeB.exportedSnapshotData()
+        require(!String(decoding: exportB, as: UTF8.self).contains("private A"), "B's export excludes A")
+
+        active = .init(owner: ownerA.owner, generation: 3)
+        let returned = CompanionHomeStore(url: file, scope: active, currentScope: { active })
+        require(returned.composerDraft == "private A draft" && returned.savedDialogue(id: aInput.id) != nil,
+                "A's stable account path restores its draft and memory in a new session")
+        require(!returned.entries.contains(where: { $0.text == "late private A reply" }), "reopening A never restores discarded results")
+        require(!storeA.hasScopeAuthority, "same owner with a new login does not reactivate the old store")
+
+        let encoderGate = EncodingGate()
+        let staleWriter = CompanionHomeStore(url: file, snapshotWriter: .init(beforeAsyncEncoding: { encoderGate.waitOnce() }),
+                                             scope: active, currentScope: { active })
+        staleWriter.composerDraft = "old snapshot"
+        let pendingWrite = Task { await staleWriter.savePresentationAsynchronously() }
+        let encodingStarted = await encoderGate.waitForStart()
+        require(encodingStarted, "A's asynchronous save reached the encoder")
+        active = .init(owner: ownerB.owner, generation: 4)
+        active = .init(owner: ownerA.owner, generation: 5)
+        let latestA = CompanionHomeStore(url: file, scope: active, currentScope: { active })
+        latestA.composerDraft = "new session snapshot"
+        require(latestA.savePresentation(), "new A session commits its snapshot")
+        encoderGate.release.signal()
+        let staleWrite = await pendingWrite.value
+        require(!staleWrite, "old generation cannot replace a newly reopened account file")
+        let restoredA = CompanionHomeStore(url: file, scope: active, currentScope: { active })
+        require(restoredA.composerDraft == "new session snapshot", "new generation retains its committed draft")
+        active = .init(owner: "device", generation: 6)
+        let signedOut = CompanionHomeStore(url: file, scope: active, currentScope: { active })
+        require(signedOut.composerDraft == "legacy device draft" && signedOut.entries.isEmpty, "sign-out restores the original device path")
     }
 
     @MainActor static func persistenceChecks(root: URL) async throws {
@@ -535,6 +615,7 @@ import Observation
         try await messageActionChecks(root: root)
         try voiceTranscriptChecks(root: root)
         try await persistenceChecks(root: root)
+        try await accountScopeChecks(root: root)
         try await researchCardChecks(root: root)
         scrollChecks(entries: entries)
         print("Companion chat host: \(checks) checks, \(failures) failures")

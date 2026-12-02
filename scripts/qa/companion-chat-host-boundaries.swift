@@ -1,8 +1,16 @@
 import Foundation
 import CoreLocation
+import CryptoKit
 
 // Only platform/model transport boundaries are replaced. The complete production
 // store, timeline, runtime records and file persistence execute in this host.
+struct TravelScope: Equatable, Sendable {
+    var owner: String
+    var generation: UInt64
+    var reference: String { SHA256.hash(data: Data(owner.utf8)).map { String(format: "%02x", $0) }.joined() }
+    var isAccount: Bool { owner != "device" }
+}
+
 struct Experience {
     struct Location { var cityCode = "fixture" }
     struct Coordinate { var latitude: Double; var longitude: Double }
@@ -56,6 +64,7 @@ struct CompanionHomeAgentResult: Sendable {
     }
     enum NearbyRouteActionError: Error { case locationUnavailable, permissionRequired }
     weak var journalStore: CompanionHomeStore?
+    var scopeIsCurrent: @MainActor @Sendable () -> Bool = { true }
     var memory: (any AgentMemoryProviding)?
     var toolRouter: VoiceAgentToolRouter?
     var searchArea: (() -> CompanionHomeSearchArea?)?

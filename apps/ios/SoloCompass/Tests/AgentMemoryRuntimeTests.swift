@@ -432,6 +432,67 @@ final class AgentMemoryRuntimeTests: XCTestCase {
         XCTAssertEqual(citation.id, original.identity.turnID.uuidString)
     }
 
+    func testCompanionAccountSwitchFencesLateToolAndModelDelivery() async throws {
+        let snapshot = directory.appendingPathComponent("account-companion.json")
+        let ownerA = TravelScope(owner: "fixture-owner-a", generation: 1)
+        let ownerB = TravelScope(owner: "fixture-owner-b", generation: 2)
+        var active = ownerA
+        let storeA = CompanionHomeStore(url: snapshot, scope: active, currentScope: { active })
+        let agentA = CompanionHomeAgent(aiService: AIService(useSharedCache: false),
+                                        experienceService: ExperienceService(seed: []))
+        storeA.configure(agent: agentA)
+        let toolWaiting = expectation(description: "A's actual Agent tool executor is suspended")
+        var release: CheckedContinuation<(raw: String, effect: VoiceAgentToolRouter.ToolEffect?), Never>?
+        defer { release?.resume(returning: ("{}", nil)) }
+        let original = "Read the public opening dates of the A-only project."
+        let late = "A-only provider receipt arriving after sign out"
+        var modelCalls = 0
+        agentA.messageSender = { _, _ in
+            modelCalls += 1
+            XCTAssertEqual(modelCalls, 1, "A's stale tool content must never enter a follow-up model call")
+            return .init(content: nil, toolCalls: [.init(id: "fixture-tool", name: "web_search",
+                                                        argumentsJSON: #"{"query":"public dates"}"#)])
+        }
+        agentA.toolExecutor = { _ in
+            await withCheckedContinuation {
+                release = $0
+                toolWaiting.fulfill()
+            }
+        }
+        let pending = Task { await storeA.send(text: original) }
+        defer { pending.cancel() }
+        await fulfillment(of: [toolWaiting], timeout: 3)
+        let continuation = try XCTUnwrap(release)
+
+        active = ownerB
+        let storeB = CompanionHomeStore(url: snapshot, scope: active, currentScope: { active })
+        XCTAssertTrue(storeB.entries.isEmpty)
+        XCTAssertThrowsError(try storeA.exportedSnapshotData())
+        release = nil
+        continuation.resume(returning: (#"{"ok":true,"message":"\#(late)"}"#, nil))
+        await pending.value
+        XCTAssertEqual(modelCalls, 1)
+
+        let agentB = CompanionHomeAgent(aiService: AIService(useSharedCache: false),
+                                        experienceService: ExperienceService(seed: []))
+        storeB.configure(agent: agentB)
+        agentB.messageSender = { messages, _ in
+            XCTAssertFalse(messages.compactMap(\.content).contains { $0.contains(original) || $0.contains(late) })
+            return .init(content: "B's verified test response", toolCalls: [])
+        }
+        await storeB.send(text: "B's next question")
+        let exportB = String(decoding: try storeB.exportedSnapshotData(), as: UTF8.self)
+        XCTAssertFalse(exportB.contains(original))
+        XCTAssertFalse(exportB.contains(late))
+
+        active = .init(owner: ownerA.owner, generation: 3)
+        let reopenedA = CompanionHomeStore(url: snapshot, scope: active, currentScope: { active })
+        XCTAssertEqual(reopenedA.entries.map(\.text), [original])
+        let first = try XCTUnwrap(reopenedA.entries.first)
+        XCTAssertFalse(reopenedA.toolJournal(for: first.id).flatMap(\.calls).contains { $0.resultJSON?.contains(late) == true })
+        XCTAssertFalse(storeA.hasScopeAuthority)
+    }
+
     func testCompanionExplicitBudgetChangeUsesLocalStoreBeforeModel() async throws {
         let memory = DeviceAgentMemoryStore(fileURL: url)
         let store = CompanionHomeStore(url: directory.appendingPathComponent("companion.json"), memory: memory)
