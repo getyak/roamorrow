@@ -134,6 +134,19 @@ func TestPostgresCalendarAddressHandoffUsesIndependentVerifiedAccounts(t *testin
 	if denied := doJSON(t, h, "POST", base, "caller-a", fresh); denied.Code != 409 {
 		t.Fatal("expired address could start a different request")
 	}
+	store := h.srv.store
+	if err := store.ReplaceConnection(t.Context(), b, 0, StoredTokens{
+		GoogleSubject: "already-connected", AccessEnc: []byte("fixture"), RefreshEnc: []byte("fixture"),
+		TokenType: "Bearer", ExpiresAt: now.Add(time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateState(t.Context(), StateRecord{
+		UserID: b, State: "competing-first-connection", RequireDisconnected: true,
+		VerifierEnc: []byte("fixture"), ExpiresAt: now.Add(time.Minute),
+	}); !errors.Is(err, ErrStaleConnection) {
+		t.Fatal("stale first-connection admission could replace an already connected account")
+	}
 	request.PeerAccountID = "unrelated-account"
 	if denied := doJSON(t, h, "POST", base, "caller-a", request); denied.Code != 400 {
 		t.Fatal("caller attempted to override the sealed recipient")

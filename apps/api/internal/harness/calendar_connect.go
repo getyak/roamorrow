@@ -43,6 +43,7 @@ func (s *Server) handleCalendarCoordinationConnect(c *gin.Context) {
 	existing, err := s.store.GetTokens(ctx, identity.ID)
 	switch {
 	case errors.Is(err, ErrNotFound):
+		state.RequireDisconnected = true
 	case err != nil:
 		failJSON(c, http.StatusServiceUnavailable, "store unavailable")
 		return

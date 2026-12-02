@@ -359,6 +359,15 @@ func (s *PostgresStore) Disconnect(ctx context.Context, userID string) (bool, er
 // the owner row lock, so it always reflects the epoch current at start.
 func (s *PostgresStore) CreateState(ctx context.Context, st StateRecord) error {
 	return s.withOwnerLock(ctx, st.UserID, func(tx *sql.Tx, epoch int64) error {
+		if st.RequireDisconnected {
+			var connected bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM harness.google_tokens WHERE user_id=$1)`, st.UserID).Scan(&connected); err != nil {
+				return err
+			}
+			if connected {
+				return ErrStaleConnection
+			}
+		}
 		if len(st.ExpectedGoogleAccount) != 0 && st.Generation != epoch {
 			return ErrStaleConnection
 		}
