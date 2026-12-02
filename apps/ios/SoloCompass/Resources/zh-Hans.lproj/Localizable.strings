@@ -3911,3 +3911,7 @@
 "appUpdate.open.failure.title" = "无法打开 TestFlight";
 "appUpdate.open.failure.message" = "请打开 TestFlight，选择 Roamorrow 进行更新。";
 "appUpdate.open.failure.dismiss" = "好";
+
+"companion.desktop.write" = "写消息";
+"companion.desktop.closeSearch" = "关闭搜索";
+"companion.desktop.composerKeys" = "↩ 发送 · ⇧↩ 换行";

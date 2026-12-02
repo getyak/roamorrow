@@ -3900,3 +3900,7 @@
 "appUpdate.open.failure.title" = "Couldn’t open TestFlight";
 "appUpdate.open.failure.message" = "Open TestFlight and choose Roamorrow to update.";
 "appUpdate.open.failure.dismiss" = "OK";
+
+"companion.desktop.write" = "Write a message";
+"companion.desktop.closeSearch" = "Close search";
+"companion.desktop.composerKeys" = "↩ Send · ⇧↩ New line";
