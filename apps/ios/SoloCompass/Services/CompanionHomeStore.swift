@@ -891,8 +891,15 @@ final class CompanionHomeStore: AgentExecutionJournal {
                 if isReminder, let due = request.dueAt, due <= now {
                     return .init(success: false, error: "reminder_needs_future_time")
                 }
-                if let title = request.title { item.title = title }
-                if let note = request.note { item.note = note }
+                let timeOnly = isReminder && reminderInstruction.map { text in
+                    Self.matchesReminderCommand(text, action: .update, title: item.title, timeOnly: true) ||
+                        Self.matchesReminderCommand(text, action: .update, timeOnly: true)
+                } == true
+                if timeOnly, !request.hasDueAt { return .init(success: false, error: "reminder_time_required") }
+                if !timeOnly {
+                    if let title = request.title { item.title = title }
+                    if let note = request.note { item.note = note }
+                }
                 if request.hasDueAt {
                     item.dueAt = request.dueAt
                     if isReminder { item.reminderOffsetSeconds = request.dueOffsetSeconds }
@@ -938,7 +945,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     private static func matchesReminderCommand(_ text: String, action: CompanionHomeFollowUpRequest.Action,
-                                               title: String? = nil) -> Bool {
+                                               title: String? = nil, timeOnly: Bool = false) -> Bool {
         let reminder = "(?:提醒|闹钟)"
         let article = #"(?:(?:the|my|this|that)\s+)?"#
         let chinese: String
@@ -965,8 +972,10 @@ final class CompanionHomeStore: AgentExecutionJournal {
             englishCommand = #"(?:complete|finish)\s+\#(english)|mark\s+\#(english)\s+(?:as\s+)?(?:done|complete)"#
         case .update:
             let value = #"[^ \t\r\n。！？.!?][^\r\n。！？!?]{0,119}"#
-            chineseCommand = #"(?:把|将)\s*\#(chinese)(?:的?(?:时间|标题|备注))?\s*(?:改成|改为|改到|重新设为)\s*\#(value)"#
-            englishCommand = #"(?:change|move|reschedule)\s+\#(english)(?:(?:['’]s)?\s+(?:time|title|note))?\s+to\s+\#(value)"#
+            let chineseField = timeOnly ? "的?时间" : "(?:的?(?:时间|标题|备注))?"
+            let englishField = timeOnly ? #"(?:['’]s)?\s+time"# : #"(?:(?:['’]s)?\s+(?:time|title|note))?"#
+            chineseCommand = #"(?:把|将)\s*\#(chinese)\#(chineseField)\s*(?:改成|改为|改到|重新设为)\s*\#(value)"#
+            englishCommand = #"(?:change|move|reschedule)\s+\#(english)\#(englishField)\s+to\s+\#(value)"#
         }
         let pattern = #"^(?:(?:请|帮我|麻烦|please)\s*)?(?:\#(chineseCommand)|\#(englishCommand))[。！？.!?]?$"#
         return text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil

@@ -188,6 +188,23 @@ import Observation
                 let named = "请取消「检查行程」的提醒。"
                 let wrong = reopened.manageFollowUp(cancel, originEntryID: UUID(), reminderInstruction: named, now: start)
                 require(!wrong.success && reopened.commitments == before, "named cancellation cannot use an unrelated model-selected ID")
+
+                let timeEdit = "把「检查行程」的提醒时间改到 11 点"
+                let timePlan = try CompanionHomeFollowUpRequest(argumentsJSON:
+                    #"{"action":"update","id":"\#(otherID)","dueAt":"2038-05-10T11:00:00+08:00","title":"incorrect title","note":"incorrect note"}"#)
+                let revised = reopened.manageFollowUp(timePlan, originEntryID: UUID(), reminderInstruction: timeEdit, now: start)
+                require(revised.success && revised.commitment?.dueAt == other.commitment?.dueAt?.addingTimeInterval(3_600),
+                        "explicit time edit applies to the named reminder's due instant")
+                require(revised.commitment?.title == other.commitment?.title && revised.commitment?.note == other.commitment?.note,
+                        "a time edit does not apply proposed title or note changes")
+                let detailPlan = try CompanionHomeFollowUpRequest(argumentsJSON:
+                    #"{"action":"update","id":"\#(otherID)","note":"新的备注"}"#)
+                let missingTime = reopened.manageFollowUp(detailPlan, originEntryID: UUID(), reminderInstruction: timeEdit, now: start)
+                require(!missingTime.success, "a time edit needs a due field in the proposed update")
+                let detailed = reopened.manageFollowUp(detailPlan, originEntryID: UUID(),
+                    reminderInstruction: "把「检查行程」的提醒备注改成新的备注", now: start)
+                require(detailed.success && detailed.commitment?.note == "新的备注" &&
+                        detailed.commitment?.dueAt == revised.commitment?.dueAt, "an explicit note edit remains available")
                 let cancelOther = try CompanionHomeFollowUpRequest(argumentsJSON: #"{"action":"cancel","id":"\#(otherID)"}"#)
                 let cancelled = reopened.manageFollowUp(cancelOther, originEntryID: UUID(), reminderInstruction: named, now: start)
                 require(cancelled.success && cancelled.commitment?.status == .cancelled, "named cancellation applies to its exact reminder")
