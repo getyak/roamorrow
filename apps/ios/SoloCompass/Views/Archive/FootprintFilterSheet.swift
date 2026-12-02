@@ -33,14 +33,16 @@ extension FootprintHistory {
 
 struct FootprintFilterSheet: View {
     let history: FootprintHistory
+    let desktop: Bool
     let apply: (FootprintFilter) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var draft: FootprintFilter
     @State private var expandingRange: Bool
 
-    init(history: FootprintHistory, filter: FootprintFilter, apply: @escaping (FootprintFilter) -> Void) {
+    init(history: FootprintHistory, filter: FootprintFilter, desktop: Bool, apply: @escaping (FootprintFilter) -> Void) {
         self.history = history
+        self.desktop = desktop
         self.apply = apply
         _draft = State(initialValue: filter)
         if case .custom = filter.time { _expandingRange = State(initialValue: true) }
@@ -58,39 +60,77 @@ struct FootprintFilterSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 25) {
-                    timeSection
-                    citySection
-                }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 14)
-                .frame(maxWidth: 560)
-                .frame(maxWidth: .infinity)
-            }
-            .background(Color(uiColor: .systemGroupedBackground))
-            .safeAreaInset(edge: .bottom, spacing: 0) { actionBar }
-            .navigationTitle(FootprintText.text("filterTitle"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(FootprintText.text("cancel")) { dismiss() }
-                        .accessibilityIdentifier("footprints.filter.cancel")
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button(FootprintText.text("filterReset")) {
-                        draft = FootprintFilter()
-                        expandingRange = false
+        Group {
+            if desktop {
+                VStack(spacing: 0) {
+                    header
+                        .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 15)
+                    ViewThatFits(in: .vertical) {
+                        controls.fixedSize(horizontal: false, vertical: true)
+                        ScrollView { controls }
                     }
-                    .disabled(!draft.isActive)
-                    .accessibilityIdentifier("footprints.filter.reset")
+                    actionBar
                 }
+                .frame(width: 384)
+                .frame(maxHeight: 610)
+                .background(CompanionHomeStyle.paper)
+            } else {
+                ScrollView {
+                    VStack(spacing: 22) {
+                        header.padding(.horizontal, 20)
+                        controls
+                    }
+                    .padding(.top, 23)
+                    .padding(.bottom, 10)
+                    .frame(maxWidth: 530)
+                    .frame(maxWidth: .infinity)
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) { actionBar }
+                .background(CompanionHomeStyle.paper.ignoresSafeArea())
+                .presentationDetents(typeSize.isAccessibilitySize || expandingRange ? [.large] : [.height(425), .large])
+                .presentationDragIndicator(.visible)
             }
         }
+        .presentationCompactAdaptation(desktop ? .popover : .sheet)
+        .foregroundStyle(CompanionHomeStyle.ink)
         .tint(FootprintStyle.accent)
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
+    }
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(FootprintText.text("filterTitle"))
+                    .font(.system(desktop ? .title2 : .title, design: .serif))
+                    .accessibilityAddTraits(.isHeader)
+                Text(history.title(for: draft))
+                    .font(.footnote)
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+            }
+            Spacer(minLength: 4)
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.subheadline.weight(.medium))
+                    .frame(width: 44, height: 44)
+                    .background(CompanionHomeStyle.incoming, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.cancelAction)
+            .accessibilityLabel(FootprintText.text("cancel"))
+            .accessibilityIdentifier("footprints.filter.cancel")
+        }
+    }
+
+    private var controls: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            timeSection
+            if !history.cities.isEmpty || history.hasUnassigned {
+                citySection
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 8)
     }
 
     private var timeSection: some View {
@@ -99,8 +139,8 @@ struct FootprintFilterSheet: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: typeSize.isAccessibilitySize ? 2 : 4), spacing: 7) {
                 timeChip(.all, id: "all")
                 timeChip(.today, id: "today")
-                timeChip(.week, id: "week")
-                timeChip(.month, id: "month")
+                timeChip(.week, id: "week", title: FootprintText.text("filterPreset.week"))
+                timeChip(.month, id: "month", title: FootprintText.text("filterPreset.month"))
             }
             Button {
                 if expandingRange {
@@ -128,7 +168,7 @@ struct FootprintFilterSheet: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 13))
+            .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 13))
             .accessibilityIdentifier("footprints.filter.custom")
             .disabled(history.days.isEmpty)
 
@@ -158,7 +198,7 @@ struct FootprintFilterSheet: View {
                     .font(.footnote)
                 }
                 .padding(12)
-                .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 15))
+                .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 15))
             }
         }
     }
@@ -198,33 +238,69 @@ struct FootprintFilterSheet: View {
                     cityRow(FootprintText.text("filterUnassigned"), id: FootprintCity.unassignedID)
                 }
             }
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 15))
+            .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 15))
         }
     }
 
     private var actionBar: some View {
-        let days = history.matchingDays(draft).count
-        return Button {
-            apply(draft)
-            dismiss()
-        } label: {
-            HStack {
-                Text(FootprintText.text("filterShowMap")).fontWeight(.semibold)
-                Spacer()
-                Text(days == 0 ? FootprintText.text("filterNoMatches")
-                     : String.localizedStringWithFormat(FootprintText.text("filterDays"), days))
-                    .font(.subheadline)
+        let days = history.matchingDays(draft)
+        let summary = days.isEmpty ? FootprintText.text(history.days.isEmpty ? "filterEmpty" : "filterNoMatches")
+            : String.localizedStringWithFormat(FootprintText.text("filterDays"), days.count)
+        return VStack(alignment: .leading, spacing: 8) {
+            Divider().foregroundStyle(CompanionHomeStyle.line)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    resultLabel(summary)
+                    Spacer(minLength: 0)
+                    resetButton
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    resultLabel(summary)
+                    resetButton
+                }
             }
-            .padding(.horizontal, 15)
-            .frame(minHeight: 49)
+            Button {
+                apply(draft)
+                dismiss()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "map")
+                    Text(FootprintText.text("filterShowMap"))
+                }
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.plain)
             .foregroundStyle(Color(uiColor: .systemBackground))
-            .background(FootprintStyle.accent, in: .rect(cornerRadius: 15))
+            .background(FootprintStyle.accent, in: .rect(cornerRadius: 12))
+            .accessibilityIdentifier("footprints.filter.apply")
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 4)
+        .padding(.bottom, 14)
+        .background(CompanionHomeStyle.paper)
+    }
+
+    private func resultLabel(_ summary: String) -> some View {
+        Label(summary, systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(CompanionHomeStyle.secondaryInk)
+    }
+
+    private var resetButton: some View {
+        Button(FootprintText.text("filterReset")) {
+            draft = FootprintFilter()
+            expandingRange = false
         }
         .buttonStyle(.plain)
-        .accessibilityIdentifier("footprints.filter.apply")
-        .padding(.horizontal, 20)
-        .padding(.vertical, 10)
-        .background(.regularMaterial)
+        .font(.footnote.weight(.semibold))
+        .foregroundStyle(FootprintStyle.accent)
+        .disabled(!draft.isActive)
+        .opacity(draft.isActive ? 1 : 0.45)
+        .padding(.vertical, 4)
+        .accessibilityIdentifier("footprints.filter.reset")
     }
 
     private func heading(_ key: String) -> some View {
@@ -233,22 +309,24 @@ struct FootprintFilterSheet: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    private func timeChip(_ period: FootprintTimeFilter, id: String) -> some View {
+    private func timeChip(_ period: FootprintTimeFilter, id: String, title: String? = nil) -> some View {
         let selected = draft.time == period
         return Button {
             draft.time = period
             expandingRange = false
         } label: {
-            Text(period.title)
+            Text(title ?? period.title)
                 .font(.subheadline.weight(selected ? .semibold : .regular))
                 .multilineTextAlignment(.center)
-                .padding(.horizontal, 3)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, minHeight: 44)
-                .foregroundStyle(selected ? FootprintStyle.accent : Color.primary)
-                .background(selected ? FootprintStyle.accent.opacity(0.14) : Color(uiColor: .secondarySystemGroupedBackground),
+                .foregroundStyle(selected ? Color(uiColor: .systemBackground) : CompanionHomeStyle.ink)
+                .background(selected ? FootprintStyle.accent : CompanionHomeStyle.incoming,
                             in: .rect(cornerRadius: 12))
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(period.title)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("footprints.filter.time.\(id)")
     }
@@ -261,9 +339,10 @@ struct FootprintFilterSheet: View {
                 Text(title)
                 Spacer()
                 if count > 0 {
-                    Text(String.localizedStringWithFormat(FootprintText.text("filterDays"), count))
-                        .font(.footnote)
+                    Text(count.formatted())
+                        .font(.footnote.monospacedDigit())
                         .foregroundStyle(.secondary)
+                        .accessibilityLabel(String.localizedStringWithFormat(FootprintText.text("filterDays"), count))
                 }
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                     .font(.body)
@@ -396,6 +475,7 @@ struct FootprintHistoryJournal: View {
     var body: some View {
         NavigationStack {
             List {
+                Section { FootprintReviewLinks() }
                 Section {
                     ForEach(Array(days.reversed())) { day in
                         NavigationLink {

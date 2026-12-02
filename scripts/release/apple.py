@@ -55,6 +55,10 @@ class Apple:
             raise ValueError('Ambiguous build identity')
         return matches[0] if matches else None
 
+    def beta_detail(self, build_id):
+        build_id = urllib.parse.quote(build_id, safe='')
+        return self.request(f'/v1/builds/{build_id}/buildBetaDetail')['data']['attributes']
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
