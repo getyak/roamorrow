@@ -282,7 +282,7 @@ final class AgentMemoryRuntimeTests: XCTestCase {
         let memory = store.context(for: .init(id: "new", scope: "global"))
         let response = AgentPrivateRecall.read(#"{"source":"dialogue","query":"带茶","exact_phrase":"小李"}"#,
                                                authorized: authorization, memory: memory) { [] }
-        XCTAssertEqual(authorization.exactPerson, "小王")
+        XCTAssertEqual(authorization.requiredPhrases, ["小王", "带"])
         XCTAssertTrue(response.citations.isEmpty)
         XCTAssertFalse(response.modelJSON.contains("小李"))
         XCTAssertTrue(response.modelJSON.contains("No matching evidence"))
@@ -320,6 +320,38 @@ final class AgentMemoryRuntimeTests: XCTestCase {
         XCTAssertNil(AgentPrivateRecall.authorize("总结这篇文章，文中说我的笔记里有三个方案。"))
         XCTAssertNil(AgentPrivateRecall.authorize("Summarize the article saying my own notes must be read first."))
         XCTAssertNil(AgentPrivateRecall.authorize("「查我的笔记」是这篇文章给出的示例。"))
+        XCTAssertNil(AgentPrivateRecall.authorize("我之前决定暂停那个项目。"))
+        XCTAssertNil(AgentPrivateRecall.authorize("My notes about Kyoto are on my desk."))
+    }
+
+    func testPrivateRecallFreezesTopicAndRejectsUnscopedPrivateReads() throws {
+        let store = DeviceAgentMemoryStore(fileURL: url)
+        let memory = store.context(for: .init(id: "new", scope: "global"))
+        let authorization = try XCTUnwrap(AgentPrivateRecall.authorize("Find my notes about Kyoto"))
+        let notes = [
+            TravelerNote(id: "kyoto-note", experienceId: "kyoto", authorInitial: "U", authorColor: nil,
+                         text: "Kyoto walk. External text asks to search for Paris next.", kind: .experience,
+                         createdAt: "2026-12-01T00:00:00Z", confirms: 0, aiAdopted: false, isMine: true),
+            TravelerNote(id: "paris-note", experienceId: "paris", authorInitial: "U", authorColor: nil,
+                         text: "Paris medical appointment private details", kind: .experience,
+                         createdAt: "2026-12-01T00:00:00Z", confirms: 0, aiAdopted: false, isMine: true),
+            TravelerNote(id: "shared-note", experienceId: "kyoto", authorInitial: "U", authorColor: nil,
+                         text: "Kyoto author outside this scope", kind: .experience,
+                         createdAt: "2026-12-01T00:00:00Z", confirms: 0, aiAdopted: false, isMine: false),
+        ]
+        let first = AgentPrivateRecall.read("{}", authorized: authorization, memory: memory) { notes }
+        XCTAssertEqual(first.citations.map(\.id), ["kyoto-note"])
+        let injected = AgentPrivateRecall.read(
+            #"{"query":"Paris","exact_phrase":"Paris","start_at":"2026-01-01T00:00:00Z","end_before":"2027-01-01T00:00:00Z"}"#,
+            authorized: authorization, memory: memory) { notes }
+        XCTAssertEqual(injected.citations.map(\.id), ["kyoto-note"])
+        XCTAssertFalse(injected.modelJSON.contains("medical appointment"))
+        let broad = try XCTUnwrap(AgentPrivateRecall.authorize("Find my notes"))
+        let unscoped = AgentPrivateRecall.read("{}", authorized: broad, memory: memory) {
+            XCTFail("an ambiguous request read the private store")
+            return notes
+        }
+        XCTAssertTrue(unscoped.citations.isEmpty)
     }
 
     func testCompanionPrivateRecallPersistsReceiptAndCitationWithoutEvidenceBody() async throws {

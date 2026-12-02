@@ -33,22 +33,13 @@ enum AgentPrivateRecall {
     static let tool = AIService.AgentTool(
         name: "recall_memory",
         description: """
-        Search records available on this device for the user's explicit question about their past.
-        Choose traveler_note for the user's Roamorrow place notes or dialogue for conversation.
-        This has no access to project cards, Tormie, or Agent Room. Use exact_phrase for a named
-        person, place, or project. For an exhaustive date-range summary, omit query and pass dates.
-        If next_offset is provided, request it with the same filters to cover further records.
+        Read local Roamorrow records using the source, subject, and dates fixed by the user's request.
+        If the result provides next_offset, pass that offset to read the next page of the same search.
         """,
         parametersJSON: #"""
         {
           "type": "object",
-          "required": ["source"],
           "properties": {
-            "source": {"type": "string", "enum": ["dialogue", "traveler_note"]},
-            "query": {"type": "string", "maxLength": 200, "description": "Distinctive keywords supplied by the user; omit for a date-only listing."},
-            "exact_phrase": {"type": "string", "maxLength": 100, "description": "Required literal match for a named person, project, or place."},
-            "start_at": {"type": "string", "description": "Inclusive date boundary, full ISO 8601 timestamp with time zone."},
-            "end_before": {"type": "string", "description": "Exclusive date boundary, full ISO 8601 timestamp with time zone."},
             "offset": {"type": "integer", "minimum": 0, "description": "Use only next_offset from the preceding page."}
           },
           "additionalProperties": false
@@ -57,7 +48,7 @@ enum AgentPrivateRecall {
     )
 
     struct Authorization {
-        let exactPerson: String?
+        let requiredPhrases: [String]
         let dates: DateInterval?
         let source: AgentPrivateRecordSource
         let exhaustive: Bool
@@ -99,11 +90,9 @@ enum AgentPrivateRecall {
     }
 
     private struct Input: Decodable {
-        let source: AgentPrivateRecordSource
-        let query: String?
-        let exact_phrase: String?
-        let start_at: String?
-        let end_before: String?
+        // Older journal entries include a source and model-proposed filters.
+        // The original user request remains the authority when replaying them.
+        let source: AgentPrivateRecordSource?
         let offset: Int?
     }
 
@@ -143,60 +132,63 @@ enum AgentPrivateRecall {
     }
 
     static func authorize(_ text: String, now: Date = Date(), calendar: Calendar = .current) -> Authorization? {
-        let chinese = #"^(?:(?:请|麻烦|帮我|先)\s*)*(?:(?:为什么|还记得)?我(?:(?:自己)?的(?:旅行记录|游记|笔记|记录|对话|聊天)|之前|以前|上次|上个月|上月|去年|过去|曾经|先前)|(?:查找|搜索|检索|找出|总结|整理|查|找)(?:一下)?(?:(?:我(?:自己)?的?)?(?:旅行记录|游记|笔记|历史对话|历史记录|上个月|上月))|(?:从|在)我(?:自己)?的(?:旅行记录|游记|笔记|记录|对话|聊天))"#
+        let chinese = #"^(?:(?:请|麻烦|帮我|先)\s*)*(?:(?:为什么|还记得)?我(?:(?:自己)?的(?:旅行记录|游记|笔记|记录|对话|聊天)|之前|以前|上次|上个月|上月|去年|过去|曾经|先前)|(?:查找|搜索|检索|找出|总结|整理|查|找)(?:一下)?(?:(?:我(?:自己)?的?)?(?:关于.{1,100}?的)?(?:旅行记录|游记|笔记|历史对话|历史记录|上个月|上月))|(?:从|在)我(?:自己)?的(?:旅行记录|游记|笔记|记录|对话|聊天))"#
         let english = #"^(?:(?:please|could you|can you|first)\s+)*(?:(?:(?:find|search|summarize|read|check|look through)\s+(?:all\s+)?)?my (?:own |past |previous |travel |saved )?(?:notes|records|conversations|journal)\b|what (?:did I|was my) .+ (?:last time|before|previously)\b|why did I\b.+\b(?:before|last time|pause|stop)\b)"#
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let retrieval = #"^(?:(?:请|麻烦|帮我|先|please|could you|can you|first)\s*)*(?:查找|搜索|检索|找出|总结|整理|查|找|还记得|find\b|search\b|summarize\b|read\b|check\b|look through\b|what\b|why\b)|(?:为什么|有哪些|有什么|是什么|什么东西|怎么想|[？?]$)"#
         guard trimmed.count <= 2_000, !trimmed.contains("\n"),
+              trimmed.range(of: retrieval, options: [.regularExpression, .caseInsensitive]) != nil,
               [chinese, english].contains(where: {
                   trimmed.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil
               }) else { return nil }
-        let personPattern = #"(?:给|替)((?:小|老)\p{Han})(?=带|送|买|准备|拿|捎|订|[。？?!\s]|$)|\bfor ([A-Z][a-z]{1,24})(?=[?.!,\s]|$)"#
-        let exactPerson = (try? NSRegularExpression(pattern: personPattern))
-            .flatMap { $0.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) }
-            .flatMap { match in
-                (1..<match.numberOfRanges).compactMap { Range(match.range(at: $0), in: text).map { String(text[$0]) } }.first
-            }
+        let person = capture(#"(?:给|替)((?:小|老)\p{Han})(?=带|送|买|准备|拿|捎|订|[。？?!\s]|$)|\bfor ([A-Z][a-z]{1,24})(?=[?.!,\s]|$)"#,
+                             in: trimmed)
+        let action = capture(#"(?:给|替)(?:小|老)\p{Han}(带|送|买|准备|拿|捎|订)"#, in: trimmed)
         let lastMonth = ["上个月", "上月", "last month"].contains { text.localizedStandardContains($0) }
         let dates = lastMonth ? calendar.date(byAdding: .month, value: -1, to: now)
             .flatMap { calendar.dateInterval(of: .month, for: $0) } : nil
-        let notes = ["旅行记录", "关于旅行的记录", "游记", "笔记", "travel records", "notes", "journal"].contains {
+        let notes = ["旅行记录", "的记录", "游记", "笔记", "travel records", "notes", "journal"].contains {
             text.localizedStandardContains($0)
         }
         let exhaustive = dates != nil && text.range(
             of: #"(?:所有|全部)(?:关于旅行的记录|旅行记录|游记)(?:[。？！.!?])?$|\b(?:all|every) (?:of )?my (?:(?:travel )?notes|travel records) (?:from )?last month[.?!]?$"#,
             options: [.regularExpression, .caseInsensitive]
         ) != nil
-        return Authorization(exactPerson: exactPerson, dates: dates, source: notes ? .travelerNote : .dialogue, exhaustive: exhaustive)
+        let topic = capture(#"(?:关于|对)\s*(.{1,100}?)(?=\s*(?:的(?:笔记|记录|游记|想法)|有(?:哪|什)|怎么想|[。？！?!]|$))"#,
+                            in: trimmed)
+            ?? capture(#"(?i)\b(?:notes|records|conversations|journal)\b.{0,50}?\b(?:about|regarding|on)\s+(.{1,100}?)(?=\s+(?:from\s+)?last month|[.?!]?$)"#,
+                       in: trimmed)
+        let pausedProject = trimmed.range(of: #"暂停(?:了|过)?(?:这个|那个|该|原来的)?项目"#,
+                                          options: .regularExpression) != nil
+        let phrases = person.map { [$0] + (action.map { [$0] } ?? []) }
+            ?? topic.map { [$0] } ?? (pausedProject ? ["暂停", "项目"] : [])
+        return Authorization(requiredPhrases: phrases, dates: dates, source: notes ? .travelerNote : .dialogue,
+                             exhaustive: exhaustive && person == nil)
+    }
+
+    private static func capture(_ pattern: String, in text: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
+        return (1..<match.numberOfRanges).compactMap { Range(match.range(at: $0), in: text) }
+            .map { text[$0].trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first(where: { !$0.isEmpty })
     }
 
     static func read(_ raw: String, authorized: Authorization, memory: AgentMemoryContext,
                      notes: () throws -> [TravelerNote]) -> Response {
         guard raw.utf8.count <= 4_000,
               let input = try? JSONDecoder().decode(Input.self, from: Data(raw.utf8)),
-              authorized.source == input.source,
-              (0...1_000).contains(input.offset ?? 0),
-              input.query?.count ?? 0 <= 200, input.exact_phrase?.count ?? 0 <= 100 else {
-            return failure(.retryable(reason: .invalidArgs, hint: "Choose the requested local source and use a valid offset."))
+              input.source == nil || input.source == authorized.source,
+              (0...1_000).contains(input.offset ?? 0) else {
+            return failure(.retryable(reason: .invalidArgs, hint: "Use a valid page offset for this search."))
         }
-        let dateRange: DateInterval?
-        if let dates = authorized.dates {
-            dateRange = dates
-        } else if input.start_at != nil || input.end_before != nil {
-            guard let start = input.start_at.flatMap(parseDate), let end = input.end_before.flatMap(parseDate), start < end else {
-                return failure(.retryable(reason: .invalidArgs, hint: "Provide both date boundaries as full ISO 8601 timestamps."))
-            }
-            dateRange = DateInterval(start: start, end: end)
-        } else { dateRange = nil }
-        let exact = authorized.exhaustive ? nil : (authorized.exactPerson ?? input.exact_phrase)?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let query = authorized.exhaustive ? "" : input.query?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard (exact?.isEmpty == false) || dateRange != nil || !query.isEmpty else {
-            return failure(.retryable(reason: .invalidArgs, hint: "Supply distinctive search words or a date range."))
+        guard authorized.exhaustive || !authorized.requiredPhrases.isEmpty else {
+            return failure(.needsConfirmation(reason: .ambiguousReferent, question: "Which person, subject, or project should I search for?"))
         }
         let records: [Record]
         let limited: Bool
         let coverage: String
-        switch input.source {
+        switch authorized.source {
         case .dialogue:
             guard memory.isAvailable else {
                 return failure(.fatal(reason: .dependencyUnavailable, hint: "The saved device dialogue is unavailable. Do not claim it has been searched."))
@@ -211,39 +203,34 @@ enum AgentPrivateRecall {
                 return failure(.fatal(reason: .dependencyUnavailable, hint: "The on-device place note store was unavailable."))
             }
             records = fetched.prefix(1_000).compactMap { note in
-                parseDate(note.createdAt).map { Record(id: note.id, date: $0, text: note.text, experienceID: note.experienceId) }
+                guard note.isMine else { return nil }
+                return parseDate(note.createdAt).map { Record(id: note.id, date: $0, text: note.text, experienceID: note.experienceId) }
             }
             limited = fetched.count > 1_000 || records.count < min(fetched.count, 1_000)
             coverage = "Only the device user's own saved Roamorrow place notes; external projects and journals are outside this search."
         }
-        let terms = keywords(query)
-        let ranked = records.compactMap { record -> (record: Record, score: Int)? in
-            if let dateRange, !(dateRange.start <= record.date && record.date < dateRange.end) { return nil }
-            if let exact, !exact.isEmpty, !record.text.localizedStandardContains(exact) { return nil }
-            let score = terms.intersection(keywords(record.text)).count
-            guard terms.isEmpty || score > 0 || exact?.isEmpty == false else { return nil }
-            return (record, score)
+        let matches = records.filter { record in
+            if let dateRange = authorized.dates, !(dateRange.start <= record.date && record.date < dateRange.end) { return false }
+            return authorized.exhaustive || authorized.requiredPhrases.allSatisfy { record.text.localizedStandardContains($0) }
         }.sorted {
-            if $0.score != $1.score { return $0.score > $1.score }
-            if $0.record.date != $1.record.date { return $0.record.date > $1.record.date }
-            return $0.record.id < $1.record.id
+            if $0.date != $1.date { return $0.date > $1.date }
+            return $0.id < $1.id
         }
         let offset = input.offset ?? 0
-        guard offset == 0 || offset < ranked.count else {
+        guard offset == 0 || offset < matches.count else {
             return failure(.retryable(reason: .invalidArgs, hint: "The offset no longer belongs to a page. Restart at zero to get fresh coverage."))
         }
-        let page = ranked.dropFirst(offset).prefix(5)
-        let evidence = page.map { hit in
-            Evidence(id: hit.record.id, authored_at: hit.record.date.ISO8601Format(),
-                     user_statement: String(hit.record.text.prefix(900)),
-                     historical_assistant_reply_unverified: hit.record.reply.map { String($0.prefix(350)) },
-                     experience_id: hit.record.experienceID,
-                     body_truncated: hit.record.text.count > 900 || hit.record.reply.map { $0.count > 350 } == true)
+        let evidence = matches.dropFirst(offset).prefix(5).map { record in
+            Evidence(id: record.id, authored_at: record.date.ISO8601Format(),
+                     user_statement: String(record.text.prefix(900)),
+                     historical_assistant_reply_unverified: record.reply.map { String($0.prefix(350)) },
+                     experience_id: record.experienceID,
+                     body_truncated: record.text.count > 900 || record.reply.map { $0.count > 350 } == true)
         }
         let nextOffset = offset + evidence.count
-        let payload = Payload(source: input.source, records: evidence, searched_record_count: records.count,
-                              matched_record_count: ranked.count, returned_offset: offset,
-                              next_offset: nextOffset < ranked.count ? nextOffset : nil,
+        let payload = Payload(source: authorized.source, records: evidence, searched_record_count: records.count,
+                              matched_record_count: matches.count, returned_offset: offset,
+                              next_offset: nextOffset < matches.count ? nextOffset : nil,
                               scan_limit_reached: limited, coverage: coverage)
         let hint = evidence.isEmpty
             ? "No matching evidence for these filters. Explain the search scope; do not substitute another person or project or infer the event never happened."
@@ -252,9 +239,9 @@ enum AgentPrivateRecall {
             return failure(.fatal(reason: .malformedResponse, hint: "The local records could not be encoded."))
         }
         return Response(modelJSON: String(decoding: data, as: UTF8.self),
-                        citations: evidence.map { AgentPrivateRecordReference(source: input.source, id: $0.id) },
+                        citations: evidence.map { AgentPrivateRecordReference(source: authorized.source, id: $0.id) },
                         exhaustivePage: authorized.exhaustive
-                            ? .init(matched: ranked.count, incompleteScan: limited, clippedRecord: evidence.contains(where: \.body_truncated))
+                            ? .init(matched: matches.count, incompleteScan: limited, clippedRecord: evidence.contains(where: \.body_truncated))
                             : nil)
     }
 
@@ -269,20 +256,4 @@ enum AgentPrivateRecall {
         return formatter.date(from: value)
     }
 
-    private static func keywords(_ input: String) -> Set<String> {
-        let pattern = #"\p{Han}{2,}|[\p{Latin}0-9]{2,}"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
-        let text = input.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-        let stopWords: Set<String> = ["the", "and", "what", "why", "did", "with", "for", "that", "this",
-                                      "我上", "我之", "什么", "为什么", "之前", "上次", "那个", "这个"]
-        return Set(regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).flatMap { match -> [String] in
-            guard let range = Range(match.range, in: text) else { return [] }
-            let word = text[range]
-            let characters = Array(word)
-            if word.range(of: #"\p{Han}"#, options: .regularExpression) != nil {
-                return zip(characters, characters.dropFirst()).map { String($0) + String($1) }
-            }
-            return [String(word)]
-        }).subtracting(stopWords)
-    }
 }
