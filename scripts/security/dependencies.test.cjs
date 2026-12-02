@@ -19,7 +19,9 @@ const floors = {
   undici: "7.30.1",
   "fast-uri": "3.1.9",
   glob: "14.0.2",
-  minimatch: "11.0.1",
+  minimatch: "11.0.9",
+  "cross-spawn": "7.1.0",
+  terser: "5.51.3",
 };
 function versionParts(version) {
   assert.match(version, /^\d+\.\d+\.\d+$/, "security floors require stable releases");
