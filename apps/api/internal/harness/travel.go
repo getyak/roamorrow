@@ -60,7 +60,15 @@ func (s *Server) registerTravel(r *gin.Engine) {
 			c.AbortWithStatus(401)
 			return
 		}
-		release, err := s.limiter.Acquire(identity.ID)
+		acquire := s.limiter.Acquire
+		if c.FullPath() == "/v1/travel/calendar/availability-revision" {
+			// Grant checks are database reads. Budget up to six model rounds with
+			// checks before and after transport without consuming paid calls.
+			acquire = func(owner string) (func(), error) {
+				return s.limiter.acquire(owner, "\x00calendar-availability:"+owner, 24)
+			}
+		}
+		release, err := acquire(identity.ID)
 		if err != nil {
 			c.Header("Retry-After", "60")
 			failJSON(c, 429, "rate limit exceeded")

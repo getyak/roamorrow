@@ -112,11 +112,23 @@ import MapKit
             followUp = (existing.activeMessageID ?? existing.messageID) == user.id ? nil : context.message
         } else { return nil }
         try await checkCalendarAvailability(taskID: task.id, workspace: workspace, isAdmitted: isCurrent)
+        let admissionRevision: String?
+        if task.calendarAvailabilityRevision == nil, context.capabilities?["calendar_read"] == true {
+            let current = try? await gateway.call("calendar/availability-revision", isAdmitted: isCurrent)
+            let revision = current?["grantRevision"].string ?? ""
+            admissionRevision = revision.isEmpty ? nil : revision
+            if admissionRevision == nil {
+                context.capabilities?["calendar_read"] = false
+                context.capabilities?["calendar_write"] = false
+            }
+        } else { admissionRevision = nil }
+        guard isCurrent() else { throw CancellationError() }
         // Capability changes are host-owned. Refresh them on admission without
         // replacing the task's frozen destination/map/location snapshot.
         try workspace.update(task.id) {
             $0.context.capabilities = context.capabilities
             $0.context.history = ""
+            if let admissionRevision { $0.calendarAvailabilityRevision = admissionRevision }
         }
         if let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
             let urls = detector.matches(in: user.text, range: NSRange(user.text.startIndex..., in: user.text)).compactMap { $0.url?.absoluteString }
@@ -155,7 +167,10 @@ import MapKit
             catch is CancellationError { throw CancellationError() }
             catch let failure as TravelGatewayClient.Failure { return .problem(failure.code, status: failure.code == "permission_required" ? "blocked" : "unavailable") }
             catch { return .problem("provider_unavailable") }
-        }, isCurrent: isCurrent)
+        }, isCurrent: isCurrent, beforeDelivery: { [weak self] taskID in
+            guard let self else { throw CancellationError() }
+            try await self.checkCalendarAvailability(taskID: taskID, workspace: workspace, isAdmitted: isCurrent)
+        })
         self.coordinator = coordinator; coordinator.progress = progress
         var allowed = TravelResearchCoordinator.toolNames
         // Private calendars need both provider access and explicit model-context consent, checked in provide too.
@@ -266,16 +281,12 @@ import MapKit
     private func checkCalendarAvailability(taskID: UUID, workspace: TravelResearchWorkspace,
                                            isAdmitted: @MainActor () -> Bool) async throws {
         guard isAdmitted(), let task = workspace.task(taskID) else { throw CancellationError() }
-        if let expected = task.calendarAvailabilityRevision {
-            let current = try await gateway.call("calendar/availability-revision", isAdmitted: isAdmitted)
-            guard current["grantRevision"].string == expected else { throw TravelResearchError.scopeChanged }
-        } else if task.usedCalendarContext == true, task.steps.lazy.flatMap({ $0.batch?.calls ?? [] }).contains(where: { call in
-            guard call.name == "list_calendar_events", let json = call.resultJSON, let result = try? TravelJSON.parse(json) else { return false }
-            return !result["data"].isNull
-        }) {
-            // Older availability receipts did not retain a grant version.
-            throw TravelResearchError.scopeChanged
-        }
+        guard task.usedCalendarContext == true else { return }
+        // The earlier answer may contain protected context after its tool
+        // journal was reset. Unversioned research needs a fresh calendar task.
+        guard let expected = task.calendarAvailabilityRevision else { throw TravelResearchError.scopeChanged }
+        let current = try await gateway.call("calendar/availability-revision", isAdmitted: isAdmitted)
+        guard current["grantRevision"].string == expected else { throw TravelResearchError.scopeChanged }
     }
 
     private func calendarConsent() async throws -> Bool {

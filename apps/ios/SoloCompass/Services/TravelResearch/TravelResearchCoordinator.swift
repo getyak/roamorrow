@@ -8,14 +8,16 @@ final class TravelResearchCoordinator {
     private let model: Model
     private let provider: Provider
     private let isCurrent: @MainActor () -> Bool
+    private let beforeDelivery: @MainActor (UUID) async throws -> Void
     private let executor = AgentToolExecutor()
     private var running: Set<UUID> = []
     var progress: (@MainActor (String) -> Void)?
     static let toolNames: Set<String> = ["get_travel_context", "read_source", "web_search", "search_places", "get_place_evidence", "estimate_route", "save_research", "get_research", "get_itinerary", "save_itinerary_draft", "preview_itinerary_changes", "list_calendar_events", "preview_calendar_changes", "get_operation"]
 
     init(workspace: TravelResearchWorkspace, model: @escaping Model, provider: @escaping Provider,
-         isCurrent: @escaping @MainActor () -> Bool) {
+         isCurrent: @escaping @MainActor () -> Bool, beforeDelivery: @escaping @MainActor (UUID) async throws -> Void = { _ in }) {
         self.workspace = workspace; self.model = model; self.provider = provider; self.isCurrent = isCurrent
+        self.beforeDelivery = beforeDelivery
     }
     func respond(taskID: UUID, message: String? = nil, inputID: UUID? = nil, allowedTools: Set<String> = TravelResearchCoordinator.toolNames) async throws -> TravelResearchTask {
         let runID = UUID()
@@ -101,6 +103,8 @@ final class TravelResearchCoordinator {
                 try accountTime()
                 if response.calls.isEmpty {
                     guard let text = response.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw TravelResearchError.unavailable }
+                    try await beforeDelivery(taskID)
+                    guard current() else { throw CancellationError() }
                     try workspace.update(taskID) { $0.answer = String(text.prefix(12_000)); $0.state = "completed" }
                     return workspace.task(taskID)!
                 }
