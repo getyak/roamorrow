@@ -830,7 +830,8 @@ public final class ExperienceRepository {
             }
         }
 
-        // Chat (most sensitive — full plaintext export so user has a copy).
+        // Chat (most sensitive — full plaintext export for the active transcript owner).
+        let transcriptScope = AgentTranscriptScope(owner: EmailAccountService.shared.identity.flatMap { UUID(uuidString: $0.userID) })
         if let convs = try? context.fetch(FetchDescriptor<ConversationRecord>()) {
             tables["conversations"] = convs.map { rec -> [String: Any] in
                 [
@@ -842,7 +843,7 @@ public final class ExperienceRepository {
             }
         }
         if let msgs = try? context.fetch(FetchDescriptor<ChatMessageRecord>()) {
-            tables["chat_messages"] = msgs.map { rec -> [String: Any] in
+            tables["chat_messages"] = msgs.filter { transcriptScope.ownsSession($0.sessionId) }.map { rec -> [String: Any] in
                 [
                     "id": rec.id,
                     "sessionId": rec.sessionId,
@@ -854,7 +855,7 @@ public final class ExperienceRepository {
             }
         }
         if let sessions = try? context.fetch(FetchDescriptor<ChatSessionRecord>()) {
-            tables["chat_sessions"] = sessions.map { rec -> [String: Any] in
+            tables["chat_sessions"] = sessions.filter { transcriptScope.ownsSession($0.id) }.map { rec -> [String: Any] in
                 [
                     "id": rec.id,
                     "title": rec.title ?? "",

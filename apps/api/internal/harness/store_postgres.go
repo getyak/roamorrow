@@ -64,6 +64,14 @@ func (s *PostgresStore) RequestAccountDeletion(ctx context.Context, owner Identi
 		owner.ID).Scan(&generation); err != nil {
 		return time.Time{}, err
 	}
+	if hasFootprintIdentity {
+		if err = lockAgentMemory(ctx, tx, owner.ID); err != nil {
+			return time.Time{}, err
+		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM harness.agent_memory_owners WHERE user_id=$1`, owner.ID); err != nil {
+			return time.Time{}, err
+		}
+	}
 	var requestedAt time.Time
 	err = tx.QueryRowContext(ctx, `
 		INSERT INTO harness.account_deletion_requests (user_id, email, requested_at)

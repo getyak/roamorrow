@@ -112,6 +112,13 @@ final class TravelerHarnessClient {
         return try await call("chat", method: "POST", body: body)
     }
 
+    func syncAgentMemory(owner: UUID, request: AgentMemoryCloudRequest) async throws -> AgentMemoryCloudResponse {
+        guard account.identity.flatMap({ UUID(uuidString: $0.userID) }) == owner else { throw Failure.signInRequired }
+        let payload = try AgentRuntimeJSON.encoder().encode(request)
+        return try await call("agent-memory/sync", method: "POST", body: payload,
+                              maxResponseBytes: 3 * 1_024 * 1_024, decoder: AgentRuntimeJSON.decoder())
+    }
+
     func chatRunsAvailable() async throws -> Bool {
         let response: ChatRunCapabilities = try await call("chat-runs/capabilities")
         return response.available
@@ -164,7 +171,8 @@ final class TravelerHarnessClient {
     }
 
     private func call<T: Decodable>(_ path: String, method: String = "GET", body: Data? = nil,
-                                   authenticated: Bool = true) async throws -> T {
+                                   authenticated: Bool = true, maxResponseBytes: Int = 512 * 1_024,
+                                   decoder: JSONDecoder = JSONDecoder()) async throws -> T {
         guard let baseURL else { throw Failure.unconfigured }
         var request = URLRequest(url: baseURL.appendingPathComponent("v1/harness").appendingPathComponent(path), timeoutInterval: path == "chat" ? 60 : 15)
         request.httpMethod = method
@@ -195,12 +203,13 @@ final class TravelerHarnessClient {
         case 200..<300: break
         case 401: throw Failure.signInRequired
         case 403: throw Failure.permissionRequired
+        case 410 where path == "agent-memory/sync": throw AgentMemoryCloudFailure.accountDeleting
         case 429, 503: throw Failure.unavailable
         default: throw Failure.rejected
         }
-        guard data.count <= 512 * 1024 else { throw Failure.rejected }
+        guard data.count <= maxResponseBytes else { throw Failure.rejected }
         do {
-            let value = try JSONDecoder().decode(T.self, from: data)
+            let value = try decoder.decode(T.self, from: data)
             if let profile = value as? Profile, profile.user_id != expectedIdentity?.userID { throw Failure.rejected }
             return value
         }

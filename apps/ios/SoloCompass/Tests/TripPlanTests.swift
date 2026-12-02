@@ -51,6 +51,31 @@ final class TripPlanTests: XCTestCase {
         XCTAssertThrowsError(try TripWorkspace(url: file, scope: .init(owner: "someone-else", generation: 1), key: key))
     }
 
+    func testImportedItinerarySurvivesReopenAndRejectsStaleAppend() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: "import.sealed")
+        let scope = TravelScope(owner: "itinerary-test", generation: 1)
+        let key = Data(repeating: 0xAB, count: 32)
+        let workspace = try TripWorkspace(url: file, scope: scope, key: key)
+        let source = TripImportSource(id: "S1", name: "rail.txt", text: "2026-12-02 Train at 09:30")
+        let draft = try TripImportMarkdown.parse("""
+        # Travel test
+        <!-- roamorrow-itinerary:v1 -->
+        ## 2026-12-02
+        - 09:30 | Train | ? | ? | S1 | 2026-12-02 Train at 09:30
+        """, sources: [source])
+        try workspace.saveImport(draft, baseVersion: nil)
+        let reopened = try TripWorkspace(url: file, scope: scope, key: key)
+        XCTAssertEqual(reopened.importedTrip(draft.id), draft)
+        try reopened.saveImport(draft, baseVersion: 1)
+        XCTAssertThrowsError(try workspace.saveImport(draft, baseVersion: 1))
+        XCTAssertThrowsError(try reopened.saveImport(draft, baseVersion: 1))
+        XCTAssertNil(try Data(contentsOf: file).range(of: Data(source.text.utf8)))
+        try reopened.deleteImport(draft.id, expectedVersion: 2)
+        XCTAssertTrue(reopened.importedTrips.isEmpty)
+    }
+
     func testDraftImportAndLockedAndOverlapRejection() throws {
         let original = TripExamples.records[0]
         var modified = original.plan

@@ -141,7 +141,7 @@ import MapKit
                                           toolCallId: message.callID, name: message.name)
             }
             let result = try await aiService.sendAgentMessage(messages: transport,
-                tools: TravelResearchTools.all.filter { names.contains($0.name) }, maxOutputTokens: 4096, isAdmitted: isCurrent)
+                tools: TravelResearchTools.all.filter { names.contains($0.name) }, maxOutputTokens: 4096, isCurrent: isCurrent)
             guard isCurrent(), !Task.isCancelled else { throw CancellationError() }
             return .init(text: result.content, calls: result.toolCalls.map { .init(id: $0.id, name: $0.name, arguments: $0.argumentsJSON) })
         }, provider: { [weak self] name, args, task in
@@ -413,7 +413,7 @@ import MapKit
         let scope = currentScope
         let result = try await gateway.call("google/start", method: "POST", body: .object(["calendarWrite": .bool(true)]))
         guard scope == currentScope, let url = URL(string: result["authorization_url"].string), url.scheme == "https", url.host == "accounts.google.com", url.user == nil, url.password == nil else { throw TravelResearchError.unavailable }
-        try await GoogleAccountAuthorization().authorize(url)
+        try await AccountBrowserAuthorization().authorize(url)
     }
     static func displayURL(_ raw: String) -> String {
         guard var c = URLComponents(string: raw) else { return "" }; c.user = nil; c.password = nil; c.query = nil; c.fragment = nil

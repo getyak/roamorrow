@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 /// Exercises the shipping root with seeded local history and bundled IDs where needed.
 @MainActor
@@ -300,4 +301,90 @@ final class V4NavigationUITests: XCTestCase {
         XCTAssertEqual(draft.value as? String, before)
     }
 
+}
+
+@MainActor
+final class DesktopWorkspaceUITests: XCTestCase {
+    func testWorkspaceKeepsConversationAndMapThroughWindowSizes() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Uses iPad rotation to exercise Mac window widths")
+        continueAfterFailure = false
+        defer { XCUIDevice.shared.orientation = .portrait }
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-devSkipOnboarding", "-devDesktopWorkspace", "-AppleLanguages", "(en)"]
+        app.launchEnvironment["FF_CONTINUOUS_COMPANION"] = "1"
+        app.launch()
+
+        let footprints = app.navigationBars["Footprints"]
+        if footprints.waitForExistence(timeout: 4) { footprints.buttons["Done"].tap() }
+        XCUIDevice.shared.orientation = .landscapeLeft
+
+        let conversation = app.buttons["companion.surface.now"]
+        let mapTab = app.buttons["companion.surface.nearby"]
+        let write = app.buttons["companion.desktop.write"]
+        let draft = app.descendants(matching: .any)["companion.composer"].firstMatch
+        let map = app.descendants(matching: .any)["companion.nearby.map"].firstMatch
+        let search = app.buttons["companion.map.search"]
+        let searchField = app.textFields["companion.map.searchField"]
+
+        XCTAssertTrue(write.waitForExistence(timeout: 25))
+        try XCTSkipUnless(min(app.frame.width, app.frame.height) < 960 && max(app.frame.width, app.frame.height) >= 960,
+                          "The iPad must cross the desktop split width when rotated")
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        XCTAssertTrue(search.isHittable)
+        XCTAssertTrue(conversation.isSelected)
+        XCTAssertLessThan(draft.frame.midX, map.frame.midX)
+        XCTAssertEqual(app.buttons["companion.panel.open"].label, "Browse nearby")
+        attach(named: "desktop-wide")
+
+        let draftBeforeNavigation = draft.value as? String
+        try XCTSkipUnless(draftBeforeNavigation == "V4 fixture draft", "Requires isolated public V4 fixture history")
+        search.tap()
+        XCTAssertTrue(searchField.waitForExistence(timeout: 5))
+        XCTAssertTrue(conversation.isSelected)
+        write.tap()
+        app.buttons["companion.desktop.closeSearch"].tap()
+        XCTAssertEqual(draft.value as? String, draftBeforeNavigation)
+
+        let place = app.buttons["companion.message.map.40000000-0000-0000-0000-000000000005.exp_cmi_bookstore_work"]
+        XCTAssertTrue(place.waitForExistence(timeout: 10))
+        place.tap()
+        XCTAssertTrue(app.buttons["map.workspace.source.return"].waitForExistence(timeout: 5))
+        XCTAssertTrue(conversation.isSelected)
+        XCTAssertEqual(draft.value as? String, draftBeforeNavigation)
+        attach(named: "desktop-inline-place")
+
+        mapTab.tap()
+        XCTAssertTrue(mapTab.isSelected)
+        XCTAssertFalse(write.exists)
+        XCTAssertGreaterThan(map.frame.width, app.frame.width * 0.9)
+        conversation.tap()
+        XCTAssertTrue(write.waitForExistence(timeout: 5))
+        XCTAssertEqual(draft.value as? String, draftBeforeNavigation)
+
+        app.buttons["companion.nearby.city"].tap()
+        let cityDismiss = app.buttons["companion.city.cancel"]
+        XCTAssertTrue(cityDismiss.waitForExistence(timeout: 5))
+        XCUIDevice.shared.orientation = .portrait
+        let compact = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in app.frame.width < 960 }, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [compact], timeout: 8), .completed)
+        XCTAssertTrue(cityDismiss.isHittable)
+        cityDismiss.tap()
+        XCTAssertTrue(search.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(write.isHittable)
+        XCTAssertTrue(conversation.isSelected)
+        XCTAssertEqual(draft.value as? String, draftBeforeNavigation)
+        attach(named: "desktop-narrow")
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        XCTAssertEqual(draft.value as? String, draftBeforeNavigation)
+    }
+
+    private func attach(named name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
 }

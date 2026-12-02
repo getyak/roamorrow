@@ -1,8 +1,111 @@
+import SwiftUI
+import UIKit
 import XCTest
 @testable import SoloCompass
 
 @MainActor
 final class CompanionHomeV4ContinuityTests: XCTestCase {
+    func testDesktopReturnAndKeypadReturnSendCommittedText() {
+        for key: UIKeyboardHIDUsage in [.keyboardReturnOrEnter, .keypadEnter] {
+            XCTAssertEqual(CompanionDesktopReturnAction.resolve(key, modifiers: [], hasMarkedText: false), .send)
+            XCTAssertEqual(CompanionDesktopReturnAction.resolve(key, modifiers: .command, hasMarkedText: false), .send)
+        }
+    }
+
+    func testDesktopShiftReturnInsertsNewlineAndOtherShortcutsPassThrough() {
+        XCTAssertEqual(CompanionDesktopReturnAction.resolve(.keyboardReturnOrEnter,
+            modifiers: .shift, hasMarkedText: false), .newline)
+        XCTAssertEqual(CompanionDesktopReturnAction.resolve(.keyboardReturnOrEnter,
+            modifiers: [.shift, .command], hasMarkedText: false), .system)
+        XCTAssertEqual(CompanionDesktopReturnAction.resolve(.keyboardA, modifiers: [], hasMarkedText: false), .system)
+    }
+
+    func testDesktopReturnLetsTheInputMethodCommitMarkedText() {
+        for modifiers: UIKeyModifierFlags in [[], .shift, .command] {
+            XCTAssertEqual(CompanionDesktopReturnAction.resolve(.keyboardReturnOrEnter,
+                modifiers: modifiers, hasMarkedText: true), .system)
+        }
+    }
+
+    func testDesktopEditorKeepsTheFirstEditAfterAnAcceptedSend() {
+        var draft = "Previous trip note"
+        var sendCount = 0
+        let editor = CompanionDesktopEditor(text: Binding(get: { draft }, set: { draft = $0 }),
+            isFocused: .constant(false), isComposing: .constant(false), isActive: true,
+            maximumLines: 6, label: "", keyboardHint: "", onSend: { sendCount += 1 })
+        let coordinator = editor.makeCoordinator()
+        let view = CompanionDesktopEditor.EditorView()
+        coordinator.connect(to: view)
+        coordinator.applyText(to: view)
+
+        draft = ""
+        view.insertText("New trip note\nSecond line")
+
+        XCTAssertEqual(view.text, "New trip note\nSecond line")
+        XCTAssertEqual(draft, view.text)
+        XCTAssertEqual(sendCount, 0, "A plain text insertion containing a newline must never send.")
+    }
+
+    func testDesktopEditorPersistsMarkedTextOnlyAfterConfirmation() {
+        var draft = "Trip note "
+        var composing = false
+        let editor = CompanionDesktopEditor(text: Binding(get: { draft }, set: { draft = $0 }),
+            isFocused: .constant(false), isComposing: Binding(get: { composing }, set: { composing = $0 }),
+            isActive: true, maximumLines: 6, label: "", keyboardHint: "", onSend: { XCTFail("Unexpected send") })
+        let coordinator = editor.makeCoordinator()
+        let view = CompanionDesktopEditor.EditorView()
+        coordinator.connect(to: view)
+        coordinator.applyText(to: view)
+
+        view.setMarkedText("你好", selectedRange: NSRange(location: 2, length: 0))
+
+        XCTAssertEqual(composing, true)
+        XCTAssertEqual(draft, "Trip note ")
+        XCTAssertEqual(CompanionDesktopReturnAction.resolve(.keyboardReturnOrEnter,
+            modifiers: [], hasMarkedText: view.markedTextRange != nil), .system)
+
+        view.unmarkText()
+
+        XCTAssertEqual(composing, false)
+        XCTAssertEqual(draft, "Trip note 你好")
+    }
+
+    func testDesktopConversationFitsBothPanesAtTheSplitThreshold() {
+        let layout = CompanionHomeLayout(width: 960, desktop: true, largeText: false, tab: .now)
+        XCTAssertTrue(layout.isSplit)
+        XCTAssertEqual(layout.mapPlacement, .inline)
+        XCTAssertTrue(layout.showsMap)
+        XCTAssertGreaterThanOrEqual(layout.conversationWidth, 420)
+        XCTAssertGreaterThanOrEqual(layout.mapWidth, 500)
+        XCTAssertEqual(layout.conversationWidth + layout.mapWidth, 960)
+    }
+
+    func testDesktopMapGetsFullWidthAndLargeConversationStaysReadable() {
+        let conversation = CompanionHomeLayout(width: 1_800, desktop: true, largeText: false, tab: .now)
+        XCTAssertEqual(conversation.conversationWidth, 640)
+        let map = CompanionHomeLayout(width: 1_800, desktop: true, largeText: false, tab: .nearby)
+        XCTAssertFalse(map.isSplit)
+        XCTAssertTrue(map.showsMap)
+        XCTAssertEqual(map.mapPlacement, .dedicated)
+        XCTAssertEqual(map.mapWidth, 1_800)
+        let itinerary = CompanionHomeLayout(width: 1_800, desktop: true, largeText: false, tab: .itinerary)
+        XCTAssertFalse(itinerary.showsMap)
+    }
+
+    func testNarrowWindowsLargeAccessibilityTextAndIPadKeepOnePane() {
+        let layouts = [
+            CompanionHomeLayout(width: 959, desktop: true, largeText: false, tab: .now),
+            CompanionHomeLayout(width: 1_200, desktop: true, largeText: true, tab: .now),
+            CompanionHomeLayout(width: 1_200, desktop: false, largeText: false, tab: .now)
+        ]
+        XCTAssertEqual(layouts.map(\.mapPlacement), [.collapsedConversation, .collapsedConversation, .hidden])
+        for layout in layouts {
+            XCTAssertFalse(layout.isSplit)
+            XCTAssertFalse(layout.showsMap)
+            XCTAssertEqual(layout.conversationWidth, layout.mapWidth)
+        }
+    }
+
     private func location() -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("home-v4-\(UUID())/v1.json")
     }

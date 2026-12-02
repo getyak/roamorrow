@@ -41,7 +41,7 @@ struct TripMuseHandoffView: View {
             )) {
                 Button(tripText("done", "Done")) { notice = nil }
             } message: { Text(notice ?? "") }
-            .onChange(of: TravelResearchService.shared.currentScope) { _, _ in dismiss() }
+            .onChange(of: TripWorkspace.currentScope) { _, _ in dismiss() }
         }
     }
 
@@ -137,7 +137,7 @@ struct TripMuseHandoffView: View {
     }
 
     private func save(_ draft: TripProposal) {
-        guard workspace.scope == TravelResearchService.shared.currentScope else { return }
+        guard workspace.scope == TripWorkspace.currentScope else { return }
         do {
             let saved = try workspace.applyTrip(draft)
             onSaved(saved)

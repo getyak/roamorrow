@@ -79,11 +79,7 @@ struct FootprintMapDay: Sendable {
                 continue
             }
             guard let coordinate = entry.coordinate else { continue }
-            if !breakBefore.contains(entry.id), let old = previous, let oldCoordinate = old.coordinate,
-               old.segment == entry.segment,
-               !FootprintEntry.startsNewSegment(elapsed: entry.date.timeIntervalSince(old.date),
-                     distance: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
-                         .distance(from: CLLocation(latitude: oldCoordinate.latitude, longitude: oldCoordinate.longitude))) {
+            if !breakBefore.contains(entry.id), let old = previous, !entry.breaksRoute(from: old) {
                 segments[segments.count - 1].append(coordinate)
             } else {
                 segments.append([coordinate])
@@ -474,7 +470,7 @@ struct FootprintSession: ViewModifier {
     private func update() {
         guard ready else { return }
         recorder.refresh(foreground: phase == .active)
-        if phase == .active && recorder.scopeNeedsSetup { showSetup = true }
+        if phase == .active && recorder.scopeNeedsSetup && !ProcessInfo.processInfo.isMac { showSetup = true }
     }
 }
 
@@ -566,6 +562,8 @@ struct FootprintJournalView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     if recorder.hasStarted || FootprintRoutePreviewFixture.isEnabled {
                         journal(scroll: scroll)
+                    } else if ProcessInfo.processInfo.isMac {
+                        macJournalEmptyState
                     } else {
                         setup
                     }
@@ -606,9 +604,38 @@ struct FootprintJournalView: View {
         }
     }
 
+    private var macJournalEmptyState: some View {
+        ContentUnavailableView {
+            Label(t("filterEmpty"), systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+        } description: {
+            Text(t(recorder.hasAccount ? "macJournalSyncDetail" : "syncSignInDetail"))
+        } actions: {
+            if recorder.hasAccount {
+                if recorder.isSyncing {
+                    ProgressView().accessibilityLabel(t("syncing"))
+                } else {
+                    Button(t("recordSettings")) { showingSettings = true }
+                }
+            } else {
+                NavigationLink(t("signIn")) { AccountSetupView(isSettings: true) }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("footprints.signIn")
+            }
+        }
+        .padding(.vertical, 22)
+    }
+
     @ViewBuilder private func journal(scroll: ScrollViewProxy) -> some View {
         let dayRows = day.rows
         dayHeader
+        if !inHistory {
+            VStack(alignment: .leading, spacing: 0) {
+                FootprintReviewLinks(inList: false)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 4)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 18))
+        }
         if day.hasMap {
             routeMap { id in
                 selectedID = id
@@ -1192,30 +1219,38 @@ private extension FootprintRecorder {
 
 @MainActor
 struct FootprintSyncControl: View {
+    var showsStatusText = false
     @State private var service = FootprintRecorder.shared
     @State private var showsDetails = false
 
     var body: some View {
-        if let status = service.syncIndicator {
-            Button { showsDetails = true } label: {
-                Image(systemName: status.symbol)
+        let status = service.syncIndicator
+        let label = FootprintText.text(status?.labelKey ?? "deviceOnly")
+        Button { showsDetails = true } label: {
+            HStack(spacing: 7) {
+                Image(systemName: status?.symbol ?? "person.crop.circle")
                     .font(.system(size: 17, weight: .medium))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                if showsStatusText {
+                    Text(label).font(.footnote.weight(.medium)).lineLimit(1)
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(FootprintText.text("syncTitle"))
-            .accessibilityValue(FootprintText.text(status.labelKey))
-            .accessibilityIdentifier("footprints.syncStatus")
-            .sheet(isPresented: $showsDetails) { FootprintSyncDetail() }
+            .padding(.horizontal, showsStatusText ? 11 : 0)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(FootprintText.text("syncTitle"))
+        .accessibilityValue(label)
+        .accessibilityIdentifier("footprints.syncStatus")
+        .help(label)
+        .sheet(isPresented: $showsDetails) { FootprintSyncDetail() }
     }
 }
 
 extension FootprintSyncIndicator {
     var symbol: String {
         switch self {
-        case .syncing: "icloud.and.arrow.up"
+        case .syncing: "arrow.triangle.2.circlepath"
         case .synced: "checkmark.icloud"
         case .waitingForNetwork, .paused: "icloud.slash"
         case .retrying, .needsLogin, .partial: "exclamationmark.icloud"
@@ -1231,6 +1266,21 @@ extension FootprintSyncIndicator {
         case .paused: "syncPaused"
         case .needsLogin: "syncNeedsLogin"
         case .partial: "syncPartial"
+        }
+    }
+}
+
+@MainActor
+private struct FootprintCloudReadingToggle: View {
+    let recorder: FootprintRecorder
+
+    var body: some View {
+        if ProcessInfo.processInfo.isMac && !recorder.cloudEnabled {
+            Toggle(FootprintText.text("cloudReadMac"), isOn: Binding(
+                get: { recorder.automaticallyReadsCloud },
+                set: { recorder.setCloudReading($0) }
+            ))
+            .accessibilityIdentifier("footprints.cloudRead")
         }
     }
 }
@@ -1255,11 +1305,11 @@ private struct FootprintSyncDetail: View {
                             Text(t(status.labelKey))
                                 .font(.system(.largeTitle, design: .serif))
                                 .accessibilityAddTraits(.isHeader)
-                            Text(t(status.labelKey + "Detail"))
+                            Text(t(detailKey(for: status)))
                                 .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
                         }
                         VStack(alignment: .leading, spacing: 13) {
-                            detailRow(t("syncDevice"), value: t("thisiPhone"))
+                            detailRow(t("syncDevice"), value: t(ProcessInfo.processInfo.isMac ? "thisMac" : "thisiPhone"))
                             if let email = account.identity?.email {
                                 Divider()
                                 detailRow(t("syncAccount"), value: email)
@@ -1282,9 +1332,37 @@ private struct FootprintSyncDetail: View {
                                 AccountSetupView(isSettings: true, reauthenticate: true)
                             }
                             .buttonStyle(.borderedProminent)
+                        } else {
+                            Toggle(isOn: Binding(get: { service.cloudEnabled }, set: { service.setCloud($0) })) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(t("cloud")).font(.subheadline.weight(.semibold))
+                                    Text(t("cloudDetail")).font(.footnote).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                                }
+                            }
+                            .accessibilityIdentifier("footprints.syncDetailCloud")
+                            FootprintCloudReadingToggle(recorder: service)
+                            if service.cloudEnabled || service.automaticallyReadsCloud {
+                                Button(t("syncNow"), systemImage: "arrow.clockwise") {
+                                    service.syncNow(retryRejected: true)
+                                }
+                                .disabled(service.isSyncing)
+                                .accessibilityIdentifier("footprints.syncDetailNow")
+                            }
                         }
                     }
                     .padding(24).frame(maxWidth: 520).frame(maxWidth: .infinity)
+                } else {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text(t("deviceOnly"))
+                            .font(.system(.largeTitle, design: .serif))
+                            .accessibilityAddTraits(.isHeader)
+                        Text(t("syncSignInDetail"))
+                            .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                        NavigationLink(t("signIn")) { AccountSetupView(isSettings: true) }
+                            .buttonStyle(.borderedProminent)
+                            .accessibilityIdentifier("footprints.syncDetailSignIn")
+                    }
+                    .padding(24).frame(maxWidth: 520, alignment: .leading).frame(maxWidth: .infinity)
                 }
             }
             .background(CompanionHomeStyle.paper.ignoresSafeArea())
@@ -1300,6 +1378,14 @@ private struct FootprintSyncDetail: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+    }
+
+    private func detailKey(for status: FootprintSyncIndicator) -> String {
+        if service.automaticallyReadsCloud {
+            if status == .synced { return "syncReadOnlyDetail" }
+            if status == .syncing { return "syncReadingDetail" }
+        }
+        return status.labelKey + "Detail"
     }
 
     private func detailRow(_ label: String, value: String) -> some View {
@@ -1416,7 +1502,8 @@ struct FootprintSettingsView: View {
                         }
                     }
                     .accessibilityIdentifier("footprints.cloudSync")
-                    if recorder.cloudEnabled {
+                    FootprintCloudReadingToggle(recorder: recorder)
+                    if recorder.cloudEnabled || recorder.automaticallyReadsCloud {
                         Button(t("syncNow")) {
                             recorder.syncNow(retryRejected: true)
                             statusRefresh += 1
