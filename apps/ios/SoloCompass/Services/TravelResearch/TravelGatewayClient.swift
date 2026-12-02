@@ -9,9 +9,11 @@ import Foundation
     init(account: EmailAccountService = .shared, baseURL: URL? = Secrets.resolvedHarnessBaseURL(), transport: URLSession = AccountHTTP.transport()) {
         self.account = account; self.baseURL = baseURL.flatMap { TravelerHarnessClient.validatedOrigin($0.absoluteString) }; self.transport = transport
     }
-    func call(_ path: String, method: String = "GET", body: TravelJSON? = nil, publicSource: Bool = false) async throws -> TravelJSON {
+    func call(_ path: String, method: String = "GET", body: TravelJSON? = nil, publicSource: Bool = false,
+              isAdmitted: @MainActor () -> Bool = { true }) async throws -> TravelJSON {
         try await request(path, method: method, encoded: try body.map { try JSONEncoder().encode($0) },
-                          contentType: "application/json", timeout: 20, publicSource: publicSource)
+                          contentType: "application/json", timeout: 20, publicSource: publicSource,
+                          isAdmitted: isAdmitted)
     }
 
     func transcribeItinerary(_ sources: [TripImportSource]) async throws -> String {
@@ -42,7 +44,10 @@ import Foundation
 
     private func request(_ path: String, method: String, encoded: Data?, contentType: String,
                          timeout: TimeInterval, publicSource: Bool = false, fileExtension: String? = nil,
-                         keepAcrossRefresh: Bool = false) async throws -> TravelJSON {
+                         keepAcrossRefresh: Bool = false,
+                         isAdmitted: @MainActor () -> Bool = { true }) async throws -> TravelJSON {
+        try Task.checkCancellation()
+        guard isAdmitted() else { throw CancellationError() }
         guard let baseURL else { throw Failure(code: "provider_unavailable") }
         guard !publicSource || path == "public-source" && method == "POST" else { throw Failure(code: "permission_required") }
         let expected = account.identity
@@ -60,8 +65,11 @@ import Foundation
         request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         if let fileExtension { request.setValue(fileExtension, forHTTPHeaderField: "X-File-Extension") }
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        try Task.checkCancellation()
+        guard isAdmitted() else { throw CancellationError() }
         let (data, response) = try await transport.data(for: request)
         try Task.checkCancellation()
+        guard isAdmitted() else { throw CancellationError() }
         guard account.identity == expected,
               keepAcrossRefresh ? account.identityGeneration == identityGeneration : account.generation == generation else { throw Failure(code: "scope_changed") }
         guard data.count <= 512_000, let http = response as? HTTPURLResponse else { throw Failure(code: "invalid_response") }

@@ -34,7 +34,6 @@ final class MemoryDigestServiceTests: XCTestCase {
     private func makeService(modelContainer: ModelContainer?) -> MemoryDigestService {
         let service = MemoryDigestService(aiService: AIService(), modelContainer: modelContainer)
         service.memoryProvider = DeviceAgentMemoryStore(fileURL: memoryDirectory.appendingPathComponent("memory.json"))
-        service.clearAccountMemory = { true }
         return service
     }
 
@@ -218,11 +217,12 @@ final class MemoryDigestServiceTests: XCTestCase {
         let epoch = scoped.context(for: session).epoch
         XCTAssertEqual(scoped.apply(.setDiningBudgetCNY(50), turn: turn, admittedAt: Date(), epoch: epoch), .saved)
 
-        svc.clearAccountMemory = { false }
+        let invalidMemoryURL = url.appendingPathComponent("blocked.json")
+        svc.memoryProvider = DeviceAgentMemoryStore(fileURL: invalidMemoryURL, accountScope: session.scope)
         XCTAssertFalse(svc.forgetMe())
         XCTAssertEqual(scoped.context(for: session).diningBudgetCNY, 50)
 
-        svc.clearAccountMemory = { scoped.forgetAll() }
+        svc.memoryProvider = scoped
         XCTAssertTrue(svc.forgetMe())
         let reopened = DeviceAgentMemoryStore(fileURL: url, accountScope: session.scope)
         XCTAssertNil(reopened.context(for: session).diningBudgetCNY)

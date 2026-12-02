@@ -42,7 +42,7 @@ struct CompanionComposer: View {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !(store?.draftAttachments.isEmpty ?? true)
     }
     private var canSendText: Bool {
-        isActive && !isWorking && !isComposing && recordTask == nil
+        isActive && (!isWorking || store?.acceptsNearbyFollowUp(text) == true) && !isComposing && recordTask == nil
             && !audio.isRecording && transcribingID == nil && hasContent
     }
 
@@ -265,7 +265,7 @@ struct CompanionComposer: View {
                     Text(keyboardHint).font(.caption).foregroundStyle(CompanionHomeStyle.secondaryInk)
                         .lineLimit(1).truncationMode(.tail).accessibilityHidden(true)
                 }
-                if isWorking {
+                if isWorking && store?.acceptsNearbyFollowUp(text) != true {
                     stopButton
                 } else {
                     desktopSendButton

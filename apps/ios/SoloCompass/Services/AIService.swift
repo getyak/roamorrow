@@ -716,7 +716,7 @@ public final class AIService {
         messages: [VoiceAgentSession.Message],
         tools: [AgentTool],
         maxOutputTokens: Int = 512,
-        isAdmitted: (@MainActor @Sendable () -> Bool)? = nil
+        isCurrent: (@MainActor @Sendable () -> Bool)? = nil
     ) async throws -> AgentResponse {
         await MainActor.run { self.isProcessing = true }
         defer { Task { @MainActor [weak self] in self?.isProcessing = false } }
@@ -744,11 +744,13 @@ public final class AIService {
             bodyDict: body,
             timeout: 30
         )
-        if let isAdmitted, await !isAdmitted() { throw CancellationError() }
+        if let isCurrent, await !isCurrent() { throw CancellationError() }
         try Task.checkCancellation()
 
         let callStart = CFAbsoluteTimeGetCurrent()
         let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
+        if let isCurrent, await !isCurrent() { throw CancellationError() }
         let latencyMs = Int((CFAbsoluteTimeGetCurrent() - callStart) * 1000)
         guard let http = response as? HTTPURLResponse else {
             throw AIError.requestFailed(status: 0, body: "no response")
