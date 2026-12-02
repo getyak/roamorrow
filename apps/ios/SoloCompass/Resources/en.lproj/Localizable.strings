@@ -3854,3 +3854,8 @@
 "dailyBrief.cafeNeedsDestination" = "Choose a recommendation city to get café options.";
 "dailyBrief.cafeDestinationNeedsDetail" = "Specify the city and region to find matching cafés.";
 "dailyBrief.pushReady" = "Your travel brief is ready.";
+"appUpdate.available" = "Update available";
+"appUpdate.open.hint" = "Opens Roamorrow in TestFlight";
+"appUpdate.open.failure.title" = "Couldn’t open TestFlight";
+"appUpdate.open.failure.message" = "Open TestFlight and choose Roamorrow to update.";
+"appUpdate.open.failure.dismiss" = "OK";
