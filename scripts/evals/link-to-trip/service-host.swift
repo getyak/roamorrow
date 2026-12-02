@@ -1,6 +1,6 @@
 import Foundation
 
-@MainActor final class GoogleAccountAuthorization {
+@MainActor final class AccountBrowserAuthorization {
     func authorize(_ url: URL) async throws { preconditionFailure("host eval must never open OAuth") }
 }
 

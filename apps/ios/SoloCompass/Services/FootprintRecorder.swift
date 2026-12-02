@@ -853,6 +853,11 @@ final class FootprintRecorder: NSObject {
     private(set) var hasStarted = false
     private(set) var favoritesEnabled = false
     private(set) var cloudEnabled = false
+    private(set) var automaticallyReadsCloud = false
+    private var canReadCloud: Bool { cloudEnabled || automaticallyReadsCloud }
+    private var cloudReadDue: Bool {
+        foreground && (nextCloudRead.map { $0 <= Date() } ?? true)
+    }
     private(set) var authorization = CLAuthorizationStatus.notDetermined
     private(set) var photosAuthorization = PHAuthorizationStatus.notDetermined
     private(set) var isSyncing = false
@@ -914,10 +919,10 @@ final class FootprintRecorder: NSObject {
     var syncIndicator: FootprintSyncIndicator? {
         guard hasAccount, accountID == boundOwner else { return nil }
         if needsLogin { return .needsLogin }
-        if !cloudEnabled { return .paused }
+        if !canReadCloud { return .paused }
         if !NetworkMonitor.shared.isConnected { return .waitingForNetwork }
         if isSyncing || (!preparedJournal && guestImport != nil) { return .syncing }
-        if storageFailed || hasUnclaimedHistory || hasRejectedUploads { return .partial }
+        if storageFailed || (cloudEnabled && (hasUnclaimedHistory || hasRejectedUploads)) { return .partial }
         if syncFailed { return confirmedCloudRoundTrip ? .partial : .retrying }
         return confirmedCloudRoundTrip ? .synced : .syncing
     }
@@ -1020,7 +1025,7 @@ final class FootprintRecorder: NSObject {
             favoritesEnabled = false
             hasUnownedPendingFootprints = false
             hasUnclaimedHistory = false
-            cloudEnabled = owner != nil && UserDefaults.standard.bool(forKey: pref + ".cloud")
+            loadCloudPreference()
             scopeNeedsSetup = false
             lastSync = nil
             lastUpload = nil
@@ -1092,10 +1097,39 @@ final class FootprintRecorder: NSObject {
         cancelPhotoScan()
     }
 
+    // A fresh Mac can read its account journal without opting local recordings into upload.
+    private func loadCloudPreference() {
+        let defaults = UserDefaults.standard
+        let preference = defaults.object(forKey: pref + ".cloud") as? Bool
+        cloudEnabled = hasAccount && preference == true
+        let readPreference = defaults.object(forKey: pref + ".cloudRead") as? Bool
+        automaticallyReadsCloud = hasAccount && !cloudEnabled && ProcessInfo.processInfo.isMac
+            && (readPreference ?? (preference == nil))
+    }
+
+    func setCloudReading(_ enabled: Bool) {
+        guard isAccountReady, !cloudEnabled, ProcessInfo.processInfo.isMac else { return }
+        UserDefaults.standard.set(enabled, forKey: pref + ".cloudRead")
+        loadCloudPreference()
+        if enabled {
+            syncNow()
+        } else {
+            cancelSync()
+        }
+    }
+
+    func enableCloudAfterSignIn() {
+        guard hasAccount else { return }
+        if !isAccountReady { refresh(foreground: foreground) }
+        setCloud(true)
+    }
+
     func setCloud(_ enabled: Bool) {
         guard accountID == boundOwner, !scope.isEmpty else { return }
         cloudEnabled = enabled && hasAccount
+        automaticallyReadsCloud = false
         UserDefaults.standard.set(cloudEnabled, forKey: pref + ".cloud")
+        if !cloudEnabled { UserDefaults.standard.set(false, forKey: pref + ".cloudRead") }
         retryAfter = nil
         if cloudEnabled {
             syncNow()
@@ -1286,7 +1320,7 @@ final class FootprintRecorder: NSObject {
             hasStarted = defaults.bool(forKey: pref + ".started")
             isEnabled = defaults.bool(forKey: pref + ".enabled")
             favoritesEnabled = defaults.bool(forKey: pref + ".favorites")
-            cloudEnabled = hasAccount && defaults.bool(forKey: pref + ".cloud")
+            loadCloudPreference()
             scopeNeedsSetup = !hasAccount && !defaults.bool(forKey: pref + ".setup")
             lastSync = defaults.object(forKey: pref + ".sync") as? Date
             lastUpload = defaults.object(forKey: pref + ".upload") as? Date
@@ -1729,12 +1763,16 @@ final class FootprintRecorder: NSObject {
     }
 
     private func sync() {
-        guard cloudEnabled, !isClearingRoutes, !needsLogin, NetworkMonitor.shared.isConnected, syncing == nil,
-              let disk, hasAccount, accountID == boundOwner else { return }
-        let canRead = foreground && (nextCloudRead.map { $0 <= Date() } ?? true)
+        guard canReadCloud, !isClearingRoutes, !needsLogin, NetworkMonitor.shared.isConnected, syncing == nil,
+              let disk, isAccountReady else { return }
         do {
-            hasRejectedUploads = try disk.hasRejectedUploads()
-            if !canRead, try disk.outbox().isEmpty { return }
+            if cloudEnabled { hasRejectedUploads = try disk.hasRejectedUploads() }
+            if !cloudReadDue {
+                guard cloudEnabled, try !disk.outbox().isEmpty else {
+                    if let nextCloudRead { scheduleRetry(at: nextCloudRead) }
+                    return
+                }
+            }
         } catch {
             storageFailed = true
             return
@@ -1761,13 +1799,16 @@ final class FootprintRecorder: NSObject {
                     self.syncing = nil
                     self.endBackgroundTime()
                     self.isSyncing = false
+                    if self.canReadCloud, !self.needsLogin, self.foreground {
+                        self.scheduleRetry(at: self.retryAfter ?? self.nextCloudRead ?? Date())
+                    }
                 }
             }
             do {
                 var attemptedDownload = false
-                if canRead { await self.publishDayReceipt(disk, syncID: id, pendingOnly: true) }
-                while !Task.isCancelled, self.syncID == id, self.cloudEnabled {
-                    let batch = try disk.outbox()
+                if self.cloudReadDue && self.cloudEnabled { await self.publishDayReceipt(disk, syncID: id, pendingOnly: true) }
+                while !Task.isCancelled, self.syncID == id, self.canReadCloud {
+                    let batch = self.cloudEnabled ? try disk.outbox() : []
                     if !batch.isEmpty {
                         try await FootprintBatchUpload.send(batch, upload: { part in
                             let response = try await self.upload(part)
@@ -1781,17 +1822,19 @@ final class FootprintRecorder: NSObject {
                             try disk.rejectUpload(entry)
                             self.hasRejectedUploads = try disk.hasRejectedUploads()
                         })
-                    } else if canRead, !attemptedDownload {
+                    } else if self.cloudReadDue, !attemptedDownload {
                         attemptedDownload = true
                         try await self.restoreCloud(disk, syncID: id)
-                        self.nextCloudRead = Date().addingTimeInterval(60)
+                        self.nextCloudRead = Date().addingTimeInterval(30)
                     } else {
                         break
                     }
                 }
                 try self.checkSync(id)
-                self.hasRejectedUploads = try disk.hasRejectedUploads()
-                if attemptedDownload { await self.publishDayReceipt(disk, syncID: id, pendingOnly: false) }
+                if self.cloudEnabled {
+                    self.hasRejectedUploads = try disk.hasRejectedUploads()
+                    if attemptedDownload { await self.publishDayReceipt(disk, syncID: id, pendingOnly: false) }
+                }
             } catch is CancellationError {
                 return
             } catch {
@@ -1872,7 +1915,7 @@ final class FootprintRecorder: NSObject {
 
     private func checkSync(_ id: UUID) throws {
         try Task.checkCancellation()
-        guard syncID == id, cloudEnabled, isAccountReady else { throw CancellationError() }
+        guard syncID == id, canReadCloud, isAccountReady else { throw CancellationError() }
     }
 
     private struct CloudPage: Decodable {
@@ -1997,5 +2040,15 @@ extension FootprintRecorder: PHPhotoLibraryChangeObserver {
             if self.scanning == nil { self.scanFavorites() }
             else { self.needsPhotoRescan = true }
         }
+    }
+}
+
+extension ProcessInfo {
+    var isMac: Bool {
+        #if targetEnvironment(macCatalyst)
+        true
+        #else
+        isiOSAppOnMac
+        #endif
     }
 }

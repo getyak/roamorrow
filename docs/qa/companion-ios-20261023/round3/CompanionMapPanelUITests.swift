@@ -550,8 +550,11 @@ final class CompanionMapPanelUITests: XCTestCase {
 
 @MainActor
 final class FootprintMapCameraUITests: XCTestCase {
-    private func dismissInitialFootprintSetup(in app: XCUIApplication) {
-        let setupButtons = [app.navigationBars["足迹"].buttons["完成"], app.buttons["稍后"]]
+    private func dismissInitialFootprintSetup(in app: XCUIApplication, english: Bool = false) {
+        let setupButtons = [
+            app.navigationBars[english ? "Footprints" : "足迹"].buttons[english ? "Done" : "完成"],
+            app.buttons[english ? "Later" : "稍后"]
+        ]
         let setupIsVisible = NSPredicate { _, _ in setupButtons.contains(where: \.isHittable) }
         let setupAppeared = XCTNSPredicateExpectation(predicate: setupIsVisible, object: nil)
         if XCTWaiter.wait(for: [setupAppeared], timeout: 3) == .completed {
@@ -628,6 +631,53 @@ final class FootprintMapCameraUITests: XCTestCase {
         dayAttachment.name = "mainland-footprint-single-day-route-on-standard-basemap"
         dayAttachment.lifetime = .keepAlways
         add(dayAttachment)
+    }
+
+    func testFootprintFilterCancelAndApplyKeepTheMapContext() throws {
+        let app = XCUIApplication(bundleIdentifier: "com.solocompass.app")
+        app.launchArguments = [
+            "-devSkipOnboarding", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+            "-uiTestBypassLocationPrompt", "-uiTestFootprintPreview", "-startCity", "cmi",
+        ]
+        app.launchEnvironment = ["FF_CONTINUOUS_COMPANION": "1"]
+        app.launch()
+
+        func item(_ id: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(identifier: id).firstMatch
+        }
+        let nearby = item("companion.surface.nearby")
+        let footprints = item("companion.map.footprints")
+        XCTAssertTrue(nearby.waitForExistence(timeout: 20))
+        for _ in 0..<2 {
+            dismissInitialFootprintSetup(in: app, english: true)
+            if footprints.isHittable { break }
+            nearby.tap()
+            if footprints.waitForExistence(timeout: 3), footprints.isHittable { break }
+        }
+        XCTAssertTrue(footprints.waitForExistence(timeout: 8))
+        footprints.tap()
+
+        let filter = item("companion.map.footprints.filter")
+        let week = item("footprints.filter.time.week")
+        let cancel = item("footprints.filter.cancel")
+        let apply = item("footprints.filter.apply")
+        XCTAssertTrue(filter.waitForExistence(timeout: 8))
+        filter.tap()
+        XCTAssertTrue(week.waitForExistence(timeout: 8))
+        week.tap()
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "footprints-filter"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        cancel.tap()
+        XCTAssertEqual(filter.value as? String, "All time")
+
+        filter.tap()
+        XCTAssertTrue(week.waitForExistence(timeout: 8))
+        week.tap()
+        apply.tap()
+        XCTAssertEqual(filter.value as? String, "Last 7 days")
+        XCTAssertTrue(item("companion.map.footprintLayer").waitForExistence(timeout: 8))
     }
 
     func testMultiDayFootprintsKeepBasemapAndOfferInteractivePreview() throws {

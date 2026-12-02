@@ -357,9 +357,6 @@ private struct CompanionNearbyMap: View {
                 if let cell = viewportAreaCell { await readAreaLabel(cell) }
             }
             .sheet(isPresented: $showFootprints) { footprintJournal }
-            .sheet(isPresented: $showFootprintFilters) {
-                FootprintFilterSheet(history: footprintHistory, filter: footprintFilter, apply: setFootprintFilter)
-            }
             .task(id: footprintQuery) {
                 if let query = footprintQuery { await loadFootprints(query) }
             }
@@ -569,35 +566,48 @@ private struct CompanionNearbyMap: View {
     }
 
     private var footprintToolbar: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 8) {
             Button {
                 pendingLocationCenter = nil
                 footprintsActive = false
                 revealMapChrome()
             } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "chevron.backward").font(.caption.weight(.semibold))
-                    Text(companionText("companion.tab.map", "地图"))
-                        .font(.subheadline)
-                        .lineLimit(1)
-                }
-                .padding(.leading, 12)
-                .padding(.trailing, 10)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
+                Image(systemName: "chevron.backward")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .companionGlass(in: Circle())
             .accessibilityLabel(FootprintText.text("backToMap"))
+            .help(FootprintText.text("backToMap"))
             .accessibilityIdentifier("companion.map.footprints.back")
 
-            Divider().frame(height: 14).accessibilityHidden(true)
+            HStack(spacing: 0) {
+                footprintFilterControl
+                Divider().frame(height: 16).accessibilityHidden(true)
+                FootprintSyncControl(showsStatusText: desktop)
+            }
+            .companionGlass(in: Capsule(), interactive: false)
+        }
+        .foregroundStyle(CompanionHomeStyle.ink)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 8)
+    }
+
+    private var footprintFilterControl: some View {
+        HStack(spacing: 0) {
             Button { showFootprintFilters = true } label: {
                 HStack(spacing: 7) {
-                    Image(systemName: "line.3.horizontal.decrease").font(.footnote.weight(.medium))
-                    Text(footprintHistory.title(for: footprintFilter))
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.76)
+                    Image(systemName: "slider.horizontal.3").font(.subheadline.weight(.medium))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(FootprintText.text("title")).font(.subheadline.weight(.semibold))
+                        Text(footprintHistory.title(for: footprintFilter))
+                            .font(.caption2)
+                            .foregroundStyle(footprintFilter.isActive ? FootprintStyle.accent : CompanionHomeStyle.secondaryInk)
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     Image(systemName: "chevron.down")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(CompanionHomeStyle.secondaryInk)
@@ -611,6 +621,11 @@ private struct CompanionNearbyMap: View {
             .accessibilityLabel(FootprintText.text("filterTitle"))
             .accessibilityValue(footprintHistory.title(for: footprintFilter))
             .accessibilityIdentifier("companion.map.footprints.filter")
+            .help(FootprintText.text("filterTitle"))
+            .popover(isPresented: $showFootprintFilters, attachmentAnchor: .point(.bottomTrailing), arrowEdge: .top) {
+                FootprintFilterSheet(history: footprintHistory, filter: footprintFilter, desktop: desktop,
+                                     apply: setFootprintFilter)
+            }
 
             if footprintFilter.isActive {
                 Button { setFootprintFilter(FootprintFilter()) } label: {
@@ -623,15 +638,7 @@ private struct CompanionNearbyMap: View {
                 .accessibilityLabel(FootprintText.text("filterReset"))
                 .accessibilityIdentifier("companion.map.footprints.reset")
             }
-            if footprintRecorder.syncIndicator != nil {
-                Divider().frame(height: 14).accessibilityHidden(true)
-                FootprintSyncControl()
-            }
         }
-        .foregroundStyle(CompanionHomeStyle.ink)
-        .companionGlass(in: Capsule(), interactive: false)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 8)
     }
 
     private var footprintPanel: some View {
@@ -768,7 +775,7 @@ private struct CompanionNearbyMap: View {
         if footprintFilter.isActive && footprintDays.isEmpty && footprintRecorder.hasStarted {
             return FootprintText.text("filterNoMatches")
         }
-        return FootprintText.text(footprintRecorder.hasStarted || !footprintDays.isEmpty ? "mapJournal" : "enable")
+        return FootprintText.text(desktop || footprintRecorder.hasStarted || !footprintDays.isEmpty ? "mapJournal" : "enable")
     }
 
     private var selectedFootprint: FootprintEntry? {
