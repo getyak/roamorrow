@@ -370,6 +370,14 @@ final class AgentMemoryRuntimeTests: XCTestCase {
         for question in ["Find my notes from November 2024 about Kyoto", "Find my notes from before 2024 about Kyoto"] {
             XCTAssertEqual(AgentPrivateRecall.authorize(question)?.requiredPhrases, [])
         }
+        for question in ["Find my notes, excluding my notes about medical appointments.",
+                         "总结我上个月不包含关于京都的旅行记录"] {
+            let excluded = try XCTUnwrap(AgentPrivateRecall.authorize(question))
+            XCTAssertTrue(AgentPrivateRecall.read("{}", authorized: excluded, memory: memory) {
+                XCTFail("an unsupported exclusion read the private store")
+                return notes
+            }.citations.isEmpty)
+        }
         XCTAssertEqual(AgentPrivateRecall.authorize("Find my notes about Kyoto for Alice")?.requiredPhrases,
                        ["Kyoto for Alice"])
         let exactWord = try XCTUnwrap(AgentPrivateRecall.authorize("Find my notes about Paris"))

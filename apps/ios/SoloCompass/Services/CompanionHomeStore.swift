@@ -895,7 +895,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
                     Self.matchesReminderCommand(text, action: .update, title: item.title, timeOnly: true) ||
                         Self.matchesReminderCommand(text, action: .update, timeOnly: true)
                 } == true
-                if timeOnly, !request.hasDueAt { return .init(success: false, error: "reminder_time_required") }
+                if timeOnly, request.dueAt == nil { return .init(success: false, error: "reminder_time_required") }
                 if !timeOnly {
                     if let title = request.title { item.title = title }
                     if let note = request.note { item.note = note }

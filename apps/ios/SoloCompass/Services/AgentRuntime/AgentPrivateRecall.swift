@@ -151,6 +151,10 @@ enum AgentPrivateRecall {
             of: #"(?i)\b(?:this (?:week|month|year)|last (?:week|year|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day)|yesterday|20\d{2}[-/]\d{1,2}|(?:through|to|until|before|after|since)\s+20\d{2}|(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+20\d{2})\b|今年|去年|上周|上星期|昨天|前天|今天|本月|这个月|20\d{2}\s*年\s*\d"#,
             options: .regularExpression
         ) != nil || (lastMonth && year != nil)
+        let unsupportedQualifier = trimmed.range(
+            of: #"(?i)\b(?:except|exclude|excluding|without|not|never|unless|rather than|instead of|but)\b|不含|不包括|不包含|排除|除了|除去|而不是|不要|别查|[;,，；]|[。！？?!]\s*\S"#,
+            options: .regularExpression
+        ) != nil
         let dates: DateInterval?
         if lastMonth {
             dates = calendar.date(byAdding: .month, value: -1, to: now)
@@ -178,8 +182,9 @@ enum AgentPrivateRecall {
             phrases.append(person)
             if let action { phrases.append(action) }
         }
-        return Authorization(requiredPhrases: exhaustive || unresolvedDates ? [] : phrases, dates: dates,
-                             source: notes ? .travelerNote : .dialogue, exhaustive: exhaustive && !unresolvedDates)
+        let needsClarification = unresolvedDates || unsupportedQualifier
+        return Authorization(requiredPhrases: exhaustive || needsClarification ? [] : phrases, dates: dates,
+                             source: notes ? .travelerNote : .dialogue, exhaustive: exhaustive && !needsClarification)
     }
 
     private static func capture(_ pattern: String, in text: String) -> String? {

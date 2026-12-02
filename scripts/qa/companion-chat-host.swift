@@ -201,6 +201,11 @@ import Observation
                     #"{"action":"update","id":"\#(otherID)","note":"新的备注"}"#)
                 let missingTime = reopened.manageFollowUp(detailPlan, originEntryID: UUID(), reminderInstruction: timeEdit, now: start)
                 require(!missingTime.success, "a time edit needs a due field in the proposed update")
+                let clearTime = try CompanionHomeFollowUpRequest(argumentsJSON:
+                    #"{"action":"update","id":"\#(otherID)","dueAt":null}"#)
+                let clearedTime = reopened.manageFollowUp(clearTime, originEntryID: UUID(), reminderInstruction: timeEdit, now: start)
+                require(!clearedTime.success && reopened.commitments.first { $0.id == otherID }?.dueAt == revised.commitment?.dueAt,
+                        "a model cannot remove the existing schedule while changing its time")
                 let detailed = reopened.manageFollowUp(detailPlan, originEntryID: UUID(),
                     reminderInstruction: "把「检查行程」的提醒备注改成新的备注", now: start)
                 require(detailed.success && detailed.commitment?.note == "新的备注" &&
