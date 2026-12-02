@@ -975,20 +975,24 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         if constraints.excludesYesterdayVisits {
             payload["footprint_coverage"] = search.yesterdayVisits == nil ? "unavailable" : "partial"
         }
-        var eligible: [Experience] = []
+        var verified: [Experience] = []
+        var unverified: [Experience] = []
         var estimates: [String: Double] = [:]
         var assessments: [[String: Any]] = []
         var walkingLookupsRemaining = constraints.usesEvidenceSelection || search.manualArea != nil ? 8 : 3
-        for candidate in candidates {
-            if Self.confirmedVisit(to: candidate, in: search.yesterdayVisits ?? [], day: search.yesterday) { continue }
+        let ranked = candidates.map { candidate in
             let evidence = execution.evidence[candidate.id]
             let opening = evidence?.opening()
+            return (candidate: candidate, evidence: evidence, opening: opening, match: constraints.venueMatch(evidence, opening: opening))
+        }.sorted { $0.match.rawValue < $1.match.rawValue }
+        for (candidate, evidence, opening, match) in ranked {
+            if Self.confirmedVisit(to: candidate, in: search.yesterdayVisits ?? [], day: search.yesterday) { continue }
             let openNow = opening?.status ?? .unknown
             let dietary = Dictionary(uniqueKeysWithValues: constraints.dietaryRequirements.map {
                 ($0, evidence?.dietary[$0] ?? .unknown)
             })
-            let venueMatches = constraints.qualifies(evidence, opening: opening)
-            var matches = venueMatches
+            // The recommendation renderer labels unknown suitability on each option.
+            var passesRequiredConditions = match == .verified || (match == .unverifiedSuitability && !search.routeEnabled)
             var record: [String: Any] = ["experience_id": candidate.id, "name": candidate.shortName]
             if constraints.asksForOpenNow || constraints.usesEvidenceSelection || opening?.conflictingSource != nil {
                 record["open_now"] = openNow.rawValue
@@ -1005,8 +1009,8 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             record["price_source"] = evidence?.priceSource
             if constraints.soloDining { record["solo_friendly"] = evidence?.soloFriendly.rawValue ?? "unknown" }
             if constraints.workFriendly { record["work_friendly"] = evidence?.workFriendly.rawValue ?? "unknown" }
-            if let limit = constraints.walkingMinutes, venueMatches {
-                matches = false
+            if let limit = constraints.walkingMinutes, passesRequiredConditions {
+                passesRequiredConditions = false
                 if !search.fix.isApproximate, walkingLookupsRemaining > 0 {
                     walkingLookupsRemaining -= 1
                     try Task.checkCancellation()
@@ -1017,14 +1021,18 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                     if let estimate, estimate.isFinite, estimate >= 0 {
                         estimates[candidate.id] = estimate
                         record["walking_seconds"] = estimate
-                        matches = estimate <= Double(limit * 60)
+                        passesRequiredConditions = estimate <= Double(limit * 60)
                     }
                 }
             }
-            record["matches"] = matches
+            record["matches"] = passesRequiredConditions && match == .verified
             assessments.append(record)
-            if matches { eligible.append(candidate) }
+            if passesRequiredConditions {
+                if match == .verified { verified.append(candidate) }
+                else { unverified.append(candidate) }
+            }
         }
+        var eligible = verified.isEmpty ? unverified : verified
         if constraints.walkingMinutes != nil { payload["walking_eta_seconds_from_apple_maps"] = estimates }
         if constraints.usesEvidenceSelection, !estimates.isEmpty {
             eligible.sort { (estimates[$0.id] ?? .infinity) < (estimates[$1.id] ?? .infinity) }
@@ -1069,13 +1077,16 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                     value: "这次查到的地点里，没有能核实满足全部条件的。你愿意放宽哪一项？", comment: "No verified choices meet all requested constraints"))
             } else { paragraphs.append(failed.text) }
         } else {
-            let count = NSLocalizedString("companion.nearby.verifiedCount", value: "查到 %d 个能核实满足条件的地点。", comment: "Number of verified nearby results")
-            paragraphs.append(String(format: count, choices.count))
             let rows = Self.nearbyPayload(messages)?["constraint_assessment"] as? [[String: Any]] ?? []
-            let details = choices.compactMap { id in
-                rows.first { $0["experience_id"] as? String == id }.map(Self.recommendationDetails)
+            let selected = choices.compactMap { id in rows.first { $0["experience_id"] as? String == id } }
+            let allVerified = selected.count == choices.count && selected.allSatisfy { $0["matches"] as? Bool == true }
+            let count = allVerified
+                ? NSLocalizedString("companion.nearby.verifiedCount", value: "查到 %d 个能核实满足条件的地点。", comment: "Number of verified nearby results")
+                : NSLocalizedString("companion.nearby.resultsCount", value: "地图上查到 %d 个地点。", comment: "Number of grounded map results")
+            paragraphs.append(String(format: count, choices.count))
+            if !selected.isEmpty {
+                paragraphs.append(selected.map(Self.recommendationDetails).joined(separator: "\n"))
             }
-            if !details.isEmpty { paragraphs.append(details.joined(separator: "\n")) }
         }
         if let conflict = Self.openingConflict(messages) { paragraphs.append(conflict) }
         return .init(text: paragraphs.joined(separator: "\n\n"), sourceTitles: Array(Set(sources)).sorted(),
@@ -1107,9 +1118,13 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         }
         if record["solo_friendly"] as? String == "yes" {
             details.append(NSLocalizedString("companion.nearby.soloEvidence", value: "资料注明适合单人用餐", comment: "Source supports solo dining"))
+        } else if record["solo_friendly"] as? String == "unknown" {
+            details.append(NSLocalizedString("companion.nearby.soloUnverified", value: "是否适合单人用餐待核实", comment: "Solo-dining suitability is unverified"))
         }
         if record["work_friendly"] as? String == "yes" {
             details.append(NSLocalizedString("companion.nearby.workEvidence", value: "资料注明适合办公", comment: "Source supports working at a venue"))
+        } else if record["work_friendly"] as? String == "unknown" {
+            details.append(NSLocalizedString("companion.nearby.workUnverified", value: "是否适合办公待核实", comment: "Suitability for working is unverified"))
         }
         return "• " + ([name] + details).joined(separator: " · ")
     }

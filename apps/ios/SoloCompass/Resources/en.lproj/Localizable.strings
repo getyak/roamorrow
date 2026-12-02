@@ -3930,7 +3930,9 @@
 "companion.nearby.closedEvidence" = "reported closed now";
 "companion.nearby.unknownOpening" = "current hours unverified";
 "companion.nearby.soloEvidence" = "reported suitable for solo dining";
+"companion.nearby.soloUnverified" = "solo-dining suitability unverified";
 "companion.nearby.workEvidence" = "reported suitable for working";
+"companion.nearby.workUnverified" = "suitability for working unverified";
 "companion.nearby.openingConflict" = "Opening information for %@ disagrees (%@ and %@).";
 "companion.nearby.noticeClosed" = "I excluded it based on the newer notice from the business.";
 "companion.nearby.noticeOpen" = "The newer notice from the business says it is open.";

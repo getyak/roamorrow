@@ -415,6 +415,40 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
         XCTAssertEqual(assessment.values.filter { $0["matches"] as? Bool == true }.count, 1)
     }
 
+    func testNearbyMapCandidatesCanShowUnverifiedSoloDiningOrWorkSuitability() async throws {
+        let fixture = EvaluationFixture()
+        defer { fixture.cleanUp() }
+        fixture.agent.messageSender = { _, _ in
+            XCTFail("Nearby recommendations should describe the evidence directly")
+            return .init(content: nil, toolCalls: [])
+        }
+        fixture.router.searchNearbyPlaces = { query, _, _ in
+            query == "restaurants"
+                ? [Self.venue(1541, "Canal Kitchen")]
+                : [Self.venue(1542, "Station Cafe", amenity: "cafe")]
+        }
+
+        await fixture.store.send(text: "附近有什么适合一个人吃饭的地方？")
+        let dining = try XCTUnwrap(fixture.store.entries.last)
+        XCTAssertEqual(dining.mapPlaceIDs, ["exp_osm_1541"])
+        XCTAssertTrue(dining.text.contains(NSLocalizedString("companion.nearby.soloUnverified", comment: "")))
+        let diningRows = try fixture.assessments()
+        XCTAssertEqual(diningRows["exp_osm_1541"]?["solo_friendly"] as? String, "unknown")
+        XCTAssertEqual(diningRows["exp_osm_1541"]?["matches"] as? Bool, false)
+
+        await fixture.store.send(text: "附近找适合办公的咖啡馆")
+        let work = try XCTUnwrap(fixture.store.entries.last)
+        XCTAssertEqual(work.mapPlaceIDs, ["exp_osm_1542"])
+        XCTAssertTrue(work.text.contains(NSLocalizedString("companion.nearby.workUnverified", comment: "")))
+        let workRows = try fixture.assessments()
+        XCTAssertEqual(workRows["exp_osm_1542"]?["work_friendly"] as? String, "unknown")
+        XCTAssertEqual(workRows["exp_osm_1542"]?["matches"] as? Bool, false)
+
+        await fixture.store.send(text: "附近找已核实适合办公的咖啡馆")
+        XCTAssertEqual(fixture.store.entries.last?.mapPlaceIDs, [])
+        XCTAssertTrue(fixture.store.entries.last?.text.contains(NSLocalizedString("companion.nearby.noVerifiedMatches", comment: "")) == true)
+    }
+
     func testFailedRouteDoesNotPresentAnEstimatedArrival() async {
         let fixture = EvaluationFixture()
         defer { fixture.cleanUp() }

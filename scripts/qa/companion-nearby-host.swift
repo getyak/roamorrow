@@ -30,6 +30,25 @@ import Foundation
         precondition(CompanionNearbySearch.Request.isRevision(revision))
         let work = CompanionNearbySearch.Constraints(original, amendments: [revision])
         precondition(work.workFriendly && work.budgetCNY == 80 && work.walkingMinutes == 15 && work.venue == .cafe && !work.soloDining)
+        let mapTags = ["source": "mapkit", "amenity": "restaurant"]
+        let mapListing = CompanionNearbySearch.VenueEvidence(tags: mapTags)
+        precondition(mapListing == nil)
+        let solo = CompanionNearbySearch.Constraints("附近有什么适合一个人吃饭的地方？")
+        let cafe = CompanionNearbySearch.Constraints("附近找适合办公的咖啡馆")
+        precondition(solo.venueMatch(mapListing, opening: nil) == .unverifiedSuitability)
+        precondition(cafe.venueMatch(mapListing, opening: nil) == .unverifiedSuitability)
+        precondition(dinner.venueMatch(mapListing, opening: nil) == .excluded)
+        let confirmedWork = CompanionNearbySearch.Constraints("附近找已核实适合办公的咖啡馆")
+        precondition(confirmedWork.venueMatch(mapListing, opening: nil) == .excluded)
+        let confirmedSolo = CompanionNearbySearch.Constraints("Only show nearby restaurants confirmed suitable for solo dining")
+        precondition(confirmedSolo.venueMatch(mapListing, opening: nil) == .excluded)
+        let openCafe = CompanionNearbySearch.Constraints("附近找适合办公的咖啡馆，必须现在营业")
+        precondition(!openCafe.requiresVerifiedSuitability)
+        precondition(openCafe.venueMatch(mapListing, opening: nil) == .excluded)
+        let knownUnsuitable = CompanionNearbySearch.VenueEvidence(tags: ["condition_source": "Map listing", "solo_friendly": "no"])
+        precondition(solo.venueMatch(knownUnsuitable, opening: nil) == .excluded)
+        let confirmedWorkRevised = CompanionNearbySearch.Constraints("附近找已核实适合一个人吃饭的餐厅", amendments: [revision])
+        precondition(confirmedWorkRevised.venueMatch(mapListing, opening: nil) == .unverifiedSuitability)
         precondition(CompanionNearbySearch.Request.namedArea(in: "就在静安寺附近找") == "静安寺")
         precondition(CompanionNearbySearch.Request.namedArea(in: "near me") == nil)
         precondition(CompanionNearbySearch.Request.isCancellation("取消！"))
@@ -43,11 +62,11 @@ import Foundation
         let verified = CompanionNearbySearch.VenueEvidence(tags: [
             "condition_source": "Map listing", "open_now": "yes", "diet:vegetarian": "yes", "price_per_person_cny": "60",
         ])
-        precondition(conditions.qualifies(verified, opening: verified?.opening(at: now)))
+        precondition(conditions.venueMatch(verified, opening: verified?.opening(at: now)) == .verified)
         let expensive = CompanionNearbySearch.VenueEvidence(tags: [
             "condition_source": "Map listing", "open_now": "yes", "diet:vegetarian": "yes", "price_per_person_cny_max": "61",
         ])
-        precondition(!conditions.qualifies(expensive, opening: expensive?.opening(at: now)))
+        precondition(conditions.venueMatch(expensive, opening: expensive?.opening(at: now)) == .excluded)
         let closed = CompanionNearbySearch.VenueEvidence(tags: [
             "condition_source": "Map listing", "open_now": "yes", "diet:vegetarian": "yes", "price_per_person_cny": "40",
             "merchant_opening_source": "Restaurant announcement", "merchant_open_now": "no",
@@ -56,7 +75,7 @@ import Foundation
         ])
         let opening = closed?.opening(at: now)
         precondition(opening?.status == .no && opening?.noticeTakesPriority == true)
-        precondition(!conditions.qualifies(closed, opening: opening))
+        precondition(conditions.venueMatch(closed, opening: opening) == .excluded)
         print("Companion nearby intent, continuation, and venue evidence contracts passed")
     }
 }

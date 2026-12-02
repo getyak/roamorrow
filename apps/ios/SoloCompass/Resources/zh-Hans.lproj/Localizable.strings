@@ -3941,7 +3941,9 @@
 "companion.nearby.closedEvidence" = "资料显示当前未营业";
 "companion.nearby.unknownOpening" = "当前营业状态待核实";
 "companion.nearby.soloEvidence" = "资料注明适合单人用餐";
+"companion.nearby.soloUnverified" = "是否适合单人用餐待核实";
 "companion.nearby.workEvidence" = "资料注明适合办公";
+"companion.nearby.workUnverified" = "是否适合办公待核实";
 "companion.nearby.openingConflict" = "%@ 的营业信息有冲突（%@、%@）。";
 "companion.nearby.noticeClosed" = "采纳店家较新的休息公告，已排除这家店。";
 "companion.nearby.noticeOpen" = "按较新的店家公告判断目前营业。";
