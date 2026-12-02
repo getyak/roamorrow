@@ -716,7 +716,7 @@ public final class AIService {
         messages: [VoiceAgentSession.Message],
         tools: [AgentTool],
         maxOutputTokens: Int = 512,
-        isCurrent: (@MainActor @Sendable () -> Bool)? = nil
+        isAdmitted: (@MainActor @Sendable () -> Bool)? = nil
     ) async throws -> AgentResponse {
         await MainActor.run { self.isProcessing = true }
         defer { Task { @MainActor [weak self] in self?.isProcessing = false } }
@@ -744,7 +744,7 @@ public final class AIService {
             bodyDict: body,
             timeout: 30
         )
-        if let isCurrent, await !isCurrent() { throw CancellationError() }
+        if let isAdmitted, await !isAdmitted() { throw CancellationError() }
         try Task.checkCancellation()
 
         let callStart = CFAbsoluteTimeGetCurrent()

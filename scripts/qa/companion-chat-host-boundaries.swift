@@ -1,8 +1,16 @@
 import Foundation
 import CoreLocation
+import CryptoKit
 
 // Only platform/model transport boundaries are replaced. The complete production
 // store, timeline, runtime records and file persistence execute in this host.
+struct TravelScope: Equatable, Sendable {
+    var owner: String
+    var generation: UInt64
+    var reference: String { SHA256.hash(data: Data(owner.utf8)).map { String(format: "%02x", $0) }.joined() }
+    var isAccount: Bool { owner != "device" }
+}
+
 struct Experience {
     struct Location { var cityCode = "fixture" }
     struct Coordinate { var latitude: Double; var longitude: Double }
@@ -56,6 +64,7 @@ struct CompanionHomeAgentResult: Sendable {
     }
     enum NearbyRouteActionError: Error { case locationUnavailable, permissionRequired }
     weak var journalStore: CompanionHomeStore?
+    var scopeIsCurrent: @MainActor @Sendable () -> Bool = { true }
     var memory: (any AgentMemoryProviding)?
     var toolRouter: VoiceAgentToolRouter?
     var searchArea: (() -> CompanionHomeSearchArea?)?
@@ -84,7 +93,12 @@ struct CompanionHomeAgentResult: Sendable {
 
 @MainActor final class NotificationService {
     static let shared = NotificationService()
-    func removeCompanionReminder(_ id: UUID) {}
+    @discardableResult
+    func removeCompanionReminder(_ id: UUID, isCurrent: @escaping @MainActor () -> Bool = { true }) -> Task<CompanionReminderStatus, Never> {
+        Task { isCurrent() ? .removed : .superseded }
+    }
+    func removeCompanionRemindersOutsideScope(contains: @escaping @MainActor (UUID) -> Bool,
+                                               isCurrent: @escaping @MainActor () -> Bool) async {}
     func syncCompanionReminder(_ item: CompanionHomeCommitment, askPermission: Bool,
                                isCurrent: @escaping @MainActor () -> Bool) -> Task<CompanionReminderStatus, Never> {
         Task { isCurrent() ? .unavailable : .superseded }

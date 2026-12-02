@@ -13,7 +13,6 @@ struct CompanionHomeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var store: CompanionHomeStore
-    private let accountGeneration: UInt64
     @State private var surface: CompanionPrimaryTab = .now
     @State private var visitedTabs: Set<CompanionPrimaryTab> = [.now]
     @State private var sheet: CompanionHomePresentation?
@@ -31,15 +30,12 @@ struct CompanionHomeView: View {
     @State private var routeSession = CompanionRouteSession()
     @State private var returnNotice: String?
 
-    init() {
-        let account = EmailAccountService.shared
-        let generation = account.identityGeneration
-        let owner = account.identity
-        let scope = AgentTranscriptScope(owner: owner.flatMap { UUID(uuidString: $0.userID) })
-        accountGeneration = generation
-        _store = State(initialValue: CompanionHomeStore(transcriptScope: scope, isCurrentAccount: {
-            account.identityGeneration == generation && account.identity == owner
-        }))
+    static func scope(for account: EmailAccountService) -> TravelScope {
+        .init(owner: account.identity?.userID ?? "device", generation: account.identityGeneration)
+    }
+
+    init(scope: TravelScope, account: EmailAccountService) {
+        _store = State(initialValue: CompanionHomeStore(scope: scope, currentScope: { Self.scope(for: account) }))
     }
 
     private var isEditingConversation: Bool {
@@ -47,6 +43,11 @@ struct CompanionHomeView: View {
     }
 
     var body: some View {
+        if store.hasScopeAuthority { companion }
+        else { CompanionHomeStyle.paper.ignoresSafeArea() }
+    }
+
+    private var companion: some View {
         // Hidden tabs keep their state, but must not determine the host's
         // ideal height through a long lazy conversation during tab changes.
         GeometryReader { viewport in
@@ -138,9 +139,10 @@ struct CompanionHomeView: View {
             }
         }
         .task {
+            guard store.hasScopeAuthority else { return }
             TravelResearchService.shared.setForeground(true)
             await routeSession.refresh(experiences: experiences.allExperiences)
-            guard !didConfigure else { return }
+            guard store.hasScopeAuthority, !didConfigure else { return }
             didConfigure = true
             store.configure(aiService: aiService, experienceService: experiences)
             let transcriber = messageTranscriber
@@ -168,23 +170,28 @@ struct CompanionHomeView: View {
             if id != nil, let recording = mediaAudio.takeCompletedRecording() { _ = store.stageAttachment(recording) }
         }
         .onDisappear {
-            if EmailAccountService.shared.identityGeneration != accountGeneration { store.cancel() }
             store.invalidateForegroundNearbySearch()
             store.cancelVoiceTranscription(); messageTranscriber.cancel()
-            _ = store.savePresentation()
-            TravelResearchService.shared.setForeground(false)
+            if store.hasScopeAuthority {
+                _ = store.savePresentation()
+                TravelResearchService.shared.setForeground(false)
+            } else {
+                store.retireScopeIfNeeded()
+            }
             recordAfterDismiss = false
             mediaAudio.cancelPendingPermission()
             mediaAudio.stopPlayback()
-            if mediaAudio.isRecording, let recording = mediaAudio.finishRecording() { _ = store.stageAttachment(recording) }
+            if mediaAudio.isRecording, let recording = mediaAudio.finishRecording(), store.hasScopeAuthority { _ = store.stageAttachment(recording) }
         }
         .onChange(of: EmailAccountService.shared.generation) { _, _ in
+            guard store.hasScopeAuthority else { return }
             TravelResearchService.shared.invalidate()
             store.invalidateForegroundNearbySearch()
             _ = store.setNextTurnResearch(nil)
             Task { await refreshResearchIdentity() }
         }
         .onChange(of: scenePhase) { _, phase in
+            guard store.hasScopeAuthority else { return }
             TravelResearchService.shared.setForeground(phase == .active)
             // A Speech authorization alert temporarily makes the scene inactive.
             // Revoke only on actual backgrounding, so consent can finish.
@@ -453,7 +460,9 @@ struct CompanionHomeView: View {
     }
 
     private func refreshResearchIdentity() async {
+        guard store.hasScopeAuthority else { return }
         await TravelResearchService.shared.refreshIdentity()
+        guard store.hasScopeAuthority else { return }
         if let reference = store.nextTurnResearchReference, reference.scopeRef != TravelResearchService.shared.currentScope.reference { _ = store.setNextTurnResearch(nil) }
     }
 
@@ -487,6 +496,7 @@ struct CompanionHomeView: View {
     }
 
     private func configureTools(_ model: MapViewModel) {
+        guard store.hasScopeAuthority else { return }
         mapModel = model
         if !didConfigure {
             store.configure(aiService: aiService, experienceService: experiences)
@@ -654,7 +664,7 @@ private struct CompanionSourcesSheet: View {
         let unavailable = companionText("companion.memory.sourceUnavailable", "这条设备记录已删除或无法读取。")
         switch reference.source {
         case .travelerNote:
-            if let note = TravelerNoteStore().authoredNoteForRecall(id: reference.id) {
+            if store.hasScopeAuthority, let note = TravelerNoteStore().authoredNoteForRecall(id: reference.id) {
                 List {
                     Text(note.text).textSelection(.enabled)
                     Text(note.createdAt).companionMetadata()
@@ -662,7 +672,7 @@ private struct CompanionSourcesSheet: View {
             } else { Text(unavailable).padding() }
         case .dialogue:
             if let id = UUID(uuidString: reference.id),
-               let record = DeviceAgentMemoryStore.shared.context(for: store.agentSession).records.first(where: { $0.identity.turnID == id }) {
+               let record = store.savedDialogue(id: id) {
                 let original = store.entries.first { $0.id == id && $0.role == .user }
                 let reply = store.entries.first { $0.replyToID == id && $0.role == .companion }
                 List {

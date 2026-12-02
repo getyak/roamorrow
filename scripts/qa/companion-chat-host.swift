@@ -46,16 +46,18 @@ import Observation
     @MainActor final class Agent: CompanionHomeResponding {
         var calls = 0
         var heardAudio: String?
-        var observedEntries: [CompanionHomeEntry] = []
         var onResponse: (() -> Void)?
+        var beforeResponse: (() async -> Void)?
         var response = CompanionHomeAgentResult(text: "A controlled reply")
         var lastInput: CompanionHomeEntry?
+        var history: [CompanionHomeEntry] = []
         func respond(to entries: [CompanionHomeEntry]) async throws -> CompanionHomeAgentResult {
             calls += 1
-            observedEntries = entries
+            history = entries
             lastInput = entries.last
             heardAudio = lastInput?.attachments?.first?.extractedText
             onResponse?()
+            await beforeResponse?()
             return response
         }
     }
@@ -70,62 +72,96 @@ import Observation
         }
     }
 
-    @MainActor static func transcriptAccountChecks(root: URL) async {
-        let legacy = root.appendingPathComponent("transcript-scope/v1.json")
-        let firstOwner = UUID(), secondOwner = UUID()
-        var activeOwner: UUID?
-        var generation = 0
-        func openStore() -> CompanionHomeStore {
-            let admitted = generation
-            return CompanionHomeStore(url: legacy, transcriptScope: .init(owner: activeOwner),
-                                      isCurrentAccount: { generation == admitted })
+    @MainActor static func accountScopeChecks(root: URL) async throws {
+        let file = root.appendingPathComponent("companion-account/legacy.json")
+        let ownerA = TravelScope(owner: "fixture-owner-a", generation: 1)
+        let ownerB = TravelScope(owner: "fixture-owner-b", generation: 2)
+        var active = TravelScope(owner: "device", generation: 0)
+        let device = CompanionHomeStore(url: file, scope: active, currentScope: { active })
+        device.composerDraft = "legacy device draft"
+
+        active = ownerA
+        let storeA = CompanionHomeStore(url: file, scope: active, currentScope: { active })
+        require(storeA.composerDraft.isEmpty, "verified account starts without unknown device data")
+        let agentA = Agent()
+        agentA.response = .init(text: "private A prior reply")
+        storeA.configure(agent: agentA)
+        await storeA.send(text: "private A prior request")
+        guard let aInput = storeA.entries.first(where: { $0.role == .user }) else {
+            require(false, "A's original request was stored")
+            return
+        }
+        require(storeA.savedDialogue(id: aInput.id)?.assistantText == "private A prior reply", "A's memory belongs to A")
+        await storeA.send(text: "日常吃饭预算为 100 元")
+        await storeA.send(text: "以后都按 50 元以内推荐")
+        let scopedMemoryURL = file.deletingLastPathComponent().appendingPathComponent("accounts")
+            .appendingPathComponent(ownerA.reference).appendingPathComponent(file.lastPathComponent).appendingPathExtension("memory.json")
+        let scopedMemory = DeviceAgentMemoryStore(fileURL: scopedMemoryURL, accountScope: ownerA.reference)
+        require(scopedMemory.context(for: storeA.agentSession).diningBudgetCNY == 50, "A's standing budget replaces the older value")
+        let wrong = AgentSessionDescriptor(id: "other", scope: ownerB.reference)
+        let denied = scopedMemory.context(for: wrong)
+        require(!denied.isAvailable && denied.diningBudgetCNY == nil && denied.records.isEmpty, "a different account cannot read A's standing preference")
+        require(scopedMemory.apply(.setDiningBudgetCNY(5), turn: .init(session: wrong, turnID: UUID()),
+            admittedAt: Date(), epoch: denied.epoch) == .unavailable, "a different account cannot replace A's preference")
+        await storeA.send(text: "我住在朝霞路 12 号")
+        await storeA.send(text: "忘记我的住址")
+        let afterForget = DeviceAgentMemoryStore(fileURL: scopedMemoryURL, accountScope: ownerA.reference)
+        require(afterForget.context(for: storeA.agentSession).homeAddressForgottenAt != nil, "A's address deletion reached durable memory")
+        require(afterForget.context(for: storeA.agentSession).records.allSatisfy { !$0.userText.contains("朝霞路") }, "A's deleted address is absent from reopened memory")
+        storeA.composerDraft = "private A draft"
+        var release: CheckedContinuation<Void, Never>?
+        agentA.beforeResponse = { await withCheckedContinuation { release = $0 } }
+        agentA.response = .init(text: "late private A reply")
+        let inFlight = Task { await storeA.send(text: "private A in-flight request") }
+        for _ in 0..<200 where release == nil { try await Task.sleep(for: .milliseconds(10)) }
+        guard let continuation = release else {
+            require(false, "A's agent reached a deliberate suspension")
+            inFlight.cancel()
+            return
         }
 
-        let guest = openStore()
-        let guestAgent = Agent()
-        guest.configure(agent: guestAgent)
-        await guest.send(text: "unowned history must stay unowned")
+        active = ownerB
+        let storeB = CompanionHomeStore(url: file, scope: active, currentScope: { active })
+        require(storeB.entries.isEmpty && storeB.composerDraft.isEmpty, "B never inherits A's messages or draft")
+        require(storeA.savedDialogue(id: aInput.id) == nil && storeB.savedDialogue(id: aInput.id) == nil, "A-owned evidence cannot open under B")
+        require((try? storeA.exportedSnapshotData()) == nil && !storeA.clearLocalData(), "stale A actions cannot export or delete records")
+        continuation.resume()
+        await inFlight.value
+        require(!storeA.entries.contains(where: { $0.text == "late private A reply" }), "A's late result cannot enter presentation")
+        let agentB = Agent()
+        storeB.configure(agent: agentB)
+        await storeB.send(text: "B's next question")
+        require(agentB.history.map(\.text) == ["B's next question"], "B's next model context is account-scoped")
+        let exportB = try storeB.exportedSnapshotData()
+        require(!String(decoding: exportB, as: UTF8.self).contains("private A"), "B's export excludes A")
 
-        activeOwner = firstOwner
-        generation += 1
-        let first = openStore()
-        require(first.entries.isEmpty, "a signed-in account does not inherit unowned history")
-        let firstAgent = Agent()
-        let remotePreference = "A's cloud-only preference is the violet observatory"
-        firstAgent.response = .init(text: remotePreference)
-        first.configure(agent: firstAgent)
-        await first.send(text: "What do you remember?")
-        require(first.entries.contains { $0.text == remotePreference }, "account A records its memory-derived reply")
-        firstAgent.response = .init(text: "A late reply from the old session")
-        firstAgent.onResponse = {
-            let inputID = first.entries.last?.id ?? UUID()
-            require(first.researchAdmission(for: inputID) != nil, "the current account can execute a research admission")
-            activeOwner = secondOwner
-            generation += 1
-            require(first.researchAdmission(for: inputID) == nil, "an old research admission is revoked immediately on account switch")
-        }
-        await first.send(text: "This response is still in flight when I switch accounts")
+        active = .init(owner: ownerA.owner, generation: 3)
+        let returned = CompanionHomeStore(url: file, scope: active, currentScope: { active })
+        require(returned.composerDraft == "private A draft" && returned.savedDialogue(id: aInput.id) != nil,
+                "A's stable account path restores its draft and memory in a new session")
+        require(!returned.entries.contains(where: { $0.text == "late private A reply" }), "reopening A never restores discarded results")
+        require(!storeA.hasScopeAuthority, "same owner with a new login does not reactivate the old store")
 
-        let second = openStore()
-        require(second.entries.isEmpty, "account B does not display A's saved reply")
-        let secondAgent = Agent()
-        second.configure(agent: secondAgent)
-        await second.send(text: "Make a new recommendation")
-        require(!secondAgent.observedEntries.contains { $0.text.contains(remotePreference) },
-                "account B's provider request does not replay A's cloud-derived final reply")
-
-        activeOwner = firstOwner
-        generation += 1
-        let reopened = openStore()
-        require(reopened.entries.contains { $0.text == remotePreference }, "switching back restores A's legitimate saved history")
-        require(!reopened.entries.contains { $0.text == firstAgent.response.text }, "an in-flight result cannot commit after an account switch")
-        require(!reopened.entries.contains { $0.text == "Make a new recommendation" }, "account A does not inherit B's new turn")
-
-        activeOwner = nil
-        generation += 1
-        require(openStore().entries.map(\.text).contains("unowned history must stay unowned"),
-                "the prior unowned conversation remains readable when signed out")
-        require(activeOwner == nil && generation == 4, "all account boundaries are exercised")
+        let encoderGate = EncodingGate()
+        let staleWriter = CompanionHomeStore(url: file, snapshotWriter: .init(beforeAsyncEncoding: { encoderGate.waitOnce() }),
+                                             scope: active, currentScope: { active })
+        staleWriter.composerDraft = "old snapshot"
+        let pendingWrite = Task { await staleWriter.savePresentationAsynchronously() }
+        let encodingStarted = await encoderGate.waitForStart()
+        require(encodingStarted, "A's asynchronous save reached the encoder")
+        active = .init(owner: ownerB.owner, generation: 4)
+        active = .init(owner: ownerA.owner, generation: 5)
+        let latestA = CompanionHomeStore(url: file, scope: active, currentScope: { active })
+        latestA.composerDraft = "new session snapshot"
+        require(latestA.savePresentation(), "new A session commits its snapshot")
+        encoderGate.release.signal()
+        let staleWrite = await pendingWrite.value
+        require(!staleWrite, "old generation cannot replace a newly reopened account file")
+        let restoredA = CompanionHomeStore(url: file, scope: active, currentScope: { active })
+        require(restoredA.composerDraft == "new session snapshot", "new generation retains its committed draft")
+        active = .init(owner: "device", generation: 6)
+        let signedOut = CompanionHomeStore(url: file, scope: active, currentScope: { active })
+        require(signedOut.composerDraft == "legacy device draft" && signedOut.entries.isEmpty, "sign-out restores the original device path")
     }
 
     @MainActor static func persistenceChecks(root: URL) async throws {
@@ -595,7 +631,7 @@ import Observation
         try await messageActionChecks(root: root)
         try voiceTranscriptChecks(root: root)
         try await persistenceChecks(root: root)
-        await transcriptAccountChecks(root: root)
+        try await accountScopeChecks(root: root)
         try await researchCardChecks(root: root)
         scrollChecks(entries: entries)
         print("Companion chat host: \(checks) checks, \(failures) failures")

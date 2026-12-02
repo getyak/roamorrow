@@ -29,6 +29,11 @@ public final class ForgetMeService {
     private var modelContainer: ModelContainer?
     /// Internal seam for isolated tests; production uses the device singleton.
     var memoryProvider: any AgentMemoryProviding = DeviceAgentMemoryStore.shared
+    var clearAccountMemory: () -> Bool = {
+        let account = EmailAccountService.shared
+        guard let owner = account.identity?.userID else { return true }
+        return CompanionHomeStore.forgetAccountMemory(in: .init(owner: owner, generation: account.identityGeneration))
+    }
 
     private init() {}
 
@@ -70,6 +75,7 @@ public final class ForgetMeService {
     public func forgetEverything() -> Result {
         MemoryDigestService.invalidatePendingDigests()
         let deviceMemoryCleared = memoryProvider.forgetAll()
+        let accountMemoryCleared = clearAccountMemory()
         guard let container = modelContainer else {
             os_log("ForgetMe skipped — no ModelContainer bound",
                    log: Self.log, type: .error)
@@ -83,7 +89,7 @@ public final class ForgetMeService {
         let capsules  = deleteAll(TimeCapsule.self,         in: context)
         let memories  = deleteAll(AgentMemorySnapshot.self, in: context)
 
-        var saved = deviceMemoryCleared
+        var saved = deviceMemoryCleared && accountMemoryCleared
         do {
             try context.save()
         } catch {

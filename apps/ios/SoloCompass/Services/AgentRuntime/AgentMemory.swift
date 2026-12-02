@@ -239,6 +239,7 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
 
     private let fileURL: URL
     private let maxRecords: Int
+    private let accountScope: String?
     private var records: [Record] = []
     private var observedSessionIDs: Set<String> = []
     private var forgottenSessionIDs: Set<String> = []
@@ -254,9 +255,10 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
     var shouldExchange: Bool { syncEnabled || cloud?.hasPendingChanges == true }
     private(set) var isAvailable = true
 
-    init(fileURL: URL, maxRecords: Int = 200) {
+    init(fileURL: URL, maxRecords: Int = 200, accountScope: String? = nil) {
         self.fileURL = fileURL
         self.maxRecords = max(1, min(1_000, maxRecords))
+        self.accountScope = accountScope
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
         do {
             let data = try Data(contentsOf: fileURL)
@@ -264,7 +266,7 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
             let snapshot = try AgentRuntimeJSON.decoder().decode(Snapshot.self, from: data)
             guard snapshot.version == 1,
                   Set(snapshot.records.map { $0.recall().id }).count == snapshot.records.count,
-                  snapshot.records.allSatisfy({ !$0.userText.isEmpty
+                  snapshot.records.allSatisfy({ accepts($0.identity.session.scope) && !$0.userText.isEmpty
                       && (!$0.assistantText.isEmpty || ($0.cloudGeneration != nil && $0.needsUpload == false))
                       && $0.userText.count <= 2_000 && $0.assistantText.count <= 2_000 }) else {
                 isAvailable = false
@@ -276,6 +278,11 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
             sessionEpochs = snapshot.sessionEpochs ?? [:]
             hasGlobalDeletion = snapshot.hasGlobalDeletion ?? false
             standingMemory = snapshot.standingMemory ?? StandingMemory()
+            if let accountScope,
+               [standingMemory.lastBudgetChange, standingMemory.lastAddressDeletion].compactMap({ $0 })
+                   .contains(where: { $0.identity.session.scope != accountScope }) {
+                records = []; standingMemory = StandingMemory(); isAvailable = false; return
+            }
             cloud = snapshot.cloud
             guard records.allSatisfy({ record in
                 if let epoch = record.memoryEpoch { return epoch == currentEpoch(for: record.identity.session.id) }
@@ -292,6 +299,9 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
     }
 
     func context(for session: AgentSessionDescriptor) -> AgentMemoryContext {
+        guard accepts(session.scope) else {
+            return .init(scope: session.scope, records: [], isAvailable: false, epoch: UUID())
+        }
         persistAdmissionEpochIfNeeded()
         observedSessionIDs.insert(session.id)
         return AgentMemoryContext(scope: session.scope,
@@ -305,7 +315,7 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
 
     @discardableResult
     func recordCompletedTurn(_ turn: AgentCompletedTurn) -> Bool {
-        guard isAvailable else { return false }
+        guard isAvailable, accepts(turn.identity.session.scope) else { return false }
         let expectedEpoch = currentEpoch(for: turn.identity.session.id)
         if let suppliedEpoch = turn.memoryEpoch {
             guard suppliedEpoch == expectedEpoch else { return false }
@@ -334,7 +344,7 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
 
     func apply(_ change: AgentMemoryChange, turn: AgentTurnIdentity,
                admittedAt: Date, epoch: UUID?) -> AgentMemoryChangeResult {
-        guard isAvailable, turn.session.scope == "global" else { return .unavailable }
+        guard isAvailable, turn.session.scope == (accountScope ?? "global") else { return .unavailable }
         let prior = change == .forgetHomeAddress ? standingMemory.lastAddressDeletion : standingMemory.lastBudgetChange
         if prior?.identity == turn {
             switch change {
@@ -375,7 +385,7 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
     }
 
     func recall(query: String, scope: String, limit: Int, cityCode: String? = nil) -> [AgentMemoryRecall] {
-        guard isAvailable, limit > 0 else { return [] }
+        guard isAvailable, accepts(scope), limit > 0 else { return [] }
         let terms = Set(Self.tokens(String(query.prefix(500))))
         guard !terms.isEmpty else { return [] }
         return records.enumerated().filter {
@@ -534,6 +544,10 @@ final class DeviceAgentMemoryStore: AgentMemoryProviding {
 
     private func currentEpoch(for sessionID: String) -> UUID {
         sessionEpochs[sessionID] ?? globalEpoch
+    }
+
+    private func accepts(_ scope: String) -> Bool {
+        accountScope == nil || accountScope == scope
     }
 
     private func persist(_ next: [Record], tombstones: Set<String>? = nil,

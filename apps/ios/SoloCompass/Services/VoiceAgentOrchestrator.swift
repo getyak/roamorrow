@@ -1025,7 +1025,7 @@ public final class VoiceAgentOrchestrator: Identifiable {
             if let responseProvider {
                 response = try await responseProvider(messages, tools)
             } else {
-                response = try await aiService.sendAgentMessage(messages: messages, tools: tools, isCurrent: {
+                response = try await aiService.sendAgentMessage(messages: messages, tools: tools, isAdmitted: {
                     self.isTurnCurrent(turnID, generation: generation) && self.isModelMemoryCurrent(memoryEpoch)
                 })
             }

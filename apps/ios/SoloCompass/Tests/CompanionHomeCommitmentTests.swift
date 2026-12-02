@@ -157,6 +157,23 @@ final class CompanionHomeCommitmentTests: XCTestCase {
         XCTAssertEqual(secondReceipt.commitment?.id, item.id)
         XCTAssertEqual(secondReceipt.reminderLocalTime, dateFormat.string(from: secondTime))
 
+        let ownedID = UUID()
+        let ownedRequestID = NotificationService.companionReminderIdentifier(ownedID)
+        let otherFeatureID = "reminder-qa-other-feature-\(UUID())"
+        let extraIDs = [ownedRequestID, otherFeatureID]
+        defer { center.removePendingNotificationRequests(withIdentifiers: extraIDs) }
+        for id in extraIDs {
+            let content = UNMutableNotificationContent()
+            content.title = "Reminder QA scope check"
+            try await center.add(.init(identifier: id, content: content,
+                                       trigger: UNTimeIntervalNotificationTrigger(timeInterval: 300, repeats: false)))
+        }
+        await NotificationService.shared.removeCompanionRemindersOutsideScope(contains: { $0 == ownedID }, isCurrent: { true })
+        let afterSwitchDelivered = await center.deliveredNotifications()
+        let afterSwitchPending = await center.pendingNotificationRequests()
+        XCTAssertFalse(afterSwitchDelivered.contains { $0.request.identifier == id })
+        XCTAssertTrue(Set(extraIDs).isSubset(of: Set(afterSwitchPending.map(\.identifier))))
+
         let evidence = XCTAttachment(string: """
         Reminder: \(id)
         Original local time: \(dateFormat.string(from: firstTime))
@@ -166,6 +183,7 @@ final class CompanionHomeCommitmentTests: XCTestCase {
         Delivery count after original time: \(interim.count)
         Delivery count after revised time: \(deliveries.count)
         System callback count: \(probe.dates.count)
+        Previously delivered reminder after switching scope: \(afterSwitchDelivered.filter { $0.request.identifier == id }.count)
         """)
         evidence.name = "Reminder delivery readback"
         evidence.lifetime = .keepAlways

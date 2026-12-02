@@ -59,6 +59,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
     var activeCommitments: (() -> [CompanionHomeCommitment])?
     var searchArea: (() -> CompanionHomeSearchArea?)?
     weak var journalStore: CompanionHomeStore?
+    var scopeIsCurrent: @MainActor @Sendable () -> Bool = { true }
     var memory: any AgentMemoryProviding = DeviceAgentMemoryStore.shared
     private let executor = AgentToolExecutor()
     private var invocationID: UUID?
@@ -223,6 +224,9 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
     }
 
     private func captureContext(for session: AgentSessionDescriptor, provider: TurnContextProvider) -> AgentTurnContext {
+        guard scopeIsCurrent() else {
+            return .init(capturedAt: Date(), scope: session.scope, facts: "The original Companion account is unavailable.")
+        }
         let evidence = provider.candidates.map { experience in
             let sources = experience.sources.prefix(3).map {
                 "source: \($0.attribution ?? $0.type.rawValue); verified: \($0.verifiedAt.ISO8601Format()); url: \($0.url?.absoluteString ?? "unavailable")"
@@ -273,7 +277,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
     }
 
     func respond(to entries: [CompanionHomeEntry], acceptsLocationRequest: Bool) async throws -> CompanionHomeAgentResult {
-        guard journalStore?.isTranscriptAccountCurrent != false else { throw CancellationError() }
+        try checkScopeAuthority()
         let input = entries.last { $0.role == .user }
         let session = journalStore?.agentSession ?? AgentSessionDescriptor(id: "companion-home", scope: "global")
         let memoryContext = memory.context(for: session)
@@ -299,10 +303,10 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         let needsLocation = explicitLocation || implicitLocation || input?.nearbyRequest?.state.isPending == true
         if !needsLocation, input.flatMap(Self.privateRecallAuthorization) == nil,
            let researchResponder, let reference = try await researchResponder(entries, searchArea?()) {
-            guard journalStore?.isTranscriptAccountCurrent != false else { throw CancellationError() }
+            try checkScopeAuthority()
             return .init(text: NSLocalizedString("travel.chat.retained", value: "资料与研究进展已保留，可以在卡片中查看和修改行程草稿。", comment: "Scoped research summary"), researchReference: reference)
         }
-        guard journalStore?.isTranscriptAccountCurrent != false else { throw CancellationError() }
+        try checkScopeAuthority()
         let invocation = UUID()
         invocationID = invocation
         let timeout = needsLocation ? turnTimeout + .seconds(35) : turnTimeout
@@ -318,13 +322,19 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             }
             defer { group.cancelAll() }
             guard let result = try await group.next() else { throw CancellationError() }
+            try checkScopeAuthority()
             return result
         }
     }
 
+    private func checkScopeAuthority() throws {
+        try Task.checkCancellation()
+        guard scopeIsCurrent() else { throw CancellationError() }
+    }
+
     private func respondWithinDeadline(to entries: [CompanionHomeEntry], invocation: UUID, acceptsLocationRequest: Bool,
                                        reportProgress: (@MainActor @Sendable (Progress) -> Void)?) async throws -> CompanionHomeAgentResult {
-        guard journalStore?.isTranscriptAccountCurrent != false else { throw CancellationError() }
+        try checkScopeAuthority()
         // No coordinates, transcripts outside this conversation, contacts, or selected people
         // are implicitly sent. A supplied router retains the existing permission boundary.
         let currentUser = entries.last(where: { $0.role == .user })
@@ -342,7 +352,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         let turn = AgentTurnIdentity(session: session, turnID: currentUser.id)
         let currentMemoryEpoch = memory.context(for: session).epoch
         let isMemoryCurrent: @MainActor @Sendable () -> Bool = {
-            self.journalStore?.isTranscriptAccountCurrent != false
+            self.scopeIsCurrent() && self.journalStore?.hasScopeAuthority != false
                 && self.memory.permitsRead(for: session, admittedAt: currentMemoryEpoch)
         }
         let journal = journalStore?.toolBatches(for: turn) ?? []
@@ -377,7 +387,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                     reportProgress?(.authorizingLocation)
                     let generation = nearbyGeneration
                     let status = try await requestNearbyPermission()
-                    try Task.checkCancellation()
+                    try checkScopeAuthority()
                     guard invocationID == invocation, nearbyGeneration == generation else { throw CancellationError() }
                     if status == .denied || status == .restricted { return .init(text: "", nearbyRequestState: .denied) }
                 }
@@ -388,6 +398,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         let nearby = isNearby ? try await captureNearbySearch(for: turn, constraints: constraints,
             manualArea: manualArea, routeEnabled: routeEnabled, requiresGrant: !explicitLocation && manualArea == nil,
             mayAcquire: journal.isEmpty || locationRequest != nil, invocation: invocation) : nil
+        try checkScopeAuthority()
         if isNearby && nearby == nil {
             if manualArea != nil {
                 return .init(text: NSLocalizedString("companion.nearby.manualUnresolved",
@@ -408,7 +419,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         nearbyCard?.publish()
         let contextSource = contextProvider(for: currentUser, nearby: nearby, map: map)
         let turnContext = await contextSource.snapshot(for: session)
-        try Task.checkCancellation()
+        try checkScopeAuthority()
         guard invocationID == invocation else { throw CancellationError() }
         let selectedAreaContext = turnContext.selectedAreaFact ?? Self.searchAreaContext(nil)
         let candidates = contextSource.candidates
@@ -502,7 +513,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         }
         let modelRounds = VoiceAgentSession.recursionDepthMax + (routeEnabled ? 1 : 0)
         for round in 0..<modelRounds {
-            try Task.checkCancellation()
+            try checkScopeAuthority()
             guard invocationID == invocation, isMemoryCurrent() else { throw CancellationError() }
             guard isSearchCurrent(nearby, map: map) else {
                 if map != nil { throw CancellationError() }
@@ -519,9 +530,9 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             if let messageSender { response = try await messageSender(messages, requestTools) }
             else {
                 response = try await aiService.sendAgentMessage(messages: messages, tools: requestTools,
-                                                                isCurrent: isMemoryCurrent)
+                                                                isAdmitted: isMemoryCurrent)
             }
-            try Task.checkCancellation()
+            try checkScopeAuthority()
             guard invocationID == invocation, isMemoryCurrent() else { throw CancellationError() }
             guard isSearchCurrent(nearby, map: map) else {
                 if map != nil { throw CancellationError() }
@@ -659,7 +670,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
 
     @discardableResult
     func grantNearbyLocationForCurrentSession() -> Bool {
-        guard nearbyLocationAuthorized() else { return false }
+        guard scopeIsCurrent(), nearbyLocationAuthorized() else { return false }
         nearbyLocationGrant = .init(expiresAt: ContinuousClock.now.advanced(by: .seconds(5 * 60)),
             session: journalStore?.agentSession ?? .init(id: "companion-home", scope: "global"),
             accuracy: nearbyAccuracyAuthorization())
@@ -677,16 +688,18 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
 
     func replanNearbyRoute(turnID: UUID, placeID: String, mode: String, onRouting: () -> Void) async throws
         -> CompanionCurrentLocationRoute.Receipt {
+        try checkScopeAuthority()
         let generation = nearbyGeneration
         let session = journalStore?.agentSession
         if !nearbyLocationAuthorized() {
             let status = try await requestNearbyPermission()
+            try checkScopeAuthority()
             if status == .denied || status == .restricted { throw NearbyRouteActionError.permissionRequired }
             guard nearbyLocationAuthorized() else { throw NearbyRouteActionError.locationUnavailable }
         }
         let accuracy = nearbyAccuracyAuthorization()
         func isCurrent() -> Bool {
-            !Task.isCancelled && nearbyGeneration == generation && nearbyLocationAuthorized()
+            scopeIsCurrent() && !Task.isCancelled && nearbyGeneration == generation && nearbyLocationAuthorized()
                 && nearbyAccuracyAuthorization() == accuracy && journalStore?.agentSession == session
         }
         let fix: CompanionNearbySearch.Fix
@@ -761,6 +774,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
 
     private func captureNearbySearch(for turn: AgentTurnIdentity, constraints initialConstraints: CompanionNearbySearch.Constraints, manualArea: String?,
                                      routeEnabled: Bool, requiresGrant: Bool, mayAcquire: Bool, invocation: UUID) async throws -> NearbySearch? {
+        try checkScopeAuthority()
         if let nearbySearch, nearbySearch.turn == turn {
             return isNearbyCurrent(nearbySearch) ? nearbySearch : nil
         }
@@ -774,11 +788,11 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         } else {
             guard nearbyLocationAuthorized() else { return nil }
             candidate = try await acquireNearbyFix {
-                nearbyGeneration == generation && invocationID == invocation && nearbyLocationAuthorized()
+                scopeIsCurrent() && nearbyGeneration == generation && invocationID == invocation && nearbyLocationAuthorized()
                     && (!requiresGrant || hasNearbyLocationGrant(for: turn.session))
             }
         }
-        try Task.checkCancellation()
+        try checkScopeAuthority()
         guard invocationID == invocation else { throw CancellationError() }
         guard nearbyGeneration == generation, var fix = candidate, fix.isFresh() else { return nil }
         let manual = manualArea != nil
@@ -818,6 +832,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
     }
 
     private func isNearbyCurrent(_ nearby: NearbySearch?) -> Bool {
+        guard scopeIsCurrent() else { return false }
         guard let nearby else { return true }
         guard nearby.generation == nearbyGeneration, nearby.fix.isFresh() else { return false }
         if let footprintScope = nearby.footprintScope, nearbyFootprintEvidenceScope() != footprintScope { return false }
@@ -832,6 +847,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
     }
 
     private func isSearchCurrent(_ nearby: NearbySearch?, map: MapSearch?) -> Bool {
+        guard scopeIsCurrent() else { return false }
         if let map {
             return map.generation == nearbyGeneration && toolRouter?.isCompanionPublicMapOriginCurrent(map.origin) == true
         }
@@ -1243,7 +1259,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                              recallCoverage: AgentPrivateRecall.ExhaustiveCoverage?,
                              isMemoryCurrent: @MainActor @escaping () -> Bool) async throws -> ([String], [String]) {
         guard let journalStore else { throw Failure.checkpointUnavailable }
-        try Task.checkCancellation()
+        try checkScopeAuthority()
         guard invocationID == invocation, journalStore.agentSession == turn.session, isMemoryCurrent() else {
             throw CancellationError()
         }
@@ -1315,7 +1331,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                         }
                     }
                     outcome = try await self.routeFromCurrentLocation(nearby.fix, request) {
-                        self.invocationID == invocation && journalStore.agentSession == turn.session && !Task.isCancelled
+                        self.scopeIsCurrent() && self.invocationID == invocation && journalStore.agentSession == turn.session && !Task.isCancelled
                             && self.isNearbyCurrent(nearby)
                     }
                 } else { outcome = .init(status: .invalidRequest) }
@@ -1402,7 +1418,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                 return completed
             }
         }
-        try Task.checkCancellation()
+        try checkScopeAuthority()
         guard invocationID == invocation, isMemoryCurrent() else { throw CancellationError() }
         let canReadOriginalMemory = memory.permitsRead(for: turn.session, admittedAt: batch.context?.memoryEpoch)
         if let context = batch.context, canReadOriginalMemory {
@@ -1416,6 +1432,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         var sources: [String] = []
         var placeIDs: [String] = []
         for completed in results {
+            try checkScopeAuthority()
             guard isMemoryCurrent() else { throw CancellationError() }
             guard let json = completed.resultJSON else { throw Failure.checkpointUnavailable }
             guard canReadOriginalMemory else {
@@ -1443,7 +1460,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             }
             if completed.name == Self.followUpTool.name {
                 let displayResult = await journalStore.reminderToolResult(json)
-                try Task.checkCancellation()
+                try checkScopeAuthority()
                 guard isMemoryCurrent() else { throw CancellationError() }
                 messages.append(.init(role: .tool, content: displayResult, toolCallId: completed.id, name: completed.name))
                 continue
