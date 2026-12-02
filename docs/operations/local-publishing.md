@@ -87,3 +87,32 @@ before removing rebuildable DerivedData. Remove only the task's build worktree
 with Git before asking `dev-storage-guard` to reclaim its artifact. Retain the
 resident backend checkout, PostgreSQL volume, private backups and publisher
 configuration.
+
+## In-app TestFlight update indicator
+
+The home header shows a download icon when the feed offers a newer, compatible build
+to the internal TestFlight audience. Tapping it opens TestFlight. TestFlight
+handles installation, including background installation if the tester enabled
+automatic updates. Opening the updated build clears the indicator.
+
+After exact-build processing reaches `VALID`, the local publisher checks for
+`IN_BETA_TESTING` and records the feed result as `testFlightUpdateFeed` in its
+receipt. The backend reads `latest.json` from a dedicated read-only mount and
+stops serving it after Apple's expiration date. The feed serves public version
+metadata only. App Store Connect credentials stay on the publisher.
+
+For a recovery upload or a receipt reporting `pending` or `failed`, sync the
+exact release from the Mac that hosts the backend. The sync checks Apple again
+and does not let an older recovery job overwrite a newer announcement.
+
+```bash
+"$HOME/.local/share/roamorrow/release-tools/venv/bin/python" \
+  scripts/release/testflight_feed.py --version <version> --build <build>
+```
+
+If a build is withdrawn before its expiration date, remove its matching
+`latest.json` from `~/.local/share/roamorrow/testflight-feed/`, or from the
+shared `TRAVEL_TESTFLIGHT_FEED_DIR` override. The public feed responds with 204
+until an eligible build is published. This feed assumes the internal TestFlight
+group has access to every build. Its state does not represent external testing
+or eligibility for an individual Apple Account.

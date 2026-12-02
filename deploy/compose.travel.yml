@@ -14,7 +14,7 @@ x-api: &api
       SOURCE_REVISION: "${SOURCE_REVISION:?Set the reviewed source revision}"
   env_file:
     - "${TRAVEL_RUNTIME_ENV:?Set the private runtime environment path}"
-  environment:
+  environment: &api-environment
     PORT: "8080"
     HARNESS_MIGRATIONS_DIR: /app/migrations/harness
     HARNESS_FOOTPRINT_OAUTH_ORIGIN: "${TRAVEL_PUBLIC_ORIGIN:-}"
@@ -67,6 +67,16 @@ services:
   api:
     <<: *api
     restart: unless-stopped
+    environment:
+      <<: *api-environment
+      TESTFLIGHT_UPDATE_FEED: /run/roamorrow/testflight/latest.json
+    volumes:
+      - type: bind
+        source: "${TRAVEL_TESTFLIGHT_FEED_DIR:-${HOME}/.local/share/roamorrow/testflight-feed}"
+        target: /run/roamorrow/testflight
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       db:
         condition: service_healthy
