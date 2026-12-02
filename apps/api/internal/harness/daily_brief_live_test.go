@@ -87,6 +87,7 @@ func newDailyBriefPostgresFixture(t *testing.T) *dailyBriefPostgresFixture {
 	h.srv.now = func() time.Time { return fixture.clock }
 	h.srv.cfg.DailyBriefEnabled = true
 	h.srv.store = NewPostgresStore(db)
+	h.srv.domainDB = db
 	h.srv.initDailyBrief()
 	h.srv.dailyBriefCafes = dailyBriefCafeFunc(func(context.Context, string) ([]dailyBriefCafe, error) {
 		return nil, errDailyBriefOverpass
