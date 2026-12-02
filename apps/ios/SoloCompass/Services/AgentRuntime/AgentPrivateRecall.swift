@@ -145,25 +145,36 @@ enum AgentPrivateRecall {
                              in: trimmed)
         let action = capture(#"(?:给|替)(?:小|老)\p{Han}(带|送|买|准备|拿|捎|订)"#, in: trimmed)
         let lastMonth = ["上个月", "上月", "last month"].contains { text.localizedStandardContains($0) }
-        let dates = lastMonth ? calendar.date(byAdding: .month, value: -1, to: now)
-            .flatMap { calendar.dateInterval(of: .month, for: $0) } : nil
+        let year = capture(#"(?i)\b(?:from|in|during)\s+(20\d{2})\b(?![-/])|(20\d{2})\s*年(?!\d)"#, in: trimmed)
+            .flatMap(Int.init)
+        let unresolvedDates = trimmed.range(
+            of: #"(?i)\b(?:this (?:week|month|year)|last (?:week|year|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day)|yesterday|20\d{2}[-/]\d{1,2}|(?:through|to|until)\s+20\d{2})\b|今年|去年|上周|上星期|昨天|前天|今天|本月|这个月|20\d{2}\s*年\s*\d"#,
+            options: .regularExpression
+        ) != nil || (lastMonth && year != nil)
+        let dates: DateInterval?
+        if lastMonth {
+            dates = calendar.date(byAdding: .month, value: -1, to: now)
+                .flatMap { calendar.dateInterval(of: .month, for: $0) }
+        } else {
+            dates = year.flatMap { calendar.date(from: DateComponents(year: $0, month: 1, day: 1)) }
+                .flatMap { calendar.dateInterval(of: .year, for: $0) }
+        }
         let notes = ["旅行记录", "的记录", "游记", "笔记", "travel records", "notes", "journal"].contains {
             text.localizedStandardContains($0)
         }
-        let exhaustive = dates != nil && text.range(
-            of: #"(?:所有|全部)(?:关于旅行的记录|旅行记录|游记)(?:[。？！.!?])?$|\b(?:all|every) (?:of )?my (?:(?:travel )?notes|travel records) (?:from )?last month[.?!]?$"#,
+        let exhaustive = dates != nil && trimmed.range(
+            of: #"^(?:(?:请|帮我|麻烦)\s*)?(?:总结|整理|查找|搜索)?我(?:的)?(?:上个月|上月)(?:的)?(?:所有|全部)(?:关于旅行的记录|旅行记录|游记)[。？！.!?]?$|^(?:please\s+)?(?:summarize|read|find|search)\s+(?:all|every) (?:of )?my (?:(?:travel )?notes|travel records) (?:from )?last month[.?!]?$"#,
             options: [.regularExpression, .caseInsensitive]
         ) != nil
-        let topic = capture(#"(?:关于|对)\s*(.{1,100}?)(?=\s*(?:的(?:笔记|记录|游记|想法)|有(?:哪|什)|怎么想|[。？！?!]|$))"#,
+        let topic = capture(#"(?:关于|对)\s*(.{1,100}?)(?=\s*(?:的(?:所有|全部)?(?:旅行记录|笔记|记录|游记|想法)|有(?:哪|什)|怎么想|[。？！?!]|$))"#,
                             in: trimmed)
             ?? capture(#"(?i)\b(?:notes|records|conversations|journal)\b.{0,50}?\b(?:about|regarding|on)\s+(.{1,100}?)(?=\s+(?:from\s+)?last month|[.?!]?$)"#,
                        in: trimmed)
-        let pausedProject = trimmed.range(of: #"暂停(?:了|过)?(?:这个|那个|该|原来的)?项目"#,
-                                          options: .regularExpression) != nil
-        let phrases = person.map { [$0] + (action.map { [$0] } ?? []) }
-            ?? topic.map { [$0] } ?? (pausedProject ? ["暂停", "项目"] : [])
-        return Authorization(requiredPhrases: phrases, dates: dates, source: notes ? .travelerNote : .dialogue,
-                             exhaustive: exhaustive && person == nil)
+        let pausedProject = capture(#"(?:暂停|搁置|停止)\s*(.{1,80}?项目)(?=[？?。!]|$)"#, in: trimmed)
+            .flatMap { ["了项目", "那个项目", "这个项目", "该项目", "原来的项目"].contains($0) ? nil : $0 }
+        let phrases = person.map { [$0] + (action.map { [$0] } ?? []) } ?? (topic ?? pausedProject).map { [$0] } ?? []
+        return Authorization(requiredPhrases: exhaustive || unresolvedDates ? [] : phrases, dates: dates,
+                             source: notes ? .travelerNote : .dialogue, exhaustive: exhaustive && !unresolvedDates)
     }
 
     private static func capture(_ pattern: String, in text: String) -> String? {
@@ -183,7 +194,7 @@ enum AgentPrivateRecall {
             return failure(.retryable(reason: .invalidArgs, hint: "Use a valid page offset for this search."))
         }
         guard authorized.exhaustive || !authorized.requiredPhrases.isEmpty else {
-            return failure(.needsConfirmation(reason: .ambiguousReferent, question: "Which person, subject, or project should I search for?"))
+            return failure(.needsConfirmation(reason: .ambiguousReferent, question: "Which person, subject, project, or date range should I search for?"))
         }
         let records: [Record]
         let limited: Bool
@@ -211,7 +222,7 @@ enum AgentPrivateRecall {
         }
         let matches = records.filter { record in
             if let dateRange = authorized.dates, !(dateRange.start <= record.date && record.date < dateRange.end) { return false }
-            return authorized.exhaustive || authorized.requiredPhrases.allSatisfy { record.text.localizedStandardContains($0) }
+            return authorized.requiredPhrases.allSatisfy { Self.containsPhrase($0, in: record.text) }
         }.sorted {
             if $0.date != $1.date { return $0.date > $1.date }
             return $0.id < $1.id
@@ -256,4 +267,12 @@ enum AgentPrivateRecall {
         return formatter.date(from: value)
     }
 
+    private static func containsPhrase(_ phrase: String, in text: String) -> Bool {
+        guard phrase.range(of: #"^[\p{Latin}0-9](?:.*[\p{Latin}0-9])?$"#, options: .regularExpression) != nil else {
+            return text.localizedStandardContains(phrase)
+        }
+        let escaped = NSRegularExpression.escapedPattern(for: phrase)
+        return text.range(of: #"(?<![\p{Latin}0-9])"# + escaped + #"(?![\p{Latin}0-9])"#,
+                          options: [.regularExpression, .caseInsensitive, .diacriticInsensitive]) != nil
+    }
 }

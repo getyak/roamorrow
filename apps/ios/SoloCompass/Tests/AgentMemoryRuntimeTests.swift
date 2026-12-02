@@ -338,13 +338,16 @@ final class AgentMemoryRuntimeTests: XCTestCase {
             TravelerNote(id: "shared-note", experienceId: "kyoto", authorInitial: "U", authorColor: nil,
                          text: "Kyoto author outside this scope", kind: .experience,
                          createdAt: "2026-12-01T00:00:00Z", confirms: 0, aiAdopted: false, isMine: false),
+            TravelerNote(id: "historical-note", experienceId: "kyoto", authorInitial: "U", authorColor: nil,
+                         text: "Kyoto train comparison", kind: .experience, createdAt: "2024-12-01T00:00:00Z",
+                         confirms: 0, aiAdopted: false, isMine: true),
         ]
         let first = AgentPrivateRecall.read("{}", authorized: authorization, memory: memory) { notes }
-        XCTAssertEqual(first.citations.map(\.id), ["kyoto-note"])
+        XCTAssertEqual(first.citations.map(\.id), ["kyoto-note", "historical-note"])
         let injected = AgentPrivateRecall.read(
             #"{"query":"Paris","exact_phrase":"Paris","start_at":"2026-01-01T00:00:00Z","end_before":"2027-01-01T00:00:00Z"}"#,
             authorized: authorization, memory: memory) { notes }
-        XCTAssertEqual(injected.citations.map(\.id), ["kyoto-note"])
+        XCTAssertEqual(injected.citations.map(\.id), ["kyoto-note", "historical-note"])
         XCTAssertFalse(injected.modelJSON.contains("medical appointment"))
         let broad = try XCTUnwrap(AgentPrivateRecall.authorize("Find my notes"))
         let unscoped = AgentPrivateRecall.read("{}", authorized: broad, memory: memory) {
@@ -352,11 +355,43 @@ final class AgentMemoryRuntimeTests: XCTestCase {
             return notes
         }
         XCTAssertTrue(unscoped.citations.isEmpty)
+
+        let unresolvedProject = try XCTUnwrap(AgentPrivateRecall.authorize("我之前为什么暂停那个项目？"))
+        XCTAssertTrue(unresolvedProject.requiredPhrases.isEmpty)
+        let namedYear = try XCTUnwrap(AgentPrivateRecall.authorize("Find my notes from 2024 about Kyoto"))
+        XCTAssertEqual(AgentPrivateRecall.read("{}", authorized: namedYear, memory: memory) { notes }
+            .citations.map(\.id), ["historical-note"])
+        let unsupportedRange = try XCTUnwrap(AgentPrivateRecall.authorize("Find my notes from last week about Kyoto"))
+        XCTAssertTrue(AgentPrivateRecall.read("{}", authorized: unsupportedRange, memory: memory) {
+            XCTFail("an unsupported date range read the private store")
+            return notes
+        }.citations.isEmpty)
+        let exactWord = try XCTUnwrap(AgentPrivateRecall.authorize("Find my notes about Paris"))
+        XCTAssertEqual(AgentPrivateRecall.read("{}", authorized: exactWord, memory: memory) { notes }
+            .citations.map(\.id), ["kyoto-note", "paris-note"])
+    }
+
+    func testPrivateRecallSubjectIsRetainedInAnExhaustiveMonthlyRequest() throws {
+        let store = DeviceAgentMemoryStore(fileURL: url)
+        let memory = store.context(for: .init(id: "new", scope: "global"))
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2027-01-10T00:00:00Z"))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let authorization = try XCTUnwrap(AgentPrivateRecall.authorize("总结我上个月关于京都的所有旅行记录",
+                                                                        now: now, calendar: calendar))
+        let notes = ["京都", "巴黎"].map {
+            TravelerNote(id: $0, experienceId: "fixture", authorInitial: "U", authorColor: nil,
+                         text: $0 + "旅行", kind: .experience, createdAt: "2026-12-16T00:00:00Z",
+                         confirms: 0, aiAdopted: false, isMine: true)
+        }
+        XCTAssertEqual(authorization.requiredPhrases, ["京都"])
+        XCTAssertEqual(AgentPrivateRecall.read("{}", authorized: authorization, memory: memory) { notes }
+            .citations.map(\.id), ["京都"])
     }
 
     func testCompanionPrivateRecallPersistsReceiptAndCitationWithoutEvidenceBody() async throws {
         let memory = DeviceAgentMemoryStore(fileURL: url)
-        let original = turn(user: "暂停项目是因为许可证尚未获批。", reply: "收到。")
+        let original = turn(user: "暂停晨星项目是因为许可证尚未获批。", reply: "收到。")
         XCTAssertTrue(memory.recordCompletedTurn(original))
         let store = CompanionHomeStore(url: directory.appendingPathComponent("companion.json"), memory: memory)
         let agent = CompanionHomeAgent(aiService: AIService(useSharedCache: false),
@@ -371,7 +406,7 @@ final class AgentMemoryRuntimeTests: XCTestCase {
             return .init(content: nil, toolCalls: [.init(id: "recall-1", name: "recall_memory",
                 argumentsJSON: #"{"source":"dialogue","query":"暂停项目","exact_phrase":"暂停项目"}"#)])
         }
-        await store.send(text: "我之前为什么暂停那个项目？")
+        await store.send(text: "我之前为什么暂停晨星项目？")
         let input = try XCTUnwrap(store.entries.first)
         let reply = try XCTUnwrap(store.entries.last(where: { $0.role == .companion }))
         XCTAssertEqual(input.status, .delivered)
