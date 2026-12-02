@@ -509,4 +509,57 @@ final class AgentMemoryRuntimeTests: XCTestCase {
         let reopened = DeviceAgentMemoryStore(fileURL: url)
         XCTAssertEqual(reopened.context(for: .init(id: "new", scope: "global")).diningBudgetCNY, 50)
     }
+
+    func testSignedInMemoryResetDoesNotReplayPreservedTranscript() async throws {
+        let scope = TravelScope(owner: UUID().uuidString, generation: 1)
+        let journal = directory.appendingPathComponent("companion.json")
+        let memory = DeviceAgentMemoryStore(fileURL: url, accountScope: scope.reference)
+        let store = CompanionHomeStore(url: journal, memory: memory, scope: scope, currentScope: { scope })
+        let agent = CompanionHomeAgent(aiService: AIService(useSharedCache: false), experienceService: ExperienceService(seed: []))
+        store.configure(agent: agent)
+        var modelCalls = 0
+        agent.messageSender = { _, _ in
+            modelCalls += 1
+            return .init(content: "收到。", toolCalls: [])
+        }
+        await store.send(text: "日常吃饭预算通常为 100 元")
+        await store.send(text: "以后都按 50 元以内推荐")
+        XCTAssertEqual(modelCalls, 0)
+        XCTAssertEqual(memory.context(for: store.agentSession).diningBudgetCNY, 50)
+
+        let address = "朝霞路 12 号"
+        await store.send(text: "我住在\(address)")
+        await store.send(text: "忘记我的住址")
+        XCTAssertEqual(modelCalls, 1)
+        XCTAssertNotNil(memory.context(for: store.agentSession).homeAddressForgottenAt)
+        let inFlight = expectation(description: "model is waiting")
+        let (pause, release) = AsyncStream<Void>.makeStream()
+        agent.messageSender = { _, _ in
+            inFlight.fulfill()
+            for await _ in pause {}
+            return .init(content: "旧请求的延迟结果", toolCalls: [])
+        }
+        let send = Task { await store.send(text: "还想了解其他选项") }
+        await fulfillment(of: [inFlight], timeout: 2)
+        XCTAssertTrue(memory.forgetAll())
+        release.finish()
+        await send.value
+        XCTAssertFalse(store.isWorking)
+        XCTAssertFalse(store.entries.contains { $0.text.contains("旧请求的延迟结果") })
+
+        let reopenedMemory = DeviceAgentMemoryStore(fileURL: url, accountScope: scope.reference)
+        let reopened = CompanionHomeStore(url: journal, memory: reopenedMemory, scope: scope, currentScope: { scope })
+        let reopenedAgent = CompanionHomeAgent(aiService: AIService(useSharedCache: false), experienceService: ExperienceService(seed: []))
+        reopened.configure(agent: reopenedAgent)
+        XCTAssertTrue(reopened.entries.contains { $0.text.contains(address) })
+        XCTAssertNil(reopenedMemory.context(for: reopened.agentSession).diningBudgetCNY)
+        XCTAssertNotNil(reopenedMemory.context(for: reopened.agentSession).memoryClearedAt)
+        reopenedAgent.messageSender = { messages, _ in
+            modelCalls += 1
+            XCTAssertFalse(messages.contains { $0.content?.contains(address) == true })
+            return .init(content: "你想从哪个区域出发？", toolCalls: [])
+        }
+        await reopened.send(text: "帮我想个晚饭计划")
+        XCTAssertEqual(modelCalls, 2)
+    }
 }

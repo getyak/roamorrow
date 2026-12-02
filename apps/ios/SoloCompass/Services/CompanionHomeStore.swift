@@ -62,6 +62,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     @ObservationIgnored private var nearbyRouteAttempt: UUID?
     @ObservationIgnored private var activeID: UUID?
     @ObservationIgnored private var activeAttemptID: UUID?
+    @ObservationIgnored private var admittedMemoryResetAt: Date?
     @ObservationIgnored private var activeNearbyLocationConsent: Bool?
     @ObservationIgnored private var isLoading = true
     @ObservationIgnored private var url: URL
@@ -200,7 +201,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         let production = CompanionHomeAgent(aiService: aiService, experienceService: experienceService)
         production.journalStore = self
         production.memory = memory
-        production.scopeIsCurrent = { [weak self] in self?.hasScopeAuthority == true }
+        production.scopeIsCurrent = { [weak self] in self?.hasTurnAuthority == true }
         production.searchArea = searchAreaProvider
         production.activeCommitments = { [weak self] in self?.activeCommitments ?? [] }
         production.requestNearbyPermission = CompanionHomeAgent.authorizeChatLocation
@@ -222,7 +223,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     func researchAdmission(for inputID: UUID) -> UUID? {
-        guard hasScopeAuthority, activeID == inputID, isWorking,
+        guard hasTurnAuthority, activeID == inputID, isWorking,
               let input = entries.first(where: { $0.id == inputID && $0.role == .user }),
               memory.permitsRead(for: agentSession, admittedAt: input.memoryEpoch) else { return nil }
         return activeAttemptID
@@ -243,7 +244,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
         } else {
             entries.insert(.init(role: .companion, text: neutral, status: .delivered, researchReference: reference, replyToID: inputID), at: index + 1)
         }
-        return await persistAsynchronously()
+        let saved = await persistAsynchronously()
+        return saved && researchAdmission(for: inputID) == admission
     }
 
     func configureResearch(responder: @escaping ([CompanionHomeEntry], CompanionHomeSearchArea?) async throws -> TravelResearchReference?, forget: @escaping () throws -> Void) {
@@ -343,7 +345,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
             companion.searchArea = searchAreaProvider
             companion.journalStore = self
             companion.memory = memory
-            companion.scopeIsCurrent = { [weak self] in self?.hasScopeAuthority == true }
+            companion.scopeIsCurrent = { [weak self] in self?.hasTurnAuthority == true }
         }
     }
 
@@ -1080,14 +1082,16 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     private func restoreReminders() async {
-        guard hasScopeAuthority, !storageBlocked else { return }
+        guard hasScopeAuthority else { return }
         if scope != nil {
             await NotificationService.shared.removeCompanionRemindersOutsideScope(contains: { [weak self] id in
-                self?.commitments.contains { $0.id == id } == true
+                guard let self, !self.storageBlocked else { return false }
+                return self.commitments.contains { $0.id == id }
             }, isCurrent: { [weak self] in
-                self?.hasScopeAuthority == true && self?.storageBlocked == false
+                self?.hasScopeAuthority == true
             })
         }
+        guard hasScopeAuthority, !storageBlocked else { return }
         for item in commitments where item.reminderEnabled == true {
             _ = await scheduleReminder(item, askPermission: false)?.value
         }
@@ -1447,8 +1451,14 @@ final class CompanionHomeStore: AgentExecutionJournal {
 
     func clearError() { errorMessage = nil }
 
+    private var hasTurnAuthority: Bool {
+        hasScopeAuthority && (activeAttemptID == nil || admittedMemoryResetAt == memory.memoryClearedAt)
+    }
+
     private func ownsAttempt(_ id: UUID, _ attemptID: UUID, _ session: AgentSessionDescriptor) -> Bool {
-        hasScopeAuthority && activeID == id && activeAttemptID == attemptID && agentSession == session
+        guard hasScopeAuthority, activeID == id, activeAttemptID == attemptID, agentSession == session else { return false }
+        guard hasTurnAuthority else { cancel(); return false }
+        return true
     }
 
     private func run(id: UUID, nearbyLocationConsent: Bool? = nil,
@@ -1467,6 +1477,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         cancelNearbyReplan()
         let memoryEpoch = entries[index].memoryEpoch
         activeAttemptID = attemptID
+        admittedMemoryResetAt = memory.memoryClearedAt
         activeNearbyLocationConsent = nearbyLocationConsent
         isWorking = true
         workingProgress = .thinking

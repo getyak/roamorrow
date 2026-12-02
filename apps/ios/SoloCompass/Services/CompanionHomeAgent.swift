@@ -288,13 +288,13 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                                       admittedAt: input.createdAt, epoch: input.memoryEpoch)
             return .init(text: AgentMemoryCommand.message(for: change, result: result))
         }
-        let cutoff = memoryContext.homeAddressForgottenAt ?? .distantPast
-        if let input, input.createdAt < cutoff || !memory.permitsRead(for: session, admittedAt: input.memoryEpoch) {
+        let cutoff = memoryContext.historyCutoff ?? .distantPast
+        if let input, input.createdAt <= cutoff || !memory.permitsRead(for: session, admittedAt: input.memoryEpoch) {
             return .init(text: NSLocalizedString("companion.memory.contextChanged",
                 value: "本机记忆已更新。请重新发送这条问题，使用现在的上下文。",
-                comment: "User asks to replay a turn admitted before address memory deletion"))
+                comment: "User asks to replay a turn admitted before memory deletion"))
         }
-        let entries = entries.filter { $0.id == input?.id || $0.createdAt > cutoff }
+        let entries = entries.filter { $0.id == input?.id || (memoryContext.isAvailable && $0.createdAt > cutoff) }
         let explicitLocation = input.map(Self.explicitlyUsesLocation) == true
         let implicitLocation = input.map {
             Self.frozenSearchCenter(for: $0) == nil && $0.quotedMessage == nil
