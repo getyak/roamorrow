@@ -3865,3 +3865,37 @@
 "dailyBrief.cafeNeedsDestination" = "选择推荐城市后可查询咖啡馆。";
 "dailyBrief.cafeDestinationNeedsDetail" = "请补充城市和地区，以便核对咖啡馆。";
 "dailyBrief.pushReady" = "你的旅行晨报已就绪。";
+
+/* Agent itinerary import */
+"trip.import.action" = "导入行程";
+"trip.import.add" = "添加文件";
+"trip.import.save" = "保存行程";
+"trip.import.label" = "已导入的行程";
+"trip.import.select" = "选择文件";
+"trip.import.files" = "行程材料";
+"trip.import.consent" = "Roamorrow 会把可读取的内容发送给 AI 服务，必要时发送所选原件，用于转录本次行程。你可以先核对，再保存。";
+"trip.import.reading" = "正在转录行程…";
+"trip.import.transcribe" = "交给 Agent 转录";
+"trip.import.tooMany" = "每次最多选择八份文件。";
+"trip.import.chooseError" = "无法打开所选文件。";
+"trip.import.error" = "未能完成导入";
+"trip.import.unreadable" = "这些文件没有可读取的内容。可以换一份副本，或补充文字版。";
+"trip.import.noEvents" = "Agent 没有在文件里找到能核对来源的行程活动。";
+"trip.import.retry" = "Agent 未能完成这次转录。已保留选择，可以重试。";
+"trip.import.saveError" = "无法保存这份行程。请重新打开后再试。";
+"trip.import.openError" = "无法打开你的行程。";
+"trip.import.actions" = "行程操作";
+"trip.import.eventCount" = "%d 项活动";
+"trip.import.conflict" = "部分时段重叠，或不同来源给出的时间有出入。";
+"trip.import.allDay" = "全天";
+"trip.import.unknownTime" = "时间待定";
+"trip.import.unknownZone" = "时区未注明";
+"trip.import.reviewTime" = "核对来源时间";
+"trip.import.reviewFiles" = "核对导入结果";
+"trip.import.skipped" = "%d 项活动未能通过来源核验。";
+"trip.import.unreadFiles" = "以下文件未能读取";
+"trip.import.partialFiles" = "以下文件仅读取了部分内容";
+"trip.import.undated" = "日期待定";
+"trip.import.signIn" = "登录后即可使用 Agent 转录。";
+"trip.import.reviewDetails" = "请对照来源核对详情";
+"trip.import.rateLimited" = "Agent 当前繁忙。已保留所选文件，请稍后重试。";

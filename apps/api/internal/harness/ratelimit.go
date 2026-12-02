@@ -59,18 +59,24 @@ func NewLimiter(perMin, maxUser, maxTotal int) *Limiter {
 // be called exactly once after the upstream work completes (or on error paths
 // after a successful acquire).
 func (l *Limiter) Acquire(userID string) (release func(), err error) {
+	return l.acquire(userID, userID, l.perMin)
+}
+
+// acquire uses a separate rate bucket when requested while sharing the same
+// per-owner and process-wide upstream concurrency limits.
+func (l *Limiter) acquire(userID, bucketID string, perMin float64) (release func(), err error) {
 	now := l.now()
 	l.mu.Lock()
-	b := l.buckets[userID]
+	b := l.buckets[bucketID]
 	if b == nil {
-		b = &tokenBucket{tokens: l.perMin, last: now}
-		l.buckets[userID] = b
+		b = &tokenBucket{tokens: perMin, last: now}
+		l.buckets[bucketID] = b
 	}
 	elapsed := now.Sub(b.last).Minutes()
 	if elapsed > 0 {
-		b.tokens += elapsed * l.perMin
-		if b.tokens > l.perMin {
-			b.tokens = l.perMin
+		b.tokens += elapsed * perMin
+		if b.tokens > perMin {
+			b.tokens = perMin
 		}
 		b.last = now
 	}
@@ -92,14 +98,14 @@ func (l *Limiter) Acquire(userID string) (release func(), err error) {
 	select {
 	case us <- struct{}{}:
 	default:
-		l.refund(userID)
+		l.refund(bucketID, perMin)
 		return nil, ErrConcurrencyLimited
 	}
 	select {
 	case l.totalSem <- struct{}{}:
 	default:
 		<-us
-		l.refund(userID)
+		l.refund(bucketID, perMin)
 		return nil, ErrConcurrencyLimited
 	}
 	var once sync.Once
@@ -113,10 +119,10 @@ func (l *Limiter) Acquire(userID string) (release func(), err error) {
 
 // refund returns one rate token after a failed concurrency acquire so the
 // request budget is not silently consumed by rejected work.
-func (l *Limiter) refund(userID string) {
+func (l *Limiter) refund(bucketID string, perMin float64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if b := l.buckets[userID]; b != nil && b.tokens < l.perMin {
+	if b := l.buckets[bucketID]; b != nil && b.tokens < perMin {
 		b.tokens++
 	}
 }

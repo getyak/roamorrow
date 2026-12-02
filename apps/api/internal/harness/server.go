@@ -22,6 +22,7 @@ type Server struct {
 	verifier              Verifier
 	google                GoogleReader
 	deepseek              DeepSeekClient
+	itineraryProvider     itineraryImportProvider
 	crypto                *Cipher
 	limiter               *Limiter
 	authLimiter           *Limiter
@@ -56,6 +57,7 @@ func NewServer(cfg Config, store Store) *Server {
 	}
 	if d := newDeepSeekClient(cfg); d != nil {
 		s.deepseek = d
+		s.itineraryProvider = d
 	}
 	if len(cfg.TokenKey) == 32 {
 		if c, err := NewCipher(cfg.TokenKey); err == nil {

@@ -44,7 +44,6 @@ struct TripDetailView: View {
     let workspace: TripWorkspace?
     let id: String
     private let previewRecord: TripRecord?
-    private let service = TravelResearchService.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selection: String?
     @State private var handbook = false
@@ -79,7 +78,7 @@ struct TripDetailView: View {
 
     private var record: TripRecord? {
         if let previewRecord { return previewRecord }
-        guard let workspace, workspace.scope == service.currentScope else { return nil }
+        guard let workspace, workspace.scope == TripWorkspace.currentScope else { return nil }
         return workspace.trip(id)
     }
 
@@ -199,7 +198,7 @@ struct TripDetailView: View {
                 }
             }
         }
-        .onChange(of: service.currentScope) { _, _ in sheet = nil }
+        .onChange(of: TripWorkspace.currentScope) { _, _ in sheet = nil }
         .alert(tripText("error.save", "Couldn’t save"), isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button(tripText("done", "Done")) { error = nil }
         } message: { Text(error ?? "") }
