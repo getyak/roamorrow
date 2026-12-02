@@ -57,6 +57,9 @@ struct AccountSetupView: View {
                     let owner = account.identity
                     try await client.requestAccountDeletion()
                     if let owner { AccountSourceChatSession.clearPending(for: owner) }
+                    if let ownerID = owner.flatMap({ UUID(uuidString: $0.userID) }) {
+                        DeviceAgentMemoryStore.shared.discardDeletedAccount(ownerID)
+                    }
                     deletionRequested = true
                 }
             }

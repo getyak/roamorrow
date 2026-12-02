@@ -44,7 +44,9 @@ Local records remain until the relevant in-app deletion/reset, browser storage r
 
 Bot requests and the most recent typed or transcribed intent can remain in the running bot session until reset or process restart; the application does not implement a guaranteed inactivity expiry. Authentication tokens and some identifiers can be held in platform secure storage such as Keychain. User-configured AI credentials can also be saved in local app settings. Their lifecycles can differ from ordinary app records.
 
-The iOS **Forget me** action resets the local AI memory snapshot and taste profile. It is not a cloud-account deletion action and does not erase every visit, capsule, conversation or recipient's copy. **Clear data** resets its listed local experience/preference data; it must not be interpreted as deleting all backend accounts or messages. Exported files and data already shared with someone else require separate handling.
+On iPhone and Mac, **Sync Agent memory** is off until you enable it on each device. After the first connection, it sends excerpts of your messages from completed Agent turns to your Roamorrow account for encrypted storage and recall on your other enabled devices. Earlier device-only memories, assistant replies, the conversation timeline, attachments and tool logs are outside this sync.
+
+**Forget me** resets the local AI memory snapshot and taste profile and queues deletion of synced Agent memory for the signed-in account. Other enabled devices receive the deletion when they next connect. It is not a cloud-account deletion action and does not erase every visit, capsule, conversation or recipient's copy. **Clear data** resets its listed local experience/preference data; it must not be interpreted as deleting all backend accounts or messages. Exported files and data already shared with someone else require separate handling.
 
 Cloud sync for Footprints is off until you enable it in Footprints settings. It sends recorded locations, stops and favorite-photo thumbnails to your Roamorrow account. Connecting Codex separately authorizes it to read visit timestamps and available city or district information.
 
@@ -100,7 +102,9 @@ We will date policy revisions and make material changes available with an approp
 
 机器人请求及最近的输入/转录意图可保留在运行中的机器人会话内，直至重置或进程重启；应用未实现保证闲置过期的机制。认证令牌和部分标识可保存在 Keychain 等平台安全存储；用户配置的 AI 凭据也可能保存在本地应用设置中，其生命周期可能不同于普通应用记录。
 
-iOS 的**忘记我**操作会重置本地 AI 记忆快照与口味档案，不等于注销云端账号，也不会删除全部到访、胶囊、对话或接收者副本。**清除数据**只重置该功能列明的本地体验/偏好数据，不能理解为删除全部后端账号与消息。导出文件和已分享给他人的内容需单独处理。
+iPhone 和 Mac 的**同步 Agent 记忆**需要分别开启。首次连接成功后，已完成的 Agent 对话中你发送的消息摘录会加密存储在 Roamorrow 账号中，供同一账号下其他已开启同步的设备回想。旧的本地记忆、助手回复、聊天记录、附件和工具日志不在同步范围内。
+
+**忘记我**会重置本地 AI 记忆快照与口味档案，并提交删除当前账号已同步记忆的请求。其他已开启同步的设备会在下次连接时收到删除结果。此操作不等于注销云端账号，也不会删除全部到访、胶囊、对话或接收者副本。**清除数据**只重置该功能列明的本地体验/偏好数据，不能理解为删除全部后端账号与消息。导出文件和已分享给他人的内容需单独处理。
 
 足迹云同步默认关闭。你在足迹设置中开启后，定位记录、停留及收藏照片缩略图会同步到 Roamorrow 账号。连接 Codex 需单独授权，它可读取停留时间及已有的城市或区县信息。
 

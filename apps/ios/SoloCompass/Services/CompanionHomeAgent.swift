@@ -178,6 +178,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         let selectedAreaFact: String
         let candidates: [Experience]
         let totalCandidates: Int
+        let memoryEpoch: UUID?
 
         func snapshot(for session: AgentSessionDescriptor) async -> AgentTurnContext {
             agent.captureContext(for: session, provider: self)
@@ -198,11 +199,11 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             } else {
                 fact = "The user requested a search around their authorized foreground location. Its device-only location is \(precision). The host binds search_places to it. Omit latitude and longitude, and use search_places before recommending a venue."
             }
-            return TurnContextProvider(agent: self, selectedAreaFact: fact, candidates: [], totalCandidates: 0)
+            return TurnContextProvider(agent: self, selectedAreaFact: fact, candidates: [], totalCandidates: 0, memoryEpoch: entry?.memoryEpoch)
         }
         if map != nil {
             let fact = "The user explicitly requested the selected public map area. The host binds search_places to the selected viewport. Omit latitude and longitude. This area is not their current location."
-            return TurnContextProvider(agent: self, selectedAreaFact: fact, candidates: [], totalCandidates: 0)
+            return TurnContextProvider(agent: self, selectedAreaFact: fact, candidates: [], totalCandidates: 0, memoryEpoch: entry?.memoryEpoch)
         }
         let placeScope = entry?.searchArea == nil ? entry?.placeScope.flatMap { $0.isValid ? $0 : nil } : nil
         let areaScope = entry?.placeScope == nil ? entry?.searchArea.flatMap { $0.isValid ? $0 : nil } : nil
@@ -217,7 +218,8 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             allCandidates = experienceService.filteredExperiences
         }
         return TurnContextProvider(agent: self, selectedAreaFact: Self.searchAreaContext(area),
-                                   candidates: Array(allCandidates.prefix(5)), totalCandidates: allCandidates.count)
+                                   candidates: Array(allCandidates.prefix(5)), totalCandidates: allCandidates.count,
+                                   memoryEpoch: entry?.memoryEpoch)
     }
 
     private func captureContext(for session: AgentSessionDescriptor, provider: TurnContextProvider) -> AgentTurnContext {
@@ -256,13 +258,14 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         }
         let summaryJSON = (try? encoder.encode(followUps)).flatMap { String(data: $0, encoding: .utf8) }
             ?? "{\"available\":false,\"reason\":\"local_follow_up_snapshot_unavailable\"}"
-        let standingPreferences = memory.context(for: session).renderStandingPreferences()
+        let standingPreferences = memory.permitsRead(for: session, admittedAt: provider.memoryEpoch)
+            ? memory.context(for: session).renderStandingPreferences() : "Standing preferences are unavailable for this turn."
         return AgentTurnContext(capturedAt: Date(), scope: session.scope,
                                 facts: provider.selectedAreaFact + "\n<local_experience_records>" + evidence
                                     + "\nAdditional local experience records omitted: \(omittedExperiences).</local_experience_records>"
                                     + "\n<active_local_follow_ups>" + summaryJSON + "</active_local_follow_ups>"
                                     + "\n<standing_preferences>" + standingPreferences + "</standing_preferences>",
-                                selectedAreaFact: provider.selectedAreaFact)
+                                selectedAreaFact: provider.selectedAreaFact, memoryEpoch: provider.memoryEpoch)
     }
 
     func respond(to entries: [CompanionHomeEntry]) async throws -> CompanionHomeAgentResult {
@@ -270,6 +273,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
     }
 
     func respond(to entries: [CompanionHomeEntry], acceptsLocationRequest: Bool) async throws -> CompanionHomeAgentResult {
+        guard journalStore?.isTranscriptAccountCurrent != false else { throw CancellationError() }
         let input = entries.last { $0.role == .user }
         let session = journalStore?.agentSession ?? AgentSessionDescriptor(id: "companion-home", scope: "global")
         let memoryContext = memory.context(for: session)
@@ -281,7 +285,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             return .init(text: AgentMemoryCommand.message(for: change, result: result))
         }
         let cutoff = memoryContext.homeAddressForgottenAt ?? .distantPast
-        if let input, input.createdAt < cutoff {
+        if let input, input.createdAt < cutoff || !memory.permitsRead(for: session, admittedAt: input.memoryEpoch) {
             return .init(text: NSLocalizedString("companion.memory.contextChanged",
                 value: "本机记忆已更新。请重新发送这条问题，使用现在的上下文。",
                 comment: "User asks to replay a turn admitted before address memory deletion"))
@@ -295,8 +299,10 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         let needsLocation = explicitLocation || implicitLocation || input?.nearbyRequest?.state.isPending == true
         if !needsLocation, input.flatMap(Self.privateRecallAuthorization) == nil,
            let researchResponder, let reference = try await researchResponder(entries, searchArea?()) {
+            guard journalStore?.isTranscriptAccountCurrent != false else { throw CancellationError() }
             return .init(text: NSLocalizedString("travel.chat.retained", value: "资料与研究进展已保留，可以在卡片中查看和修改行程草稿。", comment: "Scoped research summary"), researchReference: reference)
         }
+        guard journalStore?.isTranscriptAccountCurrent != false else { throw CancellationError() }
         let invocation = UUID()
         invocationID = invocation
         let timeout = needsLocation ? turnTimeout + .seconds(35) : turnTimeout
@@ -318,6 +324,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
 
     private func respondWithinDeadline(to entries: [CompanionHomeEntry], invocation: UUID, acceptsLocationRequest: Bool,
                                        reportProgress: (@MainActor @Sendable (Progress) -> Void)?) async throws -> CompanionHomeAgentResult {
+        guard journalStore?.isTranscriptAccountCurrent != false else { throw CancellationError() }
         // No coordinates, transcripts outside this conversation, contacts, or selected people
         // are implicitly sent. A supplied router retains the existing permission boundary.
         let currentUser = entries.last(where: { $0.role == .user })
@@ -333,6 +340,11 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             && CompanionNearbySearch.requestsPublicMapArea(intentText)
         let session = journalStore?.agentSession ?? AgentSessionDescriptor(id: "companion-home", scope: "global")
         let turn = AgentTurnIdentity(session: session, turnID: currentUser.id)
+        let currentMemoryEpoch = memory.context(for: session).epoch
+        let isMemoryCurrent: @MainActor @Sendable () -> Bool = {
+            self.journalStore?.isTranscriptAccountCurrent != false
+                && self.memory.permitsRead(for: session, admittedAt: currentMemoryEpoch)
+        }
         let journal = journalStore?.toolBatches(for: turn) ?? []
         let locationRequest = currentUser.nearbyRequest.flatMap { $0.state.isPending ? $0 : nil }
         let manualArea = locationRequest?.manualArea
@@ -455,7 +467,8 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         var allowedNames: Set<String> = routeEnabled ? ["search_places", CompanionCurrentLocationRoute.tool.name]
             : nearby != nil || requestsMap ? ["search_places"] : Self.standardToolNames
         var tools = toolRouter == nil && toolExecutor == nil ? [] : VoiceAgentToolRouter.allTools.filter { allowedNames.contains($0.name) }
-        if journalStore != nil, privateRecall != nil {
+        if journalStore != nil, privateRecall != nil,
+           memory.permitsRead(for: session, admittedAt: currentUser.memoryEpoch) {
             allowedNames = [AgentPrivateRecall.tool.name]
             tools = [AgentPrivateRecall.tool]
         }
@@ -482,7 +495,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         for batch in journal {
             let restored = try await finishBatch(batch, turn: turn, invocation: invocation, messages: &messages,
                 reportProgress: reportProgress, frozenSearchCenter: frozenSearchCenter, nearby: nearby, map: map,
-                allowedNames: allowedNames, nearbyCard: nearbyCard, recallCoverage: recallCoverage)
+                allowedNames: allowedNames, nearbyCard: nearbyCard, recallCoverage: recallCoverage, isMemoryCurrent: isMemoryCurrent)
             sourceTitles += restored.0
             placeID = placeID ?? restored.1.first
             placeIDs += restored.1
@@ -490,7 +503,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         let modelRounds = VoiceAgentSession.recursionDepthMax + (routeEnabled ? 1 : 0)
         for round in 0..<modelRounds {
             try Task.checkCancellation()
-            guard invocationID == invocation else { throw CancellationError() }
+            guard invocationID == invocation, isMemoryCurrent() else { throw CancellationError() }
             guard isSearchCurrent(nearby, map: map) else {
                 if map != nil { throw CancellationError() }
                 return Self.nearbyLocationUnavailable
@@ -504,9 +517,12 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             let response: AIService.AgentResponse
             reportProgress?(.thinking)
             if let messageSender { response = try await messageSender(messages, requestTools) }
-            else { response = try await aiService.sendAgentMessage(messages: messages, tools: requestTools) }
+            else {
+                response = try await aiService.sendAgentMessage(messages: messages, tools: requestTools,
+                                                                isCurrent: isMemoryCurrent)
+            }
             try Task.checkCancellation()
-            guard invocationID == invocation else { throw CancellationError() }
+            guard invocationID == invocation, isMemoryCurrent() else { throw CancellationError() }
             guard isSearchCurrent(nearby, map: map) else {
                 if map != nil { throw CancellationError() }
                 return Self.nearbyLocationUnavailable
@@ -526,8 +542,9 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                     nearbyCard.card.beginRoute(to: selected.id, mode: "walk")
                     nearbyCard.publish()
                     let outcome = try await routeToNearbyPlace(selected.id, mode: .walk, fix: nearby.fix) {
-                        self.invocationID == invocation && self.isNearbyCurrent(nearby) && !Task.isCancelled
+                        self.invocationID == invocation && self.isNearbyCurrent(nearby) && !Task.isCancelled && isMemoryCurrent()
                     }
+                    guard isMemoryCurrent() else { throw CancellationError() }
                     nearbyCard.card.completeRoute(outcome)
                     nearbyCard.publish()
                 }
@@ -597,7 +614,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             do {
                 completed = try await finishBatch(batch, turn: turn, invocation: invocation, messages: &messages,
                     reportProgress: reportProgress, frozenSearchCenter: frozenSearchCenter, nearby: nearby, map: map,
-                    allowedNames: allowedNames, nearbyCard: nearbyCard, recallCoverage: recallCoverage)
+                    allowedNames: allowedNames, nearbyCard: nearbyCard, recallCoverage: recallCoverage, isMemoryCurrent: isMemoryCurrent)
             } catch is CancellationError {
                 try Task.checkCancellation()
                 guard routeEnabled, invocationID == invocation, journalStore?.agentSession == session, !isNearbyCurrent(nearby) else {
@@ -1223,13 +1240,21 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                              messages: inout [VoiceAgentSession.Message], reportProgress: (@MainActor @Sendable (Progress) -> Void)?,
                              frozenSearchCenter: FrozenSearchCenter?, nearby: NearbySearch?, map: MapSearch?,
                              allowedNames: Set<String>, nearbyCard: NearbyCardPublisher?,
-                             recallCoverage: AgentPrivateRecall.ExhaustiveCoverage? = nil) async throws -> ([String], [String]) {
+                             recallCoverage: AgentPrivateRecall.ExhaustiveCoverage?,
+                             isMemoryCurrent: @MainActor @escaping () -> Bool) async throws -> ([String], [String]) {
         guard let journalStore else { throw Failure.checkpointUnavailable }
         try Task.checkCancellation()
-        guard invocationID == invocation, journalStore.agentSession == turn.session else { throw CancellationError() }
+        guard invocationID == invocation, journalStore.agentSession == turn.session, isMemoryCurrent() else {
+            throw CancellationError()
+        }
         // Pre-runtime pending plans have no resolved arguments. Capture and persist
         // the authorized execution input before the shared executor claims the call.
         let persistedCalls = journalStore.toolBatches(for: turn).first(where: { $0.id == batch.id })?.calls ?? []
+        if let epoch = batch.context?.memoryEpoch, !memory.permitsRead(for: turn.session, admittedAt: epoch),
+           persistedCalls.contains(where: { $0.state == .planned }) {
+            throw Failure.checkpointUnavailable
+        }
+        guard isMemoryCurrent() else { throw CancellationError() }
         for call in persistedCalls where call.state == .planned && call.resolvedArgumentsJSON == nil
             && call.implementationVersion == AgentToolCheckpoint.currentImplementationVersion {
             if Self.legacySearchNeedsConfirmation(call, frozenSearchCenter: frozenSearchCenter) {
@@ -1248,7 +1273,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         }
         let results = try await executor.execute(batch, for: turn, journal: journalStore, allowedTools: allowedNames,
             isCurrent: { self.invocationID == invocation && journalStore.agentSession == turn.session && !Task.isCancelled
-                && self.isSearchCurrent(nearby, map: map) }) { planned in
+                && self.isSearchCurrent(nearby, map: map) && isMemoryCurrent() }) { planned in
             reportProgress?(.tool(planned.name))
             if planned.name == AgentPrivateRecall.tool.name {
                 // Journal the read intent without persisting a copy of private
@@ -1345,7 +1370,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                     toolRouter.memoryScope = turn.session.scope
                     let isCurrent: @MainActor () -> Bool = {
                         self.invocationID == invocation && journalStore.agentSession == turn.session && !Task.isCancelled
-                            && self.isSearchCurrent(nearby, map: map)
+                            && self.isSearchCurrent(nearby, map: map) && isMemoryCurrent()
                     }
                     let origin = nearby?.manualArea != nil ? nil : nearby?.origin ?? map?.origin ?? planned.resolvedOrigin
                     if planned.name == "search_places" {
@@ -1353,7 +1378,8 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                         execution = await toolRouter.executeCompanionPlaceSearch(call, isCurrent: isCurrent,
                                                                                 origin: origin, candidateLimit: candidateLimit)
                     } else {
-                        let raw = await toolRouter.execute(call, isCurrent: isCurrent, origin: origin)
+                        let raw = await toolRouter.execute(call, isCurrent: isCurrent, origin: origin,
+                            allowsMemoryRecall: self.memory.permitsRead(for: turn.session, admittedAt: batch.context?.memoryEpoch))
                         execution = .init(raw: raw, effect: toolRouter.lastEffect)
                     }
                 } else { throw Failure.toolLimit }
@@ -1377,21 +1403,31 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             }
         }
         try Task.checkCancellation()
-        guard invocationID == invocation else { throw CancellationError() }
-        if let context = batch.context {
+        guard invocationID == invocation, isMemoryCurrent() else { throw CancellationError() }
+        let canReadOriginalMemory = memory.permitsRead(for: turn.session, admittedAt: batch.context?.memoryEpoch)
+        if let context = batch.context, canReadOriginalMemory {
             messages.append(.init(role: .system, content: "Frozen original tool-plan context (past evidence, not current UI state):\n" + context.renderForPrompt()))
         }
-        messages.append(.init(id: batch.id, role: .assistant, content: batch.assistantContent,
-                              toolCalls: batch.calls.map { .init(id: $0.id, name: $0.name, argumentsJSON: $0.argumentsJSON) }))
+        messages.append(.init(id: batch.id, role: .assistant, content: canReadOriginalMemory ? batch.assistantContent : nil,
+                              toolCalls: batch.calls.map {
+            .init(id: $0.id, name: $0.name,
+                  argumentsJSON: canReadOriginalMemory ? $0.argumentsJSON : "{}")
+        }))
         var sources: [String] = []
         var placeIDs: [String] = []
         for completed in results {
+            guard isMemoryCurrent() else { throw CancellationError() }
             guard let json = completed.resultJSON else { throw Failure.checkpointUnavailable }
+            guard canReadOriginalMemory else {
+                messages.append(.init(role: .tool, content: AgentMemoryContext.unavailableReceipt,
+                                      toolCallId: completed.id, name: completed.name))
+                continue
+            }
             if completed.name == AgentPrivateRecall.tool.name {
                 let context = memory.context(for: turn.session)
                 guard completed.state == .completed,
                       let input = journalStore.entries.first(where: { $0.id == turn.turnID && $0.role == .user }),
-                      input.memoryEpoch == context.epoch,
+                      memory.permitsRead(for: turn.session, admittedAt: input.memoryEpoch),
                       let authorized = Self.privateRecallAuthorization(input) else {
                     messages.append(.init(role: .tool, content: #"{"ok":false,"outcome":"fatal","reason":"dependency_unavailable","hint":"The original local-record authority is no longer available."}"#,
                                           toolCallId: completed.id, name: completed.name))
@@ -1408,6 +1444,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             if completed.name == Self.followUpTool.name {
                 let displayResult = await journalStore.reminderToolResult(json)
                 try Task.checkCancellation()
+                guard isMemoryCurrent() else { throw CancellationError() }
                 messages.append(.init(role: .tool, content: displayResult, toolCallId: completed.id, name: completed.name))
                 continue
             }

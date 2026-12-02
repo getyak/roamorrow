@@ -46,11 +46,13 @@ import Observation
     @MainActor final class Agent: CompanionHomeResponding {
         var calls = 0
         var heardAudio: String?
+        var observedEntries: [CompanionHomeEntry] = []
         var onResponse: (() -> Void)?
         var response = CompanionHomeAgentResult(text: "A controlled reply")
         var lastInput: CompanionHomeEntry?
         func respond(to entries: [CompanionHomeEntry]) async throws -> CompanionHomeAgentResult {
             calls += 1
+            observedEntries = entries
             lastInput = entries.last
             heardAudio = lastInput?.attachments?.first?.extractedText
             onResponse?()
@@ -66,6 +68,64 @@ import Observation
             await onResponse?()
             throw URLError(.notConnectedToInternet)
         }
+    }
+
+    @MainActor static func transcriptAccountChecks(root: URL) async {
+        let legacy = root.appendingPathComponent("transcript-scope/v1.json")
+        let firstOwner = UUID(), secondOwner = UUID()
+        var activeOwner: UUID?
+        var generation = 0
+        func openStore() -> CompanionHomeStore {
+            let admitted = generation
+            return CompanionHomeStore(url: legacy, transcriptScope: .init(owner: activeOwner),
+                                      isCurrentAccount: { generation == admitted })
+        }
+
+        let guest = openStore()
+        let guestAgent = Agent()
+        guest.configure(agent: guestAgent)
+        await guest.send(text: "unowned history must stay unowned")
+
+        activeOwner = firstOwner
+        generation += 1
+        let first = openStore()
+        require(first.entries.isEmpty, "a signed-in account does not inherit unowned history")
+        let firstAgent = Agent()
+        let remotePreference = "A's cloud-only preference is the violet observatory"
+        firstAgent.response = .init(text: remotePreference)
+        first.configure(agent: firstAgent)
+        await first.send(text: "What do you remember?")
+        require(first.entries.contains { $0.text == remotePreference }, "account A records its memory-derived reply")
+        firstAgent.response = .init(text: "A late reply from the old session")
+        firstAgent.onResponse = {
+            let inputID = first.entries.last?.id ?? UUID()
+            require(first.researchAdmission(for: inputID) != nil, "the current account can execute a research admission")
+            activeOwner = secondOwner
+            generation += 1
+            require(first.researchAdmission(for: inputID) == nil, "an old research admission is revoked immediately on account switch")
+        }
+        await first.send(text: "This response is still in flight when I switch accounts")
+
+        let second = openStore()
+        require(second.entries.isEmpty, "account B does not display A's saved reply")
+        let secondAgent = Agent()
+        second.configure(agent: secondAgent)
+        await second.send(text: "Make a new recommendation")
+        require(!secondAgent.observedEntries.contains { $0.text.contains(remotePreference) },
+                "account B's provider request does not replay A's cloud-derived final reply")
+
+        activeOwner = firstOwner
+        generation += 1
+        let reopened = openStore()
+        require(reopened.entries.contains { $0.text == remotePreference }, "switching back restores A's legitimate saved history")
+        require(!reopened.entries.contains { $0.text == firstAgent.response.text }, "an in-flight result cannot commit after an account switch")
+        require(!reopened.entries.contains { $0.text == "Make a new recommendation" }, "account A does not inherit B's new turn")
+
+        activeOwner = nil
+        generation += 1
+        require(openStore().entries.map(\.text).contains("unowned history must stay unowned"),
+                "the prior unowned conversation remains readable when signed out")
+        require(activeOwner == nil && generation == 4, "all account boundaries are exercised")
     }
 
     @MainActor static func persistenceChecks(root: URL) async throws {
@@ -535,6 +595,7 @@ import Observation
         try await messageActionChecks(root: root)
         try voiceTranscriptChecks(root: root)
         try await persistenceChecks(root: root)
+        await transcriptAccountChecks(root: root)
         try await researchCardChecks(root: root)
         scrollChecks(entries: entries)
         print("Companion chat host: \(checks) checks, \(failures) failures")
