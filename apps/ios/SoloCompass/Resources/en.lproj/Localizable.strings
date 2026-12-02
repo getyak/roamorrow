@@ -3181,8 +3181,8 @@
 "account.chatRuns.status.queued" = "Queued";
 "account.chatRuns.status.running" = "Working on your request";
 "account.chatRuns.status.waiting" = "Waiting for you";
-"account.chatRuns.status.completed" = "Complete";
-"account.chatRuns.status.partial" = "Partially complete";
+"account.chatRuns.status.completed" = "Answer ready";
+"account.chatRuns.status.partial" = "Partial results";
 "account.chatRuns.status.failed" = "Couldn’t complete";
 "account.chatRuns.status.cancelled" = "Cancelled";
 "account.chatRuns.phase.queued" = "Waiting to start";

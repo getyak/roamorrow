@@ -3192,8 +3192,8 @@
 "account.chatRuns.status.queued" = "已排队";
 "account.chatRuns.status.running" = "正在处理请求";
 "account.chatRuns.status.waiting" = "等待你的操作";
-"account.chatRuns.status.completed" = "已完成";
-"account.chatRuns.status.partial" = "部分完成";
+"account.chatRuns.status.completed" = "已回复";
+"account.chatRuns.status.partial" = "部分结果";
 "account.chatRuns.status.failed" = "未完成";
 "account.chatRuns.status.cancelled" = "已取消";
 "account.chatRuns.phase.queued" = "等待开始";
