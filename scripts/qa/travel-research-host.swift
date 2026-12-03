@@ -298,6 +298,9 @@ import Foundation
         precondition(!TravelContext.requestsSourceSummary("https://example.test/summary 请规划京都一日游"))
         precondition(!TravelContext.requestsSourceSummary("总结文章并规划一天路线"))
         precondition(!TravelContext.requestsSourceSummary("Summarize this guide and plan a day in Kyoto."))
+        precondition(TravelContext.refersToArticle("帮我总结这篇文章。"))
+        precondition(!TravelContext.refersToArticle("Summarize our conversation."))
+        precondition(!TravelContext.refersToArticle("总结一下今天的聊天。"))
         let summaryContext = TravelContext(message: "帮我总结这篇文章。", selectedArea: nil, authorizedLocation: nil, sourceSummaryOnly: true)
         let linkedArticle = try workspace.start(messageID: UUID(), url: articleURL + "-outbound", context: summaryContext)
         let embeddedURL = "https://example.test/embedded-follow-on"
@@ -339,6 +342,54 @@ import Foundation
         let cachedOutcome = try await cachedCoordinator.respond(taskID: cachedArticle.id)
         precondition(cachedBodyVisible && cachedOutcome.answer == summary)
         print("PASS case 35 the cached body remains available without original tool messages")
+
+        let crashedArticle = try workspace.start(messageID: UUID(), url: articleURL + "-crashed", context: summaryContext)
+        let crashFile = file.deletingLastPathComponent().appendingPathComponent("article-crashed.sealed")
+        let activeArticle = TravelResearchCoordinator(workspace: workspace, model: { _, tools in
+            precondition(tools.isEmpty && workspace.task(crashedArticle.id)?.state == "running")
+            try Data(contentsOf: file).write(to: crashFile)
+            return .init(text: summary, calls: [])
+        }, provider: { name, _, _ in
+            precondition(name == "read_source")
+            return articleSource
+        }, isCurrent: { true })
+        _ = try await activeArticle.respond(taskID: crashedArticle.id)
+        let afterCrash = try TravelResearchWorkspace(url: crashFile, scope: scope, key: key)
+        let recoveredArticle = TravelResearchCoordinator(workspace: afterCrash, model: { messages, tools in
+            precondition(tools.isEmpty && messages.contains { $0.role == "tool" && ($0.content ?? "").contains(article) })
+            return .init(text: summary, calls: [])
+        }, provider: { _, _, _ in preconditionFailure("abrupt recovery dispatched another read") }, isCurrent: { true })
+        let crashOutcome = try await recoveredArticle.respond(taskID: crashedArticle.id)
+        guard crashOutcome.state == "completed", crashOutcome.answer == summary, crashOutcome.modelSteps == 2,
+              crashOutcome.sourceReads == 1 else {
+            print("FAIL case 35 abrupt restart state=\(crashOutcome.state) reason=\(crashOutcome.pauseReason ?? "-")")
+            exit(1)
+        }
+        print("PASS case 35 an abrupt restart resumes the cached article without another read")
+
+        let elapsedArticle = try afterCrash.start(messageID: UUID(), url: articleURL + "-elapsed", context: summaryContext)
+        try afterCrash.update(elapsedArticle.id) { $0.evidenceReplyDeadline = Date(timeIntervalSince1970: 1) }
+        let exhausted = TravelResearchCoordinator(workspace: afterCrash, model: { _, _ in
+            preconditionFailure("elapsed summary budget dispatched a model")
+        }, provider: { _, _, _ in preconditionFailure("elapsed summary budget dispatched a read") }, isCurrent: { true })
+        let elapsedOutcome = try await exhausted.respond(taskID: elapsedArticle.id)
+        precondition(elapsedOutcome.state == "paused" && elapsedOutcome.pauseReason == "budget_exhausted")
+        print("PASS case 35 an expired persisted deadline allows no new execution")
+
+        let blockedArticle = try workspace.start(messageID: UUID(), url: articleURL + "-blocked", context: summaryContext)
+        let noBody = "当前无法读取文章正文。"
+        let blockedCoordinator = TravelResearchCoordinator(workspace: workspace, model: { messages, tools in
+            let evidence = messages.first(where: { $0.role == "tool" })?.content ?? ""
+            precondition(tools.isEmpty && evidence.contains("metadata_only") && evidence.contains("blocked"))
+            return .init(text: noBody, calls: [])
+        }, provider: { name, _, _ in
+            precondition(name == "read_source")
+            return .object(["status": .string("blocked"), "coverage": .object(["kind": .string("metadata_only")]),
+                "data": .object(["id": .string("blocked"), "accessStatus": .string("blocked")])])
+        }, isCurrent: { true })
+        let blockedOutcome = try await blockedCoordinator.respond(taskID: blockedArticle.id)
+        precondition(blockedOutcome.answer == noBody && blockedOutcome.sourceReads == 1)
+        print("PASS case 35 missing article text is represented by source coverage")
 
         let resumeArticle = try workspace.start(messageID: UUID(), url: articleURL + "-resume", context: articleTask.context)
         var resumeReads = 0

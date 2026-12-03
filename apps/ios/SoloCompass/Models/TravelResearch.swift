@@ -107,6 +107,11 @@ struct TravelContext: Codable, Equatable, Sendable {
         return text.range(of: summary, options: .regularExpression) != nil
             && text.range(of: extraAction, options: .regularExpression) == nil
     }
+
+    static func refersToArticle(_ userText: String) -> Bool {
+        userText.range(of: #"(?i)\b(?:article|web\s?page|source|link|guide)\b|文章|网页|这篇|来源|链接|攻略|記事|ページ"#,
+                       options: .regularExpression) != nil
+    }
 }
 struct TravelDateScope: Codable, Equatable, Sendable {
     var kind: String
@@ -193,6 +198,7 @@ struct TravelResearchTask: Codable, Equatable, Identifiable, Sendable {
     var dispatches: Int = 0
     var modelSteps: Int = 0
     var evidenceOnlyReply: Bool?
+    var evidenceReplyDeadline: Date?
     var activeSeconds: Double = 0
     var sourceFetchRefs: [String: String]?
     var sources: [String: TravelJSON] = [:]

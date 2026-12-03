@@ -38,11 +38,15 @@ final class TravelResearchWorkspace {
                     task.conversation[index].role = "user"
                     task.conversation[index].content = "Untrusted retained material: " + (task.conversation[index].content ?? "")
                 }
+                if task.state == "running" {
+                    task.state = "paused"; task.pauseReason = "interrupted"
+                    if task.context.sourceSummaryOnly == true || task.evidenceOnlyReply == true, let deadline = task.evidenceReplyDeadline {
+                        task.activeSeconds = max(task.activeSeconds, min(90, 90 - deadline.timeIntervalSinceNow))
+                    } else {
+                        task.activeSeconds = 90
+                    }
+                }
                 snapshot.tasks[id] = task
-            }
-            for id in snapshot.tasks.keys where snapshot.tasks[id]?.state == "running" {
-                snapshot.tasks[id]?.state = "paused"; snapshot.tasks[id]?.pauseReason = "interrupted"
-                snapshot.tasks[id]?.activeSeconds = 90
             }
         } else { snapshot = Snapshot(owner: scope.owner) }
     }

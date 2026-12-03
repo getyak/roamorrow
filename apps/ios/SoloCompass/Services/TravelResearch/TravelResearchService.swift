@@ -73,7 +73,7 @@ import MapKit
         let summaryOnly = TravelContext.requestsSourceSummary(user.text)
         let recentReply = entries.dropLast().last(where: { $0.role == .companion })
         let quotedReference = user.quotedMessage.flatMap { quote in entries.first(where: { $0.id == quote.entryID })?.researchReference ?? entries.first(where: { $0.replyToID == quote.entryID })?.researchReference }
-        let followsResearch = summaryOnly || Self.isResearchFollowUp(user.text)
+        let followsResearch = summaryOnly ? TravelContext.refersToArticle(user.text) : Self.isResearchFollowUp(user.text)
         let previous = user.researchReference ?? quotedReference ?? (followsResearch ? recentReply?.researchReference : nil)
         guard url != nil || previous != nil else { return nil }
         guard foreground, isAdmitted(), !Task.isCancelled else { throw CancellationError() }
