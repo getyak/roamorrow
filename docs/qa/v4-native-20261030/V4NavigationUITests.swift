@@ -255,7 +255,10 @@ final class V4NavigationUITests: XCTestCase {
         XCTAssertFalse(scope.exists)
         dismissKeyboard()
         XCTAssertTrue(tab("now").isSelected)
+        let latest = app.buttons["companion.stream.latest"].firstMatch
+        XCTAssertTrue(latest.waitForExistence(timeout: 10))
         XCTAssertTrue(waitForHistoricalSource(), "Returning from the map must restore the historical source rather than the newest message")
+        XCTAssertFalse(latest.frame.intersects(source.frame), "The Return to Latest control must leave the restored source unobstructed")
         capture("v4-original-reading-restored")
 
         // Restore only the favorite introduced by this case. The fixture never
