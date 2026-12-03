@@ -26,7 +26,7 @@ struct CompanionNearbyLocationRequestCard: View {
                 Text(request.notice ?? status)
                     .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
                     .fixedSize(horizontal: false, vertical: true)
-                if request.state.isPending { actions }
+                if request.state.isPending && !showsSharedPosition { actions }
             }
             .padding(14)
         }
@@ -84,7 +84,14 @@ struct CompanionNearbyLocationRequestCard: View {
             .buttonStyle(.borderless)
     }
 
+    private var showsSharedPosition: Bool {
+        preview != nil && (request.state == .consent || request.state == .completed)
+    }
+
     private var status: String {
+        if showsSharedPosition {
+            return companionText("companion.nearby.positionUsed", "已提供位置用于这次查询。")
+        }
         switch request.state {
         case .consent:
             let purpose = companionText("companion.nearby.requestPurpose",
