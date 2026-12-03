@@ -11,7 +11,7 @@ import Security
 public final class DeviceIdentityService {
     public static let shared = DeviceIdentityService()
 
-    private let keychainService = "com.solocompass.device"
+    private let keychainService = KeychainStore.scopedService("com.solocompass.device")
     private let keychainAccount = "device-id"
 
     /// Keychain account under which the Supabase anonymous userId is stored (US-030).
