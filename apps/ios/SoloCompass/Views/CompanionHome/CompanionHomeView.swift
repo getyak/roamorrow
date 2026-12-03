@@ -595,7 +595,8 @@ struct CompanionHomeView: View {
     private func refreshWorkspace() async {
         guard store.isTranscriptAccountCurrent else { return }
         await workspace.refresh {
-            CompanionWorkspaceTurn.snapshot(store.entries) { id in
+            guard store.canPublishWorkspace else { return nil }
+            return CompanionWorkspaceTurn.snapshot(store.entries) { id in
                 guard let place = experiences.getExperience(id: id), let location = place.coordinate else { return nil }
                 return CompanionWorkspacePlace(id: id, name: place.title,
                     latitude: location.latitude, longitude: location.longitude)

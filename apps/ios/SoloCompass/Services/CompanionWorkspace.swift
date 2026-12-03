@@ -140,7 +140,7 @@ final class CompanionWorkspace {
         if enabled { status = .ready }
     }
 
-    func refresh(localTurns: () -> [CompanionWorkspaceTurn]) async {
+    func refresh(localTurns: () -> [CompanionWorkspaceTurn]?) async {
         guard canUseAccount, !isWorking else { return }
         isWorking = true
         defer { isWorking = false }

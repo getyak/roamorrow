@@ -372,6 +372,10 @@ final class EmailAccountServiceTests: XCTestCase {
         XCTAssertNil(requests.first?.turns)
         XCTAssertEqual(workspace.turns, [turn])
         workspace.setUpload(true)
+        await workspace.refresh { nil }
+        XCTAssertNil(requests.last?.turns)
+        XCTAssertEqual(workspace.turns, [turn])
+
         await workspace.refresh { [turn] }
         XCTAssertEqual(requests.last?.generation, cloudGeneration)
         XCTAssertEqual(requests.last?.turns, [turn])
@@ -380,7 +384,7 @@ final class EmailAccountServiceTests: XCTestCase {
         await account.signOut()
         XCTAssertTrue(workspace.turns.isEmpty)
         await workspace.refresh { XCTFail("Signed-out workspace inspected local messages"); return [] }
-        XCTAssertEqual(requests.count, 2)
+        XCTAssertEqual(requests.count, 3)
     }
 
     func testWorkspaceRemoteEraseRevokesStoredUploadConsent() async throws {

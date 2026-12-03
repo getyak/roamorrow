@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 /// The personal hub: identity, travel archive, people, then preferences.

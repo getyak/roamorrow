@@ -60,6 +60,13 @@ final class CompanionHomeStore: AgentExecutionJournal {
 
     var isTranscriptAccountCurrent: Bool { isCurrentAccount() }
 
+    var canPublishWorkspace: Bool {
+        // A missing or damaged device transcript is not an instruction to
+        // replace the account's good copy with a recovery transcript.
+        isTranscriptAccountCurrent && url == originalURL && !storageBlocked &&
+            FileManager.default.fileExists(atPath: originalURL.path)
+    }
+
     @ObservationIgnored private var transcribeAudio: (@MainActor (CompanionMediaAttachment) async throws -> String)?
     @ObservationIgnored private var agent: (any CompanionHomeResponding)?
     @ObservationIgnored private var forgetResearch: (() throws -> Void)?
