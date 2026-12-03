@@ -270,17 +270,19 @@ final class V4NavigationUITests: XCTestCase {
         let returnSource = app.buttons["map.workspace.source.return"]
         XCTAssertTrue(returnSource.waitForExistence(timeout: 10))
         XCTAssertTrue(tab("nearby").isSelected)
+        XCTAssertTrue(app.buttons["map.workspace.mode.nearby"].isSelected)
         XCTAssertTrue(ask.waitForExistence(timeout: 5))
 
         // Restore only the favorite introduced by this case. The fixture never
         // authorizes changing an already-saved place in a developer profile.
         if !wasSaved {
             savedMode.tap()
-            XCTAssertTrue(savedPlace.waitForExistence(timeout: 5))
-            savedPlace.tap()
+            XCTAssertTrue(savedMode.isSelected)
+            // Saved restores the detail selected earlier in this test.
             XCTAssertTrue(save.waitForExistence(timeout: 5))
             XCTAssertTrue(save.isSelected)
             save.tap()
+            XCTAssertTrue(save.waitForNonExistence(timeout: 10))
             XCTAssertFalse(savedPlace.exists)
             capture("v4-final-unsave-clears-selection")
         }
