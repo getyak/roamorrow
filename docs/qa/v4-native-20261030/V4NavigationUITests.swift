@@ -215,14 +215,16 @@ final class V4NavigationUITests: XCTestCase {
         let placeID = "exp_cmi_bookstore_work"
         let sourceID = "40000000-0000-0000-0000-000000000005"
         let source = app.buttons["companion.message.map.\(sourceID).\(placeID)"]
+        let stream = app.scrollViews["companion.stream"]
         func waitForHistoricalSource() -> Bool {
-            let visible = XCTNSPredicateExpectation(
-                predicate: NSPredicate { _, _ in source.exists && source.isHittable },
-                object: source
-            )
+            let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                guard source.exists, stream.exists else { return false }
+                let sourceFrame = source.frame
+                let viewport = stream.frame.intersection(self.app.frame)
+                return !sourceFrame.isEmpty && !viewport.isEmpty && viewport.contains(sourceFrame)
+            }, object: source)
             return XCTWaiter.wait(for: [visible], timeout: 20) == .completed
         }
-        let stream = app.scrollViews["companion.stream"]
         for _ in 0..<8 {
             if source.exists && source.isHittable { break }
             stream.swipeDown()
@@ -255,23 +257,33 @@ final class V4NavigationUITests: XCTestCase {
         XCTAssertFalse(scope.exists)
         dismissKeyboard()
         XCTAssertTrue(tab("now").isSelected)
-        let latest = app.buttons["companion.stream.latest"].firstMatch
-        XCTAssertTrue(latest.waitForExistence(timeout: 10))
         XCTAssertTrue(waitForHistoricalSource(), "Returning from the map must restore the historical source rather than the newest message")
-        XCTAssertFalse(latest.frame.intersects(source.frame), "The Return to Latest control must leave the restored source unobstructed")
         capture("v4-original-reading-restored")
+
+        // Check the real touch route: XCTest's isHittable probes the retained
+        // map hierarchy even when the exact source is visibly in the chat.
+        let sourceFrame = source.frame
+        let appFrame = app.frame
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+            dx: sourceFrame.midX - appFrame.minX, dy: sourceFrame.midY - appFrame.minY
+        )).tap()
+        let returnSource = app.buttons["map.workspace.source.return"]
+        XCTAssertTrue(returnSource.waitForExistence(timeout: 10))
+        XCTAssertTrue(tab("nearby").isSelected)
+        XCTAssertTrue(ask.waitForExistence(timeout: 5))
 
         // Restore only the favorite introduced by this case. The fixture never
         // authorizes changing an already-saved place in a developer profile.
-        tab("nearby").tap()
         if !wasSaved {
+            savedMode.tap()
+            XCTAssertTrue(savedPlace.waitForExistence(timeout: 5))
+            savedPlace.tap()
             XCTAssertTrue(save.waitForExistence(timeout: 5))
             XCTAssertTrue(save.isSelected)
             save.tap()
             XCTAssertFalse(savedPlace.exists)
             capture("v4-final-unsave-clears-selection")
         }
-        let returnSource = app.buttons["map.workspace.source.return"]
         XCTAssertTrue(returnSource.waitForExistence(timeout: 5))
         returnSource.tap()
         XCTAssertTrue(waitForHistoricalSource(), "Returning from the map must restore the same historical source")
