@@ -194,7 +194,7 @@ fields. These routes do not replace the onboarding `/chat` or `/mcp` catalog.
 | Route                                                                                  | Behavior                                                                                                                           |
 | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `POST /v1/travel/public-source`                                                        | Anonymous, bounded public-source reading only; no account reads/writes or source credential forwarding.                            |
-| `GET /v1/travel/capabilities`                                                          | Verified caller's `source_read`, `account_plans`, `calendar_read`, `calendar_write` booleans.                                      |
+| `GET /v1/travel/capabilities`                                                          | Verified caller's `source_read`, `account_plans`, `calendar_read`, `calendar_write`, and `activity_booking` booleans.                                      |
 | `POST /v1/travel/source`                                                               | Verified caller's public-source reader.                                                                                            |
 | `POST /v1/travel/tools/call`                                                           | Dispatches `read_source` only; confirm/apply names are rejected.                                                                   |
 | `GET /v1/travel/plans`, `GET /v1/travel/plans/:id`                                     | Read the verified owner's versioned formal plans.                                                                                  |
@@ -215,6 +215,22 @@ authentication and reject missing database/provider capabilities. Travel request
 bodies are strict JSON with a 256 KiB cap; responses use `Cache-Control: no-store`.
 `harness.travel_workspaces` retains owner-scoped plans, proposals, receipts and
 bindings with transaction/version checks and row-level security.
+
+### Activity booking approvals
+
+Activity booking requires a host-configured, account-scoped provider. The
+authenticated `POST /v1/travel/bookings/preview` returns the provider's exact
+activity, date, headcount, currency, amount in minor units, and cancellation policy.
+The user approves those terms through `POST /v1/travel/bookings/confirm` with
+the proposal ID and digest. The model tool endpoint has no charge operation.
+
+The host rechecks the quote before submitting. The provider must also compare
+the approved version atomically and deduplicate the durable operation ID.
+A changed quote needs a new preview and approval. A lost response keeps an
+uncertain receipt that can be checked at
+`GET /v1/travel/bookings/operations/:id` without submitting a second charge.
+The host reports success after the provider readback matches the approved
+price and identifies both an order and a payment.
 
 ### Coordinating two primary Google calendars
 

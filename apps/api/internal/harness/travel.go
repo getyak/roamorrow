@@ -18,6 +18,7 @@ func (s *Server) registerTravel(r *gin.Engine) {
 	var service *travel.Service
 	if store, ok := s.store.(*PostgresStore); ok && store != nil {
 		service = travel.NewService(travel.NewPostgresStore(store.db))
+		service.SetBookingProvider(s.cfg.BookingProvider)
 		if s.google != nil && s.crypto != nil {
 			service.SetCalendarProvider(travel.NewGoogleCalendarProvider(func(ctx context.Context, owner string, write bool) (travel.CalendarCredential, error) {
 				scope := ScopeCalendarReadonly
@@ -94,6 +95,7 @@ func (s *Server) registerTravel(r *gin.Engine) {
 	}
 	for _, route := range []struct{ method, path string }{
 		{"GET", "/capabilities"}, {"POST", "/source"}, {"POST", "/tools/call"},
+		{"POST", "/bookings/preview"}, {"POST", "/bookings/confirm"}, {"GET", "/bookings/operations/:id"},
 		{"POST", "/plans/preview-user-edit"}, {"POST", "/plans/preview"}, {"POST", "/proposals/confirm"}, {"GET", "/plans"}, {"GET", "/plans/:id"},
 		{"POST", "/calendar/bindings/preview-delete"}, {"POST", "/calendar/list"}, {"POST", "/calendar/availability"}, {"GET", "/calendar/availability-revision"},
 		{"POST", "/calendar/preview"}, {"POST", "/calendar/confirm"}, {"GET", "/calendar/bindings"},

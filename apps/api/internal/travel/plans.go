@@ -141,6 +141,8 @@ type AccountState struct {
 	Operations          map[string]Operation         `json:"operations"`
 	Keys                map[string]IdempotencyRecord `json:"keys"`
 	Bindings            map[string]CalendarBinding   `json:"bindings"`
+	BookingProposals    map[string]BookingProposal   `json:"bookingProposals,omitempty"`
+	BookingOperations   map[string]BookingOperation  `json:"bookingOperations,omitempty"`
 }
 
 func (a *AccountState) initialize() {
@@ -164,6 +166,12 @@ func (a *AccountState) initialize() {
 	}
 	if a.Bindings == nil {
 		a.Bindings = map[string]CalendarBinding{}
+	}
+	if a.BookingProposals == nil {
+		a.BookingProposals = map[string]BookingProposal{}
+	}
+	if a.BookingOperations == nil {
+		a.BookingOperations = map[string]BookingOperation{}
 	}
 	// Old JSON has no generation counters. Retained creation claims reserve
 	// their legacy identity even after the binding was successfully deleted.
@@ -201,6 +209,7 @@ type Service struct {
 	store                  Store
 	now                    func() time.Time
 	calendar               CalendarProvider
+	booking                BookingProvider
 	checkCoordinationGrant func(context.Context, string, string) error
 }
 

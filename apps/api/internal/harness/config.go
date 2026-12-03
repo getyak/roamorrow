@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/getyak/solo-compass/api/internal/travel"
 )
 
 const (
@@ -54,6 +56,8 @@ type Config struct {
 	RatePerMin           int
 	MaxConcurrentUser    int
 	MaxConcurrentTotal   int
+	// Activity booking stays disabled unless the host installs an account-scoped provider.
+	BookingProvider travel.BookingProvider
 
 	DailyBriefEnabled     bool
 	DailyBriefOverpassURL string
