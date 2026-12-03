@@ -221,6 +221,8 @@ bindings with transaction/version checks and row-level security.
 Activity booking requires a host-configured, account-scoped provider. The
 authenticated `POST /v1/travel/bookings/preview` returns the provider's exact
 activity, date, headcount, currency, amount in minor units, and cancellation policy.
+The host persists one `intentId` for the original booking request and reuses it
+across quote refresh and recovery.
 The user approves those terms through `POST /v1/travel/bookings/confirm` with
 the proposal ID and digest. The model tool endpoint has no charge operation.
 
@@ -229,8 +231,10 @@ the approved version atomically and deduplicate the durable operation ID.
 A changed quote needs a new preview and approval. A lost response keeps an
 uncertain receipt that can be checked at
 `GET /v1/travel/bookings/operations/:id` without submitting a second charge.
-The host reports success after the provider readback matches the approved
-price and identifies both an order and a payment.
+The host reports success after readback matches its operation ID and the approved
+price, with a confirmed order and a settled payment. Competing proposals are
+fenced while a purchase is unresolved. Owner invalidation shares the same lock
+as provider dispatch.
 
 ### Coordinating two primary Google calendars
 

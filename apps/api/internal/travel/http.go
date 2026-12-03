@@ -58,6 +58,10 @@ func travelError(w http.ResponseWriter, err error) {
 		status, code = 409, "proposal_expired"
 	case errors.Is(err, ErrQuoteChanged):
 		status, code = 409, "quote_changed"
+	case errors.Is(err, ErrBookingIntentInUse):
+		status, code = 409, "booking_intent_in_use"
+	case errors.Is(err, ErrBookingNotDispatched):
+		status, code = 409, "booking_not_dispatched"
 	case errors.Is(err, ErrLockedField):
 		status, code = 409, "locked_field"
 	case errors.Is(err, ErrUncertain):
@@ -81,7 +85,7 @@ func (h *HTTP) ServeOwner(w http.ResponseWriter, r *http.Request, owner string) 
 			writeCalendar = h.service.calendar.CheckAccess(r.Context(), owner, true) == nil
 		}
 		travelJSON(w, 200, map[string]bool{"source_read": h.sources != nil, "account_plans": h.service != nil, "calendar_read": readCalendar, "calendar_write": writeCalendar,
-			"activity_booking": h.service != nil && h.service.booking != nil})
+			"activity_booking": h.service != nil && h.service.booking != nil && h.service.bookingGuard != nil})
 		return
 	}
 	if r.Method == http.MethodPost && path == "/tools/call" {

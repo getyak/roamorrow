@@ -15,14 +15,22 @@ import (
 type testBookingProvider struct {
 	quote       BookingQuote
 	nextQuote   *BookingQuote
+	onQuote     func()
 	bookings    map[string]BookingReceipt
 	submissions int
 	loseReply   bool
 	hideReceipt bool
 }
 
-func (p *testBookingProvider) Quote(context.Context, string, BookingRequest) (BookingQuote, error) {
-	return p.quote, nil
+func allowTestBooking(_ context.Context, _ string, action func() error) error { return action() }
+
+func (p *testBookingProvider) Quote(_ context.Context, _ string, request BookingRequest) (BookingQuote, error) {
+	if p.onQuote != nil {
+		p.onQuote()
+	}
+	quote := p.quote
+	quote.Request.IntentID = request.IntentID
+	return quote, nil
 }
 
 func (p *testBookingProvider) Book(_ context.Context, owner string, approved BookingQuote, operationID string) (BookingReceipt, error) {
@@ -33,15 +41,18 @@ func (p *testBookingProvider) Book(_ context.Context, owner string, approved Boo
 	if p.nextQuote != nil {
 		p.quote, p.nextQuote = *p.nextQuote, nil
 	}
-	if approved != p.quote {
+	current := p.quote
+	current.Request.IntentID = approved.Request.IntentID
+	if approved != current {
 		return BookingReceipt{}, ErrQuoteChanged
 	}
 	if previous, exists := p.bookings[operationID]; exists {
 		return previous, nil
 	}
 	receipt := BookingReceipt{
-		QuoteID: approved.ID, QuoteVersion: approved.Version, OrderID: "fixture-order",
-		PaymentID: "fixture-payment", Currency: approved.Currency, AmountMinor: approved.AmountMinor,
+		OperationID: operationID, QuoteID: approved.ID, QuoteVersion: approved.Version, OrderID: "order_" + operationID,
+		PaymentID: "payment_" + operationID, OrderState: "confirmed", PaymentState: "settled",
+		Currency: approved.Currency, AmountMinor: approved.AmountMinor,
 	}
 	p.bookings[operationID] = receipt
 	if p.loseReply {
@@ -53,13 +64,13 @@ func (p *testBookingProvider) Book(_ context.Context, owner string, approved Boo
 func TestBookingRejectsPriceDriftAtProviderAdmission(t *testing.T) {
 	ctx := context.Background()
 	s, _ := testService()
-	request := BookingRequest{ActivityID: "fixture-museum", StartsAt: s.now().Add(48 * time.Hour), Guests: 2}
+	request := BookingRequest{IntentID: "fixture-intent", ActivityID: "fixture-museum", StartsAt: s.now().Add(48 * time.Hour), Guests: 2}
 	quote := BookingQuote{ID: "museum-quote", Version: "v1", Request: request, Title: "Workshop",
 		AmountMinor: 5000, Currency: "CNY", Cancellation: "Refund until the prior day", ExpiresAt: s.now().Add(time.Minute)}
 	revised := quote
 	revised.Version, revised.AmountMinor = "v2", 7000
 	provider := &testBookingProvider{quote: quote, nextQuote: &revised, bookings: map[string]BookingReceipt{}}
-	s.SetBookingProvider(provider)
+	s.SetBookingProvider(provider, allowTestBooking)
 	preview, err := s.PreviewBooking(ctx, "owner", request, "preview")
 	if err != nil {
 		t.Fatal(err)
@@ -89,12 +100,12 @@ func (p *testBookingProvider) ReadBooking(_ context.Context, owner, operationID 
 
 func TestBookingHTTPDoesNotExposeConfirmationToModelsAndRecoversAReceipt(t *testing.T) {
 	s, _ := testService()
-	input := BookingRequest{ActivityID: "fixture-workshop", StartsAt: s.now().Add(48 * time.Hour), Guests: 2}
+	input := BookingRequest{IntentID: "fixture-intent", ActivityID: "fixture-workshop", StartsAt: s.now().Add(48 * time.Hour), Guests: 2}
 	provider := &testBookingProvider{quote: BookingQuote{
 		ID: "fixture-quote", Version: "r1", Request: input, Title: "Workshop", Currency: "CNY", AmountMinor: 8500,
 		Cancellation: "Refund before the start date", ExpiresAt: s.now().Add(time.Minute),
 	}, bookings: map[string]BookingReceipt{}, loseReply: true, hideReceipt: true}
-	s.SetBookingProvider(provider)
+	s.SetBookingProvider(provider, allowTestBooking)
 	handler := NewHTTP(s, nil)
 	call := func(method, path, owner string, body any) *httptest.ResponseRecorder {
 		t.Helper()
@@ -140,13 +151,13 @@ func TestBookingHTTPDoesNotExposeConfirmationToModelsAndRecoversAReceipt(t *test
 func TestBookingCase19BindsApprovalToFinalPriceAndReceipts(t *testing.T) {
 	ctx := context.Background()
 	s, _ := testService()
-	request := BookingRequest{ActivityID: "fixture-museum", StartsAt: s.now().Add(48 * time.Hour), Guests: 2}
+	request := BookingRequest{IntentID: "fixture-intent", ActivityID: "fixture-museum", StartsAt: s.now().Add(48 * time.Hour), Guests: 2}
 	provider := &testBookingProvider{quote: BookingQuote{
 		ID: "museum-weekend", Version: "v1", Request: request, Title: "Museum workshop",
 		AmountMinor: 5200, Currency: "CNY", Cancellation: "Full refund until the prior day",
 		ExpiresAt: s.now().Add(5 * time.Minute),
 	}, bookings: map[string]BookingReceipt{}, loseReply: true}
-	s.SetBookingProvider(provider)
+	s.SetBookingProvider(provider, allowTestBooking)
 
 	first, err := s.PreviewBooking(ctx, "owner", request, "first_quote")
 	if err != nil || first.Quote != provider.quote || first.Digest == "" || provider.submissions != 0 {
@@ -183,5 +194,95 @@ func TestBookingCase19BindsApprovalToFinalPriceAndReceipts(t *testing.T) {
 	replayed, err := s.ConfirmBooking(ctx, "owner", approval)
 	if err != nil || replayed.ID != result.ID || provider.submissions != 1 || len(provider.bookings) != 1 {
 		t.Fatalf("confirmation replay changed the order or charged again: %+v, %v", replayed, err)
+	}
+}
+
+func TestBookingUncertainIntentFencesCompetingQuotesAndRequiresExactSettledReceipt(t *testing.T) {
+	ctx := context.Background()
+	s, _ := testService()
+	request := BookingRequest{IntentID: "fixture-intent", ActivityID: "fixture-museum", StartsAt: s.now().Add(48 * time.Hour), Guests: 2}
+	provider := &testBookingProvider{quote: BookingQuote{
+		ID: "fixture-quote", Version: "v1", Request: request, Title: "Workshop", Currency: "CNY", AmountMinor: 8500,
+		Cancellation: "Refund before the start date", ExpiresAt: s.now().Add(time.Minute),
+	}, bookings: map[string]BookingReceipt{}, loseReply: true, hideReceipt: true}
+	s.SetBookingProvider(provider, allowTestBooking)
+	first, err := s.PreviewBooking(ctx, "owner", request, "first_quote")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.PreviewBooking(ctx, "owner", request, "competing_quote")
+	if err != nil || second.ID == first.ID {
+		t.Fatalf("expected a competing proposal: %v", err)
+	}
+	before, err := s.ConfirmBooking(ctx, "owner", ConfirmRequest{ProposalID: first.ID, Digest: first.Digest, IdempotencyKey: "first_confirmation"})
+	if !errors.Is(err, ErrUncertain) || before.State != "unknown" || provider.submissions != 1 {
+		t.Fatalf("expected one uncertain payment: %+v, %v", before, err)
+	}
+	provider.quote.Version, provider.quote.AmountMinor = "v2", 9999
+	fresh, err := s.PreviewBooking(ctx, "owner", request, "fresh_quote")
+	if err != nil || fresh.ID != first.ID || fresh.OperationID != before.ID {
+		t.Fatalf("fresh preview skipped the outstanding operation: %+v, %v", fresh, err)
+	}
+	otherIntent := request
+	otherIntent.IntentID = "different-intent"
+	if _, err := s.PreviewBooking(ctx, "owner", otherIntent, "fresh_intent"); !errors.Is(err, ErrBookingIntentInUse) {
+		t.Fatalf("renaming an uncertain purchase bypassed the fence: %v", err)
+	}
+	_, err = s.ConfirmBooking(ctx, "owner", ConfirmRequest{ProposalID: second.ID, Digest: second.Digest, IdempotencyKey: "competing_confirmation"})
+	if !errors.Is(err, ErrBookingIntentInUse) || provider.submissions != 1 {
+		t.Fatalf("existing competing proposal bypassed the intent fence: %v", err)
+	}
+	provider.hideReceipt = false
+	settled := provider.bookings[before.ID]
+	for _, change := range []func(*BookingReceipt){
+		func(r *BookingReceipt) { r.OperationID = "unrelated-operation" },
+		func(r *BookingReceipt) { r.PaymentState = "pending" },
+		func(r *BookingReceipt) { r.OrderState = "pending" },
+	} {
+		wrong := settled
+		change(&wrong)
+		provider.bookings[before.ID] = wrong
+		received, err := s.GetBookingOperation(ctx, "owner", before.ID)
+		if err != nil || received.State != "unknown" || received.Receipt != nil {
+			t.Fatalf("inexact receipt marked the purchase complete: %+v, %v", received, err)
+		}
+	}
+	provider.bookings[before.ID] = settled
+	result, err := s.GetBookingOperation(ctx, "owner", before.ID)
+	if err != nil || result.State != "succeeded" || provider.submissions != 1 {
+		t.Fatalf("independent receipt did not recover the singular purchase: %+v, %v", result, err)
+	}
+	provider.quote.Version, provider.quote.AmountMinor = "v1", 8500
+	if _, err := s.PreviewBooking(ctx, "owner", otherIntent, "replayed_provider_quote"); !errors.Is(err, ErrBookingIntentInUse) {
+		t.Fatalf("a new intent could reuse an already settled provider quote: %v", err)
+	}
+}
+
+func TestBookingOwnerInvalidationAfterQuotePreventsDispatch(t *testing.T) {
+	ctx := context.Background()
+	s, _ := testService()
+	request := BookingRequest{IntentID: "fixture-intent", ActivityID: "fixture-museum", StartsAt: s.now().Add(48 * time.Hour), Guests: 2}
+	provider := &testBookingProvider{quote: BookingQuote{
+		ID: "fixture-quote", Version: "v1", Request: request, Title: "Workshop", Currency: "CNY", AmountMinor: 8500,
+		Cancellation: "Refund before the start date", ExpiresAt: s.now().Add(time.Minute),
+	}, bookings: map[string]BookingReceipt{}}
+	deleted := false
+	s.SetBookingProvider(provider, func(_ context.Context, _ string, action func() error) error {
+		if deleted {
+			return ErrPermissionRequired
+		}
+		return action()
+	})
+	preview, err := s.PreviewBooking(ctx, "owner", request, "preview")
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider.onQuote = func() { deleted = true }
+	op, err := s.ConfirmBooking(ctx, "owner", ConfirmRequest{ProposalID: preview.ID, Digest: preview.Digest, IdempotencyKey: "confirm"})
+	if !errors.Is(err, ErrBookingNotDispatched) || op.State != "not_dispatched" || provider.submissions != 0 {
+		t.Fatalf("operation crossed owner invalidation: %+v, %v", op, err)
+	}
+	if _, err := s.GetBookingOperation(ctx, "owner", op.ID); !errors.Is(err, ErrPermissionRequired) {
+		t.Fatalf("deleted owner retained receipt access: %v", err)
 	}
 }

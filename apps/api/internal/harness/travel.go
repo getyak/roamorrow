@@ -3,6 +3,7 @@ package harness
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"github.com/getyak/solo-compass/api/internal/travel"
 	"github.com/gin-gonic/gin"
@@ -18,7 +19,18 @@ func (s *Server) registerTravel(r *gin.Engine) {
 	var service *travel.Service
 	if store, ok := s.store.(*PostgresStore); ok && store != nil {
 		service = travel.NewService(travel.NewPostgresStore(store.db))
-		service.SetBookingProvider(s.cfg.BookingProvider)
+		service.SetBookingProvider(s.cfg.BookingProvider, func(ctx context.Context, owner string, action func() error) error {
+			return store.withOwnerLock(ctx, owner, func(tx *sql.Tx, _ int64) error {
+				var deleting bool
+				if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM harness.account_deletion_requests WHERE user_id=$1)`, owner).Scan(&deleting); err != nil {
+					return err
+				}
+				if deleting {
+					return travel.ErrPermissionRequired
+				}
+				return action()
+			})
+		})
 		if s.google != nil && s.crypto != nil {
 			service.SetCalendarProvider(travel.NewGoogleCalendarProvider(func(ctx context.Context, owner string, write bool) (travel.CalendarCredential, error) {
 				scope := ScopeCalendarReadonly

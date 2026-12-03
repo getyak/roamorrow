@@ -210,6 +210,7 @@ type Service struct {
 	now                    func() time.Time
 	calendar               CalendarProvider
 	booking                BookingProvider
+	bookingGuard           BookingOwnerGuard
 	checkCoordinationGrant func(context.Context, string, string) error
 }
 
