@@ -295,6 +295,14 @@ import Foundation
         precondition(TravelContext.requestsSourceSummary("帮我总结这篇文章。"))
         precondition(TravelContext.requestsSourceSummary("Summarize this article about planning a trip."))
         precondition(TravelContext.requestsSourceSummary("https://example.test/route。概括这篇文章。"))
+        guard TravelContext.requestsSourceSummary("这篇文章主要讲了什么？https://example.test/route"),
+              TravelContext.requestsSourceSummary("Give me the gist of this article"),
+              TravelContext.requestsSourceSummary("帮我看看这页 https://example.test/route") else {
+            print("FAIL case 35 a read-only article request enters the trip planning flow")
+            exit(1)
+        }
+        precondition(!TravelContext.requestsSourceSummary("https://example.test/route"))
+        precondition(!TravelContext.requestsSourceSummary("Use this travel guide to plan a two-day Kyoto itinerary. https://example.test/route"))
         precondition(!TravelContext.requestsSourceSummary("https://example.test/summary 请规划京都一日游"))
         precondition(!TravelContext.requestsSourceSummary("总结文章并规划一天路线"))
         precondition(!TravelContext.requestsSourceSummary("Summarize this guide and plan a day in Kyoto."))
@@ -375,6 +383,12 @@ import Foundation
         let elapsedOutcome = try await exhausted.respond(taskID: elapsedArticle.id)
         precondition(elapsedOutcome.state == "paused" && elapsedOutcome.pauseReason == "budget_exhausted")
         print("PASS case 35 an expired persisted deadline allows no new execution")
+        let secondRequestID = UUID()
+        let freshArticle = try afterCrash.start(messageID: secondRequestID, url: elapsedArticle.url, context: summaryContext)
+        precondition(freshArticle.id == secondRequestID && freshArticle.evidenceReplyDeadline == nil)
+        let sameRequest = try afterCrash.start(messageID: secondRequestID, url: elapsedArticle.url, context: summaryContext)
+        precondition(sameRequest.id == freshArticle.id)
+        print("PASS case 35 a new user message starts a fresh summary budget")
 
         let blockedArticle = try workspace.start(messageID: UUID(), url: articleURL + "-blocked", context: summaryContext)
         let noBody = "当前无法读取文章正文。"

@@ -100,12 +100,16 @@ struct TravelContext: Codable, Equatable, Sendable {
     var sourceSummaryOnly: Bool?
 
     static func requestsSourceSummary(_ userText: String) -> Bool {
-        let text = userText.replacingOccurrences(of: #"(?i)https?://[^\s。，；！？]+"#, with: " ", options: .regularExpression)
-            .lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        let summary = #"\b(?:summari[sz](?:e|ing)|summary|tl;?dr|key takeaways)\b|总结|摘要|概括|要約|まとめ"#
-        let extraAction = #"(?:(?:^|\b(?:and|then|also)\s+)(?:(?:please|help me)\s+)?(?:plan|draft|book|schedule|save|send|search|verify)\b)|(?:(?:^|并且?|同时|然后|再|顺便)\s*(?:请|帮我)*(?:规划|制定|安排|生成|预约|保存|发送|搜索|核实))"#
-        return text.range(of: summary, options: .regularExpression) != nil
-            && text.range(of: extraAction, options: .regularExpression) == nil
+        let addressPattern = #"(?i)https?://[^\s。，；！？]+"#
+        let text = userText.replacingOccurrences(of: addressPattern, with: " ", options: .regularExpression)
+            .lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        let summary = #"\b(?:summari[sz](?:e|ing)|summary|gist|tl;?dr|key takeaways)\b|总结|摘要|概括|(?:主要)?(?:说|讲)(?:的|了)?什么|要約|まとめ"#
+        let actions = #"(?:(?:^|\b(?:and|then|also)\s+)(?:(?:please|help me|can you|could you)\s+)?(?:plan|draft|book|schedule|save|send|search|verify)\b)|(?:^use\s+.{1,100}\s+to\s+(?:plan|draft|make|create)\b)|(?:(?:^|并且?|同时|然后|再|顺便|[，。；])\s*(?:请|帮我)*(?:规划|制定|安排|生成|预约|保存|发送|搜索|核实))|(?:做成|改成|生成|规划|安排).{0,18}(?:行程|路线|旅行)"#
+        guard text.range(of: actions, options: .regularExpression) == nil else { return false }
+        if text.range(of: summary, options: .regularExpression) != nil { return true }
+        // A bare link keeps the existing link-to-trip entry. A question accompanying
+        // a link stays scoped to the source unless the user requests another action.
+        return !text.isEmpty && userText.range(of: addressPattern, options: .regularExpression) != nil
     }
 
     static func refersToArticle(_ userText: String) -> Bool {

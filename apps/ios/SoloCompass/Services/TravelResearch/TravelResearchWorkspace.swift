@@ -104,7 +104,8 @@ final class TravelResearchWorkspace {
     func start(messageID: UUID, url: String, context: TravelContext) throws -> TravelResearchTask {
         if let existing = tasks.first(where: { $0.messageID == messageID || $0.activeMessageID == messageID || ($0.linkInputAliases ?? []).contains(messageID) }) { return existing }
         if let existing = tasks.first(where: {
-            $0.url == url && $0.context.message == context.message && $0.context.selectedArea == context.selectedArea
+            context.sourceSummaryOnly != true && $0.context.sourceSummaryOnly != true
+                && $0.url == url && $0.context.message == context.message && $0.context.selectedArea == context.selectedArea
                 && $0.context.authorizedLocation == context.authorizedLocation
                 && (ISO8601DateFormatter().date(from: $0.context.capturedAt)?.timeIntervalSinceNow ?? -1000) > -900
         }) {
