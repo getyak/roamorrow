@@ -1463,8 +1463,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
         guard let agent else {
             entries[index].status = .failed
             activity = .failed(id)
-            notice = Notice(message: companionText("companion.service_unavailable", "暂时无法回应，原话已保留，可以稍后重试。"),
-                            replyID: id)
+            notice = Notice(message: NSLocalizedString("companion.service_unavailable",
+                value: "暂时无法回应，原话已保留，可以稍后重试。", comment: "Continuous travel companion"), replyID: id)
             persist()
             return
         }
@@ -1562,8 +1562,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
             } else {
                 result = nil
                 if errorMessage == nil {
-                    notice = Notice(message: companionText("companion.response_failed", "这次没有完成，原话已保留，可以重试。"),
-                                    replyID: id)
+                    notice = Notice(message: NSLocalizedString("companion.response_failed",
+                        value: "这次没有完成，原话已保留，可以重试。", comment: "Continuous travel companion"), replyID: id)
                 }
             }
         }
