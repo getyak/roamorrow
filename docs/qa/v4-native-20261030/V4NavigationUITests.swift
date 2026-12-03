@@ -270,7 +270,8 @@ final class V4NavigationUITests: XCTestCase {
         let returnSource = app.buttons["map.workspace.source.return"]
         XCTAssertTrue(returnSource.waitForExistence(timeout: 10))
         XCTAssertTrue(tab("nearby").isSelected)
-        XCTAssertTrue(app.buttons["map.workspace.mode.nearby"].isSelected)
+        let nearbyMode = app.buttons["map.workspace.mode.nearby"]
+        XCTAssertTrue(nearbyMode.isSelected)
         XCTAssertTrue(ask.waitForExistence(timeout: 5))
 
         // Restore only the favorite introduced by this case. The fixture never
@@ -282,7 +283,18 @@ final class V4NavigationUITests: XCTestCase {
             XCTAssertTrue(save.waitForExistence(timeout: 5))
             XCTAssertTrue(save.isSelected)
             save.tap()
-            XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+            let unfavorited = XCTNSPredicateExpectation(
+                predicate: NSPredicate { _, _ in !save.exists || !save.isSelected }, object: save
+            )
+            XCTAssertEqual(XCTWaiter.wait(for: [unfavorited], timeout: 10), .completed)
+
+            // Reopen the saved collection to check the persisted favorite state.
+            nearbyMode.tap()
+            XCTAssertTrue(nearbyMode.isSelected)
+            savedMode.tap()
+            XCTAssertTrue(savedMode.isSelected)
+            let collection = app.descendants(matching: .any)["companion.nearby.candidates"].firstMatch
+            XCTAssertTrue(collection.waitForExistence(timeout: 10))
             XCTAssertFalse(savedPlace.exists)
             capture("v4-final-unsave-clears-selection")
         }
