@@ -194,7 +194,7 @@ func (s *Server) handleGoogleCallback(c *gin.Context) {
 	// lock the state's epoch must still be current, the epoch advances, the
 	// tokens are stored under the NEW epoch and other pending states are
 	// cancelled. A racing disconnect or a second callback makes this fail.
-	if len(rec.ExpectedGoogleAccount) != 0 {
+	if rec.ExpectedChatRun != "" || rec.ExpectedChatConversation != "" {
 		postgres, ok := s.store.(*PostgresStore)
 		if !ok || postgres.replaceRunConnection(c.Request.Context(), rec, st, s.now().UTC()) != nil {
 			return

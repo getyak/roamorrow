@@ -191,24 +191,24 @@ no account context reaches DeepSeek.
 use camelCase; capabilities and OAuth responses retain their explicitly named
 fields. These routes do not replace the onboarding `/chat` or `/mcp` catalog.
 
-| Route                                                                                  | Behavior                                                                                                                           |
-| -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /v1/travel/public-source`                                                        | Anonymous, bounded public-source reading only; no account reads/writes or source credential forwarding.                            |
-| `GET /v1/travel/capabilities`                                                          | Verified caller's `source_read`, `account_plans`, `calendar_read`, `calendar_write` booleans.                                      |
-| `POST /v1/travel/source`                                                               | Verified caller's public-source reader.                                                                                            |
-| `POST /v1/travel/tools/call`                                                           | Dispatches `read_source` only; confirm/apply names are rejected.                                                                   |
-| `GET /v1/travel/plans`, `GET /v1/travel/plans/:id`                                     | Read the verified owner's versioned formal plans.                                                                                  |
-| `POST /v1/travel/plans/preview`, `POST /v1/travel/plans/preview-user-edit`             | Create immutable plan-change previews; the latter is the native user's explicit edit/unlock path, not a model tool.                |
-| `POST /v1/travel/proposals/confirm`                                                    | Confirm the exact owned proposal/digest/version and atomically retain the plan and receipt.                                        |
-| `GET /v1/travel/proposals/:id/operation`                                               | Recover the original receipt when a confirmation response was lost.                                                                |
-| `GET /v1/travel/operations`, `GET /v1/travel/operations/:id`                           | Read owned pending/recoverable operation summaries or a known operation.                                                           |
-| `POST /v1/travel/operations/:id/reconcile`                                             | Check the original operation's provider result without blindly creating it again.                                                  |
-| `POST /v1/travel/google/start`                                                         | Requires explicit `{calendarWrite:true}`; separately requests `calendar.events.owned` through the existing one-use OAuth flow.     |
+| Route                                                                                  | Behavior                                                                                                                                               |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST /v1/travel/public-source`                                                        | Anonymous, bounded public-source reading only; no account reads/writes or source credential forwarding.                                                |
+| `GET /v1/travel/capabilities`                                                          | Verified caller's `source_read`, `account_plans`, `calendar_read`, `calendar_write`, and `activity_booking` booleans.                                  |
+| `POST /v1/travel/source`                                                               | Verified caller's public-source reader.                                                                                                                |
+| `POST /v1/travel/tools/call`                                                           | Dispatches `read_source` only; confirm/apply names are rejected.                                                                                       |
+| `GET /v1/travel/plans`, `GET /v1/travel/plans/:id`                                     | Read the verified owner's versioned formal plans.                                                                                                      |
+| `POST /v1/travel/plans/preview`, `POST /v1/travel/plans/preview-user-edit`             | Create immutable plan-change previews; the latter is the native user's explicit edit/unlock path, not a model tool.                                    |
+| `POST /v1/travel/proposals/confirm`                                                    | Confirm the exact owned proposal/digest/version and atomically retain the plan and receipt.                                                            |
+| `GET /v1/travel/proposals/:id/operation`                                               | Recover the original receipt when a confirmation response was lost.                                                                                    |
+| `GET /v1/travel/operations`, `GET /v1/travel/operations/:id`                           | Read owned pending/recoverable operation summaries or a known operation.                                                                               |
+| `POST /v1/travel/operations/:id/reconcile`                                             | Check the original operation's provider result without blindly creating it again.                                                                      |
+| `POST /v1/travel/google/start`                                                         | Requires explicit `{calendarWrite:true}`; separately requests `calendar.events.owned` through the existing one-use OAuth flow.                         |
 | `POST /v1/travel/calendar/availability`                                                | Read the authorized primary calendar through Google FreeBusy. Returns merged busy intervals within the requested range and a host-only grant revision. |
-| `GET /v1/travel/calendar/availability-revision`                                        | Check the current availability grant before reusing busy intervals or delivering a reply based on them.                             |
-| `POST /v1/travel/calendar/list`                                                        | Read bounded primary-calendar event references and times with explicit partial coverage.                                            |
-| `POST /v1/travel/calendar/preview`, `POST /v1/travel/calendar/confirm`                 | Separately preview and confirm supported Google single-event changes, retaining per-item receipts.                                 |
-| `GET /v1/travel/calendar/bindings`, `POST /v1/travel/calendar/bindings/preview-delete` | Retain bindings after a draft is deleted and create a separate deletion preview; draft deletion does not delete an external event. |
+| `GET /v1/travel/calendar/availability-revision`                                        | Check the current availability grant before reusing busy intervals or delivering a reply based on them.                                                |
+| `POST /v1/travel/calendar/list`                                                        | Read bounded primary-calendar event references and times with explicit partial coverage.                                                               |
+| `POST /v1/travel/calendar/preview`, `POST /v1/travel/calendar/confirm`                 | Separately preview and confirm supported Google single-event changes, retaining per-item receipts.                                                     |
+| `GET /v1/travel/calendar/bindings`, `POST /v1/travel/calendar/bindings/preview-delete` | Retain bindings after a draft is deleted and create a separate deletion preview; draft deletion does not delete an external event.                     |
 
 Only `public-source` is anonymous. The other routes derive owner from verified
 authentication and reject missing database/provider capabilities. Travel request
@@ -216,14 +216,48 @@ bodies are strict JSON with a 256 KiB cap; responses use `Cache-Control: no-stor
 `harness.travel_workspaces` retains owner-scoped plans, proposals, receipts and
 bindings with transaction/version checks and row-level security.
 
+### Activity booking approvals
+
+Activity booking requires a host-configured, account-scoped provider. The
+authenticated `POST /v1/travel/bookings/preview` returns the provider's exact
+activity, date, headcount, currency, amount in minor units, and cancellation policy.
+The host persists one `intentId` for the original booking request and reuses it
+across quote refresh and recovery.
+The user approves those terms through `POST /v1/travel/bookings/confirm` with
+the proposal ID and digest. The model tool endpoint has no charge operation.
+
+The host rechecks the quote before submitting. The provider must also compare
+the approved version atomically and deduplicate the durable operation ID.
+A changed quote needs a new preview and approval. A lost response keeps an
+uncertain receipt that can be checked at
+`GET /v1/travel/bookings/operations/:id` without submitting a second charge.
+The host reports success after readback matches its operation ID and the approved
+price, with a confirmed order and a settled payment. Competing proposals are
+fenced while a purchase is unresolved. Owner invalidation shares the same lock
+as provider dispatch.
+
 ### Coordinating two primary Google calendars
 
 An authenticated host creates a request with `POST /v1/travel/calendar/coordination`.
 It supplies the selected peer's verified account ID, a fixed time range and an
 idempotency key. The returned coordination ID can be handed to that peer.
 `GET /v1/travel/calendar/coordination/:id` returns the request only to its two
-members. The host should show the range before asking each person to send
+members. Verified users can issue a time-limited, opaque address with
+`GET /v1/travel/calendar/coordination-address`. Creating a request with a
+`peerAddress` pins the recipient without copying account identity into the
+shared link. The host should show the range before asking each person to send
 `POST .../:id/share` with `{"shareBusy":true}`.
+
+The native Companion opens a draft from a request for common availability.
+Users explicitly share the invitation in the recipient's trusted conversation.
+Opening `solocompass://calendar-coordination/<id>` or pasting it into
+Companion only opens the authenticated status. The host retains the creation
+key in the originating account's Keychain until it reads back the request.
+An exact retry can recover a committed request after the address expires.
+
+`POST /v1/travel/calendar/coordination-connect` requests calendar read or write
+scopes as selected in the native interface. It retains existing selected
+Google scopes only while matching the original provider subject and epoch.
 
 Sharing authorizes a busy-only lookup of that member's primary calendar and
 revalidation of the chosen half hour before either booking. Individual busy
@@ -239,6 +273,27 @@ Use the existing owner-only receipt and reconcile routes for an uncertain
 write. Renewable availability can revalidate the original slot after an
 expired snapshot or connection change. An expired confirmation needs a new
 preview.
+
+### Checking one coordination from an Agent
+
+In a deployment with Google Calendar configured, set
+`HARNESS_CALENDAR_AGENT_ORIGIN` to the HTTPS origin that serves the Harness API
+to enable A2A status. A member can create a per-request
+connection from the native calendar sheet with
+`POST /v1/travel/calendar/coordination/:id/agent-connection` and
+`{"allowStatus":true}`. Enter the returned card URL and bearer code in the
+trusted AgentRoom connection. Each participant issues their own code. Keep
+it in the connection's credential field. A new connection rotates only
+that member's code. It expires in at most 30 minutes and can be revoked
+with `DELETE .../:id/agent-connection`. Ending the coordination revokes
+both codes.
+
+The connector is a read-only [A2A HTTP+JSON 1.0 endpoint](https://a2a-protocol.org/latest/specification/).
+It uses the verified request bound to the code, returns the common
+slot only while current sharing permits it, and describes the two booking
+receipts separately. In an approved AgentRoom task team the second Agent
+can receive the first Agent's projected result. Calendar approval stays
+with each participant in Roamorrow.
 
 The 14-tool research catalog belongs to the native foreground host: location
 lookup/routes use its read-only adapters and research/drafts use its encrypted

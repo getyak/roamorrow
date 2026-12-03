@@ -25,7 +25,7 @@ func googleFixture(t *testing.T, handler http.HandlerFunc) *GoogleCalendarProvid
 			return CalendarCredential{}, ErrPermissionRequired
 		}
 		return CalendarCredential{AccessToken: "test-token", GrantRevision: "17", CheckScope: func(context.Context) error { return nil }}, nil
-	})
+	}, nil)
 	p.baseURL = server.URL
 	p.client.Transport = server.Client().Transport
 	return p

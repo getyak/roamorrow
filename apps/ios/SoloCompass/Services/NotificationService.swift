@@ -36,6 +36,7 @@ public final class NotificationService {
 
     /// Companion consumes this ID and fetches the report using its current verified account.
     private(set) var pendingDailyBriefReportID: UUID?
+    var pendingCalendarCoordinationID: String?
 
     func takeDailyBriefReportID() -> UUID? {
         defer { pendingDailyBriefReportID = nil }
@@ -67,6 +68,10 @@ public final class NotificationService {
     /// false otherwise — handy for tests / telemetry.
     @discardableResult
     public func handleURL(_ url: URL) -> Bool {
+        if let id = CalendarCoordinationLink.requestID(url) {
+            pendingCalendarCoordinationID = id
+            return true
+        }
         guard url.scheme?.lowercased() == "solocompass" else { return false }
         // URL.host carries the first path segment for opaque-style URLs
         // (solocompass://experience/abc → host="experience", path="/abc").

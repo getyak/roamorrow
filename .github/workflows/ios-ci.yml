@@ -50,12 +50,9 @@ jobs:
     # Standard Intel pool: arm64 jobs repeatedly expired before acquisition
     # during GitHub's reported capacity shortage. Keep every native gate.
     runs-on: macos-26-intel
-    # Baseline SDK build + 2015 unit tests + native UI startup exceeded 30m.
-    # Keep all acceptance steps and their individual test timeouts enabled.
-    # Retain existing full gates plus long-history and profile accessibility UI.
-    # Allow the slower standard Intel image to initialize the simulator and
-    # finalize results; per-case timeouts and every UI gate remain enabled.
-    timeout-minutes: 75
+    # A cold build and the unit suite can take an hour on this runner.
+    # Keep time for the subsequent UI suites and their evidence uploads.
+    timeout-minutes: 105
     needs: [schema-parity]
 
     steps:
@@ -291,9 +288,9 @@ jobs:
           import json, sys
           from pathlib import Path
           result = json.loads(Path(sys.argv[1]).read_text())
-          assert result["passedTests"] == 3, result
+          assert result["passedTests"] == 6, result
           assert result["failedTests"] == 0 and result["skippedTests"] == 0, result
-          print("V4 native interaction acceptance: 3 passed, 0 failed, 0 skipped")
+          print("V4 native interaction acceptance: 6 passed, 0 failed, 0 skipped")
           PY
 
       - name: Seed long conversation and empty profile (CI-owned device)

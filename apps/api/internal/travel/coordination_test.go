@@ -225,7 +225,7 @@ func testCoordinationJourney(t *testing.T, store *PostgresStore, scenario string
 		return CalendarCredential{AccessToken: token, GrantRevision: revision, CheckScope: func(ctx context.Context) error {
 			return checkGrant(ctx, owner, revision)
 		}}, nil
-	})
+	}, nil)
 	provider.baseURL = server.URL
 	provider.client = server.Client()
 	newHTTP := func() *HTTP {

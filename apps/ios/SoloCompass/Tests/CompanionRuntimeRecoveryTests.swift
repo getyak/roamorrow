@@ -84,8 +84,7 @@ final class CompanionRuntimeRecoveryTests: XCTestCase {
         var syncEnabled = true
         let memory = AccountAgentMemoryStore(directory: url.deletingLastPathComponent())
         memory.configure(owner: { owner }, isEnabled: { _ in syncEnabled }) { _, _ in throw CancellationError() }
-        let scope = TravelScope(owner: owner.uuidString, generation: 1)
-        let store = CompanionHomeStore(url: url, memory: memory, scope: scope, currentScope: { scope })
+        let store = CompanionHomeStore(url: url, memory: memory, transcriptScope: .init(owner: owner))
         await store.send(text: "Find my earlier trip details")
         let input = try XCTUnwrap(store.entries.first)
         let turn = AgentTurnIdentity(session: store.agentSession, turnID: input.id)

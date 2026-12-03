@@ -1,6 +1,8 @@
 import Foundation
-import ActivityKit
 import Observation
+
+#if !targetEnvironment(macCatalyst)
+import ActivityKit
 import os
 
 /// Starts, updates, and ends the four SoloCompass Live Activities (US-026):
@@ -24,6 +26,7 @@ public final class LiveActivityService {
 
     /// The currently running activity, if any. Read-only to callers.
     public private(set) var current: Activity<SoloCompassActivityAttributes>?
+    var currentActivityID: String? { current?.id }
     /// Which scenario `current` represents (mirrors `current.attributes.kind`).
     public private(set) var currentKind: SoloCompassActivityAttributes.Kind?
     @ObservationIgnored private var companionActivityMonitor: Task<Void, Never>?
@@ -439,3 +442,49 @@ public final class LiveActivityService {
         await activity.update(.init(state: state, staleDate: nil))
     }
 }
+#else
+/// Mac Catalyst keeps the route and recording UI without system Live Activities.
+@MainActor
+@Observable
+public final class LiveActivityService {
+    public static let shared = LiveActivityService()
+    var currentActivityID: String? { nil }
+
+    private init() {}
+
+    /// Reports that a route Live Activity cannot start on Mac Catalyst.
+    @discardableResult
+    public func startRoute(routeTitle: String, nextStopName: String, nextStopMeta: String,
+                           etaText: String, currentStopIndex: Int, totalStops: Int) -> Bool { false }
+
+    /// Accepts route progress updates from the shared UI on Mac Catalyst.
+    public func updateRoute(nextStopName: String, nextStopMeta: String, etaText: String,
+                            currentStopIndex: Int, totalStops: Int) async {}
+
+    /// Reports that a departure countdown cannot start as a Live Activity on Mac Catalyst.
+    @discardableResult
+    public func startCountdown(groupTitle: String, meetPointName: String, departureDate: Date,
+                               memberInitials: [String], memberSummary: String) -> Bool { false }
+
+    /// Accepts recording start notifications without sampling for a Live Activity.
+    public func beginRecordingSession(locality: String, amplitudeProvider: @escaping @MainActor () -> Double) {}
+
+    /// Accepts recording end notifications from the shared UI on Mac Catalyst.
+    public func endRecordingSession() async {}
+
+    /// Reports that synthesis progress cannot start as a Live Activity on Mac Catalyst.
+    @discardableResult
+    public func startCompile(title: String, subtitle: String, progress: Double = -1) -> Bool { false }
+
+    /// Reports that the daily prompt cannot start as a Live Activity on Mac Catalyst.
+    @discardableResult
+    public func startDailyOmen(line: String, microTask: String = "", maxPerDay: Int = 1) -> Bool { false }
+
+    func synchronizeCompanionRoute(_ value: CompanionRouteProgress) async -> Bool { false }
+    func endCompanionRoute(contextID: String) async {}
+    func removeOrphanedCompanionRoutes(keeping contextID: String?) async {}
+
+    /// Accepts cleanup requests when Mac Catalyst has no active Live Activity.
+    public func end() async {}
+}
+#endif

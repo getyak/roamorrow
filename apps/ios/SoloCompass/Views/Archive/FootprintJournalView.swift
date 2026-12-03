@@ -980,6 +980,7 @@ struct FootprintJournalView: View {
                 Button(t("later")) { recorder.deferSetup(); dismiss() }
                     .buttonStyle(.borderless)
                     .frame(maxWidth: .infinity, minHeight: 44)
+                    .accessibilityIdentifier("footprints.setup.later")
             }
         }
     }

@@ -223,8 +223,20 @@ Deno.serve(async (req: Request) => {
 
 function synthesisMessages(body: RequestBody): { role: string; content: string }[] {
   const evidenceTags = new Set([
-    "amenity", "tourism", "leisure", "natural", "shop", "cuisine", "opening_hours",
-    "internet_access", "fee", "outdoor_seating", "fsq_rating", "fsq_price", "fsq_popularity", "addr",
+    "amenity",
+    "tourism",
+    "leisure",
+    "natural",
+    "shop",
+    "cuisine",
+    "opening_hours",
+    "internet_access",
+    "fee",
+    "outdoor_seating",
+    "fsq_rating",
+    "fsq_price",
+    "fsq_popularity",
+    "addr",
   ]);
   const places = body.pois.map((place, index) => ({
     osmId: index + 1,
