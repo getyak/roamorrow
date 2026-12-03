@@ -70,9 +70,10 @@ import MapKit
                  onAccepted: @escaping @MainActor (TravelResearchReference) async throws -> Void = { _ in }) async throws -> TravelResearchReference? {
         guard let user = entries.last(where: { $0.role == .user }), let aiService else { return nil }
         let url = Self.firstURL(user.text)
+        let summaryOnly = TravelContext.requestsSourceSummary(user.text)
         let recentReply = entries.dropLast().last(where: { $0.role == .companion })
         let quotedReference = user.quotedMessage.flatMap { quote in entries.first(where: { $0.id == quote.entryID })?.researchReference ?? entries.first(where: { $0.replyToID == quote.entryID })?.researchReference }
-        let followsResearch = Self.isResearchFollowUp(user.text)
+        let followsResearch = summaryOnly || Self.isResearchFollowUp(user.text)
         let previous = user.researchReference ?? quotedReference ?? (followsResearch ? recentReply?.researchReference : nil)
         guard url != nil || previous != nil else { return nil }
         guard foreground, isAdmitted(), !Task.isCancelled else { throw CancellationError() }
@@ -84,15 +85,17 @@ import MapKit
             return self.foreground && self.currentScope == scope && self.invocation == attempt && isAdmitted()
         }
         if let selected = user.researchReference, selected.scopeRef != scope.reference { throw TravelResearchError.scopeChanged }
-        var context = TravelContext(message: CompanionHomeAgent.messageContent(user), selectedArea: area?.name, authorizedLocation: nil,
+        var context = TravelContext(message: summaryOnly ? user.text : CompanionHomeAgent.messageContent(user),
+                                    selectedArea: summaryOnly ? nil : area?.name, authorizedLocation: nil,
                                     history: "",
-                                    areaLongitude: area?.longitude, areaLatitude: area?.latitude)
-        let hint = locationHint()
+                                    areaLongitude: summaryOnly ? nil : area?.longitude, areaLatitude: summaryOnly ? nil : area?.latitude,
+                                    sourceSummaryOnly: summaryOnly ? true : nil)
+        let hint = summaryOnly ? nil : locationHint()
         context.authorizedLocation = hint?.label
         context.authorizedAreaLongitude = hint?.longitude; context.authorizedAreaLatitude = hint?.latitude
         let previouslyUsedCalendar = previous.flatMap { workspace.task($0.taskID)?.usedCalendarContext } == true
-        let needsCalendar = previouslyUsedCalendar || ["日历", "calendar"].contains { user.text.lowercased().contains($0) }
-        let needsAccountActions = needsCalendar || ["采用", "正式行程", "保存行程", "adopt"].contains { user.text.lowercased().contains($0) }
+        let needsCalendar = !summaryOnly && (previouslyUsedCalendar || ["日历", "calendar"].contains { user.text.lowercased().contains($0) })
+        let needsAccountActions = !summaryOnly && (needsCalendar || ["采用", "正式行程", "保存行程", "adopt"].contains { user.text.lowercased().contains($0) })
         let capabilities: TravelJSON? = scope.isAccount && needsAccountActions ? try? await gateway.call("capabilities", isAdmitted: isCurrent) : nil
         guard isCurrent() else { throw CancellationError() }
         let modelCalendarConsent = scope.isAccount && needsCalendar ? (try? await calendarConsent()) == true : false
@@ -101,7 +104,11 @@ import MapKit
                                 "calendar_write": capabilities?["calendar_write"] == TravelJSON.bool(true) && modelCalendarConsent]
         guard isCurrent() else { throw CancellationError() }
         let task: TravelResearchTask; var followUp: String?
-        if let selected = user.researchReference, selected.scopeRef == scope.reference, let existing = workspace.task(selected.taskID) {
+        if summaryOnly {
+            let referencedURL = previous.flatMap { $0.scopeRef == scope.reference ? workspace.task($0.taskID)?.url : nil }
+            guard let sourceURL = url ?? referencedURL else { return nil }
+            task = try workspace.start(messageID: user.id, url: sourceURL, context: context)
+        } else if let selected = user.researchReference, selected.scopeRef == scope.reference, let existing = workspace.task(selected.taskID) {
             task = existing
             followUp = (existing.activeMessageID ?? existing.messageID) == user.id ? nil : context.message
         } else if let url {
@@ -127,6 +134,7 @@ import MapKit
         // replacing the task's frozen destination/map/location snapshot.
         try workspace.update(task.id) {
             $0.context.capabilities = context.capabilities
+            $0.context.sourceSummaryOnly = context.sourceSummaryOnly
             $0.context.history = ""
             if let admissionRevision { $0.calendarAvailabilityRevision = admissionRevision }
         }

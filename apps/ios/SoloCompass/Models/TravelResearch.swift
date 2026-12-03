@@ -97,6 +97,16 @@ struct TravelContext: Codable, Equatable, Sendable {
     var areaLatitude: Double?
     var authorizedAreaLongitude: Double?
     var authorizedAreaLatitude: Double?
+    var sourceSummaryOnly: Bool?
+
+    static func requestsSourceSummary(_ userText: String) -> Bool {
+        let text = userText.replacingOccurrences(of: #"(?i)https?://[^\s。，；！？]+"#, with: " ", options: .regularExpression)
+            .lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let summary = #"\b(?:summari[sz](?:e|ing)|summary|tl;?dr|key takeaways)\b|总结|摘要|概括|要約|まとめ"#
+        let extraAction = #"(?:(?:^|\b(?:and|then|also)\s+)(?:(?:please|help me)\s+)?(?:plan|draft|book|schedule|save|send|search|verify)\b)|(?:(?:^|并且?|同时|然后|再|顺便)\s*(?:请|帮我)*(?:规划|制定|安排|生成|预约|保存|发送|搜索|核实))"#
+        return text.range(of: summary, options: .regularExpression) != nil
+            && text.range(of: extraAction, options: .regularExpression) == nil
+    }
 }
 struct TravelDateScope: Codable, Equatable, Sendable {
     var kind: String

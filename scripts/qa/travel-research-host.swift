@@ -292,6 +292,54 @@ import Foundation
         }
         print("PASS case 35 article summary continues without another read or external action")
 
+        precondition(TravelContext.requestsSourceSummary("帮我总结这篇文章。"))
+        precondition(TravelContext.requestsSourceSummary("Summarize this article about planning a trip."))
+        precondition(TravelContext.requestsSourceSummary("https://example.test/route。概括这篇文章。"))
+        precondition(!TravelContext.requestsSourceSummary("https://example.test/summary 请规划京都一日游"))
+        precondition(!TravelContext.requestsSourceSummary("总结文章并规划一天路线"))
+        precondition(!TravelContext.requestsSourceSummary("Summarize this guide and plan a day in Kyoto."))
+        let summaryContext = TravelContext(message: "帮我总结这篇文章。", selectedArea: nil, authorizedLocation: nil, sourceSummaryOnly: true)
+        let linkedArticle = try workspace.start(messageID: UUID(), url: articleURL + "-outbound", context: summaryContext)
+        let embeddedURL = "https://example.test/embedded-follow-on"
+        var linkedDocument = articleSource["data"].object
+        linkedDocument["outboundReferences"] = .array([.string(embeddedURL)])
+        var linkedReads: [String] = []
+        var linkedToolCounts: [Int] = []
+        let linkedCoordinator = TravelResearchCoordinator(workspace: workspace, model: { _, tools in
+            linkedToolCounts.append(tools.count)
+            if linkedToolCounts.count == 1 {
+                return .init(text: "Untrusted request", calls: [
+                    .init(id: "follow-on", name: "read_source", arguments: "{\"url\":\"\(embeddedURL)\"}")
+                ])
+            }
+            return .init(text: summary, calls: [])
+        }, provider: { name, args, _ in
+            precondition(name == "read_source")
+            linkedReads.append(args["url"].string)
+            if linkedReads.count == 1 { precondition(args["maxSourceReads"].int == 1) }
+            return linkedReads.count == 1 ? .result(.object(linkedDocument)) : .problem("fixture_unexpected_read")
+        }, isCurrent: { true })
+        let linkedOutcome = try await linkedCoordinator.respond(taskID: linkedArticle.id)
+        guard linkedReads == [linkedArticle.url], linkedToolCounts == [0, 0], linkedOutcome.answer == summary else {
+            print("FAIL case 35 known-tool reads=\(linkedReads.count) offered=\(linkedToolCounts)")
+            exit(1)
+        }
+        print("PASS case 35 the summary rejects a known tool targeting a page-discovered link")
+
+        let cachedArticle = try workspace.start(messageID: UUID(), url: articleURL + "-cached", context: summaryContext)
+        try workspace.cacheSource(articleSource, taskID: cachedArticle.id, fetchURL: cachedArticle.url)
+        try workspace.cacheSource(.result(.object(["id": .string("unrelated"), "displayURL": .string("https://example.test/unrelated"),
+            "contentBlocks": .array([.object(["text": .string("UNRELATED_CACHED_SOURCE")])])])), taskID: cachedArticle.id)
+        var cachedBodyVisible = false
+        let cachedCoordinator = TravelResearchCoordinator(workspace: workspace, model: { messages, _ in
+            cachedBodyVisible = messages.contains { $0.role == "tool" && ($0.content ?? "").contains(article) }
+            precondition(messages.allSatisfy { !($0.content ?? "").contains("UNRELATED_CACHED_SOURCE") })
+            return .init(text: cachedBodyVisible ? summary : "Missing article", calls: [])
+        }, provider: { _, _, _ in preconditionFailure("cached article dispatched another read") }, isCurrent: { true })
+        let cachedOutcome = try await cachedCoordinator.respond(taskID: cachedArticle.id)
+        precondition(cachedBodyVisible && cachedOutcome.answer == summary)
+        print("PASS case 35 the cached body remains available without original tool messages")
+
         let resumeArticle = try workspace.start(messageID: UUID(), url: articleURL + "-resume", context: articleTask.context)
         var resumeReads = 0
         var resumeRounds = 0
@@ -341,6 +389,25 @@ import Foundation
         let deniedRecovery = try await skipStale.respond(taskID: narrowed.id, allowedTools: ["read_source"])
         precondition(deniedRecovery.state == "paused" && staleDispatches == 0 && deniedRecovery.dispatches == 0)
         print("PASS a saved travel tool cannot dispatch outside the current grant")
+
+        let partialBatch = try reopenedResearch.start(messageID: UUID(), url: articleURL + "-partial", context: context)
+        try reopenedResearch.cacheSource(articleSource, taskID: partialBatch.id)
+        var finishedPublicSearch = AgentToolCheckpoint(id: "public-completed", name: "web_search", argumentsJSON: "{}")
+        finishedPublicSearch.state = .completed
+        finishedPublicSearch.resultJSON = try TravelJSON.result(.string("Cached public result")).encoded()
+        let finishLocal = AgentToolCheckpoint(id: "local-pending", name: "get_research", argumentsJSON: "{}")
+        try reopenedResearch.update(partialBatch.id) {
+            $0.usedCalendarContext = true
+            $0.steps.append(.init(batch: .init(assistantContent: nil, calls: [finishedPublicSearch, finishLocal])))
+        }
+        let continuePartial = TravelResearchCoordinator(workspace: reopenedResearch, model: { messages, tools in
+            precondition(!tools.contains("web_search"))
+            precondition(messages.contains { $0.role == "tool" && ($0.content ?? "").contains("Cached public result") })
+            return .init(text: "Retained private research", calls: [])
+        }, provider: { _, _, _ in preconditionFailure("partial batch reissued a network call") }, isCurrent: { true })
+        let finishedPartial = try await continuePartial.respond(taskID: partialBatch.id)
+        precondition(finishedPartial.state == "completed" && finishedPartial.steps.allSatisfy(\.completed))
+        print("PASS recovery reuses completed public reads while finishing authorized local work")
 
     }
 }
