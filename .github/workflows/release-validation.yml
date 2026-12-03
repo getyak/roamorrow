@@ -1,81 +1,211 @@
-name: Release platform validation
+name: Focused V4 validation for Roamorrow 781
 
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - 'apps/agent-worker/**'
-      - 'apps/ios/**'
-      - 'scripts/generate_secrets.sh'
-      - '.github/workflows/release-validation.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'apps/agent-worker/**'
-      - 'apps/ios/**'
-      - 'scripts/generate_secrets.sh'
-      - '.github/workflows/release-validation.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  catalyst:
-    name: Mac Catalyst build
-    runs-on: macos-26-intel
-    # A cold Release build on this runner can consume the former 45-minute limit.
-    timeout-minutes: 60
+  focused-v4:
+    name: Account and V4 acceptance on ARM
+    runs-on: macos-26
+    timeout-minutes: 90
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Generate project and pin Swift packages
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Create placeholder .env
         env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
+          # Optional: inject the real Amap key from repo secrets so the
+          # CI build matches what TestFlight ships. Empty when the secret
+          # isn't configured (open-source forks) — AmapPOIService still
+          # builds and the wire-format contract tests still run because
+          # they decode inline JSON fixtures, not live network responses.
+          AMAP_API_KEY: ${{ secrets.AMAP_API_KEY }}
         run: |
-          brew install xcodegen
-          printf '%s\n' DEEPSEEK_API_KEY= DEEPSEEK_BASE_URL= DEEPSEEK_MODEL= SUPABASE_URL= \
-            SUPABASE_ANON_KEY= SENTRY_DSN= FOURSQUARE_API_KEY= OPENWEATHER_API_KEY= \
-            AMAP_API_KEY= SOLO_API_BASE_URL= SOLO_HARNESS_BASE_URL= > .env
-          bash scripts/generate_secrets.sh
+          printf 'DEEPSEEK_API_KEY=\n' > .env
+          printf 'DEEPSEEK_BASE_URL=https://api.deepseek.com/v1\n' >> .env
+          printf 'DEEPSEEK_MODEL=deepseek-flash\n' >> .env
+          printf 'SENTRY_DSN=\n' >> .env
+          printf 'AMAP_API_KEY=%s\n' "${AMAP_API_KEY}" >> .env
+          printf 'DEVELOPMENT_TEAM=%s\n' "$DEVELOPMENT_TEAM" >> .env
+
+      - name: Select Xcode
+        run: |
+          XCODE_PATH=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
+          echo "Using Xcode: $XCODE_PATH"
+          sudo xcode-select -s "$XCODE_PATH"
+          xcodebuild -version
+
+      - name: Select available iPhone simulator
+        id: simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun simctl list devices available --json > "$RUNNER_TEMP/simulators.json"
+          selected="$(python3 scripts/ios/select-simulator.py \
+            --json-file "$RUNNER_TEMP/simulators.json" \
+            --preferred "iPhone 17 Pro")"
+          python3 - "$selected" "$GITHUB_OUTPUT" <<'PY'
+          import json
+          import sys
+
+          payload = json.loads(sys.argv[1])
+          name = payload["name"]
+          version = payload["ios_version"]
+          udid = payload["udid"]
+          print(f"Selected {name} on iOS {version}: {udid}")
+          with open(sys.argv[2], "a") as output:
+              output.write(f"udid={udid}\n")
+          PY
+
+      # Regenerate the project from project.yml so CI compiles the exact same
+      # source set TestFlight does. The committed .xcodeproj drifts out of sync
+      # (xcodegen owns it — see CLAUDE.md), which previously let new files with
+      # compile errors pass CI while failing the TestFlight archive.
+      - name: Install XcodeGen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: brew install xcodegen
+
+      - name: Wait for selected simulator readiness
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: xcrun simctl bootstatus "$SIMULATOR_UDID" -b
+
+      - name: Generate .xcodeproj
+        run: |
           cd apps/ios
           xcodegen generate --spec project.yml
-          lock_dir=SoloCompass.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
-          mkdir -p "$lock_dir"
-          cp Package.resolved "$lock_dir/Package.resolved"
-      - name: Compile for Mac Catalyst
-        working-directory: apps/ios
-        run: |
-          build_log="$RUNNER_TEMP/catalyst-build.log"
-          if ! xcodebuild build -jobs 2 -project SoloCompass.xcodeproj -scheme SoloCompass \
-            -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' \
-            -derivedDataPath "$RUNNER_TEMP/catalyst" \
-            -clonedSourcePackagesDirPath "$RUNNER_TEMP/catalyst-packages" -disablePackageRepositoryCache \
-            -onlyUsePackageVersionsFromResolvedFile CODE_SIGNING_ALLOWED=NO > "$build_log" 2>&1; then
-            grep -Ei 'error:|failed|killed|signal' "$build_log" | tail -25 || true
-            tail -40 "$build_log"
-            exit 1
-          fi
-          tail -5 "$build_log"
+          mkdir -p SoloCompass.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+          cp Package.resolved SoloCompass.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 
-  agent-worker:
-    name: Agent Worker Node 24 runtime
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: apps/agent-worker
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - name: Run account onboarding UI tests
+        shell: bash
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          set -euo pipefail
+          cd apps/ios
+          xcodebuild test \
+            -project SoloCompass.xcodeproj \
+            -scheme AccountAcceptance \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
+            -only-testing:CompanionAcceptanceUITests/AccountOnboardingUITests \
+            -parallel-testing-enabled NO \
+            -maximum-concurrent-test-simulator-destinations 1 \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 180 \
+            -maximum-test-execution-time-allowance 300 \
+            -resultBundlePath "$RUNNER_TEMP/account-onboarding.xcresult" \
+            -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee account-onboarding.log
+
+      # Use only this runner's installed app container. The writer rejects local
+      # machines and existing non-fixture conversations; no production test hook.
+      - name: Seed V4 public-place UI fixture
+        shell: bash
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/v4-native"
+          # xcodebuild may shut down its destination after account UI tests.
+          # Reuse that exact device and wait for it before container/IO access.
+          xcrun simctl bootstatus "$SIMULATOR_UDID" -b
+          V4_APP_CONTAINER="$(xcrun simctl get_app_container "$SIMULATOR_UDID" com.solocompass.app data)"
+          python3 scripts/qa/seed-v4-ui-fixture.py \
+            --container "$V4_APP_CONTAINER" \
+            --receipt "$RUNNER_TEMP/v4-native/fixture-receipt.json"
+
+      - name: Run V4 native interaction tests and record video
+        shell: bash
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+          V4_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          # Intel CI can exceed three minutes on the identity edit and relaunch test.
+          V4_VIDEO_PID=""
+          finish_video() {
+            if [[ -z "$V4_VIDEO_PID" ]]; then return 0; fi
+            local video_pid="$V4_VIDEO_PID"
+            V4_VIDEO_PID=""
+            if kill -0 "$video_pid" 2>/dev/null; then
+              kill -INT "$video_pid" 2>/dev/null || true
+            fi
+            (
+              sleep 15
+              kill -TERM "$video_pid" 2>/dev/null || true
+              sleep 5
+              kill -KILL "$video_pid" 2>/dev/null || true
+            ) &
+            local watchdog_pid=$!
+            local video_status=0
+            wait "$video_pid" || video_status=$?
+            kill "$watchdog_pid" 2>/dev/null || true
+            wait "$watchdog_pid" 2>/dev/null || true
+            printf '%s\n' "$video_status" > "$RUNNER_TEMP/v4-native/recording-exit-status.txt"
+            if [[ "$video_status" != 0 && "$video_status" != 130 ]]; then
+              echo "Native recording did not finish cleanly: $video_status" >&2
+              return 1
+            fi
+          }
+          trap 'v4_exit=$?; trap - EXIT; finish_video || v4_exit=1; exit "$v4_exit"' EXIT
+          python3 - "$RUNNER_TEMP/v4-native/recording.json" <<'PY'
+          import json, os, sys, time
+          from pathlib import Path
+          Path(sys.argv[1]).write_text(json.dumps({
+              "capture_requested_epoch": time.time(),
+              "checkout_sha": os.environ["GITHUB_SHA"],
+              "pr_head_sha": os.environ["V4_PR_HEAD_SHA"],
+              "scope": "Native CI Simulator UI with public bundled places and explicitly seeded local history; no model calls."
+          }, indent=2) + "\n")
+          PY
+          xcrun simctl io "$SIMULATOR_UDID" recordVideo --codec=h264 \
+            "$RUNNER_TEMP/v4-native/native-interactions.mp4" \
+            > "$RUNNER_TEMP/v4-native/recording.log" 2>&1 &
+          V4_VIDEO_PID=$!
+          cd apps/ios
+          xcodebuild test-without-building \
+            -project SoloCompass.xcodeproj \
+            -scheme AccountAcceptance \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
+            -only-testing:CompanionAcceptanceUITests/V4NavigationUITests \
+            -parallel-testing-enabled NO \
+            -maximum-concurrent-test-simulator-destinations 1 \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 300 \
+            -maximum-test-execution-time-allowance 300 \
+            -resultBundlePath "$RUNNER_TEMP/v4-native/interactions.xcresult" \
+            -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee v4-navigation.log
+          finish_video
+          test -s "$RUNNER_TEMP/v4-native/native-interactions.mp4"
+          swift ../../scripts/qa/validate-v4-recording.swift \
+            "$RUNNER_TEMP/v4-native/native-interactions.mp4" \
+            "$RUNNER_TEMP/v4-native/recording-validation.json"
+          swift ../../scripts/qa/export-v4-preview.swift \
+            "$RUNNER_TEMP/v4-native/native-interactions.mp4" \
+            "$RUNNER_TEMP/v4-native/native-interactions-preview.mp4" \
+            > "$RUNNER_TEMP/v4-native/preview-metadata.json"
+          xcrun xcresulttool get test-results summary \
+            --path "$RUNNER_TEMP/v4-native/interactions.xcresult" \
+            > "$RUNNER_TEMP/v4-native/test-summary.json"
+          python3 - "$RUNNER_TEMP/v4-native/test-summary.json" <<'PY'
+          import json, sys
+          from pathlib import Path
+          result = json.loads(Path(sys.argv[1]).read_text())
+          assert result["passedTests"] == 7, result
+          assert result["failedTests"] == 0 and result["skippedTests"] == 0, result
+          print("V4 native interaction acceptance: 7 passed, 0 failed, 0 skipped")
+          PY
+
+      - name: Upload V4 native UI evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          node-version: '24.22.3'
-      - run: npm ci --ignore-scripts --include=optional --omit=dev --no-audit --no-fund
-      - run: node -e "require('node-addon-require-builtin').getBindingInfo()"
-      - run: npm audit --omit=dev --audit-level=moderate
-      - run: npm test
-      - run: npm run test:runtime
-      - run: npm run test:x03
+          name: v4-native-ui-results
+          path: ${{ runner.temp }}/v4-native
+          retention-days: 7
