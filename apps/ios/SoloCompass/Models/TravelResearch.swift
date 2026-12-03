@@ -106,27 +106,33 @@ struct TravelContext: Codable, Equatable, Sendable {
         let summary = #"\b(?:summari[sz](?:e|ing)|summary of|short summary|gist|tl;?dr|key takeaways)\b|总结|摘要|概括|(?:主要)?(?:说|讲)(?:的|了)?什么|要約|まとめ"#
         let englishRequest = #"(?:(?:please|help me|can you|could you)\s+)?"#
         let chineseRequest = #"(?:请|帮我|麻烦你)*"#
-        let englishAction = englishRequest + #"(?:plan|draft|create|generate|build|make)\s+(?:(?!\b(?:of|about|within)\b)[^.!?;]){1,80}\b(?:itinerary|trip|route|day (?:in|near|around))\b"#
-        let chineseAction = chineseRequest + #"(?:规划|制定|安排|生成)(?:(?!解释|说明|文中|如何|怎么).){0,25}(?:行程|路线|旅行|[一二两三四五六七八九十0-9]+日游)"#
-        let englishTrip = englishRequest + #"(?:plan|draft|create|generate|build|make)\s+(?:(?:a|an|the|my|our)\s+)?(?:(?:one|two|three|four|five|six|seven|\d+)[ -]day\s+)?(?:[a-z][a-z-]{1,30}\s+)?(?:itinerary|trip|route|day (?:in|near|around))\b"#
-        let chineseTrip = chineseRequest + #"(?:规划|制定|安排|生成)(?:一份|一条|[一二两三四五六七八九十0-9]+[天日])?(?:行程|路线|旅行)"#
-        let englishExternal = englishRequest + #"(?:search (?:the )?(?:web|internet)|search online|(?:add|save|send|schedule)\b[^.!?;]{1,80}\b(?:to my itinerary|to my calendar)|book\b[^.!?;]{1,80}\b(?:a ticket|a hotel|a table|a flight))\b"#
-        let chineseExternal = chineseRequest + #"(?:上网(?:搜索|查找)|(?:在)?网上(?:搜索|查找)|(?:加入|添加|保存到).{0,22}(?:行程|日历)|(?:预订|预约).{0,22}(?:机票|活动|酒店))"#
-        let englishScope = "(?:" + englishAction + "|" + englishExternal + ")"
-        let chineseScope = "(?:" + chineseAction + "|" + chineseExternal + ")"
+        // Match the whole action clause, including its object. A mention of a route
+        // or a search inside the requested text cannot grant tool scope.
+        let destination = #"(?:\s+(?:in|near|around|for)\s+[\p{L}0-9][\p{L}0-9' -]{0,35})"#
+        let travelObject = #"(?:itinerary|trip|route)"# + destination + "?|day" + destination
+        let englishTrip = englishRequest + #"(?:plan|draft|create|generate|build|make)\s+(?:(?:a|an|the|my|our)\s+)?(?:(?:one|two|three|four|five|six|seven|\d+)[ -]day\s+)?(?:[a-z][a-z-]{1,30}\s+)?"#
+            + "(?:" + travelObject + ")" + #"(?:\s+using (?:this (?:page|article|guide)|the places on this page))?$"#
+        let duration = #"[一二两三四五六七八九十0-9]+"#
+        let chineseObject = "(?:(?:一份|一条)?(?:[\\p{Han}]{1,8}?" + duration + "[天日]|" + duration
+            + "[天日])?(?:行程|路线|旅行)|[\\p{Han}]{0,8}?" + duration + "日游)$"
+        let chineseTrip = chineseRequest + "(?:规划|制定|安排|生成)" + chineseObject
+        let englishExternal = englishRequest + #"(?:search (?:(?:the )?(?:web|internet)|online)(?: for [^.!?;]{1,80})?|(?:add|save|send|schedule) [^.!?;]{1,80} to my (?:itinerary|calendar)|book (?:a ticket|a hotel|a table|a flight)(?: [^.!?;]{1,80})?)$"#
+        let chineseExternal = chineseRequest + #"(?:上网(?:搜索|查找).{1,80}|(?:在)?网上(?:搜索|查找).{1,80}|(?:加入|添加|保存到).{0,22}(?:行程|日历)|(?:预订|预约).{0,22}(?:机票|活动|酒店))$"#
+        let englishScope = "(?:" + englishTrip + "|" + englishExternal + ")"
+        let chineseScope = "(?:" + chineseTrip + "|" + chineseExternal + ")"
         let combinedRequests = [
-            #"^(?:(?:please|help me)\s+)?summari[sz]e\s+(?:this|the)\s+(?:article|guide|page|source|link)[, ]+\s*(?:and(?: then)?|then|also)\s+"# + "(?:" + englishTrip + "|" + englishExternal + ")",
-            #"^(?:请|帮我|麻烦你)*(?:总结|概括)(?:这篇|该)?(?:文章|网页|攻略|资料)[ ，。；]*(?:并且?|同时|然后|再|顺便)\s*"# + "(?:" + chineseTrip + "|" + chineseExternal + ")",
+            #"^(?:(?:please|help me)\s+)?summari[sz]e\s+(?:this|the)\s+(?:article|guide|page|source|link)[, ]+\s*(?:and(?: then)?|then|also)\s+"# + englishScope,
+            #"^(?:请|帮我|麻烦你)*(?:总结|概括)(?:这篇|该)?(?:文章|网页|攻略|资料)[ ，。；]*(?:并且?|同时|然后|再|顺便)\s*"# + chineseScope,
         ]
         if text.range(of: summary, options: .regularExpression) != nil {
             return !combinedRequests.contains { text.range(of: $0, options: .regularExpression) != nil }
         }
         let standaloneActions = [
             "^" + englishScope,
-            #"^(?:please\s+)?use\s+.{1,100}\s+to\s+"# + englishAction,
+            #"^(?:please\s+)?use\s+[^.!?;]{1,100}\s+to\s+"# + englishTrip,
             "^" + chineseScope,
             "^" + chineseRequest + #"根据.{1,80}[，,]\s*"# + chineseScope,
-            "^" + chineseRequest + #"(?:把|将).{1,100}(?:做成|改成|生成|转成).{0,18}(?:行程|路线|旅行)"#,
+            "^" + chineseRequest + #"(?:把|将).{1,100}(?:做成|改成|生成|转成)"# + chineseObject,
         ]
         guard !standaloneActions.contains(where: { text.range(of: $0, options: .regularExpression) != nil }) else { return false }
         // A bare link keeps the existing link-to-trip entry. A question accompanying
