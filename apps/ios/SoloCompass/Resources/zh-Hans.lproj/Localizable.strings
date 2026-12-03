@@ -4157,3 +4157,13 @@
 "me.cloud.map" = "Agent 对话中的地点";
 "me.cloud.mapDetail" = "查看随对话同步的地图地点";
 "me.cloud.you" = "你";
+
+"companion.footprints.readUnavailable" = "这台设备上暂时读不到 %@ 的足迹。可以打开足迹日志确认当前可用的记录。";
+"companion.footprints.noStops" = "这台设备在 %@ 没有保存停留记录。足迹地图上可能仍有移动轨迹。";
+"companion.footprints.stops" = "%@ 的本机足迹记录了 %ld 次停留。";
+"companion.footprints.unnamedStop" = "未命名停留点";
+"companion.footprints.partial" = "这些是本机记录到的停留，可能有遗漏。";
+"companion.footprints.moreStops" = "这里显示前 10 次停留，其余可在足迹日志查看。";
+"companion.footprints.areaOnly" = "%@一带";
+"companion.footprints.noDeparture" = "离开时间未记录";
+"companion.footprints.resend" = "请重发这条问题，我会读取这台设备保存的足迹。";

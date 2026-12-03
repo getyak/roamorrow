@@ -30,6 +30,7 @@ enum AgentToolPolicy {
         "unwalked_path": .neverReplayStarted,
         "recall_local_scene": .retryRead,
         "recall_memory": .retryRead,
+        "get_footprint_day": .retryRead,
         "get_city_kit": .retryRead,
         "find_local_events": .retryRead,
         "manage_follow_up": .neverReplayStarted,

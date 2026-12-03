@@ -572,7 +572,13 @@ final class CompanionHomeStore: AgentExecutionJournal {
 
     func setDraftQuote(_ quote: CompanionQuotedMessage?) {
         let previous = draftQuote
-        draftQuote = quote.map { .init(entryID: $0.entryID, role: $0.role, text: String($0.text.prefix(600)), partIndex: $0.partIndex) }
+        draftQuote = quote.map { quote in
+            let isPrivate = entries.contains { $0.id == quote.entryID && $0.containsPrivateFootprints == true }
+            let text = isPrivate
+                ? NSLocalizedString("footprints.title", comment: "Quote placeholder for a local footprint reply")
+                : String(quote.text.prefix(600))
+            return .init(entryID: quote.entryID, role: quote.role, text: text, partIndex: quote.partIndex)
+        }
         if !persist() { draftQuote = previous }
     }
 
@@ -1618,6 +1624,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         response.researchReference = result.researchReference
         response.text = result.text
         response.sourceTitles = result.sourceTitles
+        response.containsPrivateFootprints = result.containsPrivateFootprints
         response.placeID = result.placeID
         response.placeIDs = placeIDs.isEmpty ? nil : placeIDs
         response.requestsSearchArea = result.requestsSearchArea ? true : nil
@@ -1633,7 +1640,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         guard isTranscriptAccountCurrent,
               let user = entries.first(where: { $0.id == id && $0.role == .user && $0.status == .delivered }),
               let reply = entries.first(where: { $0.replyToID == id && $0.role == .companion && $0.status == .delivered }) else { return }
-        guard reply.researchReference == nil, reply.locationProblem == nil,
+        guard reply.researchReference == nil, reply.locationProblem == nil, reply.containsPrivateFootprints != true,
               reply.nearbyRouteCard?.replacesRouteText != true else { return }
         // Deliberately exclude attachments, selected people, tool blobs and private account data.
         _ = memory.recordCompletedTurn(.init(identity: .init(session: agentSession, turnID: id),

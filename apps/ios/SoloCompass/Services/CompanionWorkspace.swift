@@ -28,7 +28,8 @@ struct CompanionWorkspaceTurn: Codable, Identifiable, Equatable, Sendable {
     ) -> [Self] {
         let delivered = entries.filter { $0.status == .delivered }
         let answers = Dictionary(delivered.compactMap { entry -> (UUID, CompanionHomeEntry)? in
-            guard entry.role == .companion, let parent = entry.replyToID else { return nil }
+            guard entry.role == .companion, entry.containsPrivateFootprints != true,
+                  let parent = entry.replyToID else { return nil }
             return (parent, entry)
         }, uniquingKeysWith: { _, last in last })
 
