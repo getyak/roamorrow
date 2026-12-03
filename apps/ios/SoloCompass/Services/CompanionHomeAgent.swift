@@ -92,6 +92,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
     var cancelPendingNearbyFix: @MainActor () -> Void = {}
     var requestNearbyPermission: @MainActor () async throws -> CLAuthorizationStatus? = { nil }
     var nearbyAccuracyAuthorization: @MainActor () -> CLAccuracyAuthorization? = { nil }
+    var nearbyGrantNow: @MainActor () -> ContinuousClock.Instant = { ContinuousClock.now }
     var nearbyFixWait: Duration = .seconds(8)
     var resolveNearbyArea: @MainActor (String) async throws -> CompanionNearbySearch.Fix? = {
         try await CompanionHomeAgent.resolvePublicNearbyArea($0)
@@ -671,7 +672,8 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
     @discardableResult
     func grantNearbyLocationForCurrentSession() -> Bool {
         guard scopeIsCurrent(), nearbyLocationAuthorized() else { return false }
-        nearbyLocationGrant = .init(expiresAt: ContinuousClock.now.advanced(by: .seconds(5 * 60)),
+        let duration = Duration.seconds(CompanionNearbySearch.locationGrantMinutes * 60)
+        nearbyLocationGrant = .init(expiresAt: nearbyGrantNow().advanced(by: duration),
             session: journalStore?.agentSession ?? .init(id: "companion-home", scope: "global"),
             accuracy: nearbyAccuracyAuthorization())
         return true
@@ -679,7 +681,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
 
     private func hasNearbyLocationGrant(for session: AgentSessionDescriptor) -> Bool {
         guard let grant = nearbyLocationGrant else { return false }
-        guard grant.session == session, grant.expiresAt > ContinuousClock.now, grant.accuracy == nearbyAccuracyAuthorization() else {
+        guard grant.session == session, grant.expiresAt > nearbyGrantNow(), grant.accuracy == nearbyAccuracyAuthorization() else {
             nearbyLocationGrant = nil
             return false
         }

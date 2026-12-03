@@ -3970,7 +3970,7 @@
 "companion.memory.contextChanged" = "本机记忆已更新。请重新发送这条问题，使用现在的上下文。";
 
 "companion.nearby.requestTitle" = "附近查询";
-"companion.nearby.requestPurpose" = "提供位置后，我会用它查找附近地点并核对步行时间。接下来五分钟内，附近查询也可使用这项授权。";
+"companion.nearby.requestPurpose" = "提供位置后，我会用它查找附近地点并核对步行时间。Roamorrow 保持前台时，同一会话内的附近查询最多可复用这项授权 %lld 分钟。";
 "companion.nearby.provideLocation" = "提供当前位置";
 "companion.nearby.enterArea" = "手动输入地点";
 "companion.nearby.withholdLocation" = "暂不提供";

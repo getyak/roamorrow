@@ -135,6 +135,35 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
         XCTAssertTrue(try fixture.checkpoints().allSatisfy { $0.resolvedOrigin == nil })
     }
 
+    func testChatLocationGrantExpiresAfterThirtyMinutesWithoutExtendingOnReuse() async throws {
+        let fixture = EvaluationFixture()
+        defer { fixture.cleanUp() }
+        let grantedAt = ContinuousClock.now
+        var now = grantedAt
+        fixture.agent.nearbyGrantNow = { now }
+        fixture.store.invalidateForegroundNearbySearch()
+
+        let cafe = Self.venue(1497, "Canal Cafe", amenity: "cafe")
+        fixture.router.searchNearbyPlaces = { _, _, _ in [cafe] }
+        fixture.installModel(query: "cafes")
+        await fixture.store.send(text: "附近有什么咖啡馆？")
+        let initialID = try XCTUnwrap(fixture.store.entries.first?.id)
+        XCTAssertEqual(fixture.store.nearbyRequest(for: initialID)?.state, .consent)
+        await fixture.store.provideNearbyLocation(turnID: initialID)
+        XCTAssertEqual(fixture.store.entries.last?.mapPlaceIDs, ["exp_osm_1497"])
+
+        now = grantedAt.advanced(by: .seconds(29 * 60))
+        await fixture.store.send(text: "我附近还有咖啡馆吗？")
+        XCTAssertEqual(fixture.store.entries.last?.mapPlaceIDs, ["exp_osm_1497"])
+        XCTAssertEqual(try fixture.checkpoints().map(\.name), ["search_places"])
+
+        now = grantedAt.advanced(by: .seconds(30 * 60))
+        await fixture.store.send(text: "周边有其他咖啡馆吗？")
+        let latestID = try XCTUnwrap(fixture.store.entries.last(where: { $0.role == .user })?.id)
+        XCTAssertEqual(fixture.store.nearbyRequest(for: latestID)?.state, .consent)
+        XCTAssertTrue(try fixture.checkpoints().isEmpty)
+    }
+
     func testChatLocationRetriesTheSameMessageAfterNoFix() async throws {
         let fixture = EvaluationFixture()
         defer { fixture.cleanUp() }

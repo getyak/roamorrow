@@ -52,7 +52,9 @@ struct CompanionNearbyLocationRequestCard: View {
     private var status: String {
         switch request.state {
         case .consent:
-            return companionText("companion.nearby.requestPurpose", "提供位置后，我会用它查找附近地点并核对步行时间。接下来五分钟内，附近查询也可使用这项授权。")
+            let purpose = companionText("companion.nearby.requestPurpose",
+                "提供位置后，我会用它查找附近地点并核对步行时间。Roamorrow 保持前台时，同一会话内的附近查询最多可复用这项授权 %lld 分钟。")
+            return String.localizedStringWithFormat(purpose, CompanionNearbySearch.locationGrantMinutes)
         case .manual:
             return companionText("companion.nearby.requestManual", "输入一个地点，我会以那里为中心查询。")
         case .denied:

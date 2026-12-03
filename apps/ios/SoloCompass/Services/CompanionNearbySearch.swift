@@ -4,6 +4,8 @@ import CoreFoundation
 /// A foreground-only search origin. Keep the location outside model messages
 /// and the durable tool journal.
 enum CompanionNearbySearch {
+    static let locationGrantMinutes: Int64 = 30
+
     struct Fix {
         let latitude: Double
         let longitude: Double
