@@ -22,6 +22,29 @@ final class CompanionHomeFailurePresentationTests: XCTestCase {
         XCTAssertEqual(CompanionHomeAgent.userFacingResponse("web_search 暂时没有完成。"), "网页查询 暂时没有完成。")
     }
 
+    func testReplyFailureNoticeBelongsToTheTurnAndClearsWithTheError() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("reply-notice-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = CompanionHomeStore(url: directory.appendingPathComponent("v1.json"))
+
+        await store.send(text: "First message")
+        let first = try XCTUnwrap(store.entries.first)
+        XCTAssertEqual(first.status, .failed)
+        XCTAssertEqual(store.notice?.replyID, first.id)
+        XCTAssertEqual(store.notice?.message, store.errorMessage)
+
+        await store.send(text: "Second message")
+        let second = try XCTUnwrap(store.entries.last)
+        XCTAssertEqual(second.status, .failed)
+        XCTAssertEqual(store.notice?.replyID, second.id)
+        XCTAssertNotEqual(store.notice?.replyID, first.id)
+
+        store.clearError()
+        XCTAssertNil(store.notice)
+        XCTAssertNil(store.errorMessage)
+        XCTAssertEqual(store.entries.map(\.status), [.failed, .failed])
+    }
+
     func testNewResponseIsReadableWhileUserWordsAndJournalKeepOriginalEvidence() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("failure-presentation-\(UUID())/v1.json")
         let store = CompanionHomeStore(url: url)

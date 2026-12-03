@@ -100,17 +100,9 @@ struct CompanionDesktopNavigation: View {
 
     var body: some View {
         let showTitles = availableWidth >= 440 && !typeSize.isAccessibilitySize
-        return HStack(spacing: 14) {
-            if showTitles && availableWidth >= 600 {
-                Text(verbatim: "Roamorrow")
-                    .font(.headline)
-                    .foregroundStyle(CompanionHomeStyle.ink)
-                Divider().frame(height: 20).accessibilityHidden(true)
-            }
-            HStack(spacing: 4) {
-                ForEach(CompanionPrimaryTab.allCases) { tab in
-                    tabButton(tab, showTitle: showTitles)
-                }
+        return HStack(spacing: 4) {
+            ForEach(CompanionPrimaryTab.allCases) { tab in
+                tabButton(tab, showTitle: showTitles)
             }
         }
         .padding(.horizontal, 14)

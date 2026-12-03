@@ -7,6 +7,7 @@ import OSLog
 @MainActor
 struct CompanionConversation: View {
     let store: CompanionHomeStore
+    let desktop: Bool
     let isActive: Bool
     let onSources: (CompanionHomeEntry) -> Void
     let onPlace: (CompanionHomeEntry, String?) -> Void
@@ -14,17 +15,19 @@ struct CompanionConversation: View {
     let onMedia: (CompanionMediaAttachment) -> Void
     let onQuote: (CompanionQuotedMessage) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.locale) private var locale
+    @Environment(\.timeZone) private var timeZone
     // Only the iOS 17 binding publishes this value. Modern visible-ID readback
     // records an ignored checkpoint without invalidating the whole lazy list.
     @State private var legacyAnchorID: String?
     @State private var scrolling: CompanionScrollState
 
-    init(store: CompanionHomeStore, isActive: Bool,
+    init(store: CompanionHomeStore, desktop: Bool, isActive: Bool,
          onSources: @escaping (CompanionHomeEntry) -> Void,
          onPlace: @escaping (CompanionHomeEntry, String?) -> Void,
          onCommitments: @escaping () -> Void, onMedia: @escaping (CompanionMediaAttachment) -> Void,
          onQuote: @escaping (CompanionQuotedMessage) -> Void) {
-        self.store = store; self.isActive = isActive; self.onSources = onSources
+        self.store = store; self.desktop = desktop; self.isActive = isActive; self.onSources = onSources
         self.onPlace = onPlace; self.onCommitments = onCommitments; self.onMedia = onMedia
         self.onQuote = onQuote
         _legacyAnchorID = State(initialValue: store.readingState.anchorID)
@@ -33,6 +36,7 @@ struct CompanionConversation: View {
 
     var body: some View {
         let projection = store.timelineProjection
+        let inlineNoticeID = replyNoticeID(in: projection)
         return Group {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
@@ -59,12 +63,12 @@ struct CompanionConversation: View {
                                 switch event {
                                 case .message(let entry):
                                     if projection.timestampIDs.contains(entry.id) {
-                                        Text(entry.createdAt, format: .dateTime.month().day().hour().minute())
-                                            .font(.footnote).foregroundStyle(CompanionHomeStyle.secondaryInk)
-                                            .frame(maxWidth: .infinity).padding(.top, 14).padding(.bottom, 6)
+                                        timestamp(entry.createdAt)
                                     }
                                     CompanionMessageRow(entry: entry,
                                         replyContext: projection.replyContexts[entry.id], isActive: isActive,
+                                        desktop: desktop,
+                                        replyNotice: inlineNoticeID == entry.id ? store.errorMessage : nil,
                                         onRetry: { Task { await store.retry(id: entry.id) } },
                                         onSources: { onSources(entry) },
                                         onPlace: { id in onPlace(entry, id) },
@@ -106,7 +110,7 @@ struct CompanionConversation: View {
                         .accessibilityIdentifier("companion.activity.working")
                         .id("stream-working")
                     }
-                    if let error = store.errorMessage {
+                    if inlineNoticeID == nil, let error = store.errorMessage {
                         HStack(alignment: .top, spacing: 10) {
                             Text(error).companionMetadata()
                             Spacer(minLength: 0)
@@ -134,8 +138,8 @@ struct CompanionConversation: View {
                     }
                 }
                 .scrollTargetLayout()
-                .padding(.top, 20).padding(.bottom, 16)
-                .frame(maxWidth: 640, alignment: .leading).frame(maxWidth: .infinity)
+                .padding(.top, desktop ? 10 : 20).padding(.bottom, 16)
+                .frame(maxWidth: desktop ? .infinity : 640, alignment: .leading).frame(maxWidth: .infinity)
             }
             .accessibilityIdentifier("companion.stream")
             .background {
@@ -153,7 +157,7 @@ struct CompanionConversation: View {
             }
             .contentMargins(.horizontal, CompanionHomeStyle.inset, for: .scrollContent)
             .scrollDismissesKeyboard(.immediately)
-            .modifier(CompanionScrollAnchors(scrolling: scrolling, isActive: isActive))
+            .modifier(CompanionScrollAnchors(scrolling: scrolling, isActive: isActive, desktop: desktop))
             .modifier(CompanionReadingPositionObserver(legacyID: $legacyAnchorID, isActive: isActive,
                 onVisibleIDs: observeVisibleIDs))
             .modifier(CompanionScrollInteractionObserver(isActive: isActive,
@@ -286,6 +290,23 @@ struct CompanionConversation: View {
     #if DEBUG
     private static let scrollLog = Logger(subsystem: "com.solocompass.chat-scroll", category: "intent")
     #endif
+
+    private func replyNoticeID(in projection: CompanionTimeline.Projection) -> UUID? {
+        guard desktop, let id = store.notice?.replyID,
+              case .message(let entry) = projection.event(forID: "message:\(id)"),
+              entry.role == .user, entry.status == .failed else { return nil }
+        return id
+    }
+
+    private func timestamp(_ date: Date) -> some View {
+        Text(date, format: Date.FormatStyle(locale: locale, timeZone: timeZone).month().day().hour().minute())
+            .font(desktop ? .caption : .footnote)
+            .monospacedDigit()
+            .foregroundStyle(CompanionHomeStyle.secondaryInk)
+            .frame(maxWidth: .infinity)
+            .padding(.top, desktop ? 8 : 14)
+            .padding(.bottom, 6)
+    }
 
     private var introduction: some View {
         VStack(alignment: .leading, spacing: 24) {
