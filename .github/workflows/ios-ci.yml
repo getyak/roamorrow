@@ -50,9 +50,9 @@ jobs:
     # Standard Intel pool: arm64 jobs repeatedly expired before acquisition
     # during GitHub's reported capacity shortage. Keep every native gate.
     runs-on: macos-26-intel
-    # A cold build and the unit suite can take an hour on this runner.
-    # Keep time for the subsequent UI suites and their evidence uploads.
-    timeout-minutes: 105
+    # A cold Intel build took 62 minutes and its unit suite took 30 minutes
+    # on PR #781. Budget for the remaining sequential UI suites and uploads.
+    timeout-minutes: 195
     needs: [schema-parity]
 
     steps:
