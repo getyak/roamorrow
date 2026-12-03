@@ -303,6 +303,12 @@ import Foundation
         }
         precondition(!TravelContext.requestsSourceSummary("https://example.test/route"))
         precondition(!TravelContext.requestsSourceSummary("Use this travel guide to plan a two-day Kyoto itinerary. https://example.test/route"))
+        precondition(!TravelContext.requestsSourceSummary("Please add this place to my itinerary. https://example.test/route"))
+        precondition(!TravelContext.requestsSourceSummary("帮我把这篇文章改成两天行程。https://example.test/route"))
+        precondition(TravelContext.requestsSourceSummary("总结这篇关于如何规划路线的文章。https://example.test/route"))
+        precondition(TravelContext.requestsSourceSummary("帮我总结这篇文章，不要安排路线。https://example.test/route"))
+        precondition(TravelContext.requestsSourceSummary("Summarize this article about using maps and plan routes safely. https://example.test/route"))
+        precondition(TravelContext.requestsSourceSummary("总结这篇介绍怎么选店并规划路线的文章。https://example.test/route"))
         precondition(!TravelContext.requestsSourceSummary("https://example.test/summary 请规划京都一日游"))
         precondition(!TravelContext.requestsSourceSummary("总结文章并规划一天路线"))
         precondition(!TravelContext.requestsSourceSummary("Summarize this guide and plan a day in Kyoto."))
