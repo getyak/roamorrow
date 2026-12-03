@@ -36,7 +36,6 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
           brew install xcodegen
-          touch .env
           bash scripts/generate_secrets.sh
           cd apps/ios
           xcodegen generate --spec project.yml
