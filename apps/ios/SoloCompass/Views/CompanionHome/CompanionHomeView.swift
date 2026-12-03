@@ -14,13 +14,15 @@ struct CompanionHomeView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var scenePhase
     @State private var store: CompanionHomeStore
-    @State private var surface: CompanionPrimaryTab = .now
+    @State private var workspace: CompanionWorkspace
+    @Binding private var surface: CompanionPrimaryTab
     @State private var visitedTabs: Set<CompanionPrimaryTab> = [.now]
     @State private var sheet: CompanionHomePresentation?
     @State private var didConfigure = false
     @State private var toolRouter: VoiceAgentToolRouter?
     @State private var mapModel: MapViewModel?
     @State private var mapRevealToken = 0
+    @State private var footprintsRevealToken = 0
     @State private var composerID = UUID()
     @State private var focusComposer = false
     @State private var keyboardVisible = false
@@ -31,8 +33,10 @@ struct CompanionHomeView: View {
     @State private var routeSession = CompanionRouteSession()
     @State private var returnNotice: String?
 
-    init() {
+    init(surface: Binding<CompanionPrimaryTab>) {
+        _surface = surface
         let account = EmailAccountService.shared
+        _workspace = State(initialValue: CompanionWorkspace.current())
         let generation = account.identityGeneration
         let scope = AgentTranscriptScope(owner: account.identity.flatMap { UUID(uuidString: $0.userID) })
         let legacyOwnerReference = account.identity.map { TravelIdentity.hash($0.userID) }
@@ -57,62 +61,12 @@ struct CompanionHomeView: View {
     }
 
     private var companion: some View {
-        // Hidden tabs keep their state, but must not determine the host's
-        // ideal height through a long lazy conversation during tab changes.
-        GeometryReader { viewport in
-            let layout = CompanionHomeLayout(width: viewport.size.width, desktop: desktop,
-                largeText: typeSize.isAccessibilitySize, tab: surface)
-            ZStack {
-                CompanionHomeStyle.paper.ignoresSafeArea()
-                // Both panes retain their identity during window and tab changes.
-                CompanionNearbyView(sheet: $sheet, store: store, routeSession: routeSession,
-                    placement: layout.mapPlacement, desktop: desktop,
-                    onModelReady: configureTools, onConversation: { selectTab(.now) }, onReturnToSource: returnToSource,
-                    onAskPlace: askAboutPlace, onAskArea: askAboutArea, messageRevealToken: mapRevealToken)
-                    .frame(width: layout.mapWidth, height: viewport.size.height)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .opacity(layout.showsMap ? 1 : 0)
-                    .allowsHitTesting(layout.showsMap)
-                    .accessibilityHidden(!layout.showsMap)
-                conversationSurface(showsInlineMap: layout.isSplit)
-                    .frame(width: layout.conversationWidth, height: viewport.size.height)
-                    .overlay(alignment: .trailing) {
-                        if layout.isSplit {
-                            Rectangle().fill(CompanionHomeStyle.line)
-                                .frame(width: 1)
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .opacity(surface == .now ? 1 : 0)
-                    .allowsHitTesting(surface == .now)
-                    .accessibilityHidden(surface != .now)
-                if visitedTabs.contains(.itinerary) {
-                    ItineraryListView(sourceCityCode: mapModel?.selectedCity)
-                        .toolbar {
-                            ToolbarItem(placement: .topBarLeading) {
-                                Button(companionText("companion.journey.open", "行程与约定")) { sheet = .journey }
-                            }
-                        }
-                        .opacity(surface == .itinerary ? 1 : 0)
-                        .allowsHitTesting(surface == .itinerary)
-                        .accessibilityHidden(surface != .itinerary)
-                }
-                if visitedTabs.contains(.me) {
-                    MeSheet(embedded: true, onOpenSettings: { sheet = .settings }, onExplore: { selectTab(.nearby) })
-                        .opacity(surface == .me ? 1 : 0)
-                        .allowsHitTesting(surface == .me)
-                        .accessibilityHidden(surface != .me)
-                }
-            }
-            .frame(width: viewport.size.width, height: viewport.size.height)
-        }
-        .safeAreaInset(edge: .top, spacing: 0) {
+        VStack(spacing: 0) {
             if desktop {
                 CompanionDesktopNavigation(selection: surface, onSelect: selectTab)
                     .disabled(sheet != nil)
             }
+            workspaceViewport
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !desktop && !keyboardVisible && !isEditingConversation {
@@ -179,6 +133,13 @@ struct CompanionHomeView: View {
             if shouldConfigure { configureStore() }
             await routeSession.refresh(experiences: experiences.allExperiences)
             if shouldConfigure { await refreshResearchIdentity() }
+        }
+        .task(id: workspaceRefreshMode) {
+            guard workspaceRefreshMode != .off else { return }
+            while !Task.isCancelled {
+                await refreshWorkspace()
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: TravelResearchService.continueInChat)) { notification in
             guard let reference = notification.object as? TravelResearchReference,
@@ -257,6 +218,65 @@ struct CompanionHomeView: View {
             selectTab(.nearby)
             sheet = nil
             routeSession.reveal()
+        }
+    }
+
+    private var workspaceViewport: some View {
+        // Hidden tabs keep their state, but must not determine the host's
+        // ideal height through a long lazy conversation during tab changes.
+        GeometryReader { viewport in
+            let layout = CompanionHomeLayout(width: viewport.size.width, desktop: desktop,
+                largeText: typeSize.isAccessibilitySize, tab: surface)
+            ZStack {
+                CompanionHomeStyle.paper.ignoresSafeArea()
+                // Both panes retain their identity during window and tab changes.
+                CompanionNearbyView(sheet: $sheet, store: store, routeSession: routeSession,
+                    placement: layout.mapPlacement, desktop: desktop,
+                    onModelReady: configureTools, onConversation: { selectTab(.now) }, onReturnToSource: returnToSource,
+                    onAskPlace: askAboutPlace, onAskArea: askAboutArea, messageRevealToken: mapRevealToken,
+                    footprintsRevealToken: footprintsRevealToken)
+                    .frame(width: layout.mapWidth, height: viewport.size.height)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .opacity(layout.showsMap ? 1 : 0)
+                    .allowsHitTesting(layout.showsMap)
+                    .accessibilityHidden(!layout.showsMap)
+                conversationSurface(showsInlineMap: layout.isSplit)
+                    .frame(width: layout.conversationWidth, height: viewport.size.height)
+                    .overlay(alignment: .trailing) {
+                        if layout.isSplit {
+                            Rectangle().fill(CompanionHomeStyle.line)
+                                .frame(width: 1)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .opacity(surface == .now ? 1 : 0)
+                    .allowsHitTesting(surface == .now)
+                    .accessibilityHidden(surface != .now)
+                if surface == .itinerary || visitedTabs.contains(.itinerary) {
+                    ItineraryListView(sourceCityCode: mapModel?.selectedCity)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button(companionText("companion.journey.open", "行程与约定")) { sheet = .journey }
+                            }
+                        }
+                        .opacity(surface == .itinerary ? 1 : 0)
+                        .allowsHitTesting(surface == .itinerary)
+                        .accessibilityHidden(surface != .itinerary)
+                }
+                if surface == .me || visitedTabs.contains(.me) {
+                    MeSheet(embedded: true, desktop: desktop, onOpenSettings: { sheet = .settings },
+                        onExplore: { selectTab(.nearby) }, onConversation: { selectTab(.now) },
+                        onFootprintsMap: { selectTab(.nearby); footprintsRevealToken &+= 1 },
+                        latestConversationAt: surface == .me ? store.entries.last(where: { $0.status == .delivered })?.createdAt : nil,
+                        workspace: workspace, refreshWorkspace: refreshWorkspace)
+                        .opacity(surface == .me ? 1 : 0)
+                        .allowsHitTesting(surface == .me)
+                        .accessibilityHidden(surface != .me)
+                }
+            }
+            .frame(width: viewport.size.width, height: viewport.size.height)
         }
     }
 
@@ -567,6 +587,26 @@ struct CompanionHomeView: View {
             longitudeDelta: scope.longitudeDelta) else { return }
         if store.mapSource != nil { returnToSource() } else { selectTab(.now) }
         focusComposer = true
+    }
+
+    private enum WorkspaceRefreshMode { case off, read, sync }
+
+    private var workspaceRefreshMode: WorkspaceRefreshMode {
+        guard scenePhase == .active, workspace.canUseAccount else { return .off }
+        if workspace.needsBackgroundSync { return .sync }
+        return surface == .me ? .read : .off
+    }
+
+    private func refreshWorkspace() async {
+        guard store.isTranscriptAccountCurrent else { return }
+        await workspace.refresh {
+            guard store.canPublishWorkspace else { return nil }
+            return CompanionWorkspaceTurn.snapshot(store.entries) { id in
+                guard let place = experiences.getExperience(id: id), let location = place.coordinate else { return nil }
+                return CompanionWorkspacePlace(id: id, name: place.title,
+                    latitude: location.latitude, longitude: location.longitude)
+            }
+        }
     }
 
     private func refreshResearchIdentity() async {

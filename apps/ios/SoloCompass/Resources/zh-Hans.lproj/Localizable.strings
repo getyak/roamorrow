@@ -4128,3 +4128,31 @@
 "calendarCoordination.agent.revoke" = "撤销 Agent 访问";
 "calendarCoordination.agent.revoked" = "已撤销 Agent 访问";
 "calendarCoordination.agent.unavailable" = "暂时无法变更 Agent 访问，请重试。";
+
+/* Desktop personal hub */
+"me.desktop.guest" = "访客";
+"me.desktop.guestDetail" = "登录后查看账号活动和足迹。";
+"me.desktop.manageAccount" = "管理账号";
+"me.desktop.activity" = "旅行工作台";
+"me.desktop.agent" = "Agent 对话";
+"me.desktop.conversationDetail" = "打开这台 Mac 上的对话";
+"me.desktop.agentActivity" = "Agent 账号活动";
+"me.desktop.agentActivityDetail" = "查看账号同步的 Agent 对话和地图地点";
+"me.desktop.map" = "地图";
+"me.desktop.mapDetail" = "探索地点，打开已收藏的体验";
+"me.desktop.footprintsMap" = "在地图上查看足迹";
+"me.desktop.checking" = "正在检查账号连接…";
+"me.desktop.connected" = "账号已连接";
+"me.desktop.unavailable" = "暂时无法连接云端";
+"me.desktop.footprintsSynced" = "上次同步 %@";
+"me.desktop.onThisMac" = "这台 Mac";
+"me.cloud.enable" = "同步这台设备的对话";
+"me.cloud.disclosure" = "同步这台设备最近 60 轮已完成的文字对话及对应地图地点。消息和回复可能含有私人信息。附件、草稿和待执行操作保留在本机。账号最多保留六台设备的副本。";
+"me.cloud.conversations" = "已同步的对话";
+"me.cloud.empty" = "已同步的对话会出现在这里。请在有已完成对话的设备开启同步。";
+"me.cloud.clear" = "擦除已同步的对话";
+"me.cloud.clearDetail" = "将移除账号下所有对话副本和对应的地图地点，各设备会暂停上传。设备上的对话会保留。";
+"me.cloud.clearedElsewhere" = "账号中的副本已擦除。重新开启同步后，这台设备才会继续上传。";
+"me.cloud.map" = "Agent 对话中的地点";
+"me.cloud.mapDetail" = "查看随对话同步的地图地点";
+"me.cloud.you" = "你";

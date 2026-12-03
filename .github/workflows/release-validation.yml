@@ -53,6 +53,7 @@ jobs:
           if ! xcodebuild build -jobs 2 -project SoloCompass.xcodeproj -scheme SoloCompass \
             -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' \
             -derivedDataPath "$RUNNER_TEMP/catalyst" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/catalyst-packages" -disablePackageRepositoryCache \
             -onlyUsePackageVersionsFromResolvedFile CODE_SIGNING_ALLOWED=NO > "$build_log" 2>&1; then
             grep -Ei 'error:|failed|killed|signal' "$build_log" | tail -25 || true
             tail -40 "$build_log"

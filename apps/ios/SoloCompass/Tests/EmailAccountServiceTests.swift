@@ -330,6 +330,96 @@ final class EmailAccountServiceTests: XCTestCase {
         XCTAssertNotEqual(auth.identityGeneration, initial)
     }
 
+    func testConcurrentAccountReadersShareTheSameRefresh() async throws {
+        AccountTestURLProtocol.reset([(200, try authResponse())])
+        let box = SessionBox()
+        box.identity = .init(userID: userID, email: "traveler@example.test")
+        box.session = .init(userId: userID, accessToken: "expired", refreshToken: "synthetic", expiresAt: .distantPast)
+        let auth = service(box)
+        let started = expectation(description: "Refresh request started")
+        AccountTestURLProtocol.holdNext(started: started)
+
+        let first = Task { try await auth.accessToken() }
+        await fulfillment(of: [started], timeout: 3)
+        let secondStarted = expectation(description: "Second account reader joined")
+        let second = Task {
+            secondStarted.fulfill()
+            return try await auth.accessToken()
+        }
+        await fulfillment(of: [secondStarted], timeout: 3)
+        AccountTestURLProtocol.releaseHeld()
+        let firstToken = try await first.value
+        let secondToken = try await second.value
+
+        XCTAssertEqual(firstToken, "synthetic-access")
+        XCTAssertEqual(secondToken, firstToken)
+        XCTAssertEqual(AccountTestURLProtocol.requests.count, 1)
+    }
+
+    func testWorkspaceReadsAccountHistoryWithoutUploadingUntilOptIn() async throws {
+        let (account, defaults, suite) = try workspaceAccount()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let cloudGeneration = UUID()
+        let turn = CompanionWorkspaceTurn(id: UUID(), occurredAt: .now, userText: "Walk near Kyoto",
+            assistantText: "Try a park.", places: [])
+        var requests: [CompanionWorkspaceRequest] = []
+        let workspace = CompanionWorkspace(account: account, defaults: defaults, deviceID: UUID()) { input in
+            requests.append(input)
+            return .init(generation: cloudGeneration, applied: input.turns != nil, turns: [turn])
+        }
+
+        await workspace.refresh { XCTFail("Read-only sync inspected local messages"); return [] }
+        XCTAssertNil(requests.first?.turns)
+        XCTAssertEqual(workspace.turns, [turn])
+        workspace.setUpload(true)
+        await workspace.refresh { nil }
+        XCTAssertNil(requests.last?.turns)
+        XCTAssertEqual(workspace.turns, [turn])
+
+        await workspace.refresh { [turn] }
+        XCTAssertEqual(requests.last?.generation, cloudGeneration)
+        XCTAssertEqual(requests.last?.turns, [turn])
+
+        AccountTestURLProtocol.reset([(200, Data())])
+        await account.signOut()
+        XCTAssertTrue(workspace.turns.isEmpty)
+        await workspace.refresh { XCTFail("Signed-out workspace inspected local messages"); return [] }
+        XCTAssertEqual(requests.count, 3)
+    }
+
+    func testWorkspaceRemoteEraseRevokesStoredUploadConsent() async throws {
+        let (account, defaults, suite) = try workspaceAccount()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let original = UUID()
+        let erased = UUID()
+        var serverGeneration = original
+        var uploads = 0
+        let device = UUID()
+        let workspace = CompanionWorkspace(account: account, defaults: defaults, deviceID: device) { input in
+            if input.turns != nil { uploads += 1 }
+            return .init(generation: serverGeneration, applied: false, turns: [])
+        }
+        await workspace.refresh { [] }
+        workspace.setUpload(true)
+        XCTAssertFalse(CompanionWorkspace(account: account, defaults: defaults, deviceID: UUID()).uploadEnabled)
+        serverGeneration = erased
+        await workspace.refresh { [] }
+        XCTAssertFalse(workspace.uploadEnabled)
+        XCTAssertEqual(workspace.status, .clearedElsewhere)
+        await workspace.refresh { XCTFail("Erased account resumed uploads"); return [] }
+        XCTAssertEqual(uploads, 1)
+        XCTAssertFalse(CompanionWorkspace(account: account, defaults: defaults, deviceID: device).uploadEnabled)
+    }
+
+    private func workspaceAccount() throws -> (EmailAccountService, UserDefaults, String) {
+        let suite = "workspace-test-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let box = SessionBox()
+        box.identity = .init(userID: userID, email: "traveler@example.test")
+        box.session = .init(userId: userID, accessToken: "synthetic", refreshToken: "synthetic", expiresAt: .distantFuture)
+        return (service(box), defaults, suite)
+    }
+
     func testRejectedCodeCanChangeEmailAndRequestAgain() async throws {
         AccountTestURLProtocol.reset([(200, Data("{}".utf8)), (400, Data()), (200, Data("{}".utf8))])
         let auth = service()

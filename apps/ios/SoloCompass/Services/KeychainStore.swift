@@ -8,7 +8,18 @@ import Security
 /// Not generic on purpose — each call site that needs Keychain should
 /// pass an explicit account name. Service is "com.solocompass" globally.
 public enum KeychainStore {
-    private static let service = "com.solocompass"
+    private static let service = scopedService("com.solocompass")
+
+    static func scopedService(_ base: String) -> String {
+        #if DEBUG
+        // Re-signed local preview variants have an independent account and
+        // must never read or overwrite another installation's saved session.
+        if let identifier = Bundle.main.bundleIdentifier, identifier.hasPrefix("com.solocompass.app.") {
+            return base + "." + identifier
+        }
+        #endif
+        return base
+    }
 
     /// Read a string for the given account. Returns nil on miss or
     /// any Keychain error (we treat errors as "not present"; callers
