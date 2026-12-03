@@ -3959,7 +3959,12 @@
 "companion.memory.contextChanged" = "Local memory changed. Send the question again to use the current context.";
 
 "companion.nearby.requestTitle" = "Nearby search";
-"companion.nearby.requestPurpose" = "I’ll use your location to find nearby places and check walking times. Nearby searches in this conversation can reuse this permission for up to %lld minutes while Roamorrow is in the foreground.";
+"companion.nearby.requestLocationTitle" = "Request current location";
+"companion.nearby.positionApproximate" = "Shared approximate location";
+"companion.nearby.positionCurrent" = "Shared location";
+"companion.nearby.positionUsed" = "Location shared for this query.";
+"companion.nearby.publicMapPreview" = "Public map preview";
+"companion.nearby.requestPurpose" = "I’ll use your location to find nearby places or plan a route. Nearby searches in this conversation can reuse this permission for up to %lld hours while Roamorrow is in the foreground.";
 "companion.nearby.provideLocation" = "Share current location";
 "companion.nearby.enterArea" = "Enter a place";
 "companion.nearby.withholdLocation" = "Skip sharing location";

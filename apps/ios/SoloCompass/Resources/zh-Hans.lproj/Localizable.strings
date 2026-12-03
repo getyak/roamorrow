@@ -3970,7 +3970,12 @@
 "companion.memory.contextChanged" = "本机记忆已更新。请重新发送这条问题，使用现在的上下文。";
 
 "companion.nearby.requestTitle" = "附近查询";
-"companion.nearby.requestPurpose" = "提供位置后，我会用它查找附近地点并核对步行时间。Roamorrow 保持前台时，同一会话内的附近查询最多可复用这项授权 %lld 分钟。";
+"companion.nearby.requestLocationTitle" = "请求当前位置";
+"companion.nearby.positionApproximate" = "已提供大致位置";
+"companion.nearby.positionCurrent" = "本次提供的位置";
+"companion.nearby.positionUsed" = "已提供位置用于这次查询。";
+"companion.nearby.publicMapPreview" = "公开地图预览";
+"companion.nearby.requestPurpose" = "提供位置后，我会用它查找附近地点或规划路线。Roamorrow 保持前台时，同一会话内的附近查询最多可复用这项授权 %lld 小时。";
 "companion.nearby.provideLocation" = "提供当前位置";
 "companion.nearby.enterArea" = "手动输入地点";
 "companion.nearby.withholdLocation" = "暂不提供";

@@ -1,8 +1,11 @@
+import MapKit
 import SwiftUI
 import UIKit
 
 struct CompanionNearbyLocationRequestCard: View {
     let request: CompanionNearbySearch.Request
+    let preview: CompanionNearbySearch.LocationPreview?
+    let publicArea: CompanionHomeSearchArea?
     let enabled: Bool
     let onLocate: () -> Void
     let onManual: () -> Void
@@ -13,48 +16,80 @@ struct CompanionNearbyLocationRequestCard: View {
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(companionText("companion.nearby.requestTitle", "附近查询"), systemImage: "location")
-                .font(.subheadline.weight(.semibold)).foregroundStyle(CompanionHomeStyle.accent)
-            Text(request.notice ?? status)
-                .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
-                .fixedSize(horizontal: false, vertical: true)
-            if request.state.isPending {
-                if request.state == .manual || request.state == .denied {
-                    TextField(companionText("companion.nearby.manualPlaceholder", "地标、站名或地址"), text: $area)
-                        .textFieldStyle(.roundedBorder).submitLabel(.search).onSubmit(submitArea)
-                        .accessibilityIdentifier("companion.nearby.request.area")
-                    action(companionText("companion.nearby.manualSearch", "在这里查询"),
-                           id: "searchArea", run: submitArea)
-                        .disabled(area.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    if request.state == .denied {
-                        action(companionText("companion.location.settings", "打开定位设置"), id: "settings") {
-                            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                        }
-                    }
-                    action(companionText("companion.nearby.cancelSearch", "取消查询"), id: "cancel", run: onCancel)
-                } else {
-                    action(companionText("companion.nearby.provideLocation", "提供当前位置"), id: "current", run: onLocate)
-                    action(companionText("companion.nearby.enterArea", "手动输入地点"), id: "manual", run: onManual)
-                    action(companionText("companion.nearby.withholdLocation", "暂不提供"), id: "withhold", run: onManual)
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            if request.state != .cancelled {
+                CompanionRequestedLocationMap(preview: preview, publicArea: publicArea)
             }
+            VStack(alignment: .leading, spacing: 9) {
+                Label(title, systemImage: preview == nil ? "location" : "location.fill")
+                    .font(.headline).foregroundStyle(CompanionHomeStyle.ink)
+                Text(request.notice ?? status)
+                    .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                if request.state.isPending { actions }
+            }
+            .padding(14)
         }
         .disabled(!enabled)
-        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(CompanionHomeStyle.incoming, in: RoundedRectangle(cornerRadius: 18))
+        .background(CompanionHomeStyle.incoming)
+        .clipShape(.rect(cornerRadius: 18))
         .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(CompanionHomeStyle.line).allowsHitTesting(false))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("companion.nearby.request")
+    }
+
+    private var title: String {
+        if let preview {
+            return preview.isApproximate
+                ? companionText("companion.nearby.positionApproximate", "已提供大致位置")
+                : companionText("companion.nearby.positionCurrent", "本次提供的位置")
+        }
+        return request.state == .cancelled
+            ? companionText("companion.nearby.requestTitle", "附近查询")
+            : companionText("companion.nearby.requestLocationTitle", "请求当前位置")
+    }
+
+    @ViewBuilder private var actions: some View {
+        if request.state == .manual || request.state == .denied {
+            TextField(companionText("companion.nearby.manualPlaceholder", "地标、站名或地址"), text: $area)
+                .textFieldStyle(.roundedBorder).submitLabel(.search).onSubmit(submitArea)
+                .accessibilityIdentifier("companion.nearby.request.area")
+            action(companionText("companion.nearby.manualSearch", "在这里查询"), id: "searchArea", run: submitArea)
+                .buttonStyle(.borderedProminent)
+                .disabled(area.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if request.state == .denied {
+                action(companionText("companion.location.settings", "打开定位设置"), id: "settings") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                }.buttonStyle(.borderless)
+                action(companionText("companion.location.retry", "重新定位"), id: "current", run: onLocate)
+                    .buttonStyle(.bordered)
+            }
+            action(companionText("companion.nearby.cancelSearch", "取消查询"), id: "cancel", run: onCancel)
+                .buttonStyle(.borderless)
+        } else {
+            action(companionText("companion.nearby.provideLocation", "提供当前位置"), id: "current", run: onLocate)
+                .buttonStyle(.borderedProminent)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { alternatives }
+                VStack(alignment: .leading, spacing: 0) { alternatives }
+            }
+        }
+    }
+
+    @ViewBuilder private var alternatives: some View {
+        action(companionText("companion.nearby.enterArea", "手动输入地点"), id: "manual", run: onManual)
+            .buttonStyle(.borderless)
+        action(companionText("companion.nearby.withholdLocation", "暂不提供"), id: "withhold", run: onCancel)
+            .buttonStyle(.borderless)
     }
 
     private var status: String {
         switch request.state {
         case .consent:
             let purpose = companionText("companion.nearby.requestPurpose",
-                "提供位置后，我会用它查找附近地点并核对步行时间。Roamorrow 保持前台时，同一会话内的附近查询最多可复用这项授权 %lld 分钟。")
-            return String.localizedStringWithFormat(purpose, CompanionNearbySearch.locationGrantMinutes)
+                "提供位置后，我会用它查找附近地点或规划路线。Roamorrow 保持前台时，同一会话内的附近查询最多可复用这项授权 %lld 小时。")
+            return String.localizedStringWithFormat(purpose, CompanionNearbySearch.locationGrantHours)
         case .manual:
             return companionText("companion.nearby.requestManual", "输入一个地点，我会以那里为中心查询。")
         case .denied:
@@ -66,7 +101,7 @@ struct CompanionNearbyLocationRequestCard: View {
         case .cancelled:
             return companionText("companion.nearby.requestCancelled", "查询已取消。")
         case .completed:
-            return ""
+            return companionText("companion.nearby.positionUsed", "已提供位置用于这次查询。")
         }
     }
 
@@ -80,8 +115,51 @@ struct CompanionNearbyLocationRequestCard: View {
         Button(action: run) {
             Text(label).font(.subheadline.weight(.semibold)).frame(minHeight: 44)
         }
-        .buttonStyle(.borderless)
         .accessibilityIdentifier("companion.nearby.request.\(id)")
+    }
+}
+
+/// Show only the selected public city while the request is unanswered.
+/// An approved fix is supplied by the running turn and never reloaded from chat history.
+@MainActor
+private struct CompanionRequestedLocationMap: View {
+    let preview: CompanionNearbySearch.LocationPreview?
+    let publicArea: CompanionHomeSearchArea?
+    @State private var coordinateSpace = MapKitCoordinateSpace.shared
+
+    var body: some View {
+        let center = preview.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+            ?? publicArea.flatMap { $0.isValid ? CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) : nil }
+        let span: Double = preview.map { $0.isApproximate ? 4_000 : 750 } ?? 8_000
+        return ZStack(alignment: .topLeading) {
+            if let center, let display = coordinateSpace.renderProjection().coordinate(for: center) {
+                Map(initialPosition: .region(.init(center: display, latitudinalMeters: span, longitudinalMeters: span)),
+                    interactionModes: []) {
+                    if preview != nil {
+                        Marker(companionText("companion.nearby.positionCurrent", "本次提供的位置"), coordinate: display)
+                            .tint(CompanionHomeStyle.accent)
+                    }
+                }
+                .id(preview?.turnID.uuidString ?? publicArea?.cityCode ?? "map-preview")
+            } else {
+                CompanionHomeStyle.outgoing
+                    .overlay {
+                        Image(systemName: "map")
+                            .font(.system(size: 34, weight: .light))
+                            .foregroundStyle(CompanionHomeStyle.accent)
+                    }
+            }
+            if preview == nil {
+                Text(companionText("companion.nearby.publicMapPreview", "公开地图预览"))
+                    .font(.caption.weight(.medium))
+                    .padding(.horizontal, 9).padding(.vertical, 5)
+                    .background(CompanionHomeStyle.paper, in: Capsule())
+                    .foregroundStyle(CompanionHomeStyle.ink)
+                    .padding(10)
+            }
+        }
+        .frame(height: 132)
+        .accessibilityHidden(true)
     }
 }
 

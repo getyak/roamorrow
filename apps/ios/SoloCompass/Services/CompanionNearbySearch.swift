@@ -4,7 +4,7 @@ import CoreFoundation
 /// A foreground-only search origin. Keep the location outside model messages
 /// and the durable tool journal.
 enum CompanionNearbySearch {
-    static let locationGrantMinutes: Int64 = 30
+    static let locationGrantHours: Int64 = 2
 
     struct Fix {
         let latitude: Double
@@ -22,6 +22,21 @@ enum CompanionNearbySearch {
             latitude.isFinite && (-90...90).contains(latitude)
                 && longitude.isFinite && (-180...180).contains(longitude)
                 && expiresAt > now
+        }
+    }
+
+    /// An in-memory map preview for the current approved turn.
+    struct LocationPreview: Equatable, Sendable {
+        let turnID: UUID
+        let latitude: Double
+        let longitude: Double
+        let isApproximate: Bool
+
+        init(turnID: UUID, fix: Fix) {
+            self.turnID = turnID
+            latitude = fix.latitude
+            longitude = fix.longitude
+            isApproximate = fix.isApproximate
         }
     }
 
@@ -319,15 +334,15 @@ enum CompanionNearbySearch {
 
     static func declinesLocation(_ text: String) -> Bool {
         let query = text.lowercased()
-        let chinese = #"(?:不要|不用|别|不使用|不想|不能|为什么(?:要|会|需要)?)\s*(?:使用|用|读取|获取)?\s*(?:我(?:的)?)?(?:当前位置|实时位置|现在的位置|定位|gps)|(?:不要|别|不(?:是)?)\s*从(?:我(?:这里|这儿|这边|这|的位置|的当前位置)|这里|当前位置)"#
-        let english = #"\b(?:(?:do not|don't|never|without)\s+(?:(?:use|using|read|share)\s+)?(?:my (?:current )?location|gps)|not\s+from (?:here|where i am|my (?:current )?location))\b"#
+        let chinese = #"(?:不要|不用|无须|無須|无需|無需|别|別|不使用|不想|不能|禁止|拒绝|拒絕|不允[许許]|[请請]勿|为什[么麼](?:要|会|需要)?|為什麼(?:要|會|需要)?)\s*(?:使用|用|读取|讀取|获取|獲取|分享)?\s*(?:我(?:的)?)?(?:[当當]前位置|[实實][时時]位置|[现現]在的位置|定位|gps)|(?:不要|别|別|不(?:是)?)\s*[从從](?:我(?:这里|這裡|这儿|这边|这|的位置|的当前位置|的當前位置)|这里|這裡|当前位置|當前位置)"#
+        let english = #"\b(?:(?:do not|don't|never|without|no)\s+(?:(?:use|using|read|reading|share|sharing|access|accessing)\s+)?(?:(?:my|the)\s+)?(?:(?:current|precise|exact|device)\s+)?(?:location|gps)|not\s+from (?:here|where i am|my (?:current )?location))\b"#
         return query.range(of: chinese, options: .regularExpression) != nil
             || query.range(of: english, options: .regularExpression) != nil
     }
 
     static func requestsTurnLocation(_ text: String) -> Bool {
         let query = text.lowercased()
-        let chinese = #"从(?:我(?:现在)?(?:这里|这儿|这边|这|的位置|的当前位置)|这里|当前位置)(?:\s*(?:出发|开始|步行|走路|坐车|去|到)|[，,]|$)|(?:用|使用|以|根据|基于)\s*(?:我(?:的)?)?(?:当前位置|实时位置|现在的位置)"#
+        let chinese = #"[从從](?:我(?:[现現]在)?(?:这里|這裡|这儿|这边|这|的位置|的[当當]前位置)|这里|這裡|[当當]前位置)(?:\s*(?:出[发發]|[开開]始|步行|走路|坐[车車]|去|到)|[，,]|$)|(?:用|使用|以|根据|根據|基于|基於)\s*(?:我(?:的)?)?(?:[当當]前位置|[实實][时時]位置|[现現]在的位置)"#
         let english = #"\b(?:from (?:here|where i am|my (?:current )?location)|(?:use|using|based on) my (?:current )?location)\b"#
         guard !declinesLocation(query) else { return false }
         return query.range(of: chinese, options: .regularExpression) != nil
@@ -335,9 +350,24 @@ enum CompanionNearbySearch {
     }
 
     static func requestsDirections(_ text: String) -> Bool {
-        let chinese = ["路线", "怎么走", "怎么去", "步行去", "走路去", "开车去", "坐车去", "导航", "行程"]
-        let english = #"\b(?:directions|routes?|itinerary|how to get|walk to|drive to)\b"#
+        let chinese = ["路线", "路線", "怎么走", "怎麼走", "怎么去", "怎麼去", "怎么到", "怎麼到",
+                       "步行去", "走路去", "开车去", "開車去", "坐车去", "坐車去", "导航", "導航", "行程"]
+        let english = #"\b(?:directions|routes?|itinerary|how (?:to|do i|can i) get|walk to|drive to)\b"#
         return chinese.contains(where: text.contains) || text.range(of: english, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// Direct directions questions can need a starting point even without saying "near me".
+    /// The model may request a card only for a plain, single-line user question.
+    static func allowsLocationRequestTool(_ text: String) -> Bool {
+        let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard query.count <= 160, query.rangeOfCharacter(from: .newlines) == nil,
+              !declinesLocation(query), !requestsPublicMapArea(query),
+              query.range(of: #"(?i)(?:\b(?:from|without|avoid|except|not|never|don't|hide|skip|private|yesterday|previously)\b|\b(?:start(?:ing)?|depart(?:ing)?)\s+(?:at|in|near|by)\b|[由从從：:\"“”「」；;，,、]|昨天|之前|上次|上回|以前|[过過]去|出[发發]|起[点點]|不用|不要|[别別]|无需|無需|禁止|[请請]勿)"#,
+                          options: .regularExpression) == nil else { return false }
+        let chinese = #"^(?:(?:请问|請問|帮我|幫我)\s*)?(?:怎[么麼](?:去|到)[^到至。！？?!]+|(?:[^到至，,。！？?!]{1,50})怎[么麼](?:去|走|到))[。！？?!]?$"#
+        let english = #"^(?:(?:please|hey)\s+)?how (?:do i|can i) get to [^.!?]+[.!?]?$"#
+        return query.range(of: chinese, options: .regularExpression) != nil
+            || query.range(of: english, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     static func requestsCurrentLocation(_ text: String) -> Bool {
