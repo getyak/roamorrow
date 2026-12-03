@@ -19,3 +19,8 @@ approved time range. Share only the common slot and the two booking states.
 Say both are scheduled only after two verified write receipts. If one is
 pending, failed, or unverified, state its actual outcome. Resume or reconcile
 the original approval before considering a new write.
+
+For a calendar A2A handoff, bind each connection to its member and request.
+Pass the approved slot and verified booking states. Keep the scoped bearer
+in the connection's credential field. Exercise both the availability
+handoff and the receipt handoff, with separate user approval for each write.

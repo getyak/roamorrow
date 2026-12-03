@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/getyak/solo-compass/api/internal/travel"
 )
 
 const (
@@ -51,9 +53,12 @@ type Config struct {
 	MigrationsDir        string
 	AllowedOrigins       []string
 	FootprintOAuthOrigin string
+	CalendarAgentOrigin  string
 	RatePerMin           int
 	MaxConcurrentUser    int
 	MaxConcurrentTotal   int
+	// Activity booking stays disabled unless the host installs an account-scoped provider.
+	BookingProvider travel.BookingProvider
 
 	DailyBriefEnabled     bool
 	DailyBriefOverpassURL string
@@ -89,6 +94,7 @@ func LoadConfig() (Config, error) {
 		DatabaseDSN:          strings.TrimSpace(os.Getenv("HARNESS_DATABASE_URL")),
 		MigrationsDir:        getenvDefault("HARNESS_MIGRATIONS_DIR", "migrations/harness"),
 		FootprintOAuthOrigin: strings.TrimSpace(os.Getenv("HARNESS_FOOTPRINT_OAUTH_ORIGIN")),
+		CalendarAgentOrigin:  strings.TrimSpace(os.Getenv("HARNESS_CALENDAR_AGENT_ORIGIN")),
 		RatePerMin:           getenvInt("HARNESS_RATE_LIMIT_PER_MIN", 6),
 		MaxConcurrentUser:    getenvInt("HARNESS_MAX_CONCURRENT_PER_USER", 2),
 		MaxConcurrentTotal:   getenvInt("HARNESS_MAX_CONCURRENT_TOTAL", 8),
@@ -112,6 +118,9 @@ func LoadConfig() (Config, error) {
 	}
 	if cfg.FootprintOAuthOrigin != "" && footprintOAuthOrigin(cfg.FootprintOAuthOrigin) == "" {
 		return Config{}, fmt.Errorf("harness: HARNESS_FOOTPRINT_OAUTH_ORIGIN must be an HTTPS origin")
+	}
+	if cfg.CalendarAgentOrigin != "" && footprintOAuthOrigin(cfg.CalendarAgentOrigin) == "" {
+		return Config{}, fmt.Errorf("harness: HARNESS_CALENDAR_AGENT_ORIGIN must be an HTTPS origin")
 	}
 	if cfg.DeepSeekBaseURL == "" {
 		cfg.DeepSeekBaseURL = defaultDeepSeekBaseURL

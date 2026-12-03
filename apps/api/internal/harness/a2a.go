@@ -212,17 +212,19 @@ func personalA2AText(message personalA2AMessage) string {
 	return text
 }
 
+type a2aSendRequest struct {
+	Message       personalA2AMessage `json:"message"`
+	Configuration struct {
+		ReturnImmediately   bool            `json:"returnImmediately"`
+		AcceptedOutputModes []string        `json:"acceptedOutputModes,omitempty"`
+		HistoryLength       uint32          `json:"historyLength,omitempty"`
+		PushNotification    json.RawMessage `json:"taskPushNotificationConfig,omitempty"`
+	} `json:"configuration,omitempty"`
+	Metadata json.RawMessage `json:"metadata,omitempty"`
+}
+
 func (g *personalA2AGateway) sendMessage(c *gin.Context) {
-	var body struct {
-		Message       personalA2AMessage `json:"message"`
-		Configuration struct {
-			ReturnImmediately   bool            `json:"returnImmediately"`
-			AcceptedOutputModes []string        `json:"acceptedOutputModes,omitempty"`
-			HistoryLength       uint32          `json:"historyLength,omitempty"`
-			PushNotification    json.RawMessage `json:"taskPushNotificationConfig,omitempty"`
-		} `json:"configuration,omitempty"`
-		Metadata json.RawMessage `json:"metadata,omitempty"`
-	}
+	var body a2aSendRequest
 	parseErr := decodeStrict(c, &body, personalA2ABodyCap)
 	g.mu.Lock()
 	grant := g.authorize(c)

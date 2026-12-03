@@ -11,6 +11,7 @@ import (
 type coordinationStore interface {
 	createCoordination(context.Context, string, coordination) (coordination, error)
 	readCoordination(context.Context, string, string) (coordination, error)
+	readCoordinationAgentAdmission(context.Context, string, string) (coordination, bool, error)
 	updateCoordination(context.Context, string, string, func(*coordination) error) (coordination, error)
 	readCoordinationBooking(context.Context, string, string) (Proposal, Operation, error)
 	withCoordinationDispatch(context.Context, [2]string, func() error) error

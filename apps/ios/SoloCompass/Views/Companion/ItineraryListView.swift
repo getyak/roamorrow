@@ -764,10 +764,10 @@ private func iso8601Date(_ string: String) -> Date? {
 
 #Preview("Empty state") {
     NavigationStack {
-        EmptyItineraryView(canPlan: true, onPlan: { _ in }, onManual: { })
+        EmptyItineraryView(canPlan: true, onPlan: { _ in }, onManual: { }, onImport: { })
     }
 }
 
 #Preview("Empty state — no CTA") {
-    EmptyItineraryView(canPlan: false, onPlan: { _ in }, onManual: { })
+    EmptyItineraryView(canPlan: false, onPlan: { _ in }, onManual: { }, onImport: { })
 }

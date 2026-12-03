@@ -32,7 +32,7 @@ final class AccountSourceChatSession {
     private let owner: EmailAccountService.Identity
     private let account: EmailAccountService
     private let client: TravelerHarnessClient
-    private let authorization = GoogleAccountAuthorization()
+    private let authorization = AccountBrowserAuthorization()
     private let conversation: UUID
     private var revision: UInt64 = 0
     private var visible = false

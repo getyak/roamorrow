@@ -4,7 +4,7 @@ import subprocess
 import os
 import sys
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from pathlib import Path
 import publish
 from apple import Apple
@@ -46,7 +46,7 @@ class LocalPublisherTests(unittest.TestCase):
         api.app = lambda: '6766460734'
         api.request = lambda *args: {'data': [{'id': 'old-build', 'attributes': {'version': '10'},
             'relationships': {'preReleaseVersion': {'data': {'id': 'old-version'}}}}],
-            'included': [{'id': 'old-version', 'type': 'preReleaseVersions', 'attributes': {'version': '1.0.1'}}]}
+            'included': [{'id': 'old-version', 'type': 'preReleaseVersions', 'attributes': {'version': '1.0.1', 'platform': 'IOS'}}]}
         self.assertIsNone(api.build('1.0.2', '10'))
         self.assertEqual(api.build('1.0.1', '10')['id'], 'old-build')
 
@@ -173,3 +173,30 @@ exit 18
         error, reached = self.run_preflight(audit_exit=1)
         self.assertIsInstance(error, RuntimeError)
         self.assertFalse(reached)
+
+
+def build(build_id, prerelease_id):
+    return {'id': build_id, 'relationships': {'preReleaseVersion': {'data': {'id': prerelease_id}}}}
+
+
+def version(version_id, platform):
+    return {'type': 'preReleaseVersions', 'id': version_id,
+            'attributes': {'version': '0.1.355', 'platform': platform}}
+
+
+class AppleBuildTests(unittest.TestCase):
+    def setUp(self):
+        self.apple = Apple.__new__(Apple)
+        self.apple.app = Mock(return_value='6766460734')
+        self.apple.request = Mock(return_value={
+            'data': [build('mac-build', 'mac-version'), build('ios-build', 'ios-version')],
+            'included': [version('mac-version', 'MAC_OS'), version('ios-version', 'IOS')],
+        })
+
+    def test_same_version_and_number_resolve_by_platform(self):
+        self.assertEqual(self.apple.build('0.1.355', '2046')['id'], 'ios-build')
+        self.assertEqual(self.apple.build('0.1.355', '2046', platform='MAC_OS')['id'], 'mac-build')
+
+    def test_mac_build_cannot_be_reported_by_the_ios_update_feed(self):
+        self.apple.request.return_value['data'].pop()
+        self.assertIsNone(self.apple.build('0.1.355', '2046'))

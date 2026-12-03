@@ -13,8 +13,7 @@ final class V4NavigationUITests: XCTestCase {
         app = XCUIApplication(bundleIdentifier: ProcessInfo.processInfo.environment["COMPANION_UI_APP_ID"] ?? "com.solocompass.app")
         app.launchArguments = ["-devSkipOnboarding", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launchEnvironment["FF_CONTINUOUS_COMPANION"] = "1"
-        app.launch()
-        XCTAssertTrue(tab("now").waitForExistence(timeout: 25))
+        launchHome()
         originalDraft = draft.value as? String ?? ""
         if originalDraft == draft.placeholderValue { originalDraft = "" }
     }
@@ -37,6 +36,23 @@ final class V4NavigationUITests: XCTestCase {
 
     private var draft: XCUIElement { app.descendants(matching: .any).matching(identifier: "companion.composer").firstMatch }
     private func tab(_ name: String) -> XCUIElement { app.buttons["companion.surface.\(name)"].firstMatch }
+
+    private func launchHome() {
+        app.launch()
+        let home = tab("now")
+        XCTAssertTrue(home.waitForExistence(timeout: 25))
+        let later = app.buttons["footprints.setup.later"].firstMatch
+        if later.waitForExistence(timeout: 5) {
+            later.tap()
+            XCTAssertTrue(later.waitForNonExistence(timeout: 10))
+        }
+        let homeReady = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in home.exists && home.isHittable },
+            object: home
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [homeReady], timeout: 10), .completed)
+    }
+
     private func dismissKeyboard() {
         let dismiss = app.buttons["companion.keyboard.dismiss"].firstMatch
         if dismiss.waitForExistence(timeout: 2) { dismiss.tap() }
@@ -76,12 +92,11 @@ final class V4NavigationUITests: XCTestCase {
         let baseArguments = app.launchArguments
         let update = app.buttons["app.testFlightUpdate"]
         app.launchArguments = baseArguments + ["-testflightUpdateFixture", "current"]
-        app.launch()
-        XCTAssertTrue(tab("now").waitForExistence(timeout: 20))
+        launchHome()
         XCTAssertFalse(update.exists)
         app.terminate()
         app.launchArguments = baseArguments + ["-testflightUpdateFixture", "99999.0.0"]
-        app.launch()
+        launchHome()
 
         XCTAssertTrue(app.descendants(matching: .any)["companion.header"].waitForExistence(timeout: 20))
         XCTAssertTrue(update.waitForExistence(timeout: 5))
@@ -156,7 +171,7 @@ final class V4NavigationUITests: XCTestCase {
         capture("identity-compact-header")
 
         app.terminate()
-        app.launch()
+        launchHome()
         XCTAssertTrue(title.waitForExistence(timeout: 25))
         XCTAssertEqual(title.label, "沿途小伴")
         app.buttons["companion.identity.open"].tap()
@@ -243,8 +258,7 @@ final class V4NavigationUITests: XCTestCase {
         XCTAssertTrue(source.isHittable)
         XCTAssertEqual(draft.value as? String, "V4 fixture draft")
         app.terminate()
-        app.launch()
-        XCTAssertTrue(tab("now").waitForExistence(timeout: 25))
+        launchHome()
         XCTAssertEqual(draft.value as? String, "V4 fixture draft")
         XCTAssertTrue(source.isHittable, "A native relaunch must restore the persisted historical reading position")
         capture("v4-native-relaunch-restored")

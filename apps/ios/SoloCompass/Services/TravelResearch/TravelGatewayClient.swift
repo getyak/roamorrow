@@ -77,7 +77,7 @@ import Foundation
         if keepAcrossRefresh, http.statusCode == 429 { throw Failure(code: "rate_limited") }
         guard (200..<300).contains(http.statusCode), let result else {
             let code = result?["error"]["code"].string ?? ""
-            throw Failure(code: ["permission_required", "version_conflict", "proposal_expired", "digest_mismatch", "idempotency_conflict", "operation_uncertain", "capability_unsupported", "not_found"].contains(code) ? code : "provider_unavailable")
+            throw Failure(code: ["invalid_arguments", "permission_required", "version_conflict", "proposal_expired", "digest_mismatch", "idempotency_conflict", "operation_uncertain", "capability_unsupported", "not_found"].contains(code) ? code : "provider_unavailable")
         }
         return result
     }

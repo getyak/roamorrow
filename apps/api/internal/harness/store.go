@@ -57,6 +57,7 @@ type StateRecord struct {
 	VerifierEnc              []byte
 	WantCalendar             bool
 	WantCalendarWrite        bool
+	RequireDisconnected      bool // admission only, under the connection lock
 	ExpectedGoogleAccount    []byte
 	ExpectedChatConversation string
 	ExpectedChatRun          string
