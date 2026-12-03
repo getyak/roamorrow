@@ -182,6 +182,7 @@ struct TravelResearchTask: Codable, Equatable, Identifiable, Sendable {
     var queries: Int = 0
     var dispatches: Int = 0
     var modelSteps: Int = 0
+    var evidenceOnlyReply: Bool?
     var activeSeconds: Double = 0
     var sourceFetchRefs: [String: String]?
     var sources: [String: TravelJSON] = [:]
