@@ -40,6 +40,11 @@ enum CompanionHomeStyle {
             ? UIColor(red: 0.94, green: 0.57, blue: 0.52, alpha: 1)
             : UIColor(red: 0.65, green: 0.28, blue: 0.25, alpha: 1)
     })
+    static let desktopComposerSurface = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.12, green: 0.15, blue: 0.13, alpha: 1)
+            : UIColor(red: 0.997, green: 0.997, blue: 0.982, alpha: 1)
+    })
     static let line = Color.primary.opacity(0.09)
     static let inset: CGFloat = 16
 }

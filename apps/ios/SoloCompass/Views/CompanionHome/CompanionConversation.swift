@@ -15,6 +15,8 @@ struct CompanionConversation: View {
     let onMedia: (CompanionMediaAttachment) -> Void
     let onQuote: (CompanionQuotedMessage) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.locale) private var locale
+    @Environment(\.timeZone) private var timeZone
     // Only the iOS 17 binding publishes this value. Modern visible-ID readback
     // records an ignored checkpoint without invalidating the whole lazy list.
     @State private var legacyAnchorID: String?
@@ -297,17 +299,13 @@ struct CompanionConversation: View {
     }
 
     private func timestamp(_ date: Date) -> some View {
-        HStack(spacing: 12) {
-            if desktop { CompanionHomeStyle.line.frame(height: 1).accessibilityHidden(true) }
-            Text(date, format: .dateTime.month().day().hour().minute())
-                .font(desktop ? .caption : .footnote)
-                .foregroundStyle(CompanionHomeStyle.secondaryInk)
-                .layoutPriority(1)
-            if desktop { CompanionHomeStyle.line.frame(height: 1).accessibilityHidden(true) }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, desktop ? 10 : 14)
-        .padding(.bottom, desktop ? 10 : 6)
+        Text(date, format: Date.FormatStyle(locale: locale, timeZone: timeZone).month().day().hour().minute())
+            .font(desktop ? .caption : .footnote)
+            .monospacedDigit()
+            .foregroundStyle(CompanionHomeStyle.secondaryInk)
+            .frame(maxWidth: .infinity)
+            .padding(.top, desktop ? 8 : 14)
+            .padding(.bottom, 6)
     }
 
     private var introduction: some View {

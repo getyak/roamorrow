@@ -183,13 +183,22 @@ struct CompanionComposer: View {
     }
 
     private var composerSurface: some View {
-        let shape = RoundedRectangle(cornerRadius: desktop ? 16 : (store?.draftQuote == nil ? 24 : 21), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: desktop ? 18 : (store?.draftQuote == nil ? 24 : 21), style: .continuous)
         return Group {
-            if desktop { composerContents.background(.background, in: shape) }
-            else { composerContents.companionGlass(in: shape, interactive: false) }
+            if desktop {
+                composerContents.background {
+                    shape.fill(CompanionHomeStyle.desktopComposerSurface)
+                        .shadow(color: .black.opacity(0.05), radius: 10, y: 3)
+                }
+            } else {
+                composerContents.companionGlass(in: shape, interactive: false)
+            }
         }
-        .overlay(shape.strokeBorder(isFocused ? CompanionHomeStyle.accent.opacity(desktop ? 0.5 : 0.24) : CompanionHomeStyle.line,
-                                    lineWidth: isFocused ? 1 : 0.5).allowsHitTesting(false))
+        .overlay {
+            shape.strokeBorder(isFocused ? CompanionHomeStyle.accent.opacity(desktop ? 0.62 : 0.24) : CompanionHomeStyle.line,
+                               lineWidth: desktop || isFocused ? 1 : 0.5)
+                .allowsHitTesting(false)
+        }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: audio.isRecording)
     }
 
@@ -250,26 +259,26 @@ struct CompanionComposer: View {
 
     private var desktopInput: some View {
         let placeholder = companionText("companion.im.placeholder", "写消息…")
-        return VStack(spacing: 0) {
+        return VStack(spacing: 2) {
             CompanionDesktopEditor(text: $text, isFocused: $desktopFocused, isComposing: $isComposing,
                 isActive: isActive, maximumLines: typeSize.isAccessibilitySize ? 3 : 6,
                 label: placeholder, keyboardHint: keyboardHint, onSend: sendText)
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty && !isComposing {
                         Text(placeholder).font(.body).foregroundStyle(CompanionHomeStyle.secondaryInk)
-                            .padding(.leading, 14).padding(.top, 12)
+                            .padding(.leading, 15).padding(.top, 11)
                             .allowsHitTesting(false).accessibilityHidden(true)
                     }
                 }
-            Divider().padding(.horizontal, 14).accessibilityHidden(true)
-            HStack(spacing: 3) {
+            HStack(spacing: 2) {
                 addMediaButton
                 if let store { locationButton(store) }
                 recordingButton.disabled(isWorking || isComposing)
-                Spacer(minLength: 4)
-                if !isWorking && desktopFocused {
-                    Text(keyboardHint).font(.caption).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                Spacer(minLength: 8)
+                if desktopFocused && !isWorking && !typeSize.isAccessibilitySize {
+                    Text(keyboardHint).font(.caption2).foregroundStyle(CompanionHomeStyle.secondaryInk)
                         .lineLimit(1).truncationMode(.tail).accessibilityHidden(true)
+                        .padding(.trailing, 6)
                 }
                 if isWorking && store?.acceptsNearbyFollowUp(text) != true {
                     stopButton
@@ -277,27 +286,27 @@ struct CompanionComposer: View {
                     desktopSendButton
                 }
             }
-            .padding(.horizontal, 8).padding(.vertical, 4)
+            .padding(.horizontal, 8).padding(.bottom, 7)
         }
     }
 
     private var desktopSendButton: some View {
         let label = companionText("companion.send", "发送")
         return Button(action: sendText) {
-            Label(label, systemImage: "arrow.up")
-                .font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 12)
-                .frame(minHeight: 34)
+            Image(systemName: "arrow.up")
+                .font(.system(size: 15, weight: .semibold))
+                .frame(width: 30, height: 30)
                 .foregroundStyle(canSendText ? CompanionHomeStyle.paper : CompanionHomeStyle.secondaryInk)
-                .background(canSendText ? CompanionHomeStyle.ink : CompanionHomeStyle.incoming,
-                            in: RoundedRectangle(cornerRadius: 9))
+                .background(canSendText ? CompanionHomeStyle.accent : CompanionHomeStyle.incoming, in: Circle())
+                .frame(width: 34, height: 34)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .layoutPriority(1)
         .disabled(!canSendText)
+        .accessibilityLabel(label)
         .accessibilityIdentifier("companion.send")
-        .help(keyboardHint)
+        .help(label + " (" + keyboardHint + ")")
     }
 
     private var textInput: some View {
@@ -386,12 +395,12 @@ struct CompanionComposer: View {
     private func composerButton(_ symbol: String, label: String, highlighted: Bool = false,
                                 action: @escaping () -> Void) -> some View {
         Button(action: action) {
-                Image(systemName: symbol)
-                .font(.system(size: 17, weight: .medium))
+            Image(systemName: symbol)
+                .font(.system(size: desktop ? 15 : 17, weight: .medium))
                 .foregroundStyle(highlighted ? CompanionHomeStyle.ink : CompanionHomeStyle.secondaryInk)
-                .frame(width: 32, height: 32)
+                .frame(width: desktop ? 28 : 32, height: desktop ? 28 : 32)
                 .background(highlighted ? CompanionHomeStyle.accent.opacity(0.12) : Color.clear, in: Circle())
-                .frame(width: 44, height: 44)
+                .frame(width: desktop ? 34 : 44, height: desktop ? 34 : 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
