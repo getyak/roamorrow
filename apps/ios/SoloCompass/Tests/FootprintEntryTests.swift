@@ -178,6 +178,8 @@ final class FootprintEntryTests: XCTestCase {
         for entry in [previous, overlap, open, contained, deleted, outside, photo] { try disk.save(entry) }
 
         XCTAssertEqual(try FootprintDisk.companionVisits(at: disk.url, in: 400..<3000), [overlap, contained])
+        XCTAssertEqual(try FootprintDisk.companionVisits(at: disk.url, in: 400..<3000, includeOpen: true),
+                       [overlap, open, contained])
     }
 
     @MainActor

@@ -24,6 +24,8 @@ struct CompanionHomeEntry: Identifiable, Codable, Equatable, Sendable {
     var createdAt: Date = Date()
     var status: Status = .queued
     var sourceTitles: [String] = []
+    /// Saved visit details belong to this device transcript.
+    var containsPrivateFootprints: Bool? = nil
     var researchReference: TravelResearchReference? = nil
     var placeID: String?
     /// Frozen candidate identities returned for this reply, separate from map browsing.

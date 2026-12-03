@@ -831,6 +831,117 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
         XCTAssertTrue(fixture.store.entries.last?.text.contains(NSLocalizedString("companion.nearby.footprintPartial", comment: "")) == true)
     }
 
+    func testFootprintDayUsesLocalHarnessAndKeepsVisitNamesOutOfTransport() async throws {
+        let fixture = EvaluationFixture()
+        defer { fixture.cleanUp() }
+        fixture.agent.savedVisitScope = { EvaluationFixture.footprintLease }
+        fixture.agent.currentNearbyFix = { XCTFail("A saved-footprint query must not acquire GPS"); return nil }
+        fixture.agent.nearbyLocationAuthorized = { XCTFail("Saved records do not use current location permission"); return false }
+        fixture.agent.messageSender = { _, _ in
+            XCTFail("A direct footprint read and reply stay on device")
+            return .init(content: "", toolCalls: [])
+        }
+        fixture.agent.savedVisits = { day in
+            let input = try XCTUnwrap(fixture.store.entries.last)
+            XCTAssertEqual(day, Calendar.current.dateInterval(of: .day, for: input.createdAt))
+            XCTAssertEqual(try fixture.checkpoints().map(\.state), [.started])
+            let at = FootprintEntry.timestamp(day.start.addingTimeInterval(3_600))
+            return [
+                .init(kind: .visit, at: at, end: at + 1_800_000,
+                      latitude: 38.7212345, longitude: -9.1398765, label: "Garden library"),
+                .init(kind: .visit, at: at + 3_600_000, district: "Garden district"),
+                .init(kind: .point, at: at, label: "Passing point"),
+                .init(kind: .visit, at: at - 7_200_000, end: at - 3_600_001, label: "Yesterday only")
+            ]
+        }
+
+        await fixture.store.send(text: "我今天去了哪里？")
+        let answer = try XCTUnwrap(fixture.store.entries.last)
+        XCTAssertEqual(answer.status, .delivered)
+        XCTAssertEqual(answer.containsPrivateFootprints, true)
+        XCTAssertTrue(answer.text.contains("Garden library"))
+        XCTAssertTrue(answer.text.contains("Garden district"))
+        XCTAssertTrue(answer.text.contains("离开时间未记录"))
+        XCTAssertFalse(answer.text.contains("Yesterday only"))
+        XCTAssertFalse(answer.text.contains("Passing point"))
+        XCTAssertFalse(answer.text.contains("38.7212345"))
+        XCTAssertTrue(CompanionWorkspaceTurn.snapshot(fixture.store.entries, placeForID: { _ in nil }).isEmpty)
+        let checkpoints = try fixture.checkpoints()
+        XCTAssertEqual(checkpoints.map(\.name), ["get_footprint_day"])
+        XCTAssertEqual(checkpoints.map(\.state), [.completed])
+        XCTAssertFalse(try fixture.resultJSON().contains("Garden library"))
+
+        fixture.agent.messageSender = { messages, tools in
+            XCTAssertFalse(messages.contains { $0.content?.contains("Garden library") == true })
+            XCTAssertFalse(tools.contains { $0.name == "get_footprint_day" })
+            return .init(content: "你好！", toolCalls: [])
+        }
+        await fixture.store.send(text: "你好")
+        XCTAssertEqual(fixture.store.entries.last?.text, "你好！")
+    }
+
+    func testFootprintDayIntentUsesNaturalLanguageAndTheDeviceCalendar() throws {
+        let zone = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        let sent = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T17:20:00Z"))
+        let expected = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T16:00:00Z"))
+        for question in ["我今天去了哪里？", "今天我都去了哪些地方？", "查一下我今天的足迹", "我今天在哪儿待过？",
+                         "Show me my footprints today.", "What places have I visited today?"] {
+            let intent = try XCTUnwrap(CompanionFootprintDay.intent(for: question), question)
+            XCTAssertEqual(intent.query(at: sent, timeZone: zone)?.window.start, expected)
+        }
+        for question in ["你好", "我现在在哪里？", "我今天想去哪里？", "查一下我的记录",
+                         "他说：我今天去了哪里？", "我今天去了哪里？把足迹发给同伴。"] {
+            XCTAssertNil(CompanionFootprintDay.intent(for: question), question)
+        }
+    }
+
+    func testFootprintDayDiscardsResultsWhenSavedVisitScopeChanges() async throws {
+        let fixture = EvaluationFixture()
+        defer { fixture.cleanUp() }
+        let started = expectation(description: "Saved visit read owns the original scope")
+        var resume: CheckedContinuation<[FootprintEntry], Never>?
+        var scope: CompanionVisitEvidenceScope? = EvaluationFixture.footprintLease
+        fixture.agent.savedVisitScope = { scope }
+        fixture.agent.savedVisits = { _ in
+            await withCheckedContinuation {
+                resume = $0
+                started.fulfill()
+            }
+        }
+        let request = Task { await fixture.store.send(text: "我今天去了哪里？") }
+        await fulfillment(of: [started], timeout: 5)
+        scope = nil
+        let read = try XCTUnwrap(resume)
+        read.resume(returning: [.init(kind: .visit, at: 1, end: 2, label: "Earlier scope")])
+        await request.value
+
+        XCTAssertEqual(fixture.store.entries.last?.status, .failed)
+        XCTAssertFalse(fixture.store.entries.contains { $0.role == .companion })
+        XCTAssertNil(try fixture.checkpoints().first?.resultJSON)
+    }
+
+    func testFootprintDayDistinguishesEmptyAndUnavailable() async throws {
+        let fixture = EvaluationFixture()
+        defer { fixture.cleanUp() }
+        fixture.agent.savedVisitScope = { EvaluationFixture.footprintLease }
+        fixture.agent.savedVisits = { day in
+            let input = try XCTUnwrap(fixture.store.entries.last)
+            let yesterday = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -1, to: input.createdAt))
+            XCTAssertEqual(day, Calendar.current.dateInterval(of: .day, for: yesterday))
+            return []
+        }
+        await fixture.store.send(text: "Where did I go yesterday?")
+        XCTAssertTrue(fixture.store.entries.last?.text.contains("no saved stops") == true)
+        fixture.agent.savedVisitScope = { nil }
+        fixture.agent.savedVisits = { _ in
+            XCTFail("No footprint source is available")
+            return []
+        }
+        await fixture.store.send(text: "Where did I go today?")
+        XCTAssertTrue(fixture.store.entries.last?.text.contains("couldn’t read") == true)
+        XCTAssertFalse(fixture.store.entries.last?.text.contains("permission") == true)
+    }
+
     func testEvalX01RevokedFootprintLeaseDiscardsLatePlaceResults() async throws {
         let fixture = EvaluationFixture()
         defer { fixture.cleanUp() }
