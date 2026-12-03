@@ -4117,3 +4117,31 @@
 "calendarCoordination.agent.revoke" = "Revoke Agent access";
 "calendarCoordination.agent.revoked" = "Agent access revoked";
 "calendarCoordination.agent.unavailable" = "Agent access could not be changed. Try again.";
+
+/* Desktop personal hub */
+"me.desktop.guest" = "Guest traveler";
+"me.desktop.guestDetail" = "Sign in to see your account activity and footsteps.";
+"me.desktop.manageAccount" = "Manage account";
+"me.desktop.activity" = "Your travel workspace";
+"me.desktop.agent" = "Agent conversation";
+"me.desktop.conversationDetail" = "Open your conversation on this Mac";
+"me.desktop.agentActivity" = "Agent account activity";
+"me.desktop.agentActivityDetail" = "Agent conversations and map places synced to your account";
+"me.desktop.map" = "Map";
+"me.desktop.mapDetail" = "Explore places and open saved experiences";
+"me.desktop.footprintsMap" = "Show footsteps on the map";
+"me.desktop.checking" = "Checking account connection…";
+"me.desktop.connected" = "Account connected";
+"me.desktop.unavailable" = "Cloud connection unavailable";
+"me.desktop.footprintsSynced" = "Last synced %@";
+"me.desktop.onThisMac" = "On this Mac";
+"me.cloud.enable" = "Sync conversations from this device";
+"me.cloud.disclosure" = "Sync copies of up to 60 recent completed text conversations and their map pins from this device. Messages and replies may contain private details. Attachments, drafts and pending actions stay on the device. The account keeps copies from up to six devices.";
+"me.cloud.conversations" = "Synced conversations";
+"me.cloud.empty" = "Synced conversations will appear here. Turn on sync on a device with completed conversations.";
+"me.cloud.clear" = "Erase synced conversations";
+"me.cloud.clearDetail" = "This removes all account copies and their map pins, and pauses uploads on all devices. On-device conversations are kept.";
+"me.cloud.clearedElsewhere" = "Account copies were erased. Turn sync on again to upload from this device.";
+"me.cloud.map" = "Places from Agent conversations";
+"me.cloud.mapDetail" = "View the map pins synced with your conversations";
+"me.cloud.you" = "You";

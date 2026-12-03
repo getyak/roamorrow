@@ -14,6 +14,7 @@ struct CompanionHomeView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var scenePhase
     @State private var store: CompanionHomeStore
+    @State private var workspace: CompanionWorkspace
     @State private var surface: CompanionPrimaryTab = .now
     @State private var visitedTabs: Set<CompanionPrimaryTab> = [.now]
     @State private var sheet: CompanionHomePresentation?
@@ -21,6 +22,7 @@ struct CompanionHomeView: View {
     @State private var toolRouter: VoiceAgentToolRouter?
     @State private var mapModel: MapViewModel?
     @State private var mapRevealToken = 0
+    @State private var footprintsRevealToken = 0
     @State private var composerID = UUID()
     @State private var focusComposer = false
     @State private var keyboardVisible = false
@@ -33,6 +35,7 @@ struct CompanionHomeView: View {
 
     init() {
         let account = EmailAccountService.shared
+        _workspace = State(initialValue: CompanionWorkspace.current())
         let generation = account.identityGeneration
         let scope = AgentTranscriptScope(owner: account.identity.flatMap { UUID(uuidString: $0.userID) })
         let legacyOwnerReference = account.identity.map { TravelIdentity.hash($0.userID) }
@@ -68,7 +71,8 @@ struct CompanionHomeView: View {
                 CompanionNearbyView(sheet: $sheet, store: store, routeSession: routeSession,
                     placement: layout.mapPlacement, desktop: desktop,
                     onModelReady: configureTools, onConversation: { selectTab(.now) }, onReturnToSource: returnToSource,
-                    onAskPlace: askAboutPlace, onAskArea: askAboutArea, messageRevealToken: mapRevealToken)
+                    onAskPlace: askAboutPlace, onAskArea: askAboutArea, messageRevealToken: mapRevealToken,
+                    footprintsRevealToken: footprintsRevealToken)
                     .frame(width: layout.mapWidth, height: viewport.size.height)
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .opacity(layout.showsMap ? 1 : 0)
@@ -100,7 +104,11 @@ struct CompanionHomeView: View {
                         .accessibilityHidden(surface != .itinerary)
                 }
                 if visitedTabs.contains(.me) {
-                    MeSheet(embedded: true, onOpenSettings: { sheet = .settings }, onExplore: { selectTab(.nearby) })
+                    MeSheet(embedded: true, desktop: desktop, onOpenSettings: { sheet = .settings },
+                        onExplore: { selectTab(.nearby) }, onConversation: { selectTab(.now) },
+                        onFootprintsMap: { selectTab(.nearby); footprintsRevealToken &+= 1 },
+                        latestConversationAt: surface == .me ? store.entries.last(where: { $0.status == .delivered })?.createdAt : nil,
+                        workspace: workspace, refreshWorkspace: refreshWorkspace)
                         .opacity(surface == .me ? 1 : 0)
                         .allowsHitTesting(surface == .me)
                         .accessibilityHidden(surface != .me)
@@ -179,6 +187,13 @@ struct CompanionHomeView: View {
             if shouldConfigure { configureStore() }
             await routeSession.refresh(experiences: experiences.allExperiences)
             if shouldConfigure { await refreshResearchIdentity() }
+        }
+        .task(id: workspaceRefreshMode) {
+            guard workspaceRefreshMode != .off else { return }
+            while !Task.isCancelled {
+                await refreshWorkspace()
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: TravelResearchService.continueInChat)) { notification in
             guard let reference = notification.object as? TravelResearchReference,
@@ -567,6 +582,25 @@ struct CompanionHomeView: View {
             longitudeDelta: scope.longitudeDelta) else { return }
         if store.mapSource != nil { returnToSource() } else { selectTab(.now) }
         focusComposer = true
+    }
+
+    private enum WorkspaceRefreshMode { case off, read, sync }
+
+    private var workspaceRefreshMode: WorkspaceRefreshMode {
+        guard scenePhase == .active, workspace.canUseAccount else { return .off }
+        if workspace.needsBackgroundSync { return .sync }
+        return surface == .me ? .read : .off
+    }
+
+    private func refreshWorkspace() async {
+        guard store.isTranscriptAccountCurrent else { return }
+        await workspace.refresh {
+            CompanionWorkspaceTurn.snapshot(store.entries) { id in
+                guard let place = experiences.getExperience(id: id), let location = place.coordinate else { return nil }
+                return CompanionWorkspacePlace(id: id, name: place.title,
+                    latitude: location.latitude, longitude: location.longitude)
+            }
+        }
     }
 
     private func refreshResearchIdentity() async {

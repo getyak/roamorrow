@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/getyak/solo-compass/api/internal/dailybrief"
@@ -70,6 +71,9 @@ func (s *PostgresStore) RequestAccountDeletion(ctx context.Context, owner Identi
 			return time.Time{}, err
 		}
 		if _, err = tx.ExecContext(ctx, `DELETE FROM harness.agent_memory_owners WHERE user_id=$1`, owner.ID); err != nil {
+			return time.Time{}, err
+		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM harness.companion_workspace_owners WHERE user_id=$1`, strings.ToLower(owner.ID)); err != nil {
 			return time.Time{}, err
 		}
 	}

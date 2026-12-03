@@ -84,6 +84,7 @@ func (s *Server) Register(r *gin.Engine) {
 	auth.PUT("/profile", s.handlePutProfile)
 	auth.POST("/account/deletion", s.handleRequestAccountDeletion)
 	auth.POST("/agent-memory/sync", s.handleAgentMemorySync)
+	auth.POST("/companion-workspace/sync", s.handleCompanionWorkspace)
 	auth.POST("/google/start", s.handleGoogleStart)
 	auth.DELETE("/google", s.handleGoogleDisconnect)
 	auth.GET("/context", s.handleContext)

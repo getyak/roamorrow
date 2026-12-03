@@ -37,6 +37,14 @@ public final class DeviceIdentityService {
         return new
     }
 
+    /// Check that an installation identity really persisted before it can
+    /// own a replaceable cloud snapshot and device-specific consent.
+    var persistentDeviceUUID: UUID? {
+        let candidate = deviceID
+        guard readFromKeychain() == candidate else { return nil }
+        return UUID(uuidString: candidate)
+    }
+
     /// The Supabase anonymous userId persisted in Keychain after first sign-in.
     public var anonymousUserId: String? {
         KeychainStore.read(account: Self.userIdKeychainAccount)

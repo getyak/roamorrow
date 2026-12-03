@@ -36,6 +36,7 @@ final class EmailAccountService {
     private(set) var generation: UInt64 = 0
     /// Advances when a login starts a new account session or the session is cleared.
     private(set) var identityGeneration: UInt64 = 0
+    @ObservationIgnored private var tokenRefresh: (id: UUID, task: Task<String, Error>)?
     private let transport: URLSession
     private let config: (() -> (url: URL, anonKey: String)?)
     private let readSession: () -> SupabaseClient.Session?
@@ -192,9 +193,33 @@ final class EmailAccountService {
             throw Failure.rejected
         }
         if session.expiresAt.timeIntervalSinceNow > 60 { return session.accessToken }
+        try Task.checkCancellation()
+        guard !isWorking else { throw Failure.rejected }
+
+        // Supabase rotates the refresh token. Footprints, profile and Agent
+        // requests may all arrive together when a restored window becomes active.
+        let pending: (id: UUID, task: Task<String, Error>)
+        if let tokenRefresh {
+            pending = tokenRefresh
+        } else {
+            let id = UUID()
+            let task = Task { try await self.refreshToken(session, for: identity, requestID: id) }
+            pending = (id, task)
+            tokenRefresh = pending
+        }
+        let token = try await pending.task.value
+        try Task.checkCancellation()
+        guard self.identity == identity, readSession()?.accessToken == token else { throw Failure.rejected }
+        return token
+    }
+
+    private func refreshToken(_ session: SupabaseClient.Session, for identity: Identity, requestID: UUID) async throws -> String {
+        defer { if tokenRefresh?.id == requestID { tokenRefresh = nil } }
+        try Task.checkCancellation()
         let generation = generation
         let data = try await request(path: "token", query: "refresh_token", body: ["refresh_token": session.refreshToken])
-        guard self.generation == generation, self.identity == identity, readSession()?.userId == identity.userID else { throw Failure.rejected }
+        guard self.generation == generation, self.identity == identity,
+              !isWorking, readSession()?.userId == identity.userID else { throw Failure.rejected }
         try adopt(data, expectedEmail: identity.email, expectedUserID: identity.userID, isRefresh: true)
         guard let refreshed = readSession(), refreshed.userId == identity.userID else { throw Failure.rejected }
         return refreshed.accessToken
@@ -204,6 +229,8 @@ final class EmailAccountService {
     func signOut() async {
         let token = readSession()?.accessToken
         let signedOutUser = identity?.userID
+        tokenRefresh?.task.cancel()
+        tokenRefresh = nil
         generation &+= 1
         clearSession()
         identity = nil
@@ -283,7 +310,8 @@ final class EmailAccountService {
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else { throw Failure.network }
         guard (200..<300).contains(http.statusCode) else {
-            throw http.statusCode == 429 ? Failure.unavailable : Failure.rejected
+            if http.statusCode == 429 || http.statusCode >= 500 { throw Failure.unavailable }
+            throw Failure.rejected
         }
         guard data.count <= 64 * 1024 else { throw Failure.rejected }
         return data
