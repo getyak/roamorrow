@@ -398,7 +398,7 @@
 		790A101D78D2A4D488CF87E8 /* DataSourceSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76DB99E393326334CEAD0309 /* DataSourceSettingsTests.swift */; };
 		79869DF64F52E7F91CABA29E /* AgentMemoryRuntimeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE2D9440AA46AA697B68F9E9 /* AgentMemoryRuntimeTests.swift */; };
 		79E4FD6C7F9522BDB1106F56 /* PublicAPIDocCommentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBCD0D2CE7423C29CD668866 /* PublicAPIDocCommentTests.swift */; };
-		79F37B0641366345F2BDF4F5 /* SoloCompassWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 8493FBDFD443A8E28CE84518 /* SoloCompassWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		79F37B0641366345F2BDF4F5 /* SoloCompassWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 8493FBDFD443A8E28CE84518 /* SoloCompassWidgets.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		79F4DE4ACC4FEABEFC3C3A70 /* AgentMemorySnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5610245238F8E10140649BE4 /* AgentMemorySnapshot.swift */; };
 		7A089AEA89FE3ECC1F8F1E0D /* BestTimeTomorrowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAA0493569A1D4BC9304DCB7 /* BestTimeTomorrowTests.swift */; };
 		7A5F7752DE91A7FEE6571C7A /* Route.swift in Sources */ = {isa = PBXBuildFile; fileRef = 038BEE46BF2DFAF762B605D5 /* Route.swift */; };
@@ -4151,6 +4151,7 @@
 		};
 		64205F3B6070D95056B8C7DE /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
+			platformFilter = ios;
 			target = 718021C20FBE1F1F9A85A7D4 /* SoloCompassWidgets */;
 			targetProxy = 74F1616ACCE95887E9338A47 /* PBXContainerItemProxy */;
 		};
@@ -4235,6 +4236,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.solocompass.app.widgets;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = NO;
+				SUPPORTS_MACCATALYST = NO;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
@@ -4297,6 +4299,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.solocompass.app.widgets;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = NO;
+				SUPPORTS_MACCATALYST = NO;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
@@ -4309,6 +4312,7 @@
 				CODE_SIGN_ENTITLEMENTS = SoloCompass/Resources/SoloCompass.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Distribution";
 				CODE_SIGN_STYLE = Manual;
+				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				DEVELOPMENT_TEAM = 6RG2F8YY59;
 				INFOPLIST_FILE = SoloCompass/Resources/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -4432,6 +4436,7 @@
 				CODE_SIGN_ENTITLEMENTS = SoloCompass/Resources/SoloCompass.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Distribution";
 				CODE_SIGN_STYLE = Manual;
+				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				DEVELOPMENT_TEAM = 6RG2F8YY59;
 				ENABLE_DEBUG_DYLIB = "$(ROAMORROW_DEBUG_DYLIB)";
 				INFOPLIST_FILE = SoloCompass/Resources/Info.plist;

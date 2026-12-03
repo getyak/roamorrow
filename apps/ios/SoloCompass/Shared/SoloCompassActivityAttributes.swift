@@ -1,5 +1,7 @@
 import Foundation
+#if !targetEnvironment(macCatalyst)
 import ActivityKit
+#endif
 
 /// Live Activity attributes shared between the main app (which starts and
 /// updates activities) and the `SoloCompassWidgets` extension (which renders
@@ -21,7 +23,7 @@ import ActivityKit
 /// This file is compiled into BOTH targets. Keep it dependency-free (Foundation
 /// + ActivityKit only) so it never pulls SwiftUI or app services into the
 /// extension.
-public struct SoloCompassActivityAttributes: ActivityAttributes {
+public struct SoloCompassActivityAttributes: Codable {
     public typealias ContentState = SoloCompassActivityState
 
     /// Which scenario this activity represents. Fixed for the lifetime of the
@@ -44,6 +46,10 @@ public struct SoloCompassActivityAttributes: ActivityAttributes {
         self.kind = kind
     }
 }
+
+#if !targetEnvironment(macCatalyst)
+extension SoloCompassActivityAttributes: ActivityAttributes {}
+#endif
 
 /// The mutable per-frame state pushed via `activity.update(...)`.
 ///

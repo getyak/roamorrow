@@ -36,6 +36,9 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
           brew install xcodegen
+          printf '%s\n' DEEPSEEK_API_KEY= DEEPSEEK_BASE_URL= DEEPSEEK_MODEL= SUPABASE_URL= \
+            SUPABASE_ANON_KEY= SENTRY_DSN= FOURSQUARE_API_KEY= OPENWEATHER_API_KEY= \
+            AMAP_API_KEY= SOLO_API_BASE_URL= SOLO_HARNESS_BASE_URL= > .env
           bash scripts/generate_secrets.sh
           cd apps/ios
           xcodegen generate --spec project.yml

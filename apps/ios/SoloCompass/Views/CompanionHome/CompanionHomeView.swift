@@ -235,7 +235,7 @@ struct CompanionHomeView: View {
             if phase == .background { _ = store.savePresentation(); mediaAudio.stopPlayback() }
             if phase == .active { Task { await routeSession.refresh(experiences: experiences.allExperiences) } }
         }
-        .onChange(of: liveActivities.current?.id) { _, _ in
+        .onChange(of: liveActivities.currentActivityID) { _, _ in
             Task { await routeSession.refresh(experiences: experiences.allExperiences) }
         }
         .onChange(of: NotificationService.shared.pendingCalendarCoordinationID, initial: true) { _, id in
