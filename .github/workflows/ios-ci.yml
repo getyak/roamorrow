@@ -289,9 +289,9 @@ jobs:
           import json, sys
           from pathlib import Path
           result = json.loads(Path(sys.argv[1]).read_text())
-          assert result["passedTests"] == 6, result
+          assert result["passedTests"] == 7, result
           assert result["failedTests"] == 0 and result["skippedTests"] == 0, result
-          print("V4 native interaction acceptance: 6 passed, 0 failed, 0 skipped")
+          print("V4 native interaction acceptance: 7 passed, 0 failed, 0 skipped")
           PY
 
       - name: Seed long conversation and empty profile (CI-owned device)

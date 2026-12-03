@@ -4,6 +4,7 @@ import UIKit
 /// Exercises the shipping root with seeded local history and bundled IDs where needed.
 @MainActor
 final class V4NavigationUITests: XCTestCase {
+    private let identityStyles = ["moss", "pixel", "moon", "landscape"]
     private var app: XCUIApplication!
     private var originalDraft = ""
     private var editedDraft = false
@@ -147,14 +148,9 @@ final class V4NavigationUITests: XCTestCase {
         let title = app.buttons["companion.identity.open"].firstMatch
         let originalName = title.label
         app.buttons["companion.identity.open"].tap()
-        let styles = ["moss", "pixel", "moon", "landscape"]
-        let originalStyle = try XCTUnwrap(styles.first {
+        let originalStyle = try XCTUnwrap(identityStyles.first {
             app.buttons["companion.identity.style.\($0)"].isSelected
         })
-        for style in styles {
-            app.buttons["companion.identity.style.\(style)"].tap()
-            capture("identity-style-\(style)")
-        }
         func editName(_ value: String) {
             let field = app.textFields["companion.identity.name"].firstMatch
             XCTAssertTrue(field.waitForExistence(timeout: 5))
@@ -186,10 +182,23 @@ final class V4NavigationUITests: XCTestCase {
         app.buttons["companion.identity.save"].tap()
         XCTAssertEqual(title.label, originalName)
         XCTAssertEqual(draft.value as? String, originalDraft)
+    }
+
+    func testIdentityStylePreviewsAndLargeTextEditor() throws {
+        guard originalDraft == "V4 fixture draft" else {
+            throw XCTSkip("Identity editing requires the isolated CI UI fixture")
+        }
+        let title = app.buttons["companion.identity.open"].firstMatch
+        title.tap()
+        for style in identityStyles {
+            app.buttons["companion.identity.style.\(style)"].tap()
+            capture("identity-style-\(style)")
+        }
+        app.buttons["取消"].tap()
 
         app.terminate()
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
-        app.launch()
+        launchHome()
         XCTAssertTrue(title.waitForExistence(timeout: 25))
         XCTAssertTrue(app.buttons["companion.identity.open"].isHittable)
         capture("identity-large-type-header")
@@ -206,6 +215,13 @@ final class V4NavigationUITests: XCTestCase {
         let placeID = "exp_cmi_bookstore_work"
         let sourceID = "40000000-0000-0000-0000-000000000005"
         let source = app.buttons["companion.message.map.\(sourceID).\(placeID)"]
+        func waitForHistoricalSource() -> Bool {
+            let visible = XCTNSPredicateExpectation(
+                predicate: NSPredicate { _, _ in source.exists && source.isHittable },
+                object: source
+            )
+            return XCTWaiter.wait(for: [visible], timeout: 20) == .completed
+        }
         let stream = app.scrollViews["companion.stream"]
         for _ in 0..<8 {
             if source.exists && source.isHittable { break }
@@ -239,7 +255,7 @@ final class V4NavigationUITests: XCTestCase {
         XCTAssertFalse(scope.exists)
         dismissKeyboard()
         XCTAssertTrue(tab("now").isSelected)
-        XCTAssertTrue(source.isHittable, "Returning from the map must restore the historical source rather than the newest message")
+        XCTAssertTrue(waitForHistoricalSource(), "Returning from the map must restore the historical source rather than the newest message")
         capture("v4-original-reading-restored")
 
         // Restore only the favorite introduced by this case. The fixture never
@@ -255,12 +271,12 @@ final class V4NavigationUITests: XCTestCase {
         let returnSource = app.buttons["map.workspace.source.return"]
         XCTAssertTrue(returnSource.waitForExistence(timeout: 5))
         returnSource.tap()
-        XCTAssertTrue(source.isHittable)
+        XCTAssertTrue(waitForHistoricalSource(), "Returning from the map must restore the same historical source")
         XCTAssertEqual(draft.value as? String, "V4 fixture draft")
         app.terminate()
         launchHome()
         XCTAssertEqual(draft.value as? String, "V4 fixture draft")
-        XCTAssertTrue(source.isHittable, "A native relaunch must restore the persisted historical reading position")
+        XCTAssertTrue(waitForHistoricalSource(), "A native relaunch must restore the persisted historical reading position")
         capture("v4-native-relaunch-restored")
     }
 
