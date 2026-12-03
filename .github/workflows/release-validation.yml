@@ -48,10 +48,16 @@ jobs:
       - name: Compile for Mac Catalyst
         working-directory: apps/ios
         run: |
-          xcodebuild build -project SoloCompass.xcodeproj -scheme SoloCompass \
+          build_log="$RUNNER_TEMP/catalyst-build.log"
+          if ! xcodebuild build -jobs 2 -project SoloCompass.xcodeproj -scheme SoloCompass \
             -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' \
             -derivedDataPath "$RUNNER_TEMP/catalyst" \
-            -onlyUsePackageVersionsFromResolvedFile CODE_SIGNING_ALLOWED=NO
+            -onlyUsePackageVersionsFromResolvedFile CODE_SIGNING_ALLOWED=NO > "$build_log" 2>&1; then
+            grep -Ei 'error:|failed|killed|signal' "$build_log" | tail -25 || true
+            tail -40 "$build_log"
+            exit 1
+          fi
+          tail -5 "$build_log"
 
   agent-worker:
     name: Agent Worker Node 24 runtime
