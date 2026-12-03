@@ -16,6 +16,7 @@ struct MeSheet: View {
     var refreshWorkspace: (() async -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(UserPreferences.self) private var preferences
     @Environment(\.modelContext) private var modelContext
     @State private var showingSettings = false
@@ -155,29 +156,32 @@ struct MeSheet: View {
     }
 
     private var desktopHub: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                Text(text("me.title"))
-                    .font(.system(.largeTitle, design: .serif, weight: .semibold))
-                    .foregroundStyle(CompanionHomeStyle.ink)
-                    .accessibilityAddTraits(.isHeader)
-                desktopIdentity
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 24) {
-                        desktopTravel.frame(minWidth: 360)
-                        desktopSettings.frame(minWidth: 270)
-                    }
-                    VStack(alignment: .leading, spacing: 24) {
-                        desktopTravel
-                        desktopSettings
+        GeometryReader { viewport in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    Text(text("me.title"))
+                        .font(.system(.largeTitle, design: .serif, weight: .semibold))
+                        .foregroundStyle(CompanionHomeStyle.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    desktopIdentity
+                    if viewport.size.width >= 790 && !typeSize.isAccessibilitySize {
+                        HStack(alignment: .top, spacing: 24) {
+                            desktopTravel
+                            desktopSettings.frame(width: min(340, viewport.size.width * 0.32))
+                        }
+                    } else {
+                        VStack(alignment: .leading, spacing: 24) {
+                            desktopTravel
+                            desktopSettings
+                        }
                     }
                 }
+                .padding(.horizontal, viewport.size.width >= 790 ? 36 : 22)
+                .padding(.top, 54)
+                .padding(.bottom, 36)
+                .frame(maxWidth: 1120)
+                .frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, 32)
-            .padding(.top, 24)
-            .padding(.bottom, 36)
-            .frame(maxWidth: 1120)
-            .frame(maxWidth: .infinity)
         }
         .background(CompanionHomeStyle.desktopCanvas.ignoresSafeArea())
         .task(id: account.identityGeneration) { await loadAccountProfile() }

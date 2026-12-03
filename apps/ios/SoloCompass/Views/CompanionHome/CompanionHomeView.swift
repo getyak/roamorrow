@@ -15,7 +15,7 @@ struct CompanionHomeView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var store: CompanionHomeStore
     @State private var workspace: CompanionWorkspace
-    @State private var surface: CompanionPrimaryTab = .now
+    @Binding private var surface: CompanionPrimaryTab
     @State private var visitedTabs: Set<CompanionPrimaryTab> = [.now]
     @State private var sheet: CompanionHomePresentation?
     @State private var didConfigure = false
@@ -33,7 +33,8 @@ struct CompanionHomeView: View {
     @State private var routeSession = CompanionRouteSession()
     @State private var returnNotice: String?
 
-    init() {
+    init(surface: Binding<CompanionPrimaryTab>) {
+        _surface = surface
         let account = EmailAccountService.shared
         _workspace = State(initialValue: CompanionWorkspace.current())
         let generation = account.identityGeneration
@@ -92,7 +93,7 @@ struct CompanionHomeView: View {
                     .opacity(surface == .now ? 1 : 0)
                     .allowsHitTesting(surface == .now)
                     .accessibilityHidden(surface != .now)
-                if visitedTabs.contains(.itinerary) {
+                if surface == .itinerary || visitedTabs.contains(.itinerary) {
                     ItineraryListView(sourceCityCode: mapModel?.selectedCity)
                         .toolbar {
                             ToolbarItem(placement: .topBarLeading) {
@@ -103,7 +104,7 @@ struct CompanionHomeView: View {
                         .allowsHitTesting(surface == .itinerary)
                         .accessibilityHidden(surface != .itinerary)
                 }
-                if visitedTabs.contains(.me) {
+                if surface == .me || visitedTabs.contains(.me) {
                     MeSheet(embedded: true, desktop: desktop, onOpenSettings: { sheet = .settings },
                         onExplore: { selectTab(.nearby) }, onConversation: { selectTab(.now) },
                         onFootprintsMap: { selectTab(.nearby); footprintsRevealToken &+= 1 },
