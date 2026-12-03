@@ -264,7 +264,7 @@ struct CompanionHomeView: View {
             }
             // Keep long-history layout inside the space left by the header and composer.
             GeometryReader { viewport in
-                CompanionConversation(store: store, isActive: surface == .now && sheet == nil && scenePhase != .background, onSources: { sheet = .sources($0) },
+                CompanionConversation(store: store, desktop: desktop, isActive: surface == .now && sheet == nil && scenePhase != .background, onSources: { sheet = .sources($0) },
                     onPlace: { showMessageOnMap($0, $1, inline: showsInlineMap) },
                     onCommitments: { sheet = .journey }, onMedia: openMedia,
                     onQuote: { quote in
@@ -273,8 +273,7 @@ struct CompanionHomeView: View {
                     })
                     .frame(width: viewport.size.width, height: viewport.size.height)
             }
-            .frame(maxWidth: desktop ? 660 : .infinity, maxHeight: .infinity)
-            .frame(maxWidth: .infinity)
+            .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
             .simultaneousGesture(dismissKeyboardOnConversationTap)
             if store.nextTurnResearchReference != nil {
@@ -297,10 +296,11 @@ struct CompanionHomeView: View {
                     if focused { focusComposer = false }
                 })
                 .id(composerID)
-                .frame(maxWidth: desktop ? 660 : .infinity)
-                .padding(.bottom, desktop ? 12 : 0)
+                .padding(.bottom, desktop ? 16 : 0)
         }
-        .background(CompanionHomeStyle.paper.ignoresSafeArea(edges: .top))
+        .frame(maxWidth: desktop ? 700 : .infinity)
+        .frame(maxWidth: .infinity)
+        .background((desktop ? CompanionHomeStyle.desktopCanvas : CompanionHomeStyle.paper).ignoresSafeArea(edges: .top))
     }
 
     private var dismissKeyboardOnConversationTap: some Gesture {
@@ -322,9 +322,11 @@ struct CompanionHomeView: View {
             headerActions
         }
         .foregroundStyle(CompanionHomeStyle.ink)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 5)
-        .overlay(alignment: .bottom) { Divider().accessibilityHidden(true) }
+        .padding(.horizontal, CompanionHomeStyle.inset)
+        .padding(.vertical, 6)
+        .overlay(alignment: .bottom) {
+            Divider().padding(.horizontal, CompanionHomeStyle.inset).accessibilityHidden(true)
+        }
         .disabled(surface != .now || sheet != nil)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("companion.header")
@@ -363,24 +365,35 @@ struct CompanionHomeView: View {
 
     private var identityButton: some View {
         Button(action: openIdentity) {
-            HStack(spacing: 8) {
-                CompanionPortrait(style: preferences.agentIdentity.portrait, size: 30)
-                    .frame(width: 36, height: 36)
-                    .background(CompanionHomeStyle.ink.opacity(0.06), in: Circle())
-                Text(preferences.agentIdentity.displayName)
-                    .font(.subheadline.weight(.semibold)).lineLimit(1)
-                    .truncationMode(.tail)
+            if desktop {
+                identityLabel
+                    .padding(.trailing, 8)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            } else {
+                identityLabel
+                    .padding(.leading, 5).padding(.trailing, 14)
+                    .frame(minHeight: 44)
+                    .companionGlass(in: Capsule())
+                    .contentShape(Capsule())
             }
-            .padding(.leading, 5).padding(.trailing, 14)
-            .frame(minHeight: 44)
-            .companionGlass(in: Capsule())
-            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(preferences.agentIdentity.displayName)
         .accessibilityValue(preferences.agentIdentity.displayName)
         .accessibilityHint(companionText("companion.identity.edit", "我的旅伴"))
         .accessibilityIdentifier("companion.identity.open")
+    }
+
+    private var identityLabel: some View {
+        HStack(spacing: 8) {
+            CompanionPortrait(style: preferences.agentIdentity.portrait, size: 30)
+                .frame(width: 36, height: 36)
+                .background(CompanionHomeStyle.ink.opacity(0.06), in: Circle())
+            Text(preferences.agentIdentity.displayName)
+                .font(desktop ? .headline : .subheadline.weight(.semibold))
+                .lineLimit(1).truncationMode(.tail)
+        }
     }
 
     private var headerActions: some View {

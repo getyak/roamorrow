@@ -7,6 +7,11 @@ enum CompanionHomeStyle {
             ? UIColor(red: 0.075, green: 0.09, blue: 0.08, alpha: 1)
             : UIColor(red: 0.980, green: 0.969, blue: 0.941, alpha: 1)
     })
+    static let desktopCanvas = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.075, green: 0.09, blue: 0.08, alpha: 1)
+            : UIColor(red: 0.98, green: 0.982, blue: 0.974, alpha: 1)
+    })
     static let ink = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
             ? UIColor(red: 0.87, green: 0.90, blue: 0.84, alpha: 1)

@@ -25,11 +25,12 @@ struct CompanionReadingPositionObserver: ViewModifier {
 struct CompanionScrollAnchors: ViewModifier {
     let scrolling: CompanionScrollState
     let isActive: Bool
+    let desktop: Bool
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
             content.defaultScrollAnchor(.bottom, for: .initialOffset)
-                .defaultScrollAnchor(.bottom, for: .alignment)
+                .defaultScrollAnchor(desktop ? .top : .bottom, for: .alignment)
                 .defaultScrollAnchor(isActive && scrolling.pinsLatestDuringLayout ? .bottom : nil, for: .sizeChanges)
         } else {
             content.defaultScrollAnchor(.bottom)

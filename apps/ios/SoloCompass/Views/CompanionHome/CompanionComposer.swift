@@ -184,7 +184,17 @@ struct CompanionComposer: View {
 
     private var composerSurface: some View {
         let shape = RoundedRectangle(cornerRadius: desktop ? 16 : (store?.draftQuote == nil ? 24 : 21), style: .continuous)
-        return VStack(spacing: 0) {
+        return Group {
+            if desktop { composerContents.background(.background, in: shape) }
+            else { composerContents.companionGlass(in: shape, interactive: false) }
+        }
+        .overlay(shape.strokeBorder(isFocused ? CompanionHomeStyle.accent.opacity(desktop ? 0.5 : 0.24) : CompanionHomeStyle.line,
+                                    lineWidth: isFocused ? 1 : 0.5).allowsHitTesting(false))
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: audio.isRecording)
+    }
+
+    private var composerContents: some View {
+        VStack(spacing: 0) {
             if let quote = store?.draftQuote {
                 quotePreview(quote)
                 Rectangle().fill(CompanionHomeStyle.line)
@@ -208,10 +218,6 @@ struct CompanionComposer: View {
             }
             .padding(.horizontal, desktop ? 0 : 3).padding(.vertical, desktop ? 0 : 2)
         }
-        .companionGlass(in: shape, interactive: false)
-        .overlay(shape.strokeBorder(isFocused ? CompanionHomeStyle.accent.opacity(desktop ? 0.5 : 0.24) : CompanionHomeStyle.line,
-                                    lineWidth: isFocused ? 1 : 0.5).allowsHitTesting(false))
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: audio.isRecording)
     }
 
     private func quotePreview(_ quote: CompanionQuotedMessage) -> some View {
@@ -261,7 +267,7 @@ struct CompanionComposer: View {
                 if let store { locationButton(store) }
                 recordingButton.disabled(isWorking || isComposing)
                 Spacer(minLength: 4)
-                if !isWorking {
+                if !isWorking && desktopFocused {
                     Text(keyboardHint).font(.caption).foregroundStyle(CompanionHomeStyle.secondaryInk)
                         .lineLimit(1).truncationMode(.tail).accessibilityHidden(true)
                 }

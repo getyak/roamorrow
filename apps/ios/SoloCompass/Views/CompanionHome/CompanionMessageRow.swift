@@ -6,6 +6,8 @@ struct CompanionMessageRow: View {
     let entry: CompanionHomeEntry
     var replyContext: String? = nil
     var isActive = true
+    var desktop = false
+    var replyNotice: String? = nil
     let onRetry: () -> Void
     let onSources: () -> Void
     let onPlace: (String) -> Void
@@ -28,26 +30,28 @@ struct CompanionMessageRow: View {
               replyContext == nil, entry.placeID == nil else { return response.isEmpty ? [] : [response] }
         return CompanionReplyLayout.parts(response)
     }
+    private var offersRetry: Bool { isUser && (entry.status == .failed || entry.status == .queued) }
     private var hasSources: Bool { !entry.sourceTitles.isEmpty || !entry.mapPlaceIDs.isEmpty }
 
     var body: some View {
         let parts = self.parts.isEmpty ? [""] : self.parts
         return HStack(alignment: .top, spacing: 8) {
             if isUser { Spacer(minLength: typeSize.isAccessibilitySize ? 8 : 30) }
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: desktop && isUser ? .trailing : .leading, spacing: desktop ? 3 : 6) {
                 ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
                     let isLast = index == parts.count - 1
                     let selectedText = actionText(part, isLast: isLast)
                     CompanionMessageActionsView(entryID: entry.id, partIndex: index, text: selectedText,
                         previewQuote: isLast ? (entry.quotedMessage?.text ?? replyContext) : nil,
                         attachmentNames: isLast ? (entry.attachments ?? []).map(\.name) : [],
-                        isOutgoing: isUser, isActive: isActive,
+                        isOutgoing: isUser, isActive: isActive, desktop: desktop,
                         reactions: entry.reactions(forPart: index), hasSources: hasSources,
                         onQuote: { onQuote(quotation(partIndex: index, text: selectedText)) },
                         onReaction: { onReaction(index, $0) }, onSources: onSources) {
                         bubbleContent(part: part, index: index, isLast: isLast)
                     }
                 }
+                if desktop && offersRetry { desktopRetry }
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("companion.message.\(entry.id)")
@@ -157,7 +161,7 @@ struct CompanionMessageRow: View {
             .accessibilityIdentifier("companion.sources.\(entry.id)")
             .companionMessageControl()
         }
-        if isUser && (entry.status == .failed || entry.status == .queued) {
+        if !desktop && offersRetry {
             Button(action: onRetry) {
                 Label(companionText("companion.im.retry", "尚未完成 · 重试"), systemImage: "arrow.clockwise")
                     .font(.subheadline.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle())
@@ -165,6 +169,25 @@ struct CompanionMessageRow: View {
             .buttonStyle(.plain).accessibilityIdentifier("companion.retry.\(entry.id)")
             .companionMessageControl()
         }
+    }
+
+    private var desktopRetry: some View {
+        let status = companionText("companion.im.retry", "尚未完成 · 重试")
+        let title = replyNotice == nil ? companionText("companion.desktop.retry", "重试") : status
+        return Button(action: onRetry) {
+            Label(title, systemImage: "arrow.clockwise")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                .padding(.horizontal, 8)
+                .frame(minHeight: typeSize.isAccessibilitySize ? 44 : 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!isActive)
+        .help(replyNotice ?? status)
+        .accessibilityLabel(status)
+        .accessibilityValue(replyNotice ?? "")
+        .accessibilityIdentifier("companion.retry.\(entry.id)")
     }
 
     private func actionText(_ part: String, isLast: Bool) -> String {
