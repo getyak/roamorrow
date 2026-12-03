@@ -177,7 +177,7 @@ struct MeSheet: View {
                     }
                 }
                 .padding(.horizontal, viewport.size.width >= 790 ? 36 : 22)
-                .padding(.top, 54)
+                .padding(.top, 24)
                 .padding(.bottom, 36)
                 .frame(maxWidth: 1120)
                 .frame(maxWidth: .infinity)
