@@ -103,6 +103,8 @@ struct TravelContext: Codable, Equatable, Sendable {
         let addressPattern = #"(?i)https?://[^\s。，；！？]+"#
         let text = userText.replacingOccurrences(of: addressPattern, with: " ", options: .regularExpression)
             .lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        let sourceLimit = #"\b(?:only|just|exclusively)\s+(?:(?:use|from)\s+)?(?:this|the)\s+(?:article|page|guide|source)\b|(?:仅|只)(?:用|依据|根据|基于)(?:这篇|该)?(?:文章|网页|攻略|来源|原文)"#
+        if text.range(of: sourceLimit, options: .regularExpression) != nil { return true }
         let summary = #"\b(?:summari[sz](?:e|ing)|summary of|short summary|gist|tl;?dr|key takeaways)\b|总结|摘要|概括|(?:主要)?(?:说|讲)(?:的|了)?什么|要約|まとめ"#
         let englishRequest = #"(?:(?:please|help me|can you|could you)\s+)?"#
         let chineseRequest = #"(?:请|帮我|麻烦你)*"#
@@ -110,7 +112,7 @@ struct TravelContext: Codable, Equatable, Sendable {
         // or a search inside the requested text cannot grant tool scope.
         let destination = #"(?:\s+(?:in|near|around|for)\s+[\p{L}0-9][\p{L}0-9' -]{0,35})"#
         let travelObject = #"(?:itinerary|trip|route)"# + destination + "?|day" + destination
-        let englishTrip = englishRequest + #"(?:plan|draft|create|generate|build|make)\s+(?:(?:a|an|the|my|our)\s+)?(?:(?:one|two|three|four|five|six|seven|\d+)[ -]day\s+)?(?:[a-z][a-z-]{1,30}\s+)?"#
+        let englishTrip = englishRequest + #"(?:plan|draft|create|generate|build|make)\s+(?:(?:a|an|the|my|our)\s+)?(?:(?:one|two|three|four|five|six|seven|\d+)[ -]day\s+)?(?:(?!(?:no|not|never|zero)\b)[a-z][a-z-]{1,30}\s+)?"#
             + "(?:" + travelObject + ")" + #"(?:\s+using (?:this (?:page|article|guide)|the places on this page))?$"#
         let duration = #"[一二两三四五六七八九十0-9]+"#
         let chineseObject = "(?:(?:一份|一条)?(?:[\\p{Han}]{1,8}?" + duration + "[天日]|" + duration
