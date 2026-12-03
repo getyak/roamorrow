@@ -1,11 +1,18 @@
 import Foundation
 import SwiftData
 
-// The host check uses the real store, models, journal and memory. Only the
-// app-wide container bootstrap is excluded because it references every iOS model.
-// Each scenario constructs a real SwiftData ModelContainer with the chat schema.
+// The host check uses the real store, models, journal and memory. Each scenario
+// provides its own model context instead of the production bootstrap and account.
 @MainActor enum SoloCompassModelContainer {
     static var shared: ModelContainer { fatalError("Production singleton must not be used by host check") }
+}
+
+@MainActor final class EmailAccountService {
+    struct Identity { let userID: String }
+
+    static var shared: EmailAccountService { fatalError("Production account must not be used by host check") }
+    let identity: Identity? = nil
+    let identityGeneration: UInt64 = 0
 }
 
 @main struct HistoryDeleteCheck {
