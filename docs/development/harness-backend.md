@@ -242,8 +242,22 @@ An authenticated host creates a request with `POST /v1/travel/calendar/coordinat
 It supplies the selected peer's verified account ID, a fixed time range and an
 idempotency key. The returned coordination ID can be handed to that peer.
 `GET /v1/travel/calendar/coordination/:id` returns the request only to its two
-members. The host should show the range before asking each person to send
+members. Verified users can issue a time-limited, opaque address with
+`GET /v1/travel/calendar/coordination-address`. Creating a request with a
+`peerAddress` pins the recipient without copying account identity into the
+shared link. The host should show the range before asking each person to send
 `POST .../:id/share` with `{"shareBusy":true}`.
+
+The native Companion opens a draft from a request for common availability.
+Users explicitly share the invitation in the recipient's trusted conversation.
+Opening `solocompass://calendar-coordination/<id>` or pasting it into
+Companion only opens the authenticated status. The host retains the creation
+key in the originating account's Keychain until it reads back the request.
+An exact retry can recover a committed request after the address expires.
+
+`POST /v1/travel/calendar/coordination-connect` requests calendar read or write
+scopes as selected in the native interface. It retains existing selected
+Google scopes only while matching the original provider subject and epoch.
 
 Sharing authorizes a busy-only lookup of that member's primary calendar and
 revalidation of the chosen half hour before either booking. Individual busy
@@ -259,6 +273,27 @@ Use the existing owner-only receipt and reconcile routes for an uncertain
 write. Renewable availability can revalidate the original slot after an
 expired snapshot or connection change. An expired confirmation needs a new
 preview.
+
+### Checking one coordination from an Agent
+
+In a deployment with Google Calendar configured, set
+`HARNESS_CALENDAR_AGENT_ORIGIN` to the HTTPS origin that serves the Harness API
+to enable A2A status. A member can create a per-request
+connection from the native calendar sheet with
+`POST /v1/travel/calendar/coordination/:id/agent-connection` and
+`{"allowStatus":true}`. Enter the returned card URL and bearer code in the
+trusted AgentRoom connection. Each participant issues their own code. Keep
+it in the connection's credential field. A new connection rotates only
+that member's code. It expires in at most 30 minutes and can be revoked
+with `DELETE .../:id/agent-connection`. Ending the coordination revokes
+both codes.
+
+The connector is a read-only [A2A HTTP+JSON 1.0 endpoint](https://a2a-protocol.org/latest/specification/).
+It uses the verified request bound to the code, returns the common
+slot only while current sharing permits it, and describes the two booking
+receipts separately. In an approved AgentRoom task team the second Agent
+can receive the first Agent's projected result. Calendar approval stays
+with each participant in Roamorrow.
 
 The 14-tool research catalog belongs to the native foreground host: location
 lookup/routes use its read-only adapters and research/drafts use its encrypted

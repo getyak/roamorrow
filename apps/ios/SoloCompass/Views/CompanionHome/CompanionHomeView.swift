@@ -138,6 +138,11 @@ struct CompanionHomeView: View {
             case .media(let attachment): CompanionMediaPreview(attachment: attachment)
             case .people: CompanionPeopleSheet(store: store)
             case .journey: CompanionJourneySheet(store: store)
+            case .calendarCoordination(let presentation):
+                CalendarCoordinationSheet(presentation) {
+                    guard case .draft(let sourceText, _) = presentation, store.composerDraft == sourceText else { return }
+                    store.composerDraft = ""
+                }
             case .settings:
                 SettingsView(onClose: { sheet = nil },
                     onClearAdditionalData: {
@@ -233,6 +238,15 @@ struct CompanionHomeView: View {
         .onChange(of: liveActivities.current?.id) { _, _ in
             Task { await routeSession.refresh(experiences: experiences.allExperiences) }
         }
+        .onChange(of: NotificationService.shared.pendingCalendarCoordinationID, initial: true) { _, id in
+            guard let id else { return }
+            selectTab(.now)
+            sheet = .calendarCoordination(.request(id))
+            // Retain an incoming invitation through the first sign-in.
+            if EmailAccountService.shared.identity != nil {
+                NotificationService.shared.pendingCalendarCoordinationID = nil
+            }
+        }
         .onChange(of: NotificationService.shared.pendingDailyBriefReportID, initial: true) { _, pending in
             guard pending != nil, let id = NotificationService.shared.takeDailyBriefReportID() else { return }
             selectTab(.now)
@@ -288,7 +302,7 @@ struct CompanionHomeView: View {
             CompanionComposer(text: $store.composerDraft, isWorking: store.isWorking, isActive: surface == .now && sheet == nil,
                 desktop: desktop, onSend: { Task {
                     guard surface == .now, sheet == nil, scenePhase == .active else { return }
-                    if openDailyBriefPreviewForDraft() { return }
+                    if openCalendarCoordinationForDraft() || openDailyBriefPreviewForDraft() { return }
                     await store.send()
                 } }, onCancel: { store.cancel() }, store: store, companionName: preferences.agentIdentity.displayName,
                 onAddMedia: { sheet = .addMedia }, onOpenMedia: openMedia,
@@ -397,6 +411,11 @@ struct CompanionHomeView: View {
                 Button(active.placeName, systemImage: "figure.walk") { selectTab(.nearby); routeSession.reveal() }
             }
             Button(companionText("companion.journey.open", "行程与约定"), systemImage: "calendar") { sheet = .journey }
+            Button(calendarCoordinationText("title"), systemImage: "calendar.badge.clock") {
+                dismissKeyboard(reason: "calendar-coordination")
+                sheet = .calendarCoordination(.overview)
+            }
+            .accessibilityIdentifier("calendarCoordination.open")
             Button(dailyBriefText("title"), systemImage: "sunrise") {
                 dismissKeyboard(reason: "daily-brief")
                 sheet = .dailyBrief(.overview)
@@ -414,6 +433,21 @@ struct CompanionHomeView: View {
         guard let model = mapModel, let code = model.selectedCity,
               let city = model.availableCities.first(where: { $0.code == code }) else { return "" }
         return CompanionPlacePresentation.cityName(code: city.code, fallback: city.name)
+    }
+
+    private func openCalendarCoordinationForDraft() -> Bool {
+        guard store.draftAttachments.isEmpty, store.draftQuote == nil, store.nextTurnResearchReference == nil else { return false }
+        let draft = store.composerDraft
+        let value = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let url = CalendarCoordinationLink.requestURL(in: value) {
+            dismissKeyboard(reason: "calendar-coordination-link")
+            NotificationService.shared.handleURL(url)
+            return true
+        }
+        guard CalendarCoordinationIntent.canOpenDraft(for: draft) || CalendarCoordinationLink.isAddress(value) else { return false }
+        dismissKeyboard(reason: "calendar-coordination-draft")
+        sheet = .calendarCoordination(.draft(sourceText: draft, address: CalendarCoordinationLink.address(in: value)))
+        return true
     }
 
     private func openDailyBriefPreviewForDraft() -> Bool {
