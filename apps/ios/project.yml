@@ -45,6 +45,7 @@ targets:
       properties:
         CFBundleDevelopmentRegion: en
         CFBundleDisplayName: Roamorrow
+        LSApplicationCategoryType: public.app-category.travel
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         RoamorrowSourceRevision: $(ROAMORROW_SOURCE_REVISION)
