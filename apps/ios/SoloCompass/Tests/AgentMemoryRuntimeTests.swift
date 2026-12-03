@@ -438,12 +438,19 @@ final class AgentMemoryRuntimeTests: XCTestCase {
         let ownerB = TravelScope(owner: UUID().uuidString, generation: 2)
         var active = ownerA
         let storeA = CompanionHomeStore(url: snapshot, transcriptScope: .init(owner: UUID(uuidString: active.owner)), isCurrentAccount: { [expected = active] in active == expected })
-        let agentA = CompanionHomeAgent(aiService: AIService(useSharedCache: false),
-                                        experienceService: ExperienceService(seed: []))
-        storeA.configure(agent: agentA)
         let toolWaiting = expectation(description: "A's actual Agent tool executor is suspended")
         var release: CheckedContinuation<(raw: String, effect: VoiceAgentToolRouter.ToolEffect?), Never>?
         defer { release?.resume(returning: ("{}", nil)) }
+        let executeTool: CompanionHomeAgent.ToolExecutor = { _ in
+            await withCheckedContinuation {
+                release = $0
+                toolWaiting.fulfill()
+            }
+        }
+        let agentA = CompanionHomeAgent(aiService: AIService(useSharedCache: false),
+                                        experienceService: ExperienceService(seed: []),
+                                        toolExecutor: executeTool)
+        storeA.configure(agent: agentA)
         let original = "Read the public opening dates of the A-only project."
         let late = "A-only provider receipt arriving after sign out"
         var modelCalls = 0
@@ -452,12 +459,6 @@ final class AgentMemoryRuntimeTests: XCTestCase {
             XCTAssertEqual(modelCalls, 1, "A's stale tool content must never enter a follow-up model call")
             return .init(content: nil, toolCalls: [.init(id: "fixture-tool", name: "web_search",
                                                         argumentsJSON: #"{"query":"public dates"}"#)])
-        }
-        agentA.toolExecutor = { _ in
-            await withCheckedContinuation {
-                release = $0
-                toolWaiting.fulfill()
-            }
         }
         let pending = Task { await storeA.send(text: original) }
         defer { pending.cancel() }
