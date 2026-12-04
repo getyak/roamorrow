@@ -23,15 +23,25 @@ final class ChatAndMeUITests: XCTestCase {
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launchEnvironment["FF_CONTINUOUS_COMPANION"] = "1"
         app.launch()
-        XCTAssertTrue(tab("now").waitForExistence(timeout: 30))
-        if restoreLatest {
+        if !restoreLatest {
+            XCTAssertTrue(tab("now").waitForExistence(timeout: 30))
+            return
+        }
+        XCTAssertTrue(stream.waitForExistence(timeout: 30))
+        // A cold launch at the tail has no "latest" button. Only query the
+        // optional control if a previous stress case left the view in history.
+        if !lastMessage.isHittable {
             let latest = app.buttons["companion.stream.latest"].firstMatch
-            if latest.waitForExistence(timeout: 1) { latest.tap() }
+            XCTAssertTrue(latest.waitForExistence(timeout: 5))
+            latest.tap()
         }
     }
 
     private func tab(_ id: String) -> XCUIElement { app.buttons["companion.surface.\(id)"].firstMatch }
     private var stream: XCUIElement { app.scrollViews["companion.stream"].firstMatch }
+    private var lastMessage: XCUIElement {
+        stream.descendants(matching: .any).matching(identifier: "companion.message.\(lastID)").firstMatch
+    }
     private var composer: XCUIElement { app.descendants(matching: .any).matching(identifier: "companion.composer").firstMatch }
     private func element(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
 
@@ -45,7 +55,7 @@ final class ChatAndMeUITests: XCTestCase {
 
     func testLongHistoryScrollAndSendRetainTheNewDraftAndKeyboard() throws {
         launch(restoreLatest: true)
-        let last = element("companion.message.\(lastID)")
+        let last = lastMessage
         XCTAssertTrue(last.waitForExistence(timeout: 20))
         XCTAssertTrue(last.isHittable)
         let marker = "[native send] keep scrolling with 5000 messages"
@@ -84,7 +94,7 @@ final class ChatAndMeUITests: XCTestCase {
     func testColdLongHistoryScrollWithoutKeyboard() {
         launch(restoreLatest: true)
         XCTAssertFalse(app.keyboards.firstMatch.exists)
-        let last = element("companion.message.\(lastID)")
+        let last = lastMessage
         XCTAssertTrue(last.waitForExistence(timeout: 20))
         XCTAssertTrue(last.isHittable)
         stream.swipeDown(velocity: .fast)
@@ -105,7 +115,7 @@ final class ChatAndMeUITests: XCTestCase {
 
     func testLongHistoryNativeScrollingMetrics() {
         launch(restoreLatest: true)
-        XCTAssertTrue(element("companion.message.\(lastID)").waitForExistence(timeout: 20))
+        XCTAssertTrue(lastMessage.waitForExistence(timeout: 20))
         let options = XCTMeasureOptions()
         options.iterationCount = 3
         options.invocationOptions = [.manuallyStop]
@@ -119,7 +129,7 @@ final class ChatAndMeUITests: XCTestCase {
             // same rows. No warm-up gesture is added before the first swipe.
             let latest = app.buttons["companion.stream.latest"].firstMatch
             if latest.exists { latest.tap() }
-            XCTAssertTrue(element("companion.message.\(lastID)").isHittable)
+            XCTAssertTrue(lastMessage.isHittable)
         }
         capture("scroll-metrics")
     }
