@@ -16,13 +16,14 @@ import (
 // The device's Harness executes its own tools. The relay can only complete a
 // model request. It has no location, storage, OAuth or tool-dispatch authority.
 type clientModelRequest struct {
-	Model       string            `json:"model,omitempty"` // Always replaced by the server model.
-	Messages    []json.RawMessage `json:"messages"`
-	Tools       []json.RawMessage `json:"tools,omitempty"`
-	ToolChoice  string            `json:"tool_choice,omitempty"`
-	Stream      bool              `json:"stream"`
-	MaxTokens   int               `json:"max_tokens"`
-	Temperature float64           `json:"temperature"`
+	Model             string            `json:"model,omitempty"` // Always replaced by the server model.
+	Messages          []json.RawMessage `json:"messages"`
+	Tools             []json.RawMessage `json:"tools,omitempty"`
+	ToolChoice        string            `json:"tool_choice,omitempty"`
+	ParallelToolCalls *bool             `json:"parallel_tool_calls,omitempty"`
+	Stream            bool              `json:"stream"`
+	MaxTokens         int               `json:"max_tokens"`
+	Temperature       float64           `json:"temperature"`
 }
 
 func (r clientModelRequest) valid() bool {

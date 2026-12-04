@@ -54,7 +54,7 @@ func TestClientModelRelayPreservesStreamingAndOwnsProviderConfig(t *testing.T) {
 		router.ServeHTTP(result, req)
 		return result
 	}
-	jsonBody := `{"model":"untrusted","messages":[{"role":"user","content":"hi"}],"max_tokens":512,"temperature":0.3}`
+	jsonBody := `{"model":"untrusted","messages":[{"role":"user","content":"hi"}],"max_tokens":512,"temperature":0.3,"parallel_tool_calls":true}`
 	if r := request("", jsonBody); r.Code != 401 || calls.Load() != 0 {
 		t.Fatal("anonymous request reached the upstream")
 	}
