@@ -31,7 +31,7 @@ final class AccountNativeAppleAuthorization: NSObject, ASAuthorizationController
         anchor ?? ASPresentationAnchor()
     }
 
-    nonisolated func authorizationController(_ controller: ASAuthorizationController,
+    nonisolated func authorizationController(controller: ASAuthorizationController,
                                             didCompleteWithAuthorization authorization: ASAuthorization) {
         let token = (authorization.credential as? ASAuthorizationAppleIDCredential)?.identityToken
             .flatMap { String(data: $0, encoding: .utf8) }
@@ -41,7 +41,7 @@ final class AccountNativeAppleAuthorization: NSObject, ASAuthorizationController
         }
     }
 
-    nonisolated func authorizationController(_ controller: ASAuthorizationController, didCompleteWithError error: Error) {
+    nonisolated func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
         let cancelled = (error as? ASAuthorizationError)?.code == .canceled
         Task { @MainActor [weak self] in
             self?.finish(.failure(cancelled ? CancellationError() : EmailAccountService.Failure.rejected))
