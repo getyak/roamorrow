@@ -9,8 +9,11 @@ APPLE_KEY_ID="$6"
 APPLE_ISSUER="$7"
 APPLE_TEAM="$8"
 SOURCE_REVISION="$(git -C "$SOURCE_ROOT" rev-parse HEAD)"
-FIRST_PARTY_AUTH=$(awk -F= '$1=="SOLO_FIRST_PARTY_AUTH" {print $2; exit}' "$SOURCE_ROOT/.env")
-FIRST_PARTY_AUTH="${FIRST_PARTY_AUTH:-false}"
+FIRST_PARTY_AUTH=false
+if [[ -f "$SOURCE_ROOT/.env" ]]; then
+  configured_auth=$(awk -F= '$1=="SOLO_FIRST_PARTY_AUTH" {print $2; exit}' "$SOURCE_ROOT/.env")
+  FIRST_PARTY_AUTH="${configured_auth:-false}"
+fi
 bash "$SOURCE_ROOT/scripts/generate_secrets.sh"
 cd "$SOURCE_ROOT/apps/ios"
 xcodegen generate --spec project.yml
