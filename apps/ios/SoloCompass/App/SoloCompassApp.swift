@@ -398,7 +398,7 @@ struct SoloCompassApp: App {
         let account = memoryAccount
         let client = TravelerHarnessClient(account: account)
         memory.configure(owner: { account.identity.flatMap { UUID(uuidString: $0.userID) } },
-                         isEnabled: AgentMemorySyncPreference.isEnabled,
+                         isEnabled: { !Secrets.usesLocalOnlyRuntime && AgentMemorySyncPreference.isEnabled($0) },
                          exchange: client.syncAgentMemory)
         memory.refresh()
 

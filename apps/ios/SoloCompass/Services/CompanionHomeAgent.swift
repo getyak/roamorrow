@@ -319,7 +319,8 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                 && CompanionNearbySearch.requestsCurrentLocation(Self.locationIntentText($0))
         } == true
         let needsLocation = explicitLocation || implicitLocation || input?.nearbyRequest?.state.isPending == true
-        if !needsLocation, footprintIntent == nil, input.flatMap(Self.privateRecallAuthorization) == nil,
+        if !Secrets.usesLocalOnlyRuntime, !needsLocation, footprintIntent == nil,
+           input.flatMap(Self.privateRecallAuthorization) == nil,
            let researchResponder, let reference = try await researchResponder(entries, searchArea?()) {
             try checkScopeAuthority()
             return .init(text: NSLocalizedString("travel.chat.retained", value: "资料与研究进展已保留，可以在卡片中查看和修改行程草稿。", comment: "Scoped research summary"), researchReference: reference)
@@ -378,6 +379,12 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         if let footprintIntent {
             return try await respondToFootprintDay(footprintIntent, input: currentUser, turn: turn, journal: journal,
                 invocation: invocation, isMemoryCurrent: isMemoryCurrent, reportProgress: reportProgress)
+        }
+        let localOnly = Secrets.usesLocalOnlyRuntime
+        if localOnly && (requestsMap || explicitLocation || currentUser.nearbyRequest != nil
+            || (privateRecall == nil && CompanionNearbySearch.requestsCurrentLocation(intentText))) {
+            return .init(text: NSLocalizedString("companion.local.onlineSearchUnavailable",
+                comment: "Online place search is unavailable in the local-only Mac runtime"))
         }
         let locationRequest = currentUser.nearbyRequest.flatMap { $0.state.isPending ? $0 : nil }
         let manualArea = locationRequest?.manualArea
@@ -503,6 +510,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         }
         var allowedNames: Set<String> = routeEnabled ? ["search_places", CompanionCurrentLocationRoute.tool.name]
             : nearby != nil || requestsMap ? ["search_places"] : Self.standardToolNames
+        if localOnly { allowedNames.subtract(["search_places", "web_search"]) }
         var tools = toolRouter == nil && toolExecutor == nil ? [] : VoiceAgentToolRouter.allTools.filter { allowedNames.contains($0.name) }
         if journalStore != nil, privateRecall != nil,
            memory.permitsRead(for: session, admittedAt: currentUser.memoryEpoch) {
