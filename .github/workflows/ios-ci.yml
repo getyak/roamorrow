@@ -228,13 +228,18 @@ jobs:
             if kill -0 "$video_pid" 2>/dev/null; then
               kill -INT "$video_pid" 2>/dev/null || true
             fi
-            (
-              # Let simctl finish writing the video before escalating.
-              sleep 90
-              kill -TERM "$video_pid" 2>/dev/null || true
-              sleep 5
-              kill -KILL "$video_pid" 2>/dev/null || true
-            ) &
+            # Run the watchdog as one process so it can be reaped on success.
+            python3 - "$video_pid" <<'PY' &
+          import os, signal, sys, time
+          pid = int(sys.argv[1])
+          try:
+              time.sleep(90)
+              os.kill(pid, signal.SIGTERM)
+              time.sleep(5)
+              os.kill(pid, signal.SIGKILL)
+          except ProcessLookupError:
+              pass
+          PY
             local watchdog_pid=$!
             local video_status=0
             wait "$video_pid" || video_status=$?
