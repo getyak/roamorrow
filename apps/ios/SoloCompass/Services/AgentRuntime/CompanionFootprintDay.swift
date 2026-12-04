@@ -36,6 +36,7 @@ enum CompanionFootprintDay {
         return nil
     }
 
+    @MainActor
     static func reply(query: Query, language: String, visits: [FootprintEntry]?) -> String {
         let format = DateFormatter()
         format.calendar = Calendar(identifier: .gregorian)
@@ -64,6 +65,9 @@ enum CompanionFootprintDay {
                 name = label
             } else if let area = cleanName(stop.district) ?? cleanName(stop.city) {
                 name = String(format: localized("companion.footprints.areaOnly", language: language), area)
+            } else if let coordinate = stop.coordinate,
+                      let city = FootprintRecorder.knownCity(near: coordinate, accuracy: stop.accuracy) {
+                name = String(format: localized("companion.footprints.areaOnly", language: language), city)
             } else {
                 name = localized("companion.footprints.unnamedStop", language: language)
             }

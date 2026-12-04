@@ -850,6 +850,8 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
                 .init(kind: .visit, at: at, end: at + 1_800_000,
                       latitude: 38.7212345, longitude: -9.1398765, label: "Garden library"),
                 .init(kind: .visit, at: at + 3_600_000, district: "Garden district"),
+                .init(kind: .visit, at: at + 7_200_000, latitude: 38.7223, longitude: -9.1393, accuracy: 30),
+                .init(kind: .visit, at: at + 8_400_000, latitude: 38.7223, longitude: -9.1393, accuracy: 800),
                 .init(kind: .point, at: at, label: "Passing point"),
                 .init(kind: .visit, at: at - 7_200_000, end: at - 3_600_001, label: "Yesterday only")
             ]
@@ -861,6 +863,8 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
         XCTAssertEqual(answer.containsPrivateFootprints, true)
         XCTAssertTrue(answer.text.contains("Garden library"))
         XCTAssertTrue(answer.text.contains("Garden district"))
+        XCTAssertEqual(answer.text.components(separatedBy: "Lisbon一带").count, 2)
+        XCTAssertTrue(answer.text.contains("未命名停留点"))
         XCTAssertTrue(answer.text.contains("离开时间未记录"))
         XCTAssertFalse(answer.text.contains("Yesterday only"))
         XCTAssertFalse(answer.text.contains("Passing point"))
@@ -870,9 +874,11 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
         XCTAssertEqual(checkpoints.map(\.name), ["get_footprint_day"])
         XCTAssertEqual(checkpoints.map(\.state), [.completed])
         XCTAssertFalse(try fixture.resultJSON().contains("Garden library"))
+        XCTAssertFalse(try fixture.resultJSON().contains("Lisbon"))
 
         fixture.agent.messageSender = { messages, tools in
             XCTAssertFalse(messages.contains { $0.content?.contains("Garden library") == true })
+            XCTAssertFalse(messages.contains { $0.content?.contains("Lisbon") == true })
             XCTAssertFalse(tools.contains { $0.name == "get_footprint_day" })
             return .init(content: "你好！", toolCalls: [])
         }
