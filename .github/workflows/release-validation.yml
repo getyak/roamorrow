@@ -105,8 +105,16 @@ jobs:
         os.execvp("xcrun", ["xcrun", "simctl", "io", sys.argv[1], "recordVideo", "--codec=h264", sys.argv[2]])
         PY
         V4_VIDEO_PID=$!
-        sleep 5
-        kill -0 "$V4_VIDEO_PID"
-        finish_video
+        sleep 30
+        kill -0 "$V4_VIDEO_PID" || {
+          cat "$RUNNER_TEMP/v4-native/recording.log"
+          exit 1
+        }
+        recording_status=0
+        finish_video || recording_status=$?
+        cat "$RUNNER_TEMP/v4-native/recording.log"
+        cat "$RUNNER_TEMP/v4-native/recording-exit-status.txt"
+        ls -l "$RUNNER_TEMP/v4-native"
+        test "$recording_status" = 0
         test -s "$RUNNER_TEMP/v4-native/native-interactions.mp4"
         echo "Recorder finalized with exit $(cat "$RUNNER_TEMP/v4-native/recording-exit-status.txt") and a nonempty video"
