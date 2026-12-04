@@ -229,7 +229,8 @@ jobs:
               kill -INT "$video_pid" 2>/dev/null || true
             fi
             (
-              sleep 15
+              # Let simctl finish writing the video before escalating.
+              sleep 90
               kill -TERM "$video_pid" 2>/dev/null || true
               sleep 5
               kill -KILL "$video_pid" 2>/dev/null || true
@@ -256,9 +257,14 @@ jobs:
               "scope": "Native CI Simulator UI with public bundled places and explicitly seeded local history; no model calls."
           }, indent=2) + "\n")
           PY
-          xcrun simctl io "$SIMULATOR_UDID" recordVideo --codec=h264 \
-            "$RUNNER_TEMP/v4-native/native-interactions.mp4" \
-            > "$RUNNER_TEMP/v4-native/recording.log" 2>&1 &
+          # Non-interactive Bash starts background commands with SIGINT ignored.
+          # Restore it before exec so simctl can handle the normal stop signal.
+          python3 - "$SIMULATOR_UDID" "$RUNNER_TEMP/v4-native/native-interactions.mp4" \
+            > "$RUNNER_TEMP/v4-native/recording.log" 2>&1 <<'PY' &
+          import os, signal, sys
+          signal.signal(signal.SIGINT, signal.SIG_DFL)
+          os.execvp("xcrun", ["xcrun", "simctl", "io", sys.argv[1], "recordVideo", "--codec=h264", sys.argv[2]])
+          PY
           V4_VIDEO_PID=$!
           cd apps/ios
           xcodebuild test-without-building \
