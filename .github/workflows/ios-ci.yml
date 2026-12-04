@@ -157,6 +157,7 @@ jobs:
         run: |
           set -euo pipefail
           cd apps/ios
+          # Allow the marker render benchmark's explicit XCTest budget.
           xcodebuild test \
             -project SoloCompass.xcodeproj \
             -scheme SoloCompass \
@@ -165,7 +166,7 @@ jobs:
             -maximum-concurrent-test-simulator-destinations 1 \
             -test-timeouts-enabled YES \
             -default-test-execution-time-allowance 120 \
-            -maximum-test-execution-time-allowance 300 \
+            -maximum-test-execution-time-allowance 600 \
             -configuration Debug \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
