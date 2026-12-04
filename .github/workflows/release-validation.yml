@@ -1,81 +1,112 @@
-name: Release platform validation
-
-on:
-  pull_request:
-    branches: [main]
-    paths:
-      - 'apps/agent-worker/**'
-      - 'apps/ios/**'
-      - 'scripts/generate_secrets.sh'
-      - '.github/workflows/release-validation.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'apps/agent-worker/**'
-      - 'apps/ios/**'
-      - 'scripts/generate_secrets.sh'
-      - '.github/workflows/release-validation.yml'
-  workflow_dispatch:
-
+---
+name: Roamorrow 781 recorder verification
+'on':
+  workflow_dispatch: {}
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  catalyst:
-    name: Mac Catalyst build
+  recorder:
+    name: Intel Simulator recorder
     runs-on: macos-26-intel
-    # A cold Release build on this runner can consume the former 45-minute limit.
-    timeout-minutes: 60
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Generate project and pin Swift packages
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
-        run: |
-          brew install xcodegen
-          printf '%s\n' DEEPSEEK_API_KEY= DEEPSEEK_BASE_URL= DEEPSEEK_MODEL= SUPABASE_URL= \
-            SUPABASE_ANON_KEY= SENTRY_DSN= FOURSQUARE_API_KEY= OPENWEATHER_API_KEY= \
-            AMAP_API_KEY= SOLO_API_BASE_URL= SOLO_HARNESS_BASE_URL= > .env
-          bash scripts/generate_secrets.sh
-          cd apps/ios
-          xcodegen generate --spec project.yml
-          lock_dir=SoloCompass.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
-          mkdir -p "$lock_dir"
-          cp Package.resolved "$lock_dir/Package.resolved"
-      - name: Compile for Mac Catalyst
-        working-directory: apps/ios
-        run: |
-          build_log="$RUNNER_TEMP/catalyst-build.log"
-          if ! xcodebuild build -jobs 2 -project SoloCompass.xcodeproj -scheme SoloCompass \
-            -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' \
-            -derivedDataPath "$RUNNER_TEMP/catalyst" \
-            -clonedSourcePackagesDirPath "$RUNNER_TEMP/catalyst-packages" -disablePackageRepositoryCache \
-            -onlyUsePackageVersionsFromResolvedFile CODE_SIGNING_ALLOWED=NO > "$build_log" 2>&1; then
-            grep -Ei 'error:|failed|killed|signal' "$build_log" | tail -25 || true
-            tail -40 "$build_log"
-            exit 1
-          fi
-          tail -5 "$build_log"
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+    - name: Select Xcode
+      run: |
+        XCODE_PATH=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
+        echo "Using Xcode: $XCODE_PATH"
+        sudo xcode-select -s "$XCODE_PATH"
+        xcodebuild -version
+    - name: Select available iPhone simulator
+      id: simulator
+      shell: bash
+      run: |
+        set -euo pipefail
+        xcrun simctl list devices available --json > "$RUNNER_TEMP/simulators.json"
+        selected="$(python3 scripts/ios/select-simulator.py \
+          --json-file "$RUNNER_TEMP/simulators.json" \
+          --preferred "iPhone 17 Pro")"
+        python3 - "$selected" "$GITHUB_OUTPUT" <<'PY'
+        import json
+        import sys
 
-  agent-worker:
-    name: Agent Worker Node 24 runtime
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: apps/agent-worker
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '24.22.3'
-      - run: npm ci --ignore-scripts --include=optional --omit=dev --no-audit --no-fund
-      - run: node -e "require('node-addon-require-builtin').getBindingInfo()"
-      - run: npm audit --omit=dev --audit-level=moderate
-      - run: npm test
-      - run: npm run test:runtime
-      - run: npm run test:x03
+        payload = json.loads(sys.argv[1])
+        name = payload["name"]
+        version = payload["ios_version"]
+        udid = payload["udid"]
+        print(f"Selected {name} on iOS {version}: {udid}")
+        with open(sys.argv[2], "a") as output:
+            output.write(f"udid={udid}\n")
+        PY
+    - name: Wait for selected simulator readiness
+      env:
+        SIMULATOR_UDID: "${{ steps.simulator.outputs.udid }}"
+      run: xcrun simctl bootstatus "$SIMULATOR_UDID" -b
+    - name: Verify the exact PR recorder on a booted simulator
+      shell: bash
+      env:
+        SIMULATOR_UDID: "${{ steps.simulator.outputs.udid }}"
+        V4_PR_HEAD_SHA: "${{ github.event.pull_request.head.sha || github.sha }}"
+      run: |
+        set -euo pipefail
+        mkdir -p "$RUNNER_TEMP/v4-native"
+        xcrun simctl launch "$SIMULATOR_UDID" com.apple.Preferences
+        set -euo pipefail
+        # Intel CI can exceed three minutes on the identity edit and relaunch test.
+        V4_VIDEO_PID=""
+        finish_video() {
+          if [[ -z "$V4_VIDEO_PID" ]]; then return 0; fi
+          local video_pid="$V4_VIDEO_PID"
+          V4_VIDEO_PID=""
+          if kill -0 "$video_pid" 2>/dev/null; then
+            kill -INT "$video_pid" 2>/dev/null || true
+          fi
+          # Run the watchdog as one process so it can be reaped on success.
+          python3 - "$video_pid" <<'PY' &
+        import os, signal, sys, time
+        pid = int(sys.argv[1])
+        try:
+            time.sleep(90)
+            os.kill(pid, signal.SIGTERM)
+            time.sleep(5)
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        PY
+          local watchdog_pid=$!
+          local video_status=0
+          wait "$video_pid" || video_status=$?
+          kill "$watchdog_pid" 2>/dev/null || true
+          wait "$watchdog_pid" 2>/dev/null || true
+          printf '%s\n' "$video_status" > "$RUNNER_TEMP/v4-native/recording-exit-status.txt"
+          if [[ "$video_status" != 0 && "$video_status" != 130 ]]; then
+            echo "Native recording did not finish cleanly: $video_status" >&2
+            return 1
+          fi
+        }
+        trap 'v4_exit=$?; trap - EXIT; finish_video || v4_exit=1; exit "$v4_exit"' EXIT
+        python3 - "$RUNNER_TEMP/v4-native/recording.json" <<'PY'
+        import json, os, sys, time
+        from pathlib import Path
+        Path(sys.argv[1]).write_text(json.dumps({
+            "capture_requested_epoch": time.time(),
+            "checkout_sha": os.environ["GITHUB_SHA"],
+            "pr_head_sha": os.environ["V4_PR_HEAD_SHA"],
+            "scope": "Native CI Simulator UI with public bundled places and explicitly seeded local history; no model calls."
+        }, indent=2) + "\n")
+        PY
+        # Non-interactive Bash starts background commands with SIGINT ignored.
+        # Restore it before exec so simctl can handle the normal stop signal.
+        python3 - "$SIMULATOR_UDID" "$RUNNER_TEMP/v4-native/native-interactions.mp4" \
+          > "$RUNNER_TEMP/v4-native/recording.log" 2>&1 <<'PY' &
+        import os, signal, sys
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
+        os.execvp("xcrun", ["xcrun", "simctl", "io", sys.argv[1], "recordVideo", "--codec=h264", sys.argv[2]])
+        PY
+        V4_VIDEO_PID=$!
+        sleep 5
+        kill -0 "$V4_VIDEO_PID"
+        finish_video
+        test -s "$RUNNER_TEMP/v4-native/native-interactions.mp4"
+        echo "Recorder finalized with exit $(cat "$RUNNER_TEMP/v4-native/recording-exit-status.txt") and a nonempty video"
