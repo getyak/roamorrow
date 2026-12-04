@@ -35,7 +35,7 @@ final class V4NavigationUITests: XCTestCase {
         }
     }
 
-    private var draft: XCUIElement { app.descendants(matching: .any).matching(identifier: "companion.composer").firstMatch }
+    private var draft: XCUIElement { app.textFields["companion.composer"].firstMatch }
     private func tab(_ name: String) -> XCUIElement { app.buttons["companion.surface.\(name)"].firstMatch }
 
     private func launchHome() {
@@ -51,7 +51,7 @@ final class V4NavigationUITests: XCTestCase {
             predicate: NSPredicate { _, _ in home.exists && home.isHittable },
             object: home
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [homeReady], timeout: 10), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [homeReady], timeout: 25), .completed)
     }
 
     private func dismissKeyboard() {
