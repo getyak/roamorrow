@@ -174,6 +174,17 @@ jobs:
 
           echo "✅ TESTS PASSED"
 
+      - name: Restart selected simulator before account UI tests
+        shell: bash
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          set -euo pipefail
+          # Give XCTest fresh launch and accessibility services after the unit suite.
+          xcrun simctl bootstatus "$SIMULATOR_UDID" -b
+          xcrun simctl shutdown "$SIMULATOR_UDID"
+          xcrun simctl bootstatus "$SIMULATOR_UDID" -b
+
       - name: Run account onboarding UI tests
         shell: bash
         env:
