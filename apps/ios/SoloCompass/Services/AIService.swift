@@ -996,7 +996,7 @@ public final class AIService {
         let wireBody = localOnly ? bodyDict : Self.applyingDeepSeekOptions(to: bodyDict)
 
         // Edge path: Pro user + flags on + Supabase session available.
-        if FeatureFlags.routeAIThroughEdge
+        if !localOnly, FeatureFlags.routeAIThroughEdge
             && FeatureFlags.backendSync
             && isProTier
         {
