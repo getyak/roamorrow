@@ -45,6 +45,8 @@ struct CompanionHomeAgentResult: Sendable {
     var researchReference: TravelResearchReference? = nil
     var text: String
     var sourceTitles: [String] = []
+    var containsPrivateFootprints: Bool? = nil
+    var privateFootprintAccessIsCurrent: (@MainActor @Sendable () -> Bool)? = nil
     var placeID: String?
     var placeIDs: [String] = []
     var requestsSearchArea = false

@@ -4145,3 +4145,14 @@
 "me.cloud.map" = "Places from Agent conversations";
 "me.cloud.mapDetail" = "View the map pins synced with your conversations";
 "me.cloud.you" = "You";
+
+"companion.footprints.readUnavailable" = "I couldn’t read the saved footprints for %@ on this device. Open the Footprint journal to check what’s available.";
+"companion.footprints.noStops" = "There are no saved stops for %@ on this device. You may still see recorded movement on the footprint map.";
+"companion.footprints.stops" = "Here are the saved stops for %@ (%ld recorded).";
+"companion.footprints.unnamedStop" = "Unnamed stop";
+"companion.footprints.partial" = "These are the stops this device recorded. There may be gaps.";
+"companion.footprints.moreStops" = "Showing the first 10 saved stops. Open the Footprint journal for the rest.";
+"companion.footprints.areaOnly" = "%@ area";
+"companion.footprints.noDeparture" = "departure not recorded";
+"companion.footprints.resend" = "Send your question again to read the saved footprints from this device.";
+"companion.footprints.localReply" = "Open Footprints to review the saved stops on this device.";
