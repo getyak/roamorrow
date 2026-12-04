@@ -9,7 +9,7 @@ import urllib.parse
 
 ALLOWED={'POSTGRES_USER','POSTGRES_DB','POSTGRES_PASSWORD','HARNESS_DATABASE_URL','SUPABASE_URL','SUPABASE_ANON_KEY','HARNESS_RATE_LIMIT_PER_MIN','HARNESS_MAX_CONCURRENT_PER_USER','HARNESS_MAX_CONCURRENT_TOTAL'}
 REQUIRED={'POSTGRES_USER','POSTGRES_DB','POSTGRES_PASSWORD','HARNESS_DATABASE_URL'}
-ALLOWED |= {'HARNESS_FIRST_PARTY_AUTH', 'HARNESS_APPLE_CLIENT_ID', 'DEEPSEEK_API_KEY'}
+ALLOWED |= {'HARNESS_FIRST_PARTY_AUTH', 'HARNESS_APPLE_CLIENT_ID', 'DEEPSEEK_API_KEY', 'TAVILY_API_KEY'}
 BRIEF_APNS = {'HARNESS_DAILY_BRIEF_APNS_TEAM', 'HARNESS_DAILY_BRIEF_APNS_KEY_ID',
               'HARNESS_DAILY_BRIEF_APNS_TOPIC', 'HARNESS_DAILY_BRIEF_APNS_KEY_BASE64'}
 BRIEF_WORKER = {'HARNESS_DAILY_BRIEF_WORKER_URL', 'HARNESS_DAILY_BRIEF_WORKER_TOKEN'}
@@ -67,8 +67,8 @@ def load_runtime(path):
         if values.get('HARNESS_APPLE_CLIENT_ID') and not re.fullmatch(r'[A-Za-z0-9.\-]{1,150}', values['HARNESS_APPLE_CLIENT_ID']):
             raise ValueError('Invalid Apple application identifier')
     else:
-        if 'DEEPSEEK_API_KEY' in values:
-            raise ValueError('The server model key is only allowed with first-party account auth')
+        if {'DEEPSEEK_API_KEY', 'TAVILY_API_KEY'}.intersection(values):
+            raise ValueError('Provider keys are only allowed with first-party account auth')
         if not values.get('SUPABASE_URL') or not values.get('SUPABASE_ANON_KEY'):
             raise ValueError('Legacy account configuration missing')
         origin=urllib.parse.urlsplit(values['SUPABASE_URL'])

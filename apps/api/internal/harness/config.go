@@ -43,6 +43,7 @@ const (
 type Config struct {
 	FirstPartyAuth       bool
 	AppleClientID        string
+	TavilyAPIKey         string
 	SupabaseURL          string
 	SupabaseAnonKey      string
 	GoogleClientID       string
@@ -92,6 +93,7 @@ func LoadConfig() (Config, error) {
 	cfg := Config{
 		FirstPartyAuth:       authMode == "true",
 		AppleClientID:        strings.TrimSpace(os.Getenv("HARNESS_APPLE_CLIENT_ID")),
+		TavilyAPIKey:         strings.TrimSpace(os.Getenv("TAVILY_API_KEY")),
 		SupabaseURL:          strings.TrimSpace(os.Getenv("SUPABASE_URL")),
 		SupabaseAnonKey:      strings.TrimSpace(os.Getenv("SUPABASE_ANON_KEY")),
 		GoogleClientID:       strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")),

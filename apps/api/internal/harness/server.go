@@ -21,6 +21,7 @@ type Server struct {
 	store                 Store
 	verifier              Verifier
 	accountAuth           *firstPartyAuth
+	webSearchClient       *http.Client
 	google                GoogleReader
 	deepseek              DeepSeekClient
 	itineraryProvider     itineraryImportProvider
@@ -49,6 +50,7 @@ func NewServer(cfg Config, store Store) *Server {
 		footprintOAuthLimiter: NewLimiter(90, 5, 18),
 		footprintLoginLimiter: NewLimiter(12, 2, 8),
 		footprintLoginClient:  noRedirectClient(8 * time.Second),
+		webSearchClient:       noRedirectClient(12 * time.Second),
 		now:                   time.Now,
 	}
 	if cfg.FirstPartyAuth {
@@ -101,6 +103,7 @@ func (s *Server) Register(r *gin.Engine) {
 	auth.POST("/chat", s.handleChat)
 	if s.accountAuth != nil {
 		auth.POST("/model/completions", s.handleClientModel)
+		auth.POST("/web-search", s.handleWebSearch)
 	}
 
 	r.POST("/mcp", s.checkOrigin, s.AuthMiddleware, s.handleMCP)
