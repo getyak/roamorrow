@@ -3219,6 +3219,7 @@
 "account.social.apple" = "使用 Apple 登录";
 "account.social.google" = "使用 Google 登录";
 "account.social.orEmail" = "或使用邮箱";
+"account.firstParty.subtitle" = "使用已有的 Roamorrow 账号登录。";
 "account.social.subtitle" = "选择一种方式登录或创建账号。";
 "account.social.reauthenticate" = "请使用同一个 Roamorrow 账号重新登录。";
 "account.social.cancelled" = "已取消登录，你可以选择其他登录方式。";

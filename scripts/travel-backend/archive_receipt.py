@@ -13,7 +13,8 @@ import zipfile
 def verify_archive(ipa, values, revision):
     if not re.fullmatch(r'[0-9a-f]{40}', revision):
         raise ValueError('Full source revision required')
-    fields = ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SOLO_HARNESS_BASE_URL']
+    local_auth = values.get('SOLO_FIRST_PARTY_AUTH') == 'true'
+    fields = ['SOLO_HARNESS_BASE_URL'] if local_auth else ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SOLO_HARNESS_BASE_URL']
     if any(not values.get(key) for key in fields):
         raise ValueError('Required public configuration missing')
     with zipfile.ZipFile(ipa) as archive:
@@ -24,6 +25,8 @@ def verify_archive(ipa, values, revision):
             raise ValueError('Unexpected app identity')
         if info.get('RoamorrowSourceRevision') != revision:
             raise ValueError('Archive source revision mismatch')
+        if (info.get('RoamorrowFirstPartyAuth') == 'true') != local_auth:
+            raise ValueError('Archive account provider does not match build config')
         binary = archive.read(prefix + executable)
         if any(values[key].encode() not in binary for key in fields):
             raise ValueError('Beta executable is missing required public configuration')
@@ -31,7 +34,7 @@ def verify_archive(ipa, values, revision):
             'version': info['CFBundleShortVersionString'], 'build': info['CFBundleVersion'],
             'ipaSHA256': hashlib.sha256(Path(ipa).read_bytes()).hexdigest(),
             'publicBackendOrigin': values['SOLO_HARNESS_BASE_URL'],
-            'supabaseConfigurationPresent': True}
+            'supabaseConfigurationPresent': not local_auth}
 
 
 def main():

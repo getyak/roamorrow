@@ -3208,6 +3208,7 @@
 "account.social.apple" = "Sign in with Apple";
 "account.social.google" = "Sign in with Google";
 "account.social.orEmail" = "or use email";
+"account.firstParty.subtitle" = "Sign in with your existing Roamorrow account.";
 "account.social.subtitle" = "Choose how to sign in or create an account.";
 "account.social.reauthenticate" = "Sign in again with the same Roamorrow account.";
 "account.social.cancelled" = "Sign-in cancelled. You can choose another way to sign in.";

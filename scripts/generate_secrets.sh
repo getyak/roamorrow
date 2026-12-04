@@ -46,6 +46,7 @@ enum Secrets {
     static let amapApiKey: String = "${amap}"
     static let apiBaseURL: String = "${api_base}"
     static let harnessBaseURL: String = "${harness_base}"
+    static let firstPartyAccountAuth: Bool = ${12:-false}
 }
 SWIFT
 }
@@ -86,6 +87,12 @@ AMAP_API_KEY=$(read_env_value "AMAP_API_KEY")
 SOLO_API_BASE_URL=$(read_env_value "SOLO_API_BASE_URL")
 SOLO_HARNESS_BASE_URL=$(read_env_value "SOLO_HARNESS_BASE_URL")
 
+# Default to the existing provider unless this build explicitly opts in.
+FIRST_PARTY_AUTH=false
+if [[ "$(read_env_value "SOLO_FIRST_PARTY_AUTH" || true)" == "true" ]]; then
+    FIRST_PARTY_AUTH=true
+fi
+
 # Defaults
 [[ -z "${DEEPSEEK_BASE_URL}" ]] && DEEPSEEK_BASE_URL="https://api.deepseek.com/v1"
 [[ -z "${DEEPSEEK_MODEL}"    ]] && DEEPSEEK_MODEL="deepseek-flash"
@@ -116,5 +123,5 @@ check_key "AMAP_API_KEY"       "${AMAP_API_KEY}"       24
 check_key "FOURSQUARE_API_KEY" "${FOURSQUARE_API_KEY}" 16
 check_key "OPENWEATHER_API_KEY" "${OPENWEATHER_API_KEY}" 16
 
-emit_swift "${DEEPSEEK_API_KEY}" "${DEEPSEEK_BASE_URL}" "${DEEPSEEK_MODEL}" "${SUPABASE_URL}" "${SUPABASE_ANON_KEY}" "${SENTRY_DSN}" "${FOURSQUARE_API_KEY}" "${OPENWEATHER_API_KEY}" "${AMAP_API_KEY}" "${SOLO_API_BASE_URL}" "${SOLO_HARNESS_BASE_URL}"
+emit_swift "${DEEPSEEK_API_KEY}" "${DEEPSEEK_BASE_URL}" "${DEEPSEEK_MODEL}" "${SUPABASE_URL}" "${SUPABASE_ANON_KEY}" "${SENTRY_DSN}" "${FOURSQUARE_API_KEY}" "${OPENWEATHER_API_KEY}" "${AMAP_API_KEY}" "${SOLO_API_BASE_URL}" "${SOLO_HARNESS_BASE_URL}" "${FIRST_PARTY_AUTH}"
 echo "[generate_secrets] wrote ${OUTPUT_FILE}"

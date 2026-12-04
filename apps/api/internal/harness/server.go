@@ -20,6 +20,7 @@ type Server struct {
 	cfg                   Config
 	store                 Store
 	verifier              Verifier
+	accountAuth           *firstPartyAuth
 	google                GoogleReader
 	deepseek              DeepSeekClient
 	itineraryProvider     itineraryImportProvider
@@ -50,7 +51,12 @@ func NewServer(cfg Config, store Store) *Server {
 		footprintLoginClient:  noRedirectClient(8 * time.Second),
 		now:                   time.Now,
 	}
-	if v := NewSupabaseVerifier(cfg.SupabaseURL, cfg.SupabaseAnonKey); v != nil {
+	if cfg.FirstPartyAuth {
+		if postgres, ok := store.(*PostgresStore); ok && postgres != nil {
+			s.accountAuth = newFirstPartyAuth(postgres.db, cfg.AppleClientID)
+			s.verifier = s.accountAuth
+		}
+	} else if v := NewSupabaseVerifier(cfg.SupabaseURL, cfg.SupabaseAnonKey); v != nil {
 		s.verifier = v
 	}
 	if g := newGoogleAPI(cfg); g != nil {
@@ -73,6 +79,9 @@ func NewServer(cfg Config, store Store) *Server {
 // Register mounts the frozen wire contract: all routes below /v1/harness plus
 // /mcp. Protected routes require the project's Supabase bearer token.
 func (s *Server) Register(r *gin.Engine) {
+	if s.accountAuth != nil {
+		s.registerAccountAuth(r)
+	}
 	h := r.Group("/v1/harness")
 	h.GET("/capabilities", s.handleCapabilities)
 	// OAuth redirect target: authorized by the one-use server-issued state,
