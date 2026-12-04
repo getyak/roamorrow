@@ -283,6 +283,29 @@ import Observation
     }
 
     @MainActor static func persistenceChecks(root: URL) async throws {
+        let privateReplyURL = root.appendingPathComponent("private-footprint-reply.json")
+        let privateReplyStore = CompanionHomeStore(url: privateReplyURL)
+        let privateReplyAgent = Agent()
+        let detail = "Private sample stop at 09:47"
+        privateReplyAgent.response = .init(text: detail, containsPrivateFootprints: true)
+        privateReplyStore.configure(agent: privateReplyAgent)
+        await privateReplyStore.send(text: "Where did I go today?")
+        require(privateReplyStore.entries.last?.text == detail, "private reply is visible on the device")
+        let privateReplyBytes = try Data(contentsOf: privateReplyURL)
+        require(!String(decoding: privateReplyBytes, as: UTF8.self).contains(detail),
+                "backup-eligible chat snapshot does not contain private visit details")
+        let restoredPrivateReply = CompanionHomeStore(url: privateReplyURL).entries.last
+        require(restoredPrivateReply?.containsPrivateFootprints == true && restoredPrivateReply?.text != detail,
+                "reopened chat retains a private reply placeholder")
+        let revokedDetail = "Revoked sample stop at 11:32"
+        privateReplyAgent.response = .init(text: revokedDetail, containsPrivateFootprints: true,
+                                           privateFootprintAccessIsCurrent: { false })
+        await privateReplyStore.send(text: "Where did I go yesterday?")
+        require(privateReplyStore.entries.last?.status == .failed,
+                "reply whose footprint access was revoked can be retried")
+        require(!privateReplyStore.entries.contains { $0.text == revokedDetail },
+                "reply whose footprint access was revoked never enters presentation")
+
         let writer = CompanionSnapshotWriter()
         let old = writer.reserve()
         let newer = writer.reserve()

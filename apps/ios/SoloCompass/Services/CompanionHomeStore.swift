@@ -1552,9 +1552,11 @@ final class CompanionHomeStore: AgentExecutionJournal {
         activeTask = task
         let result: CompanionHomeAgentResult?
         do {
-            result = try await withTaskCancellationHandler {
+            let response = try await withTaskCancellationHandler {
                 try await task.value
             } onCancel: { task.cancel() }
+            guard response.privateFootprintAccessIsCurrent?() != false else { throw CancellationError() }
+            result = response
         } catch {
             guard ownsAttempt(id, attemptID, session) else { return }
             if !Task.isCancelled, var card = liveNearbyCard, card.id == id, !card.candidates.isEmpty {
