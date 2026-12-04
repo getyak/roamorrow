@@ -38,13 +38,13 @@ struct EmptyAPIKeyResolver: APIKeyResolver {
 }
 
 extension Secrets {
-    static var usesLocalOnlyRuntime: Bool {
+    static let usesLocalOnlyRuntime: Bool = {
         #if targetEnvironment(macCatalyst)
-        ProcessInfo.processInfo.environment["SOLO_LOCAL_ONLY"] == "1"
+        Bundle.main.object(forInfoDictionaryKey: "RoamorrowLocalOnly") as? Bool == true
         #else
         false
         #endif
-    }
+    }()
 
     enum RuntimeKeys {
         static let deepSeekApiKey = "runtimeDeepSeekKey"

@@ -162,7 +162,7 @@ public final class AIService {
     }
 
     public init(session: URLSession = .shared, modelContext: ModelContext? = nil) {
-        self.session = session
+        self.session = Secrets.usesLocalOnlyRuntime ? AccountHTTP.transport(allowsProxies: false) : session
         self.modelContext = modelContext
         // Restore quota-exceeded from UserDefaults, but auto-clear if the
         // local day has rolled — daily caps reset at midnight per US-015.
