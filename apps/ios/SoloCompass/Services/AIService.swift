@@ -125,6 +125,7 @@ public final class AIService {
     /// We strip only a single trailing "/" — `trimmingCharacters` is wrong
     /// here because it would also eat the leading "https://" slashes.
     private var apiURL: URL? {
+        if Secrets.usesLocalOnlyRuntime { return URL(string: "http://localhost:11434/v1/chat/completions") }
         var base = Secrets.resolvedDeepSeekBaseURL
         while base.hasSuffix("/") { base.removeLast() }
         return URL(string: base + "/chat/completions")
@@ -206,6 +207,7 @@ public final class AIService {
     /// vars are normalized forward so an old pin cannot silently keep a
     /// built-in route on an outdated model.
     static func modelName(for kind: ModelKind) -> String {
+        if Secrets.usesLocalOnlyRuntime { return "roamorrow-local" }
         let envKey: String
         switch kind {
         case .synthesis:   envKey = "DEEPSEEK_MODEL_SYNTHESIS"
@@ -990,7 +992,8 @@ public final class AIService {
         bodyDict: [String: Any],
         timeout: TimeInterval
     ) async throws -> URLRequest {
-        let wireBody = Self.applyingDeepSeekOptions(to: bodyDict)
+        let localOnly = Secrets.usesLocalOnlyRuntime
+        let wireBody = localOnly ? bodyDict : Self.applyingDeepSeekOptions(to: bodyDict)
 
         // Edge path: Pro user + flags on + Supabase session available.
         if FeatureFlags.routeAIThroughEdge
@@ -1020,14 +1023,14 @@ public final class AIService {
             // whole request when the backend is momentarily unreachable.
         }
 
-        // Direct DeepSeek path (legacy).
-        guard let key = Self.resolveAPIKey() else { throw AIError.missingAPIKey }
+        let key = localOnly ? nil : Self.resolveAPIKey()
+        guard localOnly || key != nil else { throw AIError.missingAPIKey }
         guard let apiURL else { throw AIError.requestFailed(status: 0, body: "bad URL") }
         let bodyData = try JSONSerialization.data(withJSONObject: wireBody)
         var request = URLRequest(url: apiURL)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        request.setValue(key.map { "Bearer \($0)" }, forHTTPHeaderField: "Authorization")
         if stream {
             request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         }
