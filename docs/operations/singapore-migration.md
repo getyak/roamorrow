@@ -59,3 +59,46 @@ state before retiring its original key.
    the old primary. Once Singapore has accepted writes, fix forward or freeze
    Singapore writers and reconcile those writes to a verified rollback target
    before moving either origin back.
+
+## First-party account rehearsal
+
+Set `HARNESS_FIRST_PARTY_AUTH=true` for the candidate API and configure the
+verified native Apple audience with `HARNESS_APPLE_CLIENT_ID`. This mode uses
+Roamorrow's PostgreSQL account and session tables. Remove the hosted auth URL
+and key from this candidate. Configure the server's model key separately so
+signed clients can use the Companion Harness without a bundled provider key.
+
+After applying migrations, import a fresh, verified legacy export directly
+from its decrypting stream. The destination should be the isolated Harness
+database for the first rehearsal. The importer checks the existing verified
+email and Apple subject of each user, retains the original UUID, and refuses a
+conflicting re-import. Keep the password hashes inside the authenticated
+transfer and private database.
+
+```bash
+set -euo pipefail
+gpg --decrypt "$LEGACY_ACCOUNT_ARCHIVE" |
+  python3 scripts/travel-backend/import-first-party-accounts.py |
+  psql -Xq --single-transaction --set=ON_ERROR_STOP=1 'service=roamorrow-rehearsal'
+```
+
+The first-party compatibility surface supports the imported accounts' password
+login, native Sign in with Apple, session refresh and sign-out. Apple's signed
+subject is matched against the imported subject. Sharing a verified email is
+insufficient to link a new Apple identity. The footprint MCP consent page
+accepts the first-party password. The standalone A2A service can use the same
+account database and its own travel-chat grant.
+
+Build native acceptance candidates with the same HTTPS Harness origin and a
+signed `RoamorrowFirstPartyAuth` bundle setting. A production TestFlight build
+can use the local publisher's `--backend-origin` flag after the external
+Singapore backend reports the exact merged revision and first-party auth and
+model readiness. A user with an old session must be able to reauthenticate in
+Account settings and keep the existing journal partition.
+
+Run the migration with the designated email account first. Test real Apple
+sign-in with the existing Apple account and compare its UUID to the original.
+Confirm the Apple authorization revocation and account deletion flow before a
+production release. The current Apple identity-token validation can run using
+Apple's public keys. A real Apple token exchange and automated revocation
+require the app's Apple sign-in configuration and signing credential.

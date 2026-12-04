@@ -196,6 +196,7 @@
 		39EC6B2274C399652ECD5E9E /* NowSignalCompositionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F0DD079D640DF68659C6483 /* NowSignalCompositionTests.swift */; };
 		3A85C2B7C5B6DF340018D798 /* CompletionMomentFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 324F7AC487F863FBC737A7DB /* CompletionMomentFlow.swift */; };
 		3A91B128119A6288C6C9A9D9 /* CompassMapViewLayerToggleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0535B15C19B134898D9880BE /* CompassMapViewLayerToggleTests.swift */; };
+		3AAC014ED7158D06849340BF /* AccountNativeAppleAuthorization.swift in Sources */ = {isa = PBXBuildFile; fileRef = E363F3785DF122CAC7F4C967 /* AccountNativeAppleAuthorization.swift */; };
 		3B2C16B114CAAADE0862AF7B /* ShareSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99AF76F1B505EF8AF6EF2470 /* ShareSheet.swift */; };
 		3B98DDD4F8F717C605273209 /* AIModelRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94528EF9FE097A4F46EAA62A /* AIModelRouter.swift */; };
 		3BDFE453122F7D464FEF5490 /* TravelerNoteRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1157BB60848F9C74D7E8C14E /* TravelerNoteRecord.swift */; };
@@ -1619,6 +1620,7 @@
 		E2DA27FD1B711F732E540789 /* VoiceServiceGenerationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceServiceGenerationTests.swift; sourceTree = "<group>"; };
 		E327FA5A6BF5C7B20119CEB5 /* AccountOnboardingUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountOnboardingUITests.swift; sourceTree = "<group>"; };
 		E336AF148D68B60C7810B404 /* RouteStoreSavePersistedTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteStoreSavePersistedTests.swift; sourceTree = "<group>"; };
+		E363F3785DF122CAC7F4C967 /* AccountNativeAppleAuthorization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountNativeAppleAuthorization.swift; sourceTree = "<group>"; };
 		E406C379247653B4AA5A3E0E /* SupabaseClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupabaseClient.swift; sourceTree = "<group>"; };
 		E4486B29C6268AB3905D4E0F /* FriendshipStateMachineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FriendshipStateMachineTests.swift; sourceTree = "<group>"; };
 		E478564C50AFC377D036375E /* NomadCohortTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NomadCohortTests.swift; sourceTree = "<group>"; };
@@ -2436,6 +2438,7 @@
 			isa = PBXGroup;
 			children = (
 				08213153C87F82446EAD6464 /* AccountBrowserAuthorization.swift */,
+				E363F3785DF122CAC7F4C967 /* AccountNativeAppleAuthorization.swift */,
 				FF753CC02718028B12891042 /* AdminService.swift */,
 				94528EF9FE097A4F46EAA62A /* AIModelRouter.swift */,
 				E934CD39C814AF280C2483DF /* AIObservability.swift */,
@@ -3675,6 +3678,7 @@
 				464746A44182622D4F617462 /* AIUsageRecord.swift in Sources */,
 				B655B612B5AAA984C333C727 /* AboutSettingsView.swift in Sources */,
 				E039ECD3E77F1F96D4F3E1B7 /* AccountBrowserAuthorization.swift in Sources */,
+				3AAC014ED7158D06849340BF /* AccountNativeAppleAuthorization.swift in Sources */,
 				EDB83A50E3C567EAE0864FC0 /* AccountSetupView.swift in Sources */,
 				366EAD9977C03BC3C5C7BD4D /* AccountSourceChatSession.swift in Sources */,
 				F9378FC537AB6D04B5EDCDC9 /* AccountSourceChatView.swift in Sources */,

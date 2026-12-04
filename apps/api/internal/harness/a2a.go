@@ -40,14 +40,15 @@ type personalA2ATask struct {
 type personalA2AGateway struct {
 	server   *Server
 	lifetime context.Context
+	ownerID  string
 	mu       sync.Mutex
 	grant    *personalA2AGrant
 }
 
 // RegisterPersonalA2A mounts the single-owner travel assistant routes on its
-// own loopback router. It does not need access to the harness database.
+// own loopback router. The first-party mode checks the owning account.
 func (s *Server) RegisterPersonalA2A(r *gin.Engine, lifetime context.Context, origin, ownerID string) {
-	g := &personalA2AGateway{server: s, lifetime: lifetime}
+	g := &personalA2AGateway{server: s, lifetime: lifetime, ownerID: ownerID}
 	r.Use(func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		c.Header("X-Content-Type-Options", "nosniff")
@@ -128,7 +129,24 @@ func (g *personalA2AGateway) authorize(c *gin.Context) *personalA2AGrant {
 	if grant != nil && ok && len(token) == 47 && strings.HasPrefix(token, "rma_") {
 		hash := sha256.Sum256([]byte(token))
 		if subtle.ConstantTimeCompare(hash[:], grant.token[:]) == 1 {
-			return grant
+			if g.server.cfg.FirstPartyAuth {
+				var active bool
+				if g.server.accountAuth == nil {
+					return nil
+				}
+				err := g.server.accountAuth.db.QueryRowContext(c.Request.Context(), `SELECT EXISTS
+                    (SELECT 1 FROM harness.accounts WHERE id::text=$1 AND disabled_at IS NULL)`, g.ownerID).Scan(&active)
+				if err != nil {
+					failJSON(c, http.StatusServiceUnavailable, "account service unavailable")
+					return nil
+				}
+				if active {
+					return grant
+				}
+				g.clearGrant()
+			} else {
+				return grant
+			}
 		}
 	}
 	c.Header("WWW-Authenticate", "Bearer")

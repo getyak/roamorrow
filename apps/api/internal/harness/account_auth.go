@@ -279,7 +279,7 @@ func (a *firstPartyAuth) logout(ctx context.Context, token string, now time.Time
 func (s *Server) registerAccountAuth(r *gin.Engine) {
 	auth := r.Group("/auth/v1", s.limitAccountAuth)
 	auth.GET("/settings", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"external": gin.H{"apple": s.accountAuth.apple != nil}})
+		c.JSON(http.StatusOK, gin.H{"account_provider": "roamorrow", "external": gin.H{"apple": s.accountAuth.apple != nil}})
 	})
 	auth.POST("/token", s.issueAccountToken)
 	auth.GET("/user", func(c *gin.Context) {
@@ -317,13 +317,27 @@ func (s *Server) acquireAccountAuth(c *gin.Context) (func(), error) {
 	if err != nil {
 		host = c.Request.RemoteAddr
 	}
+	return s.footprintLoginLimiter.Acquire(accountAuthBucket(host, "first-party"))
+}
+
+func accountAuthBucket(host, category string) string {
 	group := sha256.Sum256([]byte(host))
-	return s.footprintLoginLimiter.Acquire(fmt.Sprintf("first-party:%02x", group[0]))
+	return fmt.Sprintf("%s:%02x", category, group[0])
 }
 
 func (s *Server) limitAccountAuth(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	release, err := s.acquireAccountAuth(c)
+	var release func()
+	var err error
+	if c.FullPath() == "/auth/v1/apple/challenge" || c.FullPath() == "/auth/v1/token" && c.Query("grant_type") != "refresh_token" {
+		release, err = s.acquireAccountAuth(c)
+	} else {
+		host, _, splitErr := net.SplitHostPort(c.Request.RemoteAddr)
+		if splitErr != nil {
+			host = c.Request.RemoteAddr
+		}
+		release, err = s.authLimiter.Acquire(accountAuthBucket(host, "account-session"))
+	}
 	if err != nil {
 		c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "authentication temporarily limited"})
 		return

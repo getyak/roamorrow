@@ -99,6 +99,9 @@ func (s *Server) Register(r *gin.Engine) {
 	auth.GET("/context", s.handleContext)
 	auth.POST("/tools/call", s.handleToolsCall)
 	auth.POST("/chat", s.handleChat)
+	if s.accountAuth != nil {
+		auth.POST("/model/completions", s.handleClientModel)
+	}
 
 	r.POST("/mcp", s.checkOrigin, s.AuthMiddleware, s.handleMCP)
 	// Origin is validated on every method, including GET/DELETE, before the
