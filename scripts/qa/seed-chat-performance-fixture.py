@@ -15,7 +15,9 @@ OLD_MARKER = "v4-ci-public-ui-fixture-v1"
 LONG_NAME = "一个带着很长昵称慢慢旅行的人 · 界面演示"
 
 
-def seed(container: Path, receipt: Path, populated: bool = False) -> None:
+def seed(container: Path, receipt: Path, populated: bool = False, messages: int = 5000) -> None:
+    if messages not in (2, 5000):
+        raise ValueError("Expected the navigation or scrolling fixture size")
     if os.environ.get("GITHUB_ACTIONS") != "true":
         raise ValueError("Fixture writes require an owned GitHub Actions runner")
     runner = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
@@ -75,8 +77,8 @@ def seed(container: Path, receipt: Path, populated: bool = False) -> None:
     base = int(uuid.UUID("61000000-0000-0000-0000-000000000001"))
     # Swift Date Codable uses seconds since 2001, not Unix seconds. Keep the
     # whole history in the past so a new send really is the chronological tail.
-    first_time = int(time.time()) - 978307200 - 5000 * 30 - 600
-    for index in range(5_000):
+    first_time = int(time.time()) - 978307200 - messages * 30 - 600
+    for index in range(messages):
         text = f"[性能验收 {index + 1}] " + ("一段合成的旅行对话，用于检查滚动与输入，不代表真实行程。" * (35 if index % 31 == 0 else 1))
         entry = {"id": str(uuid.UUID(int=base + index)).upper(),
                  "role": "user" if index % 2 == 0 else "companion", "status": "delivered",
@@ -112,12 +114,12 @@ def seed(container: Path, receipt: Path, populated: bool = False) -> None:
         temp = path.with_name(path.name + ".get-338.tmp")
         temp.replace(path)
     receipt.write_text(json.dumps({"scope": "CI Simulator only; synthetic local data; no live-model acceptance",
-        "messages": 5000, "conversation_id": MARKER, "last_message_id": entries[-1]["id"],
+        "messages": messages, "conversation_id": MARKER, "last_message_id": entries[-1]["id"],
         "snapshot_bytes": len(data), "snapshot_sha256": hashlib.sha256(data).hexdigest(),
         "profile": "long-name/populated" if populated else "default/empty",
         "saved_count": len(settings["favoritedExperiences"]), "explored_count": len(settings["completedExperiences"]),
         "checkout_sha": os.environ.get("GITHUB_SHA"), "pr_head_sha": os.environ.get("CHAT_PR_HEAD_SHA")}, indent=2) + "\n")
-    print("Prepared 5000-message CI fixture and owned local profile")
+    print(f"Prepared {messages}-message CI fixture and owned local profile")
 
 
 if __name__ == "__main__":
@@ -125,8 +127,9 @@ if __name__ == "__main__":
     parser.add_argument("--container", type=Path, required=True)
     parser.add_argument("--receipt", type=Path, required=True)
     parser.add_argument("--populated", action="store_true")
+    parser.add_argument("--messages", type=int, choices=(2, 5000), default=5000)
     args = parser.parse_args()
     try:
-        seed(args.container, args.receipt, args.populated)
+        seed(args.container, args.receipt, args.populated, args.messages)
     except (ValueError, KeyError, OSError) as error:
         parser.exit(1, f"Fixture refused: {error}\n")

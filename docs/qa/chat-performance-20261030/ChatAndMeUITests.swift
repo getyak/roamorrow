@@ -17,15 +17,17 @@ final class ChatAndMeUITests: XCTestCase {
         app.terminate()
     }
 
-    private func launch(large: Bool = false, dark: Bool = false) {
+    private func launch(large: Bool = false, dark: Bool = false, restoreLatest: Bool = false) {
         app.launchArguments = ["-devSkipOnboarding", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
                                "-AppleInterfaceStyle", dark ? "Dark" : "Light"]
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launchEnvironment["FF_CONTINUOUS_COMPANION"] = "1"
         app.launch()
         XCTAssertTrue(tab("now").waitForExistence(timeout: 30))
-        let latest = app.buttons["companion.stream.latest"].firstMatch
-        if latest.waitForExistence(timeout: 1) { latest.tap() }
+        if restoreLatest {
+            let latest = app.buttons["companion.stream.latest"].firstMatch
+            if latest.waitForExistence(timeout: 1) { latest.tap() }
+        }
     }
 
     private func tab(_ id: String) -> XCUIElement { app.buttons["companion.surface.\(id)"].firstMatch }
@@ -42,7 +44,7 @@ final class ChatAndMeUITests: XCTestCase {
     }
 
     func testLongHistoryScrollAndSendRetainTheNewDraftAndKeyboard() throws {
-        launch()
+        launch(restoreLatest: true)
         let last = element("companion.message.\(lastID)")
         XCTAssertTrue(last.waitForExistence(timeout: 20))
         XCTAssertTrue(last.isHittable)
@@ -80,7 +82,7 @@ final class ChatAndMeUITests: XCTestCase {
     }
 
     func testColdLongHistoryScrollWithoutKeyboard() {
-        launch()
+        launch(restoreLatest: true)
         XCTAssertFalse(app.keyboards.firstMatch.exists)
         let last = element("companion.message.\(lastID)")
         XCTAssertTrue(last.waitForExistence(timeout: 20))
@@ -102,7 +104,7 @@ final class ChatAndMeUITests: XCTestCase {
     }
 
     func testLongHistoryNativeScrollingMetrics() {
-        launch()
+        launch(restoreLatest: true)
         XCTAssertTrue(element("companion.message.\(lastID)").waitForExistence(timeout: 20))
         let options = XCTMeasureOptions()
         options.iterationCount = 3
