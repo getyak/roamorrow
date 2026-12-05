@@ -34,6 +34,28 @@ final class EmailAccountServiceTests: XCTestCase {
         return "footprints.v1.\(scope).cloud"
     }
 
+    func testFirstPartySignOutKeepsLegacyBearerLocal() async {
+        let previous = getenv("SOLO_FIRST_PARTY_AUTH").map { String(cString: $0) }
+        setenv("SOLO_FIRST_PARTY_AUTH", "true", 1)
+        defer {
+            if let previous { setenv("SOLO_FIRST_PARTY_AUTH", previous, 1) }
+            else { unsetenv("SOLO_FIRST_PARTY_AUTH") }
+        }
+        let box = SessionBox()
+        box.identity = .init(userID: userID, email: "traveler@example.test")
+        box.session = .init(userId: userID, accessToken: "legacy-bearer", refreshToken: "legacy-refresh",
+                            expiresAt: Date().addingTimeInterval(3_600))
+        let account = service(box)
+        AccountTestURLProtocol.reset([])
+
+        XCTAssertTrue(account.needsFirstPartyReauthentication)
+        await account.signOut()
+
+        XCTAssertNil(account.identity)
+        XCTAssertNil(box.session)
+        XCTAssertTrue(AccountTestURLProtocol.requests.isEmpty)
+    }
+
     func testUncheckedReloginDisablesPreviouslyEnabledFootprintSyncBeforeAdmission() async throws {
         let suite = "footprint-sign-in-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

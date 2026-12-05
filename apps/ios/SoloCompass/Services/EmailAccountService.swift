@@ -266,7 +266,10 @@ final class EmailAccountService {
 
     /// Removes this account locally even if the provider cannot be reached.
     func signOut() async {
-        let token = readSession()?.accessToken
+        // A legacy credential may keep the local account partition visible
+        // during migration but cannot authorize requests to the new origin.
+        let canRevokeSession = !Secrets.usesFirstPartyAccountAuth || (identity != nil && !needsFirstPartyReauthentication)
+        let token = canRevokeSession ? readSession()?.accessToken : nil
         let signedOutUser = identity?.userID
         tokenRefresh?.task.cancel()
         tokenRefresh = nil
