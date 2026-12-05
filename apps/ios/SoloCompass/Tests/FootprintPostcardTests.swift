@@ -65,7 +65,8 @@ final class FootprintPostcardTests: XCTestCase {
         let feature = try XCTUnwrap(FootprintPostcardTiles.decode(Data(bytes), tile: tile).first)
         XCTAssertEqual(feature.layer, .water)
         XCTAssertEqual(feature.paths.first?.count, 3)
-        XCTAssertEqual(feature.paths.first?.first, tile.rect.origin)
+        XCTAssertEqual(feature.paths.first?.first?.x, tile.rect.minX)
+        XCTAssertEqual(feature.paths.first?.first?.y, tile.rect.minY)
     }
 
     private func visit(_ seconds: Int64, longitude: Double) -> FootprintEntry {
