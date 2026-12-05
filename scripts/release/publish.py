@@ -45,8 +45,11 @@ def prepare_env(runtime, app_config, origin):
     # Deliberately exclude private provider keys from a distributable client.
     values = {key: '' for key in ['DEEPSEEK_API_KEY', 'SENTRY_DSN', 'FOURSQUARE_API_KEY',
         'OPENWEATHER_API_KEY', 'SOLO_API_BASE_URL']}
+    first_party = runtime.get('HARNESS_FIRST_PARTY_AUTH') == 'true'
     values.update(DEEPSEEK_BASE_URL='https://api.deepseek.com/v1', DEEPSEEK_MODEL='deepseek-flash',
-        SUPABASE_URL=runtime['SUPABASE_URL'], SUPABASE_ANON_KEY=runtime['SUPABASE_ANON_KEY'],
+        SUPABASE_URL='' if first_party else runtime['SUPABASE_URL'],
+        SUPABASE_ANON_KEY='' if first_party else runtime['SUPABASE_ANON_KEY'],
+        SOLO_FIRST_PARTY_AUTH='true' if first_party else 'false',
         SOLO_HARNESS_BASE_URL=origin, AMAP_API_KEY=app_config.get('AMAP_API_KEY', ''),
         DEVELOPMENT_TEAM='6RG2F8YY59')
     if any('\n' in value or '\r' in value for value in values.values()):
@@ -68,7 +71,8 @@ def main():
     parser.add_argument('--credentials', default=str(Path.home() / '.config/roamorrow/release/publisher.json'))
     parser.add_argument('--runtime-env', default=str(Path.home() / '.config/roamorrow/travel-backend/runtime.env'))
     parser.add_argument('--app-env', required=True, help='Existing project .env; only the public Amap SDK key is read')
-    parser.add_argument('--go', required=True, help='Verified Go executable matching go.mod')
+    parser.add_argument('--go', help='Verified Go executable when deploying the Mac beta backend')
+    parser.add_argument('--backend-origin', help='Already deployed HTTPS backend at the reviewed source revision')
     parser.add_argument('--artifact-dir', help='Reuse an existing registered local-release artifact')
     parser.add_argument('--upload', action='store_true')
     parser.add_argument('--sdk-cache', help='Verified task-owned official SDK cache; versions must match the committed lock')
@@ -102,6 +106,13 @@ def main():
     apple.app()  # Real read-only ownership check before any build or upload.
     values = apple.values
     runtime = module(ROOT / 'scripts/travel-backend/config.py', 'runtime_config').load_runtime(args.runtime_env)
+    first_party = runtime.get('HARNESS_FIRST_PARTY_AUTH') == 'true'
+    probe = module(ROOT / 'scripts/travel-backend/probe.py', 'backend_probe')
+    origin = probe.validated_origin(args.backend_origin or ORIGIN)
+    if first_party and (args.backend_origin is None or origin == ORIGIN):
+        raise ValueError('First-party releases require the independently deployed backend origin')
+    if not args.backend_origin and not args.go:
+        raise ValueError('--go is required when deploying the Mac beta backend')
     app_config = dict(line.split('=', 1) for line in Path(args.app_env).read_text().splitlines()
                       if '=' in line and not line.startswith('#'))
     out = Path(args.artifact_dir or command(['dev-storage-guard', 'new-artifact', 'roamorrow-local-testflight'])).resolve()
@@ -112,26 +123,30 @@ def main():
     metadata = out / 'local-publish.json'
     if metadata.exists():
         receipt = json.loads(metadata.read_text())
-        if receipt['sourceRevision'] != revision:
-            raise ValueError('Artifact belongs to another revision')
+        if receipt['sourceRevision'] != revision or receipt['origin'] != origin:
+            raise ValueError('Artifact belongs to another revision or backend')
     else:
         receipt = {'sourceRevision': revision, 'version': next_version(command(['git', 'tag', '--list', 'v*'])),
-                   'build': command(['git', 'rev-list', '--count', 'HEAD']), 'origin': ORIGIN}
+                   'build': command(['git', 'rev-list', '--count', 'HEAD']), 'origin': origin}
         metadata.write_text(json.dumps(receipt, indent=2) + '\n')
-    backend_source = Path.home() / '.local/share/roamorrow/backend-releases' / revision
-    if not backend_source.exists():
-        backend_source.parent.mkdir(parents=True, exist_ok=True)
-        command(['git', 'worktree', 'add', '--detach', str(backend_source), revision])
-    env = dict(os.environ, TRAVEL_RUNTIME_ENV=args.runtime_env, SOURCE_REVISION=revision,
-               TRAVEL_PUBLIC_ORIGIN=ORIGIN, TRAVEL_GO_BIN=str(Path(args.go).resolve()))
-    command(['bash', 'scripts/travel-backend/up.sh'], cwd=backend_source, env=env, log=out / 'backend-deploy.log')
-    command([sys.executable, 'scripts/travel-backend/probe.py', '--origin', ORIGIN, '--revision', revision], log=out / 'public-probe.log')
+    if not args.backend_origin:
+        backend_source = Path.home() / '.local/share/roamorrow/backend-releases' / revision
+        if not backend_source.exists():
+            backend_source.parent.mkdir(parents=True, exist_ok=True)
+            command(['git', 'worktree', 'add', '--detach', str(backend_source), revision])
+        env = dict(os.environ, TRAVEL_RUNTIME_ENV=args.runtime_env, SOURCE_REVISION=revision,
+                   TRAVEL_PUBLIC_ORIGIN=origin, TRAVEL_GO_BIN=str(Path(args.go).resolve()))
+        command(['bash', 'scripts/travel-backend/up.sh'], cwd=backend_source, env=env, log=out / 'backend-deploy.log')
+    probe_args = [sys.executable, 'scripts/travel-backend/probe.py', '--origin', origin, '--revision', revision]
+    if first_party:
+        probe_args.append('--first-party-auth')
+    command(probe_args, log=out / 'public-probe.log')
     source = out / 'Source'
     if not source.exists():
         command(['git', 'worktree', 'add', '--detach', str(source), revision])
     check_source(source, revision)
     source.chmod(0o700)
-    expected_env = prepare_env(runtime, app_config, ORIGIN)
+    expected_env = prepare_env(runtime, app_config, origin)
     if (source / '.env').exists():
         if (source / '.env').is_symlink() or (source / '.env').read_text() != expected_env:
             raise ValueError('Build configuration changed')

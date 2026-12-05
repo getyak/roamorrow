@@ -3219,6 +3219,7 @@
 "account.social.apple" = "使用 Apple 登录";
 "account.social.google" = "使用 Google 登录";
 "account.social.orEmail" = "或使用邮箱";
+"account.firstParty.subtitle" = "使用已有的 Roamorrow 账号登录。";
 "account.social.subtitle" = "选择一种方式登录或创建账号。";
 "account.social.reauthenticate" = "请使用同一个 Roamorrow 账号重新登录。";
 "account.social.cancelled" = "已取消登录，你可以选择其他登录方式。";
@@ -4177,3 +4178,13 @@
 "footprints.postcard.photoUnavailable" = "这张照片暂不可用。";
 "footprints.postcard.share" = "分享图片";
 "footprints.postcard.shareHelp" = "在分享菜单里存储图像，再发朋友圈。";
+
+"companion.footprints.readUnavailable" = "这台设备上暂时读不到 %@ 的足迹。可以打开足迹日志确认当前可用的记录。";
+"companion.footprints.noStops" = "这台设备在 %@ 没有保存停留记录。足迹地图上可能仍有移动轨迹。";
+"companion.footprints.stops" = "%@ 的本机足迹记录了 %ld 次停留。";
+"companion.footprints.unnamedStop" = "未命名停留点";
+"companion.footprints.partial" = "这些是本机记录到的停留，可能有遗漏。";
+"companion.footprints.moreStops" = "这里显示前 10 次停留，其余可在足迹日志查看。";
+"companion.footprints.areaOnly" = "%@一带";
+"companion.footprints.noDeparture" = "离开时间未记录";
+"companion.footprints.resend" = "请重发这条问题，我会读取这台设备保存的足迹。";
