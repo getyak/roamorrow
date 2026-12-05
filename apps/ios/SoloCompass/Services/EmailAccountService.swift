@@ -46,7 +46,7 @@ final class EmailAccountService {
 
     init(
         transport: URLSession = AccountHTTP.transport(),
-        config: @escaping () -> (url: URL, anonKey: String)? = { Secrets.resolvedSupabaseConfig() },
+        config: @escaping () -> (url: URL, anonKey: String)? = { Secrets.resolvedAccountAuthConfig() },
         readSession: @escaping () -> SupabaseClient.Session? = { EmailAccountService.storedSession() },
         saveSession: @escaping (SupabaseClient.Session) -> Bool = { EmailAccountService.storeSession($0) },
         clearSession: @escaping () -> Void = { _ = KeychainStore.delete(account: "sc.harness.email.session") },
@@ -178,6 +178,35 @@ final class EmailAccountService {
             .replacingOccurrences(of: "/", with: "_").trimmingCharacters(in: CharacterSet(charactersIn: "="))
     }
 
+    func firstPartyAppleAvailable() async -> Bool {
+        guard Secrets.usesFirstPartyAccountAuth, let config = config() else { return false }
+        let url = config.url.appendingPathComponent("auth/v1/settings")
+        guard let data = try? await send(URLRequest(url: url, timeoutInterval: 8)),
+              let settings = try? JSONDecoder().decode(SocialSettings.self, from: data) else { return false }
+        return settings.external[Provider.apple.rawValue] == true
+    }
+
+    func signInWithNativeApple(reauthenticate: Bool, prepareNewAccount: PrepareNewAccount? = nil,
+                               authorize: @MainActor (String) async throws -> String) async throws {
+        let existingIdentity = identity
+        guard Secrets.usesFirstPartyAccountAuth, !isWorking,
+              reauthenticate == (existingIdentity != nil) else { throw Failure.rejected }
+        isWorking = true
+        defer { isWorking = false }
+        let generation = generation
+        struct Challenge: Decodable { let nonce: String }
+        let data = try await request(path: "apple/challenge", body: [:])
+        guard let challenge = try? JSONDecoder().decode(Challenge.self, from: data),
+              challenge.nonce.utf8.count == 43, self.generation == generation else { throw Failure.rejected }
+        let token = try await authorize(challenge.nonce)
+        try Task.checkCancellation()
+        guard self.generation == generation else { throw Failure.rejected }
+        let response = try await request(path: "token", query: "id_token", body: ["id_token": token])
+        guard self.generation == generation else { throw Failure.rejected }
+        try adopt(response, expectedEmail: existingIdentity?.email, expectedUserID: existingIdentity?.userID,
+                  prepareNewAccount: prepareNewAccount)
+    }
+
     private static func socialAuthorizationCode(from url: URL) -> String? {
         guard let callback = socialCallback,
               var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
@@ -187,9 +216,19 @@ final class EmailAccountService {
         return components == callback ? code : nil
     }
 
+    var needsFirstPartyReauthentication: Bool {
+        guard Secrets.usesFirstPartyAccountAuth, identity != nil else { return false }
+        return readSession()?.accessToken.hasPrefix("rm_account_access_") != true
+    }
+
     /// Refreshes only the same verified account. A different cached user cannot inherit it.
     func accessToken() async throws -> String {
         guard let identity, let session = readSession(), session.userId == identity.userID else {
+            throw Failure.rejected
+        }
+        // A hosted session preserves the local owner's partition after upgrade.
+        // The same owner must authenticate on the first-party server for a new bearer.
+        if needsFirstPartyReauthentication {
             throw Failure.rejected
         }
         if session.expiresAt.timeIntervalSinceNow > 60 { return session.accessToken }
@@ -227,7 +266,10 @@ final class EmailAccountService {
 
     /// Removes this account locally even if the provider cannot be reached.
     func signOut() async {
-        let token = readSession()?.accessToken
+        // A legacy credential may keep the local account partition visible
+        // during migration but cannot authorize requests to the new origin.
+        let canRevokeSession = !Secrets.usesFirstPartyAccountAuth || (identity != nil && !needsFirstPartyReauthentication)
+        let token = canRevokeSession ? readSession()?.accessToken : nil
         let signedOutUser = identity?.userID
         tokenRefresh?.task.cancel()
         tokenRefresh = nil
@@ -295,7 +337,7 @@ final class EmailAccountService {
         if path == "logout" { url = url.appending(queryItems: [.init(name: "scope", value: "local")]) }
         var request = URLRequest(url: url, timeoutInterval: 25)
         request.httpMethod = "POST"
-        request.setValue(config.anonKey, forHTTPHeaderField: "apikey")
+        if !config.anonKey.isEmpty { request.setValue(config.anonKey, forHTTPHeaderField: "apikey") }
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
