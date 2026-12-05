@@ -4145,3 +4145,24 @@
 "me.cloud.map" = "Places from Agent conversations";
 "me.cloud.mapDetail" = "View the map pins synced with your conversations";
 "me.cloud.you" = "You";
+
+"footprints.postcard.create" = "Make a postcard";
+"footprints.postcard.createDetail" = "Turn this day into a paper-cut map.";
+"footprints.postcard.title" = "Footprint Postcard";
+"footprints.postcard.preview" = "Share image preview";
+"footprints.postcard.headline" = "Postcard title";
+"footprints.postcard.defaultHeadline" = "A day out";
+"footprints.postcard.caption" = "Write a line about this day";
+"footprints.postcard.stops" = "Choose up to three stops";
+"footprints.postcard.noStops" = "There are no recorded stops on this day.";
+"footprints.postcard.route" = "Draw the walk between stops";
+"footprints.postcard.routeHelp" = "Choose two stops to add a walk. Route ends, other stops and gaps stay out of the line.";
+"footprints.postcard.basemap" = "Add a paper-cut basemap";
+"footprints.postcard.basemapHelp" = "Downloads public tiles for the selected area from OpenFreeMap.";
+"footprints.postcard.loadingMap" = "Loading the basemap";
+"footprints.postcard.mapUnavailable" = "Basemap unavailable. You can still share the trace.";
+"footprints.postcard.photo" = "Choose a favorite photo";
+"footprints.postcard.routeUnavailable" = "No route can be shared between these stops.";
+"footprints.postcard.photoUnavailable" = "This photo is unavailable.";
+"footprints.postcard.share" = "Share image";
+"footprints.postcard.shareHelp" = "Use Save Image in the share menu, then post it to Moments.";

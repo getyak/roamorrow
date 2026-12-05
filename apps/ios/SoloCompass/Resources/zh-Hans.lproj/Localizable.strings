@@ -4156,3 +4156,24 @@
 "me.cloud.map" = "Agent 对话中的地点";
 "me.cloud.mapDetail" = "查看随对话同步的地图地点";
 "me.cloud.you" = "你";
+
+"footprints.postcard.create" = "做一张足迹明信片";
+"footprints.postcard.createDetail" = "把这一天画成一张剪纸地图。";
+"footprints.postcard.title" = "足迹明信片";
+"footprints.postcard.preview" = "待分享图片预览";
+"footprints.postcard.headline" = "明信片标题";
+"footprints.postcard.defaultHeadline" = "散步的一天";
+"footprints.postcard.caption" = "给这一天留一句话";
+"footprints.postcard.stops" = "选最多三站";
+"footprints.postcard.noStops" = "这一天没有已记录的停留点。";
+"footprints.postcard.route" = "画出选中站点之间的路";
+"footprints.postcard.routeHelp" = "选至少两站后可加入路线。当天轨迹首尾、未选停留点附近和定位缺口会留白。";
+"footprints.postcard.basemap" = "加上剪纸底图";
+"footprints.postcard.basemapHelp" = "从 OpenFreeMap 下载所选区域的公开底图。";
+"footprints.postcard.loadingMap" = "正在加载底图";
+"footprints.postcard.mapUnavailable" = "底图暂不可用，仍可分享足迹线稿。";
+"footprints.postcard.photo" = "选一张收藏照片";
+"footprints.postcard.routeUnavailable" = "这些站点之间没有可分享的路线。";
+"footprints.postcard.photoUnavailable" = "这张照片暂不可用。";
+"footprints.postcard.share" = "分享图片";
+"footprints.postcard.shareHelp" = "在分享菜单里存储图像，再发朋友圈。";

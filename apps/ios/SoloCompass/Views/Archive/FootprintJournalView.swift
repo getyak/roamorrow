@@ -62,6 +62,8 @@ struct FootprintMapDay: Sendable {
     static let routePointLimit = 128
     private let routeBounds: [MKMapRect]
     let routes: [[CLLocationCoordinate2D]]
+    let routeSamples: [[FootprintEntry]]
+    let postcardRedactions: [CLLocationCoordinate2D]
     let isolatedPoints: [CLLocationCoordinate2D]
     let routeEndpoint: CLLocationCoordinate2D?
     let calibrationCoordinates: [CLLocationCoordinate2D]
@@ -71,30 +73,39 @@ struct FootprintMapDay: Sendable {
         rows = self.entries.filter { $0.kind != .point }
         stops = rows.filter { $0.kind == .visit }
         photos = rows.filter { $0.kind == .photo && $0.coordinate != nil }
-        var segments: [[CLLocationCoordinate2D]] = []
+        let routeEnds = [
+            entries.first { $0.kind == .point && $0.coordinate != nil },
+            entries.last { $0.kind == .point && $0.coordinate != nil },
+        ].compactMap { $0?.coordinate }
+        let excludedVisits = allowedEntryIDs.map { ids in
+            entries.filter { $0.kind == .visit && !ids.contains($0.id) }.compactMap(\.coordinate)
+        } ?? []
+        postcardRedactions = routeEnds + excludedVisits
+        var segments: [[FootprintEntry]] = []
         var previous: FootprintEntry?
         for entry in entries where entry.kind == .point {
             if let allowedEntryIDs, !allowedEntryIDs.contains(entry.id) {
                 previous = nil
                 continue
             }
-            guard let coordinate = entry.coordinate else { continue }
+            guard entry.coordinate != nil else { continue }
             if !breakBefore.contains(entry.id), let old = previous, !entry.breaksRoute(from: old) {
-                segments[segments.count - 1].append(coordinate)
+                segments[segments.count - 1].append(entry)
             } else {
-                segments.append([coordinate])
+                segments.append([entry])
             }
             previous = entry
         }
-        routes = segments.filter { $0.count > 1 }
+        routeSamples = segments.filter { $0.count > 1 }
+        routes = routeSamples.map { $0.compactMap(\.coordinate) }
         routeBounds = routes.map { segment in
             segment.reduce(MKMapRect.null) { bounds, coordinate in
                 let point = MKMapPoint(coordinate)
                 return bounds.union(MKMapRect(x: point.x, y: point.y, width: 1, height: 1))
             }
         }
-        isolatedPoints = segments.compactMap { $0.count == 1 ? $0.first : nil }
-        routeEndpoint = segments.last.flatMap { $0.count > 1 ? $0.last : nil }
+        isolatedPoints = segments.compactMap { $0.count == 1 ? $0.first?.coordinate : nil }
+        routeEndpoint = segments.last.flatMap { $0.count > 1 ? $0.last?.coordinate : nil }
         var cells: Set<String> = []
         calibrationCoordinates = entries.compactMap(\.coordinate).filter { coordinate in
             let cell = "\(Int(floor(coordinate.latitude * 10)))|\(Int(floor(coordinate.longitude * 10)))"
@@ -498,6 +509,7 @@ struct FootprintJournalView: View {
     @State private var showingSettings = false
     @State private var selectedPhoto: FootprintEntry?
     @State private var namingStop: FootprintEntry?
+    @State private var postcard: FootprintPostcardSheet.Draft?
     private let fixedDay: Bool
     private let allowedEntryIDs: Set<UUID>?
     private let inHistory: Bool
@@ -543,6 +555,7 @@ struct FootprintJournalView: View {
             selectedPhoto = nil
             selectedID = nil
             namingStop = nil
+            postcard = nil
             framedDay = false
             requestCamera(.automatic)
         }
@@ -592,6 +605,7 @@ struct FootprintJournalView: View {
                     .accessibilityIdentifier("footprints.recordSettings")
             }
         }
+        .sheet(item: $postcard) { FootprintPostcardSheet(draft: $0) }
         .sheet(item: $namingStop) { entry in
             FootprintStopEditor(entry: entry)
         }
@@ -645,6 +659,7 @@ struct FootprintJournalView: View {
             }
             .id(Target.map)
         }
+        if !day.rows.isEmpty { postcardButton }
         if day.entries.isEmpty && loadingDay {
             ProgressView().frame(maxWidth: .infinity).padding(.vertical, 14)
         } else if day.entries.isEmpty {
@@ -674,6 +689,33 @@ struct FootprintJournalView: View {
             }
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 21))
         }
+    }
+
+    private var postcardButton: some View {
+        Button {
+            guard let journal = recorder.journalIdentity else { return }
+            postcard = .init(date: date, day: day, journal: journal)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "map.fill")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(FootprintPostcard.ink)
+                    .frame(width: 45, height: 42)
+                    .background(FootprintPostcard.paper, in: .rect(cornerRadius: 6))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(t("postcard.create")).font(.headline).foregroundStyle(.primary)
+                    Text(t("postcard.createDetail")).font(.footnote).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            .padding(12)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 15))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(recorder.journalIdentity == nil || recorder.isClearingRoutes)
+        .accessibilityIdentifier("footprints.postcard.create")
     }
 
     private var dayHeader: some View {
@@ -1175,7 +1217,7 @@ struct FootprintStopEditor: View {
     }
 }
 
-private struct FootprintPhotoImage: View {
+struct FootprintPhotoImage: View {
     let entry: FootprintEntry
     let isThumbnail: Bool
     @State private var image: UIImage?
