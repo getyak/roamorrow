@@ -330,7 +330,7 @@ private struct ActivityPayload: Identifiable {
     let items: [Any]
 }
 
-private struct ActivityViewControllerWrapper: UIViewControllerRepresentable {
+struct ActivityViewControllerWrapper: UIViewControllerRepresentable {
     let items: [Any]
 
     func makeUIViewController(context: Context) -> UIActivityViewController {

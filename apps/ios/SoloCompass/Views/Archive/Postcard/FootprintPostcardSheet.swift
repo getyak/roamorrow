@@ -1,0 +1,294 @@
+import SwiftUI
+import UIKit
+
+struct FootprintPostcardSheet: View {
+    struct Draft: Identifiable {
+        let id = UUID()
+        let date: Date
+        let day: FootprintMapDay
+        let journal: FootprintJournalIdentity
+    }
+
+    let draft: Draft
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var recorder = FootprintRecorder.shared
+    @State private var title = ""
+    @State private var note = ""
+    @State private var stopIDs: Set<UUID> = []
+    @State private var includeRoute = false
+    @State private var includeBasemap = false
+    @State private var selectedPhoto: FootprintEntry?
+    @State private var photoPreview: PhotoPreview?
+    @State private var mapPreview: MapPreview?
+    @State private var rendered: Rendered?
+    @State private var isSharing = false
+
+    private struct PhotoPreview {
+        let id: UUID
+        let image: UIImage?
+    }
+
+    private struct MapPreview {
+        let viewport: FootprintPostcardViewport
+        let features: [FootprintPostcardMapFeature]
+    }
+
+    private struct RenderKey: Equatable {
+        let title: String
+        let note: String
+        let stopIDs: Set<UUID>
+        let routes: Bool
+        let photoID: UUID?
+        let basemap: Bool
+        let mapLoaded: Bool
+    }
+
+    private struct Rendered {
+        let key: RenderKey
+        let image: UIImage?
+    }
+
+    private func t(_ key: String) -> String { FootprintText.text("postcard." + key) }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    preview
+                    TextField(t("headline"), text: $title)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityIdentifier("footprints.postcard.headline")
+                    TextField(t("caption"), text: $note)
+                        .textFieldStyle(.roundedBorder)
+                    stops
+                    routeControls
+                    photoPicker
+                }
+                .padding(20)
+                .frame(maxWidth: 470)
+                .frame(maxWidth: .infinity)
+            }
+            .background(Color(uiColor: .systemGroupedBackground))
+            .navigationTitle(t("title"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(FootprintText.text("done")) { dismiss() }
+                }
+            }
+            .safeAreaInset(edge: .bottom) { shareBar }
+        }
+        .presentationDetents([.large])
+        .task(id: selectedPhoto?.id) { await loadPhoto() }
+        .task(id: requestedViewport) { await loadMap() }
+        .task(id: renderKey) { renderPreview() }
+        .onChange(of: recorder.journalIdentity) { _, journal in
+            if journal != draft.journal { dismiss() }
+        }
+        .onChange(of: recorder.isClearingRoutes) { _, isClearing in
+            if isClearing { dismiss() }
+        }
+        .sheet(isPresented: $isSharing) {
+            if let image = currentImage, canUseDraft {
+                ActivityViewControllerWrapper(items: [image])
+            }
+        }
+    }
+
+    private var preview: some View {
+        ZStack {
+            Rectangle().fill(FootprintPostcard.paper)
+            if let image = currentImage {
+                Image(uiImage: image).resizable()
+            } else if rendered?.key != renderKey {
+                ProgressView()
+            } else {
+                Text(NSLocalizedString("share.renderFailed", comment: "")).padding()
+            }
+        }
+        .aspectRatio(4.0 / 5, contentMode: .fit)
+        .shadow(color: .black.opacity(0.17), radius: 8, y: 5)
+        .accessibilityLabel(t("preview"))
+        .accessibilityIdentifier("footprints.postcard.preview")
+    }
+
+    private var stops: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(t("stops")).font(.headline)
+            ForEach(draft.day.stops) { stop in
+                let selected = stopIDs.contains(stop.id)
+                Button {
+                    if selected { stopIDs.remove(stop.id) } else { stopIDs.insert(stop.id) }
+                } label: {
+                    HStack {
+                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(selected ? FootprintStyle.accent : .secondary)
+                            .accessibilityHidden(true)
+                        Text(FootprintText.title(stop))
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Text(FootprintText.timeLabel(stop)).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .disabled(!selected && stopIDs.count >= 3)
+            }
+            if draft.day.stops.isEmpty { Text(t("noStops")).font(.footnote).foregroundStyle(.secondary) }
+        }
+    }
+
+    private var routeControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle(t("route"), isOn: $includeRoute)
+                .disabled(stopIDs.count < 2 || draft.day.routes.isEmpty)
+                .accessibilityIdentifier("footprints.postcard.includeRoute")
+            Text(t("routeHelp")).font(.footnote).foregroundStyle(.secondary)
+            if routesEnabled && content.routes.isEmpty {
+                Text(t("routeUnavailable")).font(.footnote).foregroundStyle(.secondary)
+            }
+            Toggle(t("basemap"), isOn: $includeBasemap)
+                .disabled(content.viewport == nil)
+                .accessibilityIdentifier("footprints.postcard.includeBasemap")
+            Text(t("basemapHelp")).font(.footnote).foregroundStyle(.secondary)
+            if let requestedViewport {
+                if mapPreview?.viewport != requestedViewport {
+                    ProgressView().accessibilityLabel(t("loadingMap"))
+                } else if mapPreview?.features.isEmpty == true {
+                    Text(t("mapUnavailable")).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var photoPicker: some View {
+        if !photos.isEmpty {
+            VStack(alignment: .leading, spacing: 7) {
+                Text(t("photo")).font(.headline)
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing: 9) {
+                        ForEach(photos) { photo in
+                            let selected = selectedPhoto?.id == photo.id
+                            Button {
+                                selectedPhoto = selected ? nil : photo
+                            } label: {
+                                FootprintPhotoImage(entry: photo, isThumbnail: true)
+                                    .frame(width: 66, height: 57)
+                                    .clipShape(.rect(cornerRadius: 6))
+                                    .overlay(alignment: .topTrailing) {
+                                        if selected {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .foregroundStyle(.white, FootprintStyle.accent)
+                                                .padding(3)
+                                        }
+                                    }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(photo.date.formatted(.dateTime.hour().minute().second()))
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                        }
+                    }
+                }
+                .accessibilityIdentifier("footprints.postcard.photo")
+                if let selectedPhoto, photoPreview?.id == selectedPhoto.id, photoPreview?.image == nil {
+                    Text(t("photoUnavailable")).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var shareBar: some View {
+        VStack(spacing: 5) {
+            Button {
+                if currentImage != nil, canUseDraft { isSharing = true }
+            } label: {
+                Label(t("share"), systemImage: "square.and.arrow.up")
+                    .frame(maxWidth: .infinity, minHeight: 36)
+            }
+            .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier("footprints.postcard.share")
+            .disabled(currentImage == nil || loadingAssets || (stopIDs.isEmpty && displayedPhoto == nil))
+            Text(t("shareHelp")).font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+        .background(.regularMaterial)
+    }
+
+    private var canUseDraft: Bool {
+        recorder.journalIdentity == draft.journal && !recorder.isClearingRoutes
+    }
+
+    private var photos: [FootprintEntry] { draft.day.rows.filter { $0.kind == .photo } }
+
+    private var loadingAssets: Bool {
+        if let selectedPhoto, photoPreview?.id != selectedPhoto.id { return true }
+        if let requestedViewport, mapPreview?.viewport != requestedViewport { return true }
+        return false
+    }
+
+    private var routesEnabled: Bool { includeRoute && stopIDs.count >= 2 }
+
+    private var content: FootprintPostcardContent {
+        FootprintPostcardContent(day: draft.day, stopIDs: stopIDs, includesRoute: routesEnabled)
+    }
+
+    private var requestedViewport: FootprintPostcardViewport? { includeBasemap ? content.viewport : nil }
+
+    private var displayedMap: [FootprintPostcardMapFeature] {
+        guard let requestedViewport, let mapPreview, mapPreview.viewport == requestedViewport else { return [] }
+        return mapPreview.features
+    }
+
+    private var displayedPhoto: UIImage? {
+        guard let selectedPhoto, let photoPreview, selectedPhoto.id == photoPreview.id else { return nil }
+        return photoPreview.image
+    }
+
+    private var renderKey: RenderKey {
+        .init(title: title, note: note, stopIDs: stopIDs, routes: routesEnabled,
+              photoID: displayedPhoto == nil ? nil : selectedPhoto?.id, basemap: includeBasemap,
+              mapLoaded: !displayedMap.isEmpty)
+    }
+
+    private var currentImage: UIImage? {
+        guard rendered?.key == renderKey, canUseDraft else { return nil }
+        return rendered?.image
+    }
+
+    private func renderPreview() {
+        let key = renderKey
+        let headline = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(42))
+        let caption = String(note.trimmingCharacters(in: .whitespacesAndNewlines).prefix(85))
+        let selectedContent = content
+        let cities = Set(selectedContent.stops.compactMap(\.city))
+        let defaultHeadline = cities.count == 1 ? cities.first ?? t("defaultHeadline") : t("defaultHeadline")
+        let card = FootprintPostcard(title: headline.isEmpty ? defaultHeadline : headline,
+                                     dateLabel: draft.date.formatted(date: .abbreviated, time: .omitted),
+                                     note: caption, content: selectedContent, photo: displayedPhoto, basemap: displayedMap)
+        let image = card.image()
+        rendered = .init(key: key, image: image)
+    }
+
+    private func loadPhoto() async {
+        guard let selectedPhoto else { return }
+        let bytes = await recorder.photoPreview(for: selectedPhoto)
+        guard !Task.isCancelled, canUseDraft else { return }
+        photoPreview = .init(id: selectedPhoto.id, image: bytes.flatMap { UIImage(data: $0) })
+    }
+
+    private func loadMap() async {
+        guard let requestedViewport else {
+            mapPreview = nil
+            return
+        }
+        // Coalesce rapid selection changes before sending public tile requests.
+        do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+        let features = (try? await FootprintPostcardTiles.load(for: requestedViewport)) ?? []
+        guard !Task.isCancelled, canUseDraft else { return }
+        mapPreview = .init(viewport: requestedViewport, features: features)
+    }
+}
