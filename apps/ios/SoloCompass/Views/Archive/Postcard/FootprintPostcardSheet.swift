@@ -91,7 +91,7 @@ struct FootprintPostcardSheet: View {
         }
         .sheet(isPresented: $isSharing) {
             if let image = currentImage, canUseDraft {
-                ActivityViewControllerWrapper(items: [image])
+                SystemShareActivityView(items: [image])
             }
         }
     }
