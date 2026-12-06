@@ -10,13 +10,19 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { createBridge } from "./acp-bridge.mjs";
 
+function writeFixtureAdapter(path, source) {
+  // Hosted CI can install Node under a directory the bridge deliberately
+  // excludes from PATH. Run fixtures with the same interpreter as the tests.
+  const quote = (value) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
+  return writeFile(path, `#!/bin/sh\nexec ${quote(process.execPath)} -e ${quote(source)} "$0"\n`, { mode: 0o700 });
+}
+
 test("authenticates localhost clients and carries ACP messages over stdio", async () => {
   const workspace = await realpath(await mkdtemp(join(tmpdir(), "roamorrow-acp-")));
   const executable = join(workspace, "fixture");
-  await writeFile(
+  await writeFixtureAdapter(
     executable,
-    `#!/usr/bin/env node
-    const rl = require("node:readline").createInterface({ input: process.stdin });
+    `const rl = require("node:readline").createInterface({ input: process.stdin });
     rl.on("line", (line) => {
       const message = JSON.parse(line);
       console.log(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: {
@@ -24,7 +30,6 @@ test("authenticates localhost clients and carries ACP messages over stdio", asyn
         mcpServers: message.params?.mcpServers
       }}));
     });`,
-    { mode: 0o700 },
   );
   const token = "x".repeat(43);
   const bridge = createBridge({ workspace, agents: { codex: executable }, token });
@@ -92,8 +97,7 @@ const connectionPaths = [
   "/v1/connections/9ce85709-04e4-418f-92d7-b4984488359a",
   "/v1/connections/9ce85709-04e4-418f-92d7-b4984488359b",
 ];
-const syntheticAdapter = `#!/usr/bin/env node
-  const path = require("node:path");
+const syntheticAdapter = `const path = require("node:path");
   const rl = require("node:readline").createInterface({ input: process.stdin });
   let promptID;
   const reply = (id, result) => console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
@@ -151,7 +155,7 @@ const prompt = (id) => rpcRequest(id, "session/prompt", {
 test("serves the native app catalog and pairs MCP results with the current ACP turn", { timeout: 20_000 }, async (t) => {
   const workspace = await realpath(await mkdtemp(join(tmpdir(), "roamorrow-acp-mcp-")));
   const executable = join(workspace, "fixture");
-  await writeFile(executable, syntheticAdapter, { mode: 0o700 });
+  await writeFixtureAdapter(executable, syntheticAdapter);
   const token = "test-app-token";
   const headers = authorization(token);
   const bridge = createBridge({ workspace, agents: { codex: executable }, token });
@@ -263,10 +267,10 @@ test("discovers trusted executables and writes an automatic owner-only registrat
   await mkdir(untrusted);
   await chmod(untrusted, 0o777);
   const untrustedAdapter = syntheticAdapter.replace("name: path.basename(process.argv[1])", 'name: "untrusted"');
-  await writeFile(join(untrusted, "codex-acp"), untrustedAdapter, { mode: 0o700 });
-  await writeFile(join(trusted, "codex-acp"), syntheticAdapter, { mode: 0o700 });
-  await writeFile(join(trusted, "openma-pi-acp"), syntheticAdapter, { mode: 0o700 });
-  await writeFile(join(trusted, "pi-acp"), syntheticAdapter, { mode: 0o700 });
+  await writeFixtureAdapter(join(untrusted, "codex-acp"), untrustedAdapter);
+  await writeFixtureAdapter(join(trusted, "codex-acp"), syntheticAdapter);
+  await writeFixtureAdapter(join(trusted, "openma-pi-acp"), syntheticAdapter);
+  await writeFixtureAdapter(join(trusted, "pi-acp"), syntheticAdapter);
   const mcpConfig = join(root, "mcp.json");
   const external = { name: "local_fixture", command: process.execPath, args: [], env: [] };
   await writeFile(mcpConfig, JSON.stringify([{ ...external, type: "stdio" }]), { mode: 0o600 });
