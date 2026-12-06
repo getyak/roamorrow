@@ -102,6 +102,9 @@ jobs:
       - name: Agent harness evidence contracts
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/evals/agent-harness -p 'test_*.py'
 
+      - name: Local ACP bridge contract
+        run: node --test scripts/macos/acp-bridge.test.mjs
+
       - name: Daily Brief worker contracts (fixture-only)
         run: npm --prefix apps/agent-worker test
 

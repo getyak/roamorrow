@@ -63,7 +63,7 @@ struct CompanionHomeView: View {
     private var companion: some View {
         VStack(spacing: 0) {
             if desktop {
-                CompanionDesktopNavigation(selection: surface, onSelect: selectTab)
+                desktopNavigation
                     .disabled(sheet != nil)
             }
             workspaceViewport
@@ -87,6 +87,9 @@ struct CompanionHomeView: View {
         }) { destination in
             switch destination {
             case .identity: CompanionIdentitySheet()
+            #if targetEnvironment(macCatalyst)
+            case .localAgents: LocalACPView()
+            #endif
             case .addMedia:
                 CompanionAttachmentPicker(store: store, onRecord: { recordAfterDismiss = true })
             case .media(let attachment): CompanionMediaPreview(attachment: attachment)
@@ -219,6 +222,15 @@ struct CompanionHomeView: View {
             sheet = nil
             routeSession.reveal()
         }
+    }
+
+    private var desktopNavigation: some View {
+        #if targetEnvironment(macCatalyst)
+        CompanionDesktopNavigation(selection: surface, onSelect: selectTab,
+            onOpenLocalAgents: { sheet = .localAgents })
+        #else
+        CompanionDesktopNavigation(selection: surface, onSelect: selectTab)
+        #endif
     }
 
     private var workspaceViewport: some View {

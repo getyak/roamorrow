@@ -4166,3 +4166,36 @@
 "footprints.postcard.photoUnavailable" = "This photo is unavailable.";
 "footprints.postcard.share" = "Share image";
 "footprints.postcard.shareHelp" = "Use Save Image in the share menu, then post it to Moments.";
+
+/* Local Agents */
+"acp.title" = "Local Agents";
+"acp.agent" = "Agent";
+"acp.disconnect" = "Disconnect";
+"acp.close" = "Close Local Agents";
+"acp.code" = "Connection code";
+"acp.connect" = "Connect";
+"acp.setup" = "Start the Roamorrow ACP bridge in Terminal and paste the connection code it gives you.";
+"acp.local_access" = "The chosen Agent runs under your Mac user account and can use its own tools. Use a workspace and adapter you trust.";
+"acp.status.disconnected" = "Disconnected";
+"acp.status.connecting" = "Starting ACP session…";
+"acp.status.ready" = "Connected · ACP v1";
+"acp.status.responding" = "Agent is responding…";
+"acp.status.stopping" = "Stopping…";
+"acp.empty" = "Send a message to start the local conversation.";
+"acp.activity" = "Tool activity";
+"acp.result.cancelled" = "Turn stopped";
+"acp.result.limit" = "The Agent reached its response limit.";
+"acp.result.refused" = "The Agent declined this request.";
+"acp.permission" = "Tool permission requested";
+"acp.prompt" = "Message the local Agent";
+"acp.stop" = "Stop";
+"acp.send" = "Send";
+"acp.error.bridge" = "Start the local ACP bridge and try again.";
+"acp.error.token" = "Use the connection code from the running bridge.";
+"acp.error.adapter" = "The selected adapter is unavailable. Check its installation and bridge settings.";
+"acp.error.version" = "This adapter did not negotiate ACP v1.";
+"acp.error.response" = "The local adapter returned an invalid response.";
+"acp.error.closed" = "The local adapter disconnected. Reconnect to start a new session.";
+"acp.error.timeout" = "The adapter did not start in time. Check its login and configuration.";
+"acp.error.stop" = "The adapter did not acknowledge Stop. The connection was closed.";
+"acp.error.rpc" = "The adapter could not complete the request (ACP %d). Check its login and model configuration.";
