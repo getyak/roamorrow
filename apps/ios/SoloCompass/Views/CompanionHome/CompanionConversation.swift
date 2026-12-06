@@ -40,7 +40,7 @@ struct CompanionConversation: View {
         #if targetEnvironment(macCatalyst)
         // Observe the active session outside the lazy transcript's content closures.
         let activeLocalAgent = store.activeLocalAgent
-        let localApprovalID = store.localACPApproval?.id
+        let localApproval = store.localACP.approval
         #endif
         return Group {
             ScrollView {
@@ -116,7 +116,7 @@ struct CompanionConversation: View {
                         }.id(id)
                     }
                     #if targetEnvironment(macCatalyst)
-                    activeReply(agent: activeLocalAgent)
+                    activeReply(agent: activeLocalAgent, approval: localApproval)
                     #else
                     workingIndicator
                     #endif
@@ -205,7 +205,7 @@ struct CompanionConversation: View {
                 if store.isWorking && scrolling.intent.followsLatest && !scrolling.intent.isInteracting { requestLatest() }
             }
             #if targetEnvironment(macCatalyst)
-            .onChange(of: localApprovalID) { _, approvalID in
+            .onChange(of: localApproval?.id) { _, approvalID in
                 if isActive, approvalID != nil, scrolling.contentArrived(isUserAction: false) { requestLatest() }
             }
             #endif
@@ -226,14 +226,14 @@ struct CompanionConversation: View {
 
     #if targetEnvironment(macCatalyst)
     @ViewBuilder
-    private func activeReply(agent: LocalACPAgent?) -> some View {
+    private func activeReply(agent: LocalACPAgent?, approval: LocalACPChatApproval?) -> some View {
         if let agent {
-            CompanionLocalAgentActivity(store: store, agent: agent, isActive: isActive) {
+            CompanionLocalAgentActivity(store: store, agent: agent, approval: approval, isActive: isActive) {
                 if !nativeSizingEnabled && scrolling.intent.followsLatest && !scrolling.intent.isInteracting {
                     requestLatest()
                 }
             }
-            .id("stream-working")
+            .id("stream-local-agent-working")
         } else {
             workingIndicator
         }

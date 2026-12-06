@@ -44,13 +44,14 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
     #if targetEnvironment(macCatalyst)
     var selectedLocalAgent: LocalACPAgent?
-    private let localACP = CompanionLocalACP()
+    let localACP = CompanionLocalACP()
     @ObservationIgnored private let localToolExecutor = AgentToolExecutor()
     var localAgentsAvailable: [LocalACPAgent] { localACP.available }
-    var activeLocalAgent: LocalACPAgent? { localACP.activeAgent }
-    var localACPPreview: String { localACP.liveText }
-    var localACPToolName: String? { localACP.toolName }
-    var localACPApproval: LocalACPChatApproval? { localACP.approval }
+    var activeLocalAgent: LocalACPAgent? {
+        guard case .working(let id) = activity,
+              let engine = entries.first(where: { $0.id == id })?.agentLoop else { return nil }
+        return LocalACPAgent(rawValue: engine)
+    }
 
     func refreshLocalAgents() async { await localACP.refresh() }
     func decideLocalACP(_ choice: String?) {

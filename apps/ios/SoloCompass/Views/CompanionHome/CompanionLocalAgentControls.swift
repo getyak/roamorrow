@@ -8,7 +8,7 @@ struct CompanionLocalAgentMenu: View {
 
     var body: some View {
         let title = companionText("acp.composer.agent", "选择回复助手")
-        let selectedName = store.selectedLocalAgent?.name ?? "Roamorrow"
+        let selectedName = (store.activeLocalAgent ?? store.selectedLocalAgent)?.name ?? "Roamorrow"
         return Menu {
             option(nil, name: "Roamorrow")
             ForEach(LocalACPAgent.allCases) { agent in
@@ -64,17 +64,21 @@ struct CompanionLocalAgentMenu: View {
 struct CompanionLocalAgentActivity: View {
     let store: CompanionHomeStore
     let agent: LocalACPAgent
+    let approval: LocalACPChatApproval?
     let isActive: Bool
     let onPreviewChange: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let session = store.localACP
+        let preview = session.liveText
+        let toolName = session.toolName
+        return VStack(alignment: .leading, spacing: 8) {
             Text(agent.name)
                 .companionMetadata()
                 .foregroundStyle(CompanionHomeStyle.secondaryInk)
                 .padding(.leading, 4)
-            if !store.localACPPreview.isEmpty {
-                CompanionFormattedMessageText(response: store.localACPPreview, isUser: false)
+            if !preview.isEmpty {
+                CompanionFormattedMessageText(response: preview, isUser: false)
                     .equatable()
                     .font(.body)
                     .lineSpacing(4)
@@ -86,15 +90,15 @@ struct CompanionLocalAgentActivity: View {
                     .background(CompanionHomeStyle.incoming, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .accessibilityIdentifier("companion.activity.agent.reply")
             }
-            if let approval = store.localACPApproval {
+            if let approval {
                 approvalControls(approval)
             } else {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small).accessibilityHidden(true)
-                    if let tool = store.localACPToolName {
+                    if let tool = toolName {
                         Text(tool)
                             .accessibilityIdentifier("companion.activity.agent.tool")
-                    } else if store.localACPPreview.isEmpty {
+                    } else if preview.isEmpty {
                         Text(companionText("acp.status.responding", "正在回复…"))
                     }
                 }
@@ -105,7 +109,7 @@ struct CompanionLocalAgentActivity: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("companion.activity.agent")
-        .onChange(of: store.localACPPreview) { _, _ in onPreviewChange() }
+        .onChange(of: preview) { _, _ in onPreviewChange() }
     }
 
     private func approvalControls(_ approval: LocalACPChatApproval) -> some View {
@@ -145,7 +149,7 @@ struct CompanionLocalAgentActivity: View {
                 .accessibilityIdentifier("companion.activity.agent.approval.choice.\(choice.id)")
         }
         Button(companionText("acp.stop", "停止")) {
-            guard isActive, store.localACPApproval?.id == approval.id else { return }
+            guard isActive, store.localACP.approval?.id == approval.id else { return }
             store.cancel()
         }
         .buttonStyle(.bordered)
@@ -153,7 +157,7 @@ struct CompanionLocalAgentActivity: View {
     }
 
     private func decide(_ choice: String, approvalID: UUID) {
-        guard isActive, store.localACPApproval?.id == approvalID else { return }
+        guard isActive, store.localACP.approval?.id == approvalID else { return }
         store.decideLocalACP(choice)
     }
 }
