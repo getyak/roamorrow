@@ -53,6 +53,40 @@ final class FootprintReplayTests: XCTestCase {
         XCTAssertFalse(replay(sparse).events.contains { $0.kind == .possibleStop })
     }
 
+    func testInterleavedCaptureDoesNotBreakARecordedSegment() throws {
+        let phone = UUID(), anotherDevice = UUID()
+        let first = sample(0, 135.760, phone)
+        let isolated = sample(50, 135.771, anotherDevice)
+        let second = sample(100, 135.761, phone)
+        let view = replay([first, isolated, second])
+        XCTAssertEqual(view.trails.map { $0.samples.count }, [2, 1])
+        XCTAssertFalse(view.events.contains { $0.kind == .gap })
+        XCTAssertEqual(try XCTUnwrap(view.position(at: at(75))).longitude, 135.76075, accuracy: 0.00001)
+        let filtered = FootprintMapDay(entries: [first, isolated, second], breakBefore: [second.id])
+        XCTAssertEqual(filtered.recordedSegments.map(\.count), [1, 1, 1])
+    }
+
+    func testClosedVisitOverlappingMidnightIsLoadedAndClippedInReplay() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let selectedDay = Date(timeIntervalSince1970: 1_786_579_200)
+        let midnight = FootprintEntry.timestamp(calendar.startOfDay(for: selectedDay))
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let journal = try FootprintDisk(scope: "overnight", directory: folder)
+        let overnight = FootprintEntry(kind: .visit, at: midnight - 300_000, end: midnight + 420_000,
+                                       latitude: 35, longitude: 135.76)
+        let finished = FootprintEntry(kind: .visit, at: midnight - 600_000, end: midnight,
+                                      latitude: 35, longitude: 135.76)
+        let open = FootprintEntry(kind: .visit, at: midnight - 420_000, latitude: 35, longitude: 135.76)
+        for entry in [overnight, finished, open] { try journal.save(entry) }
+        let dayEntries = try FootprintDisk.history(at: journal.url, includePhotos: true, range: midnight..<(midnight + 86_400_000))
+        XCTAssertEqual(dayEntries.map(\.id), [overnight.id])
+        let view = FootprintReplay(day: .init(entries: dayEntries), date: selectedDay, calendar: calendar)
+        XCTAssertEqual(view.start, midnight)
+        XCTAssertEqual(view.end, midnight + 420_000)
+    }
+
     private func at(_ offset: Int64) -> Int64 { dayStart + offset * 1_000 }
 
     private func sample(_ offset: Int64, _ longitude: Double, _ segment: UUID, accuracy: Double = 8) -> FootprintEntry {

@@ -83,20 +83,35 @@ struct FootprintMapDay: Sendable {
         } ?? []
         postcardRedactions = routeEnds + excludedVisits
         var segments: [[FootprintEntry]] = []
-        var previous: FootprintEntry?
+        var indices: [UUID: Int] = [:]
+        var legacyIndex: Int?
         for entry in entries where entry.kind == .point {
-            if let allowedEntryIDs, !allowedEntryIDs.contains(entry.id) {
-                previous = nil
+            if entry.segment != nil { legacyIndex = nil }
+            let previousIndex: Int?
+            if let id = entry.segment {
+                previousIndex = indices[id]
+            } else {
+                previousIndex = legacyIndex
+            }
+            let isIncluded = allowedEntryIDs?.contains(entry.id) ?? true
+            guard isIncluded, entry.coordinate != nil else {
+                if let id = entry.segment { indices.removeValue(forKey: id) }
+                else { legacyIndex = nil }
                 continue
             }
-            guard entry.coordinate != nil else { continue }
-            if !breakBefore.contains(entry.id), let old = previous, !entry.breaksRoute(from: old) {
-                segments[segments.count - 1].append(entry)
+            let index: Int
+            if let previousIndex, let previous = segments[previousIndex].last,
+               !breakBefore.contains(entry.id), !entry.breaksRoute(from: previous) {
+                index = previousIndex
+                segments[index].append(entry)
             } else {
+                index = segments.count
                 segments.append([entry])
             }
-            previous = entry
+            if let id = entry.segment { indices[id] = index }
+            else { legacyIndex = index }
         }
+        segments.sort { ($0.last?.at ?? .min) < ($1.last?.at ?? .min) }
         recordedSegments = segments
         routeSamples = segments.filter { $0.count > 1 }
         routes = routeSamples.map { $0.compactMap(\.coordinate) }

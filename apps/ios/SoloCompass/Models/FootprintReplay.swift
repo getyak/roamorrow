@@ -164,9 +164,13 @@ struct FootprintReplay {
         let movement = trails.map { trail in
             Event(id: trail.id.uuidString, kind: trail.kind, start: trail.start, end: trail.end, entry: nil)
         }
-        let gaps = zip(trails, trails.dropFirst()).compactMap { previous, next -> Event? in
-            guard previous.end < next.start else { return nil }
-            return Event(id: "gap-\(next.id)", kind: .gap, start: previous.end, end: next.start, entry: nil)
+        var gaps: [Event] = []
+        var coveredThrough: Int64?
+        for trail in trails {
+            if let coveredThrough, coveredThrough < trail.start {
+                gaps.append(Event(id: "gap-\(trail.id)", kind: .gap, start: coveredThrough, end: trail.start, entry: nil))
+            }
+            coveredThrough = max(coveredThrough ?? trail.end, trail.end)
         }
         let possible = trails.flatMap { $0.possibleStops() }.filter { candidate in
             !visits.contains { $0.start <= candidate.end && candidate.start <= $0.end }

@@ -206,8 +206,8 @@ struct FootprintReplayView: View {
     }
 
     private func detail(_ event: FootprintReplay.Event) -> String {
-        if event.kind == .visit, let entry = event.entry, let minutes = entry.displayedMinutes {
-            return FootprintText.durationLabel(minutes)
+        if event.kind == .visit, event.end - event.start >= 600_000 {
+            return FootprintText.durationLabel(Int((event.end - event.start) / 60_000))
         }
         if event.kind == .gap && event.end - event.start >= 60_000 {
             let duration = Duration.seconds((event.end - event.start) / 1_000)

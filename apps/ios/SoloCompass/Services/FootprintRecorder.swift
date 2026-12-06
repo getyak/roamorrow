@@ -659,12 +659,25 @@ final class FootprintDisk {
             ? "CASE WHEN kind = 'photo' THEN json_remove(CAST(body AS TEXT), '$.preview') ELSE body END"
             : "body"
         let kinds = includePhotos ? "" : " AND kind IN ('point', 'visit')"
-        let dates = range == nil ? "" : " AND at >= ? AND at < ?"
+        let entries = "SELECT \(projection), at, id FROM entries WHERE deleted=0\(kinds)"
+        let query: String
+        if range != nil {
+            query = """
+                \(entries) AND at >= ?1 AND at < ?2
+                UNION ALL
+                SELECT body, at, id FROM entries
+                WHERE deleted=0 AND kind='visit' AND at < ?1
+                    AND json_extract(CAST(body AS TEXT), '$.end') > ?1
+                ORDER BY at, id
+                """
+        } else {
+            query = entries + " ORDER BY at, id"
+        }
         return try reading(at: url) { handle in
-            try read(handle, "SELECT \(projection) FROM entries WHERE deleted=0\(kinds)\(dates) ORDER BY at, id") {
+            try read(handle, query) { statement in
                 if let range {
-                    sqlite3_bind_int64($0, 1, range.lowerBound)
-                    sqlite3_bind_int64($0, 2, range.upperBound)
+                    sqlite3_bind_int64(statement, 1, range.lowerBound)
+                    sqlite3_bind_int64(statement, 2, range.upperBound)
                 }
             }
         }
