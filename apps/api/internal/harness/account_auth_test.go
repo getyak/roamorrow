@@ -34,6 +34,58 @@ func TestFirstPartyAuthDoesNotFallBack(t *testing.T) {
 	}
 }
 
+func TestAuthProxyConfigRejectsAddressRanges(t *testing.T) {
+	t.Setenv("HARNESS_AUTH_PROXY_IP", "127.0.0.0/8")
+	if _, err := LoadConfig(); err == nil || !strings.Contains(err.Error(), "HARNESS_AUTH_PROXY_IP") {
+		t.Fatalf("expected an exact proxy address validation error, got %v", err)
+	}
+}
+
+func TestFirstPartyAuthProxyAdmission(t *testing.T) {
+	t.Setenv("HARNESS_AUTH_PROXY_IP", "127.0.0.1")
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const tokenPath = "/auth/v1/token?grant_type=password"
+	for _, tc := range []struct {
+		name      string
+		peer      string
+		forwarded [2][]string
+		want      int
+	}{
+		{"distinct clients through trusted proxy", "127.0.0.1:4437", [2][]string{{"192.0.2.11"}, {"198.51.100.15"}}, http.StatusNoContent},
+		{"same client through trusted proxy", "127.0.0.1:4437", [2][]string{{"192.0.2.11"}, {"192.0.2.11"}}, http.StatusTooManyRequests},
+		{"direct client cannot change its bucket", "203.0.113.2:4437", [2][]string{{"192.0.2.11"}, {"198.51.100.15"}}, http.StatusTooManyRequests},
+		{"ambiguous headers fall back to the peer", "127.0.0.1:4437", [2][]string{{"192.0.2.11, 198.51.100.15"}, {"192.0.2.12", "198.51.100.16"}}, http.StatusTooManyRequests},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := NewServer(cfg, nil)
+			server.footprintLoginLimiter = NewLimiter(1, 2, 8)
+			router := gin.New()
+			router.POST("/auth/v1/token", server.limitAccountAuth, func(c *gin.Context) {
+				c.Status(http.StatusNoContent)
+			})
+			for i, forwarded := range tc.forwarded {
+				req := httptest.NewRequest(http.MethodPost, tokenPath, nil)
+				req.RemoteAddr = tc.peer
+				for _, value := range forwarded {
+					req.Header.Add("X-Forwarded-For", value)
+				}
+				out := httptest.NewRecorder()
+				router.ServeHTTP(out, req)
+				want := http.StatusNoContent
+				if i == 1 {
+					want = tc.want
+				}
+				if out.Code != want {
+					t.Fatalf("request %d: got status %d, want %d", i+1, out.Code, want)
+				}
+			}
+		})
+	}
+}
+
 func TestFirstPartyAuthLive(t *testing.T) {
 	dsn := os.Getenv("FOOTPRINTS_TEST_DATABASE_URL")
 	if dsn == "" {

@@ -68,6 +68,13 @@ Roamorrow's PostgreSQL account and session tables. Remove the hosted auth URL
 and key from this candidate. Configure the server's model key separately so
 signed clients can use the Companion Harness without a bundled provider key.
 
+For a first-party API behind an HTTPS reverse proxy, set `HARNESS_AUTH_PROXY_IP`
+to the exact peer IP seen by the API. Restrict API network access to that
+ingress and configure it to replace any incoming `X-Forwarded-For` with one
+verified client IP. Rehearse sign-in from distinct client addresses before
+opening enrollment. The API ignores forwarded addresses from every other peer
+and retains the process-wide sign-in concurrency limit.
+
 After applying migrations, import a fresh, verified legacy export directly
 from its decrypting stream. The destination should be the isolated Harness
 database for the first rehearsal. The importer checks the existing verified

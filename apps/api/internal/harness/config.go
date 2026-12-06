@@ -3,6 +3,7 @@ package harness
 import (
 	"encoding/base64"
 	"fmt"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -42,6 +43,7 @@ const (
 // startup when their environment variables are missing.
 type Config struct {
 	FirstPartyAuth       bool
+	AuthProxyIP          netip.Addr
 	AppleClientID        string
 	TavilyAPIKey         string
 	SupabaseURL          string
@@ -128,6 +130,13 @@ func LoadConfig() (Config, error) {
 	}
 	if cfg.FirstPartyAuth && (cfg.SupabaseURL != "" || cfg.SupabaseAnonKey != "") {
 		return Config{}, fmt.Errorf("harness: first-party account auth cannot be combined with hosted auth configuration")
+	}
+	if raw := strings.TrimSpace(os.Getenv("HARNESS_AUTH_PROXY_IP")); raw != "" {
+		peer, err := netip.ParseAddr(raw)
+		if err != nil || peer.Zone() != "" || peer.Unmap().IsUnspecified() {
+			return Config{}, fmt.Errorf("harness: HARNESS_AUTH_PROXY_IP must be one exact proxy IP address")
+		}
+		cfg.AuthProxyIP = peer.Unmap()
 	}
 	if cfg.FootprintOAuthOrigin != "" && footprintOAuthOrigin(cfg.FootprintOAuthOrigin) == "" {
 		return Config{}, fmt.Errorf("harness: HARNESS_FOOTPRINT_OAUTH_ORIGIN must be an HTTPS origin")

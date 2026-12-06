@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/mail"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -312,12 +313,31 @@ func accountBearer(c *gin.Context) string {
 	return token
 }
 
-func (s *Server) acquireAccountAuth(c *gin.Context) (func(), error) {
-	host, _, err := net.SplitHostPort(c.Request.RemoteAddr)
+func (s *Server) accountAuthClient(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		host = c.Request.RemoteAddr
+		host = r.RemoteAddr
 	}
-	return s.footprintLoginLimiter.Acquire(accountAuthBucket(host, "first-party"))
+	peer, err := netip.ParseAddr(host)
+	if err != nil {
+		return host
+	}
+	peer = peer.Unmap()
+	// The configured ingress replaces X-Forwarded-For with the verified client
+	// address. Direct peers and ambiguous headers use the transport peer.
+	if peer == s.cfg.AuthProxyIP {
+		forwarded := r.Header.Values("X-Forwarded-For")
+		if len(forwarded) == 1 {
+			if client, err := netip.ParseAddr(strings.TrimSpace(forwarded[0])); err == nil && client.Zone() == "" {
+				return client.Unmap().String()
+			}
+		}
+	}
+	return peer.String()
+}
+
+func (s *Server) acquireAccountAuth(c *gin.Context) (func(), error) {
+	return s.footprintLoginLimiter.Acquire(accountAuthBucket(s.accountAuthClient(c.Request), "first-party"))
 }
 
 func accountAuthBucket(host, category string) string {
@@ -332,11 +352,7 @@ func (s *Server) limitAccountAuth(c *gin.Context) {
 	if c.FullPath() == "/auth/v1/apple/challenge" || c.FullPath() == "/auth/v1/token" && c.Query("grant_type") != "refresh_token" {
 		release, err = s.acquireAccountAuth(c)
 	} else {
-		host, _, splitErr := net.SplitHostPort(c.Request.RemoteAddr)
-		if splitErr != nil {
-			host = c.Request.RemoteAddr
-		}
-		release, err = s.authLimiter.Acquire(accountAuthBucket(host, "account-session"))
+		release, err = s.authLimiter.Acquire(accountAuthBucket(s.accountAuthClient(c.Request), "account-session"))
 	}
 	if err != nil {
 		c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "authentication temporarily limited"})
