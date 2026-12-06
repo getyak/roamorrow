@@ -2314,7 +2314,7 @@ public final class MapViewModel {
 
     /// Apply (or clear, when nil) a category filter from the category pills,
     /// clearing other active filters and refreshing the map.
-    public func selectCategory(_ category: ExperienceCategory?) {
+    public func selectCategory(_ category: ExperienceCategory?, automaticallyExplore: Bool = true) {
         mapWorkspaceRevision &+= 1
         if !isProgrammaticCityAdoption { agentSearchInteractionRevision &+= 1 }
         selectedCategory = category
@@ -2324,7 +2324,7 @@ public final class MapViewModel {
         loadNearbyExperiences()
         updateBottomInfo()
         // US-011: empty category inside a seeded city → debounced auto-Explore.
-        scheduleAutoExploreForEmptyCategoryIfNeeded()
+        if automaticallyExplore { scheduleAutoExploreForEmptyCategoryIfNeeded() }
     }
 
     /// Activate the "best right now" filter, clearing other filters and showing
@@ -3110,7 +3110,8 @@ public final class MapViewModel {
     /// launched, or a human-readable no-op reason string when already at the
     /// max radius (100 km).
     @discardableResult
-    public func expandOneStage(isCurrent: @escaping @MainActor () -> Bool = { true }) async -> String? {
+    public func expandOneStage(from overrideCenter: CLLocationCoordinate2D? = nil,
+                               isCurrent: @escaping @MainActor () -> Bool = { true }) async -> String? {
         guard !Task.isCancelled, isCurrent() else { return "cancelled" }
         let radii = EnrichmentAgent.progressiveRadii
         let maxRadius = radii.last ?? 100_000
@@ -3120,7 +3121,7 @@ public final class MapViewModel {
                 comment: "Already at maximum explore radius"
             )
         }
-        let center = lastExploreCenter ?? exploreAnchorCoordinate
+        let center = overrideCenter ?? lastExploreCenter ?? exploreAnchorCoordinate
         // Advance to the next ring beyond the current scratch radius.
         let nextRadius: Int
         if let nextIndex = radii.firstIndex(where: { $0 > progressiveScratchRadiusMeters }) {

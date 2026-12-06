@@ -21,6 +21,7 @@ struct CompanionHomeEntry: Identifiable, Codable, Equatable, Sendable {
     var id: UUID = UUID()
     var role: Role
     var text: String
+    var agentLoop: String? = nil
     var createdAt: Date = Date()
     var status: Status = .queued
     var sourceTitles: [String] = []

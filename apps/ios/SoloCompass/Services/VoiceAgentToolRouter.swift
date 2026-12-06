@@ -1024,7 +1024,9 @@ public final class VoiceAgentToolRouter {
         _ call: VoiceAgentSession.ToolCall,
         isCurrent: @escaping @MainActor () -> Bool,
         origin: AgentToolOriginSnapshot?,
-        allowsMemoryRecall: Bool = true
+        allowsMemoryRecall: Bool = true,
+        allowsDeviceLocation: Bool = true,
+        allowedPlaceIDs: Set<String>? = nil
     ) async -> String {
         guard !Task.isCancelled, isCurrent() else {
             return Self.cancelledJSON
@@ -1034,13 +1036,16 @@ public final class VoiceAgentToolRouter {
         do {
             switch call.name {
             case "explore_nearby":
-                return try await executeExploreNearby(args: call.argumentsJSON, isCurrent: isCurrent, origin: origin)
+                return try await executeExploreNearby(args: call.argumentsJSON, isCurrent: isCurrent, origin: origin,
+                                                      allowsDeviceLocation: allowsDeviceLocation)
             case "build_route":
-                return try await executeBuildRoute(args: call.argumentsJSON, isCurrent: isCurrent)
+                return try await executeBuildRoute(args: call.argumentsJSON, isCurrent: isCurrent,
+                                                   allowsDeviceLocation: allowsDeviceLocation, allowedPlaceIDs: allowedPlaceIDs)
             case "compile_workday_route":
-                return try await executeCompileWorkdayRoute(args: call.argumentsJSON, isCurrent: isCurrent)
+                return try await executeCompileWorkdayRoute(args: call.argumentsJSON, isCurrent: isCurrent,
+                                                           allowsDeviceLocation: allowsDeviceLocation, allowedPlaceIDs: allowedPlaceIDs)
             case "filter_by_category":
-                return try executeFilterByCategory(args: call.argumentsJSON)
+                return try executeFilterByCategory(args: call.argumentsJSON, automaticallyExplore: allowsDeviceLocation)
             case "show_details":
                 return try executeShowDetails(args: call.argumentsJSON)
             case "save_to_favorites":
@@ -1048,7 +1053,8 @@ public final class VoiceAgentToolRouter {
             case "dismiss_recommendation":
                 return try executeDismissRecommendation(args: call.argumentsJSON)
             case "search_places":
-                let result = try await executeSearchPlaces(args: call.argumentsJSON, isCurrent: isCurrent, origin: origin)
+                let result = try await executeSearchPlaces(args: call.argumentsJSON, isCurrent: isCurrent, origin: origin,
+                                                           allowsDeviceLocation: allowsDeviceLocation)
                 lastEffect = result.effect
                 return result.raw
             case "web_search":
@@ -1058,13 +1064,13 @@ public final class VoiceAgentToolRouter {
             case "filter_visible":
                 return try executeFilterVisible(args: call.argumentsJSON)
             case "expand_radius":
-                return try await executeExpandRadius(isCurrent: isCurrent)
+                return try await executeExpandRadius(isCurrent: isCurrent, allowsDeviceLocation: allowsDeviceLocation, origin: origin)
 
             // P2.1 additions (#210 – #216) + P3.5 (#352). Each returns a
             // JSON envelope; see the corresponding `execute…` handler for
             // the exact payload shape.
             case "suggest_now_action":
-                return try executeSuggestNowAction(args: call.argumentsJSON)
+                return try executeSuggestNowAction(args: call.argumentsJSON, allowedPlaceIDs: allowedPlaceIDs)
             case "open_blindbox":
                 return try executeOpenBlindbox(args: call.argumentsJSON)
             case "bury_capsule":
@@ -1115,11 +1121,14 @@ public final class VoiceAgentToolRouter {
         let progressive: Bool?
     }
 
-    private func executeExploreNearby(args: String, isCurrent: @escaping @MainActor () -> Bool, origin trustedOrigin: AgentToolOriginSnapshot? = nil) async throws -> String {
+    private func executeExploreNearby(args: String, isCurrent: @escaping @MainActor () -> Bool,
+                                      origin trustedOrigin: AgentToolOriginSnapshot? = nil,
+                                      allowsDeviceLocation: Bool = true) async throws -> String {
         let parsed: ExploreNearbyArgs = try Self.decode(args, tool: "explore_nearby")
         let vm = try requireMapVM(tool: "explore_nearby")
         let origin = try resolveSearchOrigin(
-            latitude: parsed.latitude, longitude: parsed.longitude, vm: vm, tool: "explore_nearby", origin: trustedOrigin
+            latitude: parsed.latitude, longitude: parsed.longitude, vm: vm, tool: "explore_nearby", origin: trustedOrigin,
+            allowsDeviceLocation: allowsDeviceLocation
         )
         let coord = origin.coordinate
         let dispatchIsCurrent: @MainActor () -> Bool = { [weak self, weak vm] in
@@ -1133,7 +1142,7 @@ public final class VoiceAgentToolRouter {
         let category = parsed.categories?.compactMap(ExperienceCategory.init(rawValue:)).first
         // Snapshot the visible set so we can diff which places this explore added
         // and surface them as inline chat cards (the agent no longer jumps the map).
-        let before = Set(vm.visibleExperiences.map(\.id))
+        let before = allowsDeviceLocation ? Set(vm.visibleExperiences.map(\.id)) : []
         if useProgressive {
             await vm.exploreProgressively(
                 at: coord,
@@ -1153,14 +1162,15 @@ public final class VoiceAgentToolRouter {
         var stagesExpanded = 0
         var ladderExhausted = false
         if useProgressive {
-            let outcome = try await autoExpandUntilResults(vm: vm, isCurrent: dispatchIsCurrent)
+            let outcome = try await autoExpandUntilResults(vm: vm, isCurrent: dispatchIsCurrent,
+                                                           fixedCenter: allowsDeviceLocation ? nil : coord)
             stagesExpanded = outcome.stagesExpanded
             ladderExhausted = outcome.exhausted
         }
         // Re-diff against the original snapshot so cards reflect everything the
         // auto-expansion surfaced, not just the (empty) first ring.
         try Self.checkCurrent(dispatchIsCurrent)
-        recordAddedEffect(before: before, vm: vm)
+        if allowsDeviceLocation { recordAddedEffect(before: before, vm: vm) }
         return Self.successJSON([
             "added_count": vm.lastExploreAddedCount,
             "radius_meters": radius,
@@ -1168,6 +1178,7 @@ public final class VoiceAgentToolRouter {
             "auto_expanded_stages": stagesExpanded,
             "search_exhausted": ladderExhausted,
             "origin_source": origin.source,
+            "detail_tool": "Use search_places for public provider records from an individual search.",
         ])
     }
 
@@ -1198,12 +1209,13 @@ public final class VoiceAgentToolRouter {
     /// Returns how many stages it expanded (0 when the first ring already had
     /// results) and whether the ladder was exhausted, for the tool reply so the
     /// agent can tell the user how far it had to look.
-    private func autoExpandUntilResults(vm: MapViewModel, isCurrent: @escaping @MainActor () -> Bool) async throws -> (stagesExpanded: Int, exhausted: Bool) {
+    private func autoExpandUntilResults(vm: MapViewModel, isCurrent: @escaping @MainActor () -> Bool,
+                                        fixedCenter: CLLocationCoordinate2D? = nil) async throws -> (stagesExpanded: Int, exhausted: Bool) {
         var stages = 0
         while vm.lastExploreAddedCount == 0, stages < Self.maxAutoExpandStages {
             // nil = a wider ring was launched; non-nil reason = already at max.
             try Self.checkCurrent(isCurrent)
-            if await vm.expandOneStage(isCurrent: isCurrent) != nil {
+            if await vm.expandOneStage(from: fixedCenter, isCurrent: isCurrent) != nil {
                 return (stages, true)
             }
             try Self.checkCurrent(isCurrent)
@@ -1216,7 +1228,7 @@ public final class VoiceAgentToolRouter {
         let category: String
     }
 
-    private func executeFilterByCategory(args: String) throws -> String {
+    private func executeFilterByCategory(args: String, automaticallyExplore: Bool) throws -> String {
         let parsed: FilterByCategoryArgs = try Self.decode(args, tool: "filter_by_category")
         guard let category = ExperienceCategory(rawValue: parsed.category) else {
             throw RouterError.invalidArguments(
@@ -1225,7 +1237,7 @@ public final class VoiceAgentToolRouter {
             )
         }
         let vm = try requireMapVM(tool: "filter_by_category")
-        vm.selectCategory(category)
+        vm.selectCategory(category, automaticallyExplore: automaticallyExplore)
         return Self.successJSON([
             "category": category.rawValue,
             "visible_count": vm.visibleExperiences.count,
@@ -1310,7 +1322,7 @@ public final class VoiceAgentToolRouter {
 
     private func executeSearchPlaces(args: String, isCurrent: @escaping @MainActor () -> Bool,
                                       origin trustedOrigin: AgentToolOriginSnapshot? = nil,
-                                      candidateLimit: Int? = nil) async throws -> CompanionPlaceSearchResult {
+                                      candidateLimit: Int? = nil, allowsDeviceLocation: Bool = true) async throws -> CompanionPlaceSearchResult {
         let parsed: SearchPlacesArgs = try Self.decode(args, tool: "search_places")
         let vm = try requireMapVM(tool: "search_places")
         let query = parsed.query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1318,7 +1330,8 @@ public final class VoiceAgentToolRouter {
             throw RouterError.invalidArguments(tool: "search_places", reason: "query must not be empty")
         }
         let origin = try resolveSearchOrigin(
-            latitude: parsed.latitude, longitude: parsed.longitude, vm: vm, tool: "search_places", origin: trustedOrigin
+            latitude: parsed.latitude, longitude: parsed.longitude, vm: vm, tool: "search_places", origin: trustedOrigin,
+            allowsDeviceLocation: allowsDeviceLocation
         )
         let dispatchIsCurrent: @MainActor () -> Bool = { [weak self, weak vm] in
             guard isCurrent(), let self, let vm else { return false }
@@ -1418,10 +1431,12 @@ public final class VoiceAgentToolRouter {
 
     private func resolveSearchOrigin(
         latitude: Double?, longitude: Double?, vm: MapViewModel, tool: String,
-        origin trustedOrigin: AgentToolOriginSnapshot? = nil
+        origin trustedOrigin: AgentToolOriginSnapshot? = nil,
+        allowsDeviceLocation: Bool = true
     ) throws -> (coordinate: CLLocationCoordinate2D, source: String) {
         if let trustedOrigin {
-            guard isOriginCurrent(trustedOrigin, vm: vm) else { throw CancellationError() }
+            guard allowsDeviceLocation || trustedOrigin.source != "authorized_location",
+                  isOriginCurrent(trustedOrigin, vm: vm) else { throw CancellationError() }
             switch (latitude, longitude) {
             case let (.some(latitude), .some(longitude)):
                 guard latitude == trustedOrigin.latitude, longitude == trustedOrigin.longitude else {
@@ -1441,7 +1456,8 @@ public final class VoiceAgentToolRouter {
             }
             return (coordinate, "explicit_coordinates")
         case (.none, .none):
-            guard let origin = vm.agentSearchOrigin else {
+            let selected = allowsDeviceLocation ? vm.agentSearchOrigin : vm.explicitCompanionMapSearchOrigin
+            guard let origin = selected else {
                 throw RouterError.invalidArguments(tool: tool, reason: "No map area or authorized location is available. Ask the user to choose an area or enable location; do not guess their coordinates")
             }
             return origin
@@ -1571,7 +1587,8 @@ public final class VoiceAgentToolRouter {
     /// and orders grounded candidates; the LLM can only edit route copy. When
     /// `experience_ids` are given, they're prioritised as the candidate pool;
     /// otherwise the whole visible set is the pool.
-    private func executeBuildRoute(args: String, isCurrent: @escaping @MainActor () -> Bool) async throws -> String {
+    private func executeBuildRoute(args: String, isCurrent: @escaping @MainActor () -> Bool,
+                                   allowsDeviceLocation: Bool, allowedPlaceIDs: Set<String>?) async throws -> String {
         let parsed: BuildRouteArgs = try Self.decode(args, tool: "build_route")
         let vm = try requireMapVM(tool: "build_route")
         guard let ai = aiService else {
@@ -1580,7 +1597,7 @@ public final class VoiceAgentToolRouter {
 
         // Build the candidate pool: preferred ids first (when valid), else the
         // full visible set. The route generator picks/orders the final stops.
-        let visible = vm.visibleExperiences
+        let visible = vm.visibleExperiences.filter { allowedPlaceIDs?.contains($0.id) ?? true }
         let candidates: [Experience]
         if let preferred = parsed.experience_ids, !preferred.isEmpty {
             let preferredSet = Set(preferred)
@@ -1606,7 +1623,7 @@ public final class VoiceAgentToolRouter {
         let route = try await ai.generateRoute(
             from: candidates,
             cityCode: cityCode,
-            userCoordinate: vm.exploreAnchorCoordinate
+            userCoordinate: allowsDeviceLocation ? vm.exploreAnchorCoordinate : vm.explicitCompanionMapSearchOrigin?.coordinate
         )
         try Self.checkCurrent(isCurrent)
         // Resolve stops in walk order so the card can render names without a lookup.
@@ -1627,7 +1644,8 @@ public final class VoiceAgentToolRouter {
     /// Compile a task-shaped work block against server-side evidence and a real
     /// travel matrix. All current visible ids are passed as explicit candidate
     /// pools so the returned route stays RAG-grounded and fully renderable.
-    private func executeCompileWorkdayRoute(args: String, isCurrent: @escaping @MainActor () -> Bool) async throws -> String {
+    private func executeCompileWorkdayRoute(args: String, isCurrent: @escaping @MainActor () -> Bool,
+                                            allowsDeviceLocation: Bool, allowedPlaceIDs: Set<String>?) async throws -> String {
         let parsed: CompileWorkdayArgs = try Self.decode(args, tool: "compile_workday_route")
         let vm = try requireMapVM(tool: "compile_workday_route")
 
@@ -1684,7 +1702,7 @@ public final class VoiceAgentToolRouter {
             }
         }
 
-        let visible = vm.visibleExperiences.filter { $0.coordinate != nil }
+        let visible = vm.visibleExperiences.filter { $0.coordinate != nil && (allowedPlaceIDs?.contains($0.id) ?? true) }
         guard !visible.isEmpty else {
             throw RouterError.invalidArguments(
                 tool: "compile_workday_route",
@@ -1699,7 +1717,9 @@ public final class VoiceAgentToolRouter {
                 reason: "local_date must be a real YYYY-MM-DD calendar date"
             )
         }
-        let anchor = vm.exploreAnchorCoordinate
+        guard let anchor = allowsDeviceLocation ? vm.exploreAnchorCoordinate : vm.explicitCompanionMapSearchOrigin?.coordinate else {
+            throw RouterError.invalidArguments(tool: "compile_workday_route", reason: "Select a public area on the map before planning a route.")
+        }
         let cityCode = vm.selectedCity ?? visible.first?.location.cityCode ?? "osm"
         let taskInputs = parsed.tasks.map { task in
             WorkdayRouteTaskInput(
@@ -1885,13 +1905,27 @@ public final class VoiceAgentToolRouter {
 
     // MARK: - expand_radius (US-021)
 
-    private func executeExpandRadius(isCurrent: @escaping @MainActor () -> Bool) async throws -> String {
+    private func executeExpandRadius(isCurrent: @escaping @MainActor () -> Bool, allowsDeviceLocation: Bool,
+                                     origin: AgentToolOriginSnapshot?) async throws -> String {
         guard let vm = mapViewModel else {
             return errorJSON(RouterError.dependencyUnavailable(tool: "expand_radius", dependency: "map view model", hint: "The map session isn't active. Ask the user to reopen the map before this tool can run."))
         }
         try Self.checkCurrent(isCurrent)
-        let noopReason = await vm.expandOneStage(isCurrent: isCurrent)
-        try Self.checkCurrent(isCurrent)
+        let publicCenter: CLLocationCoordinate2D?
+        if allowsDeviceLocation { publicCenter = nil }
+        else {
+            guard let origin, origin.source != "authorized_location", isOriginCurrent(origin, vm: vm) else {
+                throw RouterError.invalidArguments(tool: "expand_radius", reason: "Select a public area on the map before expanding.")
+            }
+            publicCenter = .init(latitude: origin.latitude, longitude: origin.longitude)
+        }
+        let scoped: @MainActor () -> Bool = { [weak self, weak vm] in
+            guard isCurrent(), let self, let vm else { return false }
+            if allowsDeviceLocation { return true }
+            return origin.map { self.isOriginCurrent($0, vm: vm) } ?? false
+        }
+        let noopReason = await vm.expandOneStage(from: publicCenter, isCurrent: scoped)
+        try Self.checkCurrent(scoped)
         if let noopReason {
             return Self.successJSON([
                 "expanded": false,
@@ -2063,14 +2097,14 @@ public final class VoiceAgentToolRouter {
         let reason_hint: String?
     }
 
-    private func executeSuggestNowAction(args: String) throws -> String {
+    private func executeSuggestNowAction(args: String, allowedPlaceIDs: Set<String>?) throws -> String {
         let parsed: SuggestNowArgs = try Self.decode(args, tool: "suggest_now_action")
         let vm = try requireMapVM(tool: "suggest_now_action")
         // Pick the highest-solo-score visible experience the user hasn't
         // already marked completed. Never invent — if the visible pool is
         // empty we return a graceful "no candidates" envelope.
         let pool = vm.visibleExperiences.filter {
-            !preferences.completedExperiences.contains($0.id)
+            !preferences.completedExperiences.contains($0.id) && (allowedPlaceIDs?.contains($0.id) ?? true)
         }
         guard let pick = pool.max(by: { $0.soloScore.overall < $1.soloScore.overall }) else {
             return Self.successJSON([
