@@ -83,6 +83,8 @@
 	<true/>
 	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
 	<true/>
+	<key>RoamorrowFirstPartyAuth</key>
+	<string>$(ROAMORROW_FIRST_PARTY_AUTH)</string>
 	<key>RoamorrowSourceRevision</key>
 	<string>$(ROAMORROW_SOURCE_REVISION)</string>
 	<key>UIBackgroundModes</key>

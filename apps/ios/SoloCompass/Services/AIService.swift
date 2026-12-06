@@ -161,7 +161,7 @@ public final class AIService {
     }
 
     public init(session: URLSession = .shared, modelContext: ModelContext? = nil) {
-        self.session = session
+        self.session = Secrets.usesFirstPartyAccountAuth ? AccountHTTP.transport() : session
         self.modelContext = modelContext
         // Restore quota-exceeded from UserDefaults, but auto-clear if the
         // local day has rolled — daily caps reset at midnight per US-015.
@@ -990,6 +990,18 @@ public final class AIService {
         bodyDict: [String: Any],
         timeout: TimeInterval
     ) async throws -> URLRequest {
+        if Secrets.usesFirstPartyAccountAuth {
+            guard let base = Secrets.resolvedHarnessBaseURL() else { throw AIError.missingAPIKey }
+            let token = try await EmailAccountService.shared.accessToken()
+            var request = URLRequest(url: base.appendingPathComponent("v1/harness/model/completions"))
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            request.setValue(stream ? "text/event-stream" : "application/json", forHTTPHeaderField: "Accept")
+            request.timeoutInterval = timeout
+            request.httpBody = try JSONSerialization.data(withJSONObject: bodyDict)
+            return request
+        }
         let wireBody = Self.applyingDeepSeekOptions(to: bodyDict)
 
         // Edge path: Pro user + flags on + Supabase session available.

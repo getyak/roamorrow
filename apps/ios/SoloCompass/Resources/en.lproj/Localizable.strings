@@ -3208,6 +3208,7 @@
 "account.social.apple" = "Sign in with Apple";
 "account.social.google" = "Sign in with Google";
 "account.social.orEmail" = "or use email";
+"account.firstParty.subtitle" = "Sign in with your existing Roamorrow account.";
 "account.social.subtitle" = "Choose how to sign in or create an account.";
 "account.social.reauthenticate" = "Sign in again with the same Roamorrow account.";
 "account.social.cancelled" = "Sign-in cancelled. You can choose another way to sign in.";
@@ -4225,3 +4226,13 @@
 "footprints.protectStopDetail" = "Changes apply immediately on this device. Postcards hide this stop and nearby locations and routes.";
 "footprints.postcard.privatePlaces" = "Stops marked as home or private and nearby locations are hidden.";
 "footprints.postcard.privacyUnavailable" = "Privacy settings are unavailable. Sharing is paused.";
+
+"companion.footprints.readUnavailable" = "I couldn’t read the saved footprints for %@ on this device. Open the Footprint journal to check what’s available.";
+"companion.footprints.noStops" = "There are no saved stops for %@ on this device. You may still see recorded movement on the footprint map.";
+"companion.footprints.stops" = "Here are the saved stops for %@ (%ld recorded).";
+"companion.footprints.unnamedStop" = "Unnamed stop";
+"companion.footprints.partial" = "These are the stops this device recorded. There may be gaps.";
+"companion.footprints.moreStops" = "Showing the first 10 saved stops. Open the Footprint journal for the rest.";
+"companion.footprints.areaOnly" = "%@ area";
+"companion.footprints.noDeparture" = "departure not recorded";
+"companion.footprints.resend" = "Send your question again to read the saved footprints from this device.";
