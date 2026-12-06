@@ -337,6 +337,12 @@ final class V4NavigationUITests: XCTestCase {
         let coffee = app.buttons["companion.nearby.filter.coffee"].firstMatch
         XCTAssertTrue(coffee.waitForExistence(timeout: 5))
         app.buttons["companion.panel.collapse"].tap()
+        let expand = app.buttons["companion.panel.expand"].firstMatch
+        let collapsed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            expand.exists && expand.isHittable && !coffee.exists && filters.exists && filters.isHittable
+        }, object: expand)
+        XCTAssertEqual(XCTWaiter.wait(for: [collapsed], timeout: 8), .completed,
+                       "The collapsed panel and filter button must be ready before the next tap")
         filters.tap()
         XCTAssertTrue(coffee.waitForExistence(timeout: 5), "Reopening collapsed filters must show the categories on the first tap")
         XCTAssertTrue(coffee.isHittable)
