@@ -1,22 +1,68 @@
 import CoreLocation
 import MapKit
 
-/// A shareable view of a journal day. Geometry used for framing and rendering comes only
-/// from deliberately selected stops and the surviving parts of the selected walk.
+/// Places deliberately marked in the current device journal.
+struct FootprintPostcardPrivacy: Equatable {
+    struct Place: Equatable {
+        let id: UUID
+        let latitude: Double
+        let longitude: Double
+
+        init?(id: UUID, coordinate: CLLocationCoordinate2D) {
+            guard coordinate.latitude.isFinite, coordinate.longitude.isFinite,
+                  CLLocationCoordinate2DIsValid(coordinate) else { return nil }
+            self.id = id
+            latitude = coordinate.latitude
+            longitude = coordinate.longitude
+        }
+
+        var coordinate: CLLocationCoordinate2D { .init(latitude: latitude, longitude: longitude) }
+    }
+
+    let places: [Place]
+
+    func protects(_ id: UUID) -> Bool { places.contains { $0.id == id } }
+
+    fileprivate var exclusions: [FootprintPostcardExclusion] {
+        places.map { FootprintPostcardExclusion($0.coordinate) }
+    }
+
+    func shareableEntries(_ entries: [FootprintEntry]) -> [FootprintEntry] {
+        let protectedIDs = Set(places.map(\.id))
+        let exclusions = self.exclusions + entries.compactMap { entry in
+            protectedIDs.contains(entry.id) ? entry.coordinate.map(FootprintPostcardExclusion.init) : nil
+        }
+        return entries.filter { entry in
+            guard !protectedIDs.contains(entry.id) else { return false }
+            guard let coordinate = entry.coordinate else { return exclusions.isEmpty }
+            let point = MKMapPoint(coordinate)
+            return !exclusions.contains { $0.touches(point, point) }
+        }
+    }
+}
+
+/// Geometry comes from deliberately selected stops and the surviving parts of the selected walk.
 struct FootprintPostcardContent {
     let stops: [FootprintEntry]
     let routes: [[CLLocationCoordinate2D]]
 
-    init(day: FootprintMapDay, stopIDs: Set<UUID>, includesRoute: Bool) {
-        stops = day.stops.filter { stopIDs.contains($0.id) }.sorted { $0.at < $1.at }
+    init(day: FootprintMapDay, stopIDs: Set<UUID>, includesRoute: Bool, privacy: FootprintPostcardPrivacy?) {
+        guard let privacy else {
+            stops = []
+            routes = []
+            return
+        }
+        stops = Array(privacy.shareableEntries(day.stops)
+            .filter { stopIDs.contains($0.id) }.sorted { $0.at < $1.at }.prefix(3))
         guard includesRoute, let first = stops.first, let last = stops.last, first.at < last.at else {
             routes = []
             return
         }
 
         let window = first.at...last.at
-        let privateStops = day.stops.filter { !stopIDs.contains($0.id) }.compactMap(\.coordinate)
-        let exclusions = (day.postcardRedactions + privateStops).map(Exclusion.init)
+        let selectedIDs = Set(stops.map(\.id))
+        let omittedStops = day.stops.filter { !selectedIDs.contains($0.id) }.compactMap(\.coordinate)
+        let exclusions = privacy.exclusions + (day.postcardRedactions + omittedStops).map(FootprintPostcardExclusion.init)
         routes = day.routeSamples.flatMap { route in
             var runs: [[CLLocationCoordinate2D]] = []
             var run: [CLLocationCoordinate2D] = []
@@ -39,25 +85,26 @@ struct FootprintPostcardContent {
     var viewport: FootprintPostcardViewport? {
         FootprintPostcardViewport(coordinates: stops.compactMap(\.coordinate) + routes.flatMap { $0 })
     }
+}
 
-    private struct Exclusion {
-        let center: MKMapPoint
-        let radius: Double
+private struct FootprintPostcardExclusion {
+    let center: MKMapPoint
+    let radius: Double
 
-        init(_ coordinate: CLLocationCoordinate2D) {
-            center = MKMapPoint(coordinate)
-            radius = 180 * MKMapPointsPerMeterAtLatitude(coordinate.latitude)
-        }
+    init(_ coordinate: CLLocationCoordinate2D) {
+        center = MKMapPoint(coordinate)
+        radius = 180 * MKMapPointsPerMeterAtLatitude(coordinate.latitude)
+    }
 
-        func touches(_ start: MKMapPoint, _ end: MKMapPoint) -> Bool {
-            let dx = FootprintPostcardViewport.wrapped(end.x - start.x)
-            let dy = end.y - start.y
-            let centerX = FootprintPostcardViewport.wrapped(center.x - start.x)
-            let centerY = center.y - start.y
-            let length = dx * dx + dy * dy
-            let projection = length > 0 ? min(1, max(0, (centerX * dx + centerY * dy) / length)) : 0
-            return hypot(centerX - projection * dx, centerY - projection * dy) <= radius
-        }
+    func touches(_ start: MKMapPoint, _ end: MKMapPoint) -> Bool {
+        let dx = FootprintPostcardViewport.wrapped(end.x - start.x)
+        let dy = end.y - start.y
+        let centerX = FootprintPostcardViewport.wrapped(center.x - start.x)
+        let centerY = center.y - start.y
+        guard radius.isFinite, dx.isFinite, dy.isFinite, centerX.isFinite, centerY.isFinite else { return true }
+        let length = dx * dx + dy * dy
+        let projection = length > 0 ? min(1, max(0, (centerX * dx + centerY * dy) / length)) : 0
+        return hypot(centerX - projection * dx, centerY - projection * dy) <= radius
     }
 }
 
