@@ -4177,3 +4177,36 @@
 "footprints.postcard.photoUnavailable" = "这张照片暂不可用。";
 "footprints.postcard.share" = "分享图片";
 "footprints.postcard.shareHelp" = "在分享菜单里存储图像，再发朋友圈。";
+
+/* Local Agents */
+"acp.title" = "本地 Agent";
+"acp.agent" = "Agent";
+"acp.disconnect" = "断开连接";
+"acp.close" = "关闭本地 Agent";
+"acp.code" = "连接码";
+"acp.connect" = "连接";
+"acp.setup" = "在终端启动 Roamorrow ACP 桥接，然后粘贴它提供的连接码。";
+"acp.local_access" = "所选 Agent 使用当前 Mac 用户权限运行，并可调用自身工具。请使用你信任的工作目录和适配器。";
+"acp.status.disconnected" = "未连接";
+"acp.status.connecting" = "正在启动 ACP 会话…";
+"acp.status.ready" = "已连接 · ACP v1";
+"acp.status.responding" = "Agent 正在回复…";
+"acp.status.stopping" = "正在停止…";
+"acp.empty" = "发送消息，开始本地对话。";
+"acp.activity" = "工具活动";
+"acp.result.cancelled" = "已停止回复";
+"acp.result.limit" = "Agent 已达到回复上限。";
+"acp.result.refused" = "Agent 拒绝了本次请求。";
+"acp.permission" = "工具请求权限";
+"acp.prompt" = "给本地 Agent 发消息";
+"acp.stop" = "停止";
+"acp.send" = "发送";
+"acp.error.bridge" = "请启动本地 ACP 桥接后重试。";
+"acp.error.token" = "请使用当前桥接进程提供的连接码。";
+"acp.error.adapter" = "所选适配器不可用。请检查适配器安装和桥接配置。";
+"acp.error.version" = "此适配器未能协商 ACP v1。";
+"acp.error.response" = "本地适配器返回了无效响应。";
+"acp.error.closed" = "本地适配器已断开，重新连接可开启新会话。";
+"acp.error.timeout" = "适配器启动超时。请检查登录状态和配置。";
+"acp.error.stop" = "适配器未确认停止请求，连接已关闭。";
+"acp.error.rpc" = "适配器无法完成请求（ACP %d）。请检查登录状态和模型配置。";

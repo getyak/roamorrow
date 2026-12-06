@@ -93,11 +93,13 @@ targets:
           - CFBundleURLName: com.daypage.solocompass
             CFBundleURLSchemes:
               - solocompass
-        # localhost ATS exception is only exercised in DEBUG. Release builds short-circuit
-        # in ReviewsService before any network request when SOLO_API_BASE_URL is unset.
+        # Allow offline development services and the Mac ACP bridge on loopback.
         NSAppTransportSecurity:
           NSExceptionDomains:
             localhost:
+              NSExceptionAllowsInsecureHTTPLoads: true
+              NSIncludesSubdomains: false
+            "127.0.0.1":
               NSExceptionAllowsInsecureHTTPLoads: true
               NSIncludesSubdomains: false
     settings:
