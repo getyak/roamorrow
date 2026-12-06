@@ -37,6 +37,11 @@ struct CompanionConversation: View {
     var body: some View {
         let projection = store.timelineProjection
         let inlineNoticeID = replyNoticeID(in: projection)
+        #if targetEnvironment(macCatalyst)
+        // Observe the active session outside the lazy transcript's content closures.
+        let activeLocalAgent = store.activeLocalAgent
+        let localApprovalID = store.localACPApproval?.id
+        #endif
         return Group {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
@@ -110,7 +115,11 @@ struct CompanionConversation: View {
                             }
                         }.id(id)
                     }
-                    activeReply
+                    #if targetEnvironment(macCatalyst)
+                    activeReply(agent: activeLocalAgent)
+                    #else
+                    workingIndicator
+                    #endif
                     if inlineNoticeID == nil, let error = store.errorMessage {
                         HStack(alignment: .top, spacing: 10) {
                             Text(error).companionMetadata()
@@ -196,7 +205,7 @@ struct CompanionConversation: View {
                 if store.isWorking && scrolling.intent.followsLatest && !scrolling.intent.isInteracting { requestLatest() }
             }
             #if targetEnvironment(macCatalyst)
-            .onChange(of: store.localACPApproval?.id) { _, approvalID in
+            .onChange(of: localApprovalID) { _, approvalID in
                 if isActive, approvalID != nil, scrolling.contentArrived(isUserAction: false) { requestLatest() }
             }
             #endif
@@ -215,10 +224,10 @@ struct CompanionConversation: View {
         }
     }
 
+    #if targetEnvironment(macCatalyst)
     @ViewBuilder
-    private var activeReply: some View {
-        #if targetEnvironment(macCatalyst)
-        if let agent = store.activeLocalAgent {
+    private func activeReply(agent: LocalACPAgent?) -> some View {
+        if let agent {
             CompanionLocalAgentActivity(store: store, agent: agent, isActive: isActive) {
                 if !nativeSizingEnabled && scrolling.intent.followsLatest && !scrolling.intent.isInteracting {
                     requestLatest()
@@ -228,10 +237,8 @@ struct CompanionConversation: View {
         } else {
             workingIndicator
         }
-        #else
-        workingIndicator
-        #endif
     }
+    #endif
 
     @ViewBuilder
     private var workingIndicator: some View {
