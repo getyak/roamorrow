@@ -97,7 +97,13 @@ struct FootprintPostcardSheet: View {
         .task(id: requestedViewport) { await loadMap() }
         .task(id: renderKey) { renderPreview() }
         .onChange(of: recorder.journalSnapshot) { _, snapshot in
-            if snapshot != draft.snapshot { dismiss() }
+            if snapshot != draft.snapshot {
+                isSharing = false
+                dismiss()
+            }
+        }
+        .onChange(of: photoLoadKey) { _, _ in
+            if selectedPhoto != nil { isSharing = false }
         }
         .onChange(of: privacy) { _, _ in
             isSharing = false
