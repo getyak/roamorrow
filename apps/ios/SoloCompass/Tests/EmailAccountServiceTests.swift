@@ -13,10 +13,14 @@ final class EmailAccountServiceTests: XCTestCase {
         var acceptsWrites = true
     }
 
-    private func service(_ box: SessionBox = SessionBox()) -> EmailAccountService {
+    private func testTransport() -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [AccountTestURLProtocol.self]
-        return EmailAccountService(transport: URLSession(configuration: config),
+        return URLSession(configuration: config)
+    }
+
+    private func service(_ box: SessionBox = SessionBox(), firstParty: Bool = false) -> EmailAccountService {
+        EmailAccountService(transport: testTransport(), firstPartyAuth: firstParty,
             config: { URL(string: "https://auth.example.test").map { ($0, "public-test-key") } },
             readSession: { box.session }, saveSession: { box.session = $0; return box.acceptsWrites },
             clearSession: { box.session = nil }, loadIdentity: { box.identity },
@@ -35,17 +39,11 @@ final class EmailAccountServiceTests: XCTestCase {
     }
 
     func testFirstPartySignOutKeepsLegacyBearerLocal() async {
-        let previous = getenv("SOLO_FIRST_PARTY_AUTH").map { String(cString: $0) }
-        setenv("SOLO_FIRST_PARTY_AUTH", "true", 1)
-        defer {
-            if let previous { setenv("SOLO_FIRST_PARTY_AUTH", previous, 1) }
-            else { unsetenv("SOLO_FIRST_PARTY_AUTH") }
-        }
         let box = SessionBox()
         box.identity = .init(userID: userID, email: "traveler@example.test")
         box.session = .init(userId: userID, accessToken: "legacy-bearer", refreshToken: "legacy-refresh",
                             expiresAt: Date().addingTimeInterval(3_600))
-        let account = service(box)
+        let account = service(box, firstParty: true)
         AccountTestURLProtocol.reset([])
 
         XCTAssertTrue(account.needsFirstPartyReauthentication)
@@ -53,6 +51,184 @@ final class EmailAccountServiceTests: XCTestCase {
 
         XCTAssertNil(account.identity)
         XCTAssertNil(box.session)
+        XCTAssertTrue(AccountTestURLProtocol.requests.isEmpty)
+    }
+
+    private func firstPartySession(expired: Bool = false) -> SessionBox {
+        let box = SessionBox()
+        box.identity = .init(userID: userID, email: "traveler@example.test")
+        box.session = .init(userId: userID, accessToken: "rm_account_access_previous",
+                            refreshToken: "rm_account_refresh_previous", expiresAt: expired ? .distantPast : .distantFuture)
+        return box
+    }
+
+    private func renewalResponse() throws -> Data {
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: authResponse()) as? [String: Any])
+        var firstParty = payload
+        firstParty["access_token"] = "rm_account_access_renewed"
+        firstParty["refresh_token"] = "rm_account_refresh_renewed"
+        return try JSONSerialization.data(withJSONObject: firstParty)
+    }
+
+    private func relay(using account: EmailAccountService) throws -> AIService {
+        let origin = try XCTUnwrap(URL(string: "https://roamorrow.example.test"))
+        return AIService(session: testTransport(), relay: .init(origin: origin, account: { account }))
+    }
+
+    func testRejectedFirstPartyRefreshPreservesOwnerAndOffersSameAccountSignIn() async throws {
+        let box = firstPartySession(expired: true)
+        let account = service(box, firstParty: true)
+        AccountTestURLProtocol.reset([(401, Data()), (200, try renewalResponse())])
+        let identityGeneration = account.identityGeneration
+
+        for _ in 0..<2 {
+            do { _ = try await account.accessToken(); XCTFail("The rejected session returned a bearer") }
+            catch EmailAccountService.Failure.reauthenticationRequired { }
+        }
+
+        XCTAssertTrue(account.needsFirstPartyReauthentication)
+        XCTAssertEqual(account.identity?.userID, userID)
+        XCTAssertEqual(box.session?.userId, userID)
+        XCTAssertEqual(account.identityGeneration, identityGeneration)
+        XCTAssertEqual(AccountTestURLProtocol.requests.count, 1)
+
+        try await account.signIn(email: "traveler@example.test", password: "synthetic", reauthenticate: true)
+        XCTAssertFalse(account.needsFirstPartyReauthentication)
+        XCTAssertEqual(account.identity?.userID, userID)
+        let token = try await account.accessToken()
+        XCTAssertEqual(token, "rm_account_access_renewed")
+    }
+
+    func testFirstPartyRefreshTemporaryFailureKeepsTheSessionEligibleForRetry() async throws {
+        let account = service(firstPartySession(expired: true), firstParty: true)
+        AccountTestURLProtocol.reset([(429, Data()), (503, Data()), (200, try renewalResponse())])
+
+        for _ in 0..<2 {
+            do { _ = try await account.accessToken(); XCTFail("Expected temporary refresh failure") }
+            catch EmailAccountService.Failure.unavailable { }
+            XCTAssertFalse(account.needsFirstPartyReauthentication)
+        }
+
+        let token = try await account.accessToken()
+        XCTAssertEqual(token, "rm_account_access_renewed")
+        XCTAssertEqual(AccountTestURLProtocol.requests.count, 3)
+    }
+
+    func testCurrentFirstPartyModel401OffersSignInForBothTransports() async throws {
+        for streaming in [false, true] {
+            let account = service(firstPartySession(), firstParty: true)
+            let service = try relay(using: account)
+            AccountTestURLProtocol.reset([(401, Data())])
+            let messages: [VoiceAgentSession.Message] = [.init(role: .user, content: "Hello")]
+
+            do {
+                if streaming {
+                    for try await _ in service.sendAgentMessageStreaming(messages: messages, tools: []) {
+                        XCTFail("An unauthorized stream produced a reply")
+                    }
+                } else { _ = try await service.sendAgentMessage(messages: messages, tools: []) }
+                XCTFail("An unauthorized reply did not trigger sign-in")
+            } catch AIService.AIError.authenticationRequired { }
+            XCTAssertTrue(account.needsFirstPartyReauthentication)
+            XCTAssertEqual(account.identity?.userID, userID)
+            let request = try XCTUnwrap(AccountTestURLProtocol.requests.first)
+            XCTAssertEqual(request.url?.path, "/v1/harness/model/completions")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer rm_account_access_previous")
+        }
+    }
+
+    func testLateModel401DoesNotRejectAReplacementSession() async throws {
+        let account = service(firstPartySession(), firstParty: true)
+        let service = try relay(using: account)
+        AccountTestURLProtocol.reset([(401, Data()), (200, try renewalResponse())])
+        let started = expectation(description: "Old relay request started")
+        AccountTestURLProtocol.holdNext(started: started)
+        let pending = Task { try await service.sendAgentMessage(messages: [.init(role: .user, content: "Hello")], tools: []) }
+        await fulfillment(of: [started], timeout: 3)
+
+        do { try await account.signIn(email: "traveler@example.test", password: "synthetic", reauthenticate: true) }
+        catch { AccountTestURLProtocol.releaseHeld(); throw error }
+        AccountTestURLProtocol.releaseHeld()
+
+        do { _ = try await pending.value; XCTFail("The old reply survived reauthentication") }
+        catch is CancellationError { }
+        XCTAssertFalse(account.needsFirstPartyReauthentication)
+        let token = try await account.accessToken()
+        XCTAssertEqual(token, "rm_account_access_renewed")
+    }
+
+    func testFirstPartyRelayDropsOversizedHistoryAsWholeTurns() async throws {
+        let model = try relay(using: service(firstPartySession(), firstParty: true))
+        AccountTestURLProtocol.reset([(200, Data(#"{"choices":[{"message":{"content":"A reply"}}]}"#.utf8))])
+        let messages: [VoiceAgentSession.Message] = [
+            .init(role: .system, content: "Instructions"),
+            .init(role: .user, content: String(repeating: "旅", count: 70_000)),
+            .init(role: .assistant, toolCalls: [.init(id: "old", name: "search_places", argumentsJSON: "{}")]),
+            .init(role: .tool, content: "old receipt", toolCallId: "old"),
+            .init(role: .assistant, content: "old answer"),
+            .init(role: .user, content: "Recent question"),
+            .init(role: .assistant, content: "Recent answer"),
+            .init(role: .system, content: "Current geographic scope"),
+            .init(role: .user, content: "Current question"),
+            .init(role: .assistant, toolCalls: [.init(id: "current", name: "search_places", argumentsJSON: "{}")]),
+            .init(role: .tool, content: "Current receipt", toolCallId: "current"),
+        ]
+
+        _ = try await model.sendAgentMessage(messages: messages, tools: [])
+
+        let data = try XCTUnwrap(AccountTestURLProtocol.requests.first?.httpBody)
+        XCTAssertLessThanOrEqual(data.count, 192 * 1024)
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let rows = try XCTUnwrap(payload["messages"] as? [[String: Any]])
+        XCTAssertEqual(rows.map { $0["role"] as? String }, ["system", "user", "assistant", "system", "user", "assistant", "tool"])
+        XCTAssertEqual(rows[0]["content"] as? String, "Instructions")
+        XCTAssertTrue((rows[1]["content"] as? String)?.contains("Recent question") == true)
+        XCTAssertEqual(rows[3]["content"] as? String, "Current geographic scope")
+        XCTAssertTrue((rows[4]["content"] as? String)?.contains("Current question") == true)
+        let calls = try XCTUnwrap(rows[5]["tool_calls"] as? [[String: Any]])
+        XCTAssertEqual(calls.first?["id"] as? String, "current")
+        XCTAssertEqual(rows[6]["tool_call_id"] as? String, "current")
+    }
+
+    func testFirstPartyRelayAppliesMessageCountLimitToCompleteTurns() async throws {
+        let model = try relay(using: service(firstPartySession(), firstParty: true))
+        AccountTestURLProtocol.reset([(200, Data(#"{"choices":[{"message":{"content":"A reply"}}]}"#.utf8))])
+        var messages: [VoiceAgentSession.Message] = [.init(role: .system, content: "Instructions")]
+        for index in 0..<49 {
+            messages.append(.init(role: .user, content: "Earlier question \(index)"))
+            messages.append(.init(role: .assistant, content: "Earlier answer \(index)"))
+        }
+        messages.append(.init(role: .user, content: "Current question"))
+
+        _ = try await model.sendAgentMessage(messages: messages, tools: [])
+
+        let data = try XCTUnwrap(AccountTestURLProtocol.requests.first?.httpBody)
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let rows = try XCTUnwrap(payload["messages"] as? [[String: Any]])
+        XCTAssertEqual(rows.count, 96)
+        XCTAssertTrue((rows[1]["content"] as? String)?.contains("Earlier question 2") == true)
+        XCTAssertEqual(rows[2]["content"] as? String, "Earlier answer 2")
+        XCTAssertTrue((rows.last?["content"] as? String)?.contains("Current question") == true)
+    }
+
+    func testFirstPartyRelayRejectsAnOversizedCurrentMessageWithoutCallingServer() async throws {
+        let model = try relay(using: service(firstPartySession(), firstParty: true))
+        AccountTestURLProtocol.reset([])
+        let messages: [VoiceAgentSession.Message] = [
+            .init(role: .user, content: "Old context"),
+            .init(role: .user, content: String(repeating: "旅", count: 70_000)),
+        ]
+
+        for streaming in [false, true] {
+            do {
+                if streaming {
+                    for try await _ in model.sendAgentMessageStreaming(messages: messages, tools: []) {
+                        XCTFail("The oversized stream produced a reply")
+                    }
+                } else { _ = try await model.sendAgentMessage(messages: messages, tools: []) }
+                XCTFail("The current input was accepted after exceeding the relay limit")
+            } catch AIService.AIError.inputTooLarge { }
+        }
         XCTAssertTrue(AccountTestURLProtocol.requests.isEmpty)
     }
 

@@ -41,6 +41,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
     struct Notice {
         let message: String
         var replyID: UUID? = nil
+        var requiresSignIn = false
+        var allowsRetry = true
     }
     private var storedPeople: [CompanionHomePerson] = []
     var people: [CompanionHomePerson] {
@@ -1568,8 +1570,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
             } else {
                 result = nil
                 if errorMessage == nil {
-                    notice = Notice(message: NSLocalizedString("companion.response_failed",
-                        value: "这次没有完成，原话已保留，可以重试。", comment: "Continuous travel companion"), replyID: id)
+                    notice = replyFailureNotice(error, id: id)
                 }
             }
         }
@@ -1589,6 +1590,23 @@ final class CompanionHomeStore: AgentExecutionJournal {
         let waiting = result?.nearbyRequestState?.isPending == true
         activity = responded && saved ? (waiting ? .idle : .completed(id)) : .failed(id)
         if responded && saved && !waiting { recordCompletedTurn(id: id, memoryEpoch: memoryEpoch) }
+    }
+
+    private func replyFailureNotice(_ error: Error, id: UUID) -> Notice {
+        switch error {
+        case AIService.AIError.authenticationRequired:
+            return Notice(message: NSLocalizedString("companion.reply.signInRequired", value: "登录后就能继续，消息已保存。", comment: "Agent reply failure"),
+                          replyID: id, requiresSignIn: true, allowsRetry: false)
+        case AIService.AIError.inputTooLarge:
+            return Notice(message: NSLocalizedString("ai.error.inputTooLarge", value: "这条消息太长，请缩短后再发送。", comment: "Agent reply failure"),
+                          replyID: id, allowsRetry: false)
+        case AIService.AIError.requestFailed(status: 429, body: _):
+            return Notice(message: NSLocalizedString("companion.reply.rateLimited", value: "请求太频繁，请稍后重试。", comment: "Agent reply failure"), replyID: id)
+        case let network as URLError where network.code == .notConnectedToInternet || network.code == .networkConnectionLost:
+            return Notice(message: NSLocalizedString("companion.reply.offline", value: "网络已断开，连接后可以重试。", comment: "Agent reply failure"), replyID: id)
+        default:
+            return Notice(message: NSLocalizedString("companion.response_failed", value: "这次没有完成，原话已保留，可以重试。", comment: "Agent reply failure"), replyID: id)
+        }
     }
 
     private func applyResponse(_ result: CompanionHomeAgentResult, to id: UUID, inputIndex: Int) {

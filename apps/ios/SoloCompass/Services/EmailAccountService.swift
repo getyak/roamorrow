@@ -23,8 +23,10 @@ final class EmailAccountService {
 
     enum Failure: Error, LocalizedError {
         case invalidEmail, invalidCode, unavailable, rejected, unverified, network, storage, providerUnavailable
+        case reauthenticationRequired
         var errorDescription: String? {
-            accountText("account.error.\(self)")
+            if case .reauthenticationRequired = self { return accountText("account.signInTitle") }
+            return accountText("account.error.\(self)")
         }
     }
 
@@ -37,7 +39,9 @@ final class EmailAccountService {
     /// Advances when a login starts a new account session or the session is cleared.
     private(set) var identityGeneration: UInt64 = 0
     @ObservationIgnored private var tokenRefresh: (id: UUID, task: Task<String, Error>)?
+    private var rejectedFirstPartyToken: String?
     private let transport: URLSession
+    private let firstPartyAuth: Bool
     private let config: (() -> (url: URL, anonKey: String)?)
     private let readSession: () -> SupabaseClient.Session?
     private let saveSession: (SupabaseClient.Session) -> Bool
@@ -46,6 +50,7 @@ final class EmailAccountService {
 
     init(
         transport: URLSession = AccountHTTP.transport(),
+        firstPartyAuth: Bool = Secrets.usesFirstPartyAccountAuth,
         config: @escaping () -> (url: URL, anonKey: String)? = { Secrets.resolvedAccountAuthConfig() },
         readSession: @escaping () -> SupabaseClient.Session? = { EmailAccountService.storedSession() },
         saveSession: @escaping (SupabaseClient.Session) -> Bool = { EmailAccountService.storeSession($0) },
@@ -54,6 +59,7 @@ final class EmailAccountService {
         saveIdentity: ((Identity?) -> Bool)? = nil
     ) {
         self.transport = transport
+        self.firstPartyAuth = firstPartyAuth
         self.config = config
         self.readSession = readSession
         self.saveSession = saveSession
@@ -179,7 +185,7 @@ final class EmailAccountService {
     }
 
     func firstPartyAppleAvailable() async -> Bool {
-        guard Secrets.usesFirstPartyAccountAuth, let config = config() else { return false }
+        guard firstPartyAuth, let config = config() else { return false }
         let url = config.url.appendingPathComponent("auth/v1/settings")
         guard let data = try? await send(URLRequest(url: url, timeoutInterval: 8)),
               let settings = try? JSONDecoder().decode(SocialSettings.self, from: data) else { return false }
@@ -189,7 +195,7 @@ final class EmailAccountService {
     func signInWithNativeApple(reauthenticate: Bool, prepareNewAccount: PrepareNewAccount? = nil,
                                authorize: @MainActor (String) async throws -> String) async throws {
         let existingIdentity = identity
-        guard Secrets.usesFirstPartyAccountAuth, !isWorking,
+        guard firstPartyAuth, !isWorking,
               reauthenticate == (existingIdentity != nil) else { throw Failure.rejected }
         isWorking = true
         defer { isWorking = false }
@@ -217,26 +223,36 @@ final class EmailAccountService {
     }
 
     var needsFirstPartyReauthentication: Bool {
-        guard Secrets.usesFirstPartyAccountAuth, identity != nil else { return false }
-        return readSession()?.accessToken.hasPrefix("rm_account_access_") != true
+        guard firstPartyAuth, let identity else { return false }
+        guard let session = readSession(), session.userId == identity.userID,
+              session.accessToken.hasPrefix("rm_account_access_") else { return true }
+        return rejectedFirstPartyToken == session.accessToken
+    }
+
+    /// A delayed relay rejection must never invalidate a replacement session.
+    @discardableResult
+    func rejectFirstPartySession(accessToken: String, expectedIdentityGeneration: UInt64) async throws -> Bool {
+        // A concurrent refresh may have rotated the bearer while the relay was in flight.
+        if let tokenRefresh { _ = try? await tokenRefresh.task.value }
+        try Task.checkCancellation()
+        guard firstPartyAuth, identityGeneration == expectedIdentityGeneration,
+              let identity, let session = readSession(), session.userId == identity.userID,
+              session.accessToken == accessToken, accessToken.hasPrefix("rm_account_access_") else { return false }
+        rejectedFirstPartyToken = accessToken
+        return true
     }
 
     /// Refreshes only the same verified account. A different cached user cannot inherit it.
     func accessToken() async throws -> String {
-        guard let identity, let session = readSession(), session.userId == identity.userID else {
-            throw Failure.rejected
-        }
-        // A hosted session preserves the local owner's partition after upgrade.
-        // The same owner must authenticate on the first-party server for a new bearer.
-        if needsFirstPartyReauthentication {
-            throw Failure.rejected
+        guard let identity, let session = readSession(), session.userId == identity.userID,
+              !needsFirstPartyReauthentication else {
+            throw firstPartyAuth ? Failure.reauthenticationRequired : Failure.rejected
         }
         if session.expiresAt.timeIntervalSinceNow > 60 { return session.accessToken }
         try Task.checkCancellation()
-        guard !isWorking else { throw Failure.rejected }
+        guard !isWorking else { throw Failure.unavailable }
 
-        // Supabase rotates the refresh token. Footprints, profile and Agent
-        // requests may all arrive together when a restored window becomes active.
+        // Profile, Agent and Footprints can share one rotating refresh.
         let pending: (id: UUID, task: Task<String, Error>)
         if let tokenRefresh {
             pending = tokenRefresh
@@ -246,9 +262,11 @@ final class EmailAccountService {
             pending = (id, task)
             tokenRefresh = pending
         }
+        let expectedIdentityGeneration = identityGeneration
         let token = try await pending.task.value
         try Task.checkCancellation()
-        guard self.identity == identity, readSession()?.accessToken == token else { throw Failure.rejected }
+        guard identityGeneration == expectedIdentityGeneration, self.identity == identity,
+              readSession()?.accessToken == token else { throw CancellationError() }
         return token
     }
 
@@ -256,11 +274,19 @@ final class EmailAccountService {
         defer { if tokenRefresh?.id == requestID { tokenRefresh = nil } }
         try Task.checkCancellation()
         let generation = generation
-        let data = try await request(path: "token", query: "refresh_token", body: ["refresh_token": session.refreshToken])
+        let data: Data
+        do {
+            data = try await request(path: "token", query: "refresh_token", body: ["refresh_token": session.refreshToken])
+        } catch Failure.reauthenticationRequired {
+            guard self.generation == generation, self.identity == identity,
+                  readSession()?.accessToken == session.accessToken else { throw CancellationError() }
+            rejectedFirstPartyToken = session.accessToken
+            throw Failure.reauthenticationRequired
+        }
         guard self.generation == generation, self.identity == identity,
-              !isWorking, readSession()?.userId == identity.userID else { throw Failure.rejected }
+              !isWorking, readSession()?.accessToken == session.accessToken else { throw CancellationError() }
         try adopt(data, expectedEmail: identity.email, expectedUserID: identity.userID, isRefresh: true)
-        guard let refreshed = readSession(), refreshed.userId == identity.userID else { throw Failure.rejected }
+        guard let refreshed = readSession(), refreshed.userId == identity.userID else { throw Failure.storage }
         return refreshed.accessToken
     }
 
@@ -268,13 +294,16 @@ final class EmailAccountService {
     func signOut() async {
         // A legacy credential may keep the local account partition visible
         // during migration but cannot authorize requests to the new origin.
-        let canRevokeSession = !Secrets.usesFirstPartyAccountAuth || (identity != nil && !needsFirstPartyReauthentication)
-        let token = canRevokeSession ? readSession()?.accessToken : nil
+        let session = readSession()
+        let canRevokeSession = !firstPartyAuth || (session?.userId == identity?.userID
+            && session?.accessToken.hasPrefix("rm_account_access_") == true)
+        let token = canRevokeSession ? session?.accessToken : nil
         let signedOutUser = identity?.userID
         tokenRefresh?.task.cancel()
         tokenRefresh = nil
         generation &+= 1
         clearSession()
+        rejectedFirstPartyToken = nil
         identity = nil
         identityGeneration &+= 1
         codeSentTo = nil
@@ -311,19 +340,27 @@ final class EmailAccountService {
               expectedEmail == nil || confirmedEmail == expectedEmail,
               expectedUserID == nil || response.user.id == expectedUserID,
               !response.access_token.isEmpty, !response.refresh_token.isEmpty,
+              !firstPartyAuth || (response.access_token.hasPrefix("rm_account_access_")
+                  && response.refresh_token.hasPrefix("rm_account_refresh_")),
               (1...604_800).contains(response.expires_in) else { throw Failure.unverified }
         let newIdentity = Identity(userID: response.user.id, email: confirmedEmail)
         let session = SupabaseClient.Session(userId: response.user.id, accessToken: response.access_token,
             refreshToken: response.refresh_token, expiresAt: Date().addingTimeInterval(Double(response.expires_in)))
         // Finish preparing the verified owner before its session can be restored or observed.
-        if expectedUserID == nil { try prepareNewAccount?(newIdentity.userID) }
-        guard saveSession(session), saveIdentity(newIdentity) else {
-            clearSession()
-            identity = nil
-            identityGeneration &+= 1
-            _ = saveIdentity(nil)
-            throw Failure.storage
+        if expectedUserID == nil {
+            try prepareNewAccount?(newIdentity.userID)
+            guard saveSession(session), saveIdentity(newIdentity) else {
+                clearSession()
+                identity = nil
+                identityGeneration &+= 1
+                _ = saveIdentity(nil)
+                throw Failure.storage
+            }
+        } else {
+            // Refresh and reauthentication already proved this exact owner.
+            guard saveSession(session) else { throw Failure.storage }
         }
+        rejectedFirstPartyToken = nil
         identity = newIdentity
         if !isRefresh { identityGeneration &+= 1 }
         generation &+= 1
@@ -341,10 +378,10 @@ final class EmailAccountService {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        return try await send(request)
+        return try await send(request, firstPartyRefresh: firstPartyAuth && query == "refresh_token")
     }
 
-    private func send(_ request: URLRequest) async throws -> Data {
+    private func send(_ request: URLRequest, firstPartyRefresh: Bool = false) async throws -> Data {
         let data: Data
         let response: URLResponse
         do { (data, response) = try await transport.data(for: request) }
@@ -352,6 +389,7 @@ final class EmailAccountService {
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else { throw Failure.network }
         guard (200..<300).contains(http.statusCode) else {
+            if http.statusCode == 401 && firstPartyRefresh { throw Failure.reauthenticationRequired }
             if http.statusCode == 429 || http.statusCode >= 500 { throw Failure.unavailable }
             throw Failure.rejected
         }

@@ -340,19 +340,6 @@
 "onboarding.style.skip" = "稍后决定";
 
 /* Onboarding cohort step (Nomad OS B1-e) — 换城频率 */
-"onboarding.cohort.title" = "你多久换一座城？";
-"onboarding.cohort.subtitle" = "一年大概在几座城市住下来。它会调校你的签证与天数提醒。";
-"onboarding.cohort.cta" = "就是我";
-"onboarding.cohort.skip" = "暂时跳过";
-"onboarding.cohort.settled.title" = "定居旅行";
-"onboarding.cohort.settled.desc" = "一年 1–2 座城";
-"onboarding.cohort.slow.title" = "慢游";
-"onboarding.cohort.slow.desc" = "一年 3–5 座城";
-"onboarding.cohort.active.title" = "活跃游民";
-"onboarding.cohort.active.desc" = "一年 6–11 座城";
-"onboarding.cohort.frequent.title" = "常在路上";
-"onboarding.cohort.frequent.desc" = "一年 12 座城以上";
-"onboarding.cohort.unset.title" = "未设置";
 
 "onboarding.skip" = "跳过";
 
@@ -2263,8 +2250,6 @@
 "dev.flag.companionLayer.subtitle" = "地图内的附近在场单元开关。";
 "dev.flag.cityOS.title" = "城市 OS";
 "dev.flag.cityOS.subtitle" = "落地包、在地活动、合规横幅与城市模式。";
-"dev.flag.todayHome.title" = "Today 首页";
-"dev.flag.todayHome.subtitle" = "全新 Today 首页流，地图降级为上拉图层。";
 
 /* City OS v2: visa-expiry local reminder (PRD §5.2) */
 "cityos.visa.reminder.title" = "签证提醒";
@@ -2433,35 +2418,15 @@
 "settings.theme.obsidian" = "曜石黑";
 
 /* Nomad OS B1 — Today 首页容器 (nomad-os-b1-today-home-20260719) */
-"today.scaffold.placeholder" = "你的一天、你的城市、你的账本——即将在这里呈现。";
-"today.map.open" = "打开地图";
-"today.map.backToToday" = "返回 Today";
 
 /* B1-c — 今日三件事 */
-"today.threeThings.empty" = "这里还没有可呈现的内容——打开地图探索一下来填满它。";
-"today.card.work.eyebrow" = "今日办公";
-"today.card.now.eyebrow" = "此刻最值得";
-"today.card.tonight.eyebrow" = "今晚";
 
 /* B1-f — 一次性「新家」横幅 */
-"today.newHome.title" = "你的地图有了新家";
-"today.newHome.subtitle" = "随时下拉即可回到地图。";
-"today.newHome.dismiss" = "知道了";
 
 /* Nomad OS B1-b — Today 状态头 */
-"today.header.noCity" = "选择城市";
-"today.header.dayInCity" = "在城第 %d 天";
-"today.header.firstDay" = "刚抵达";
-"today.header.visaRemaining" = "签证剩 %d 天";
 "today.header.setEntryDate" = "填入境日";
 
 /* Nomad OS B1-d — Today 谁在附近 + 封存回执 */
-"today.nearby.count" = "%d 位游民在附近";
-"today.nearby.beFirst" = "这座城还没有游民 · 成为第一个";
-"today.seal.yesterdayTitle" = "昨天你封存了一个瞬间";
-"today.seal.type.photo" = "一张照片，等待重现";
-"today.seal.type.voice" = "一段语音，等待重现";
-"today.seal.type.text" = "一段文字，等待重现";
 
 /* 本地化门禁修复 + 仪式感页面 */
 "agent.step.clarify" = "正在确认你的需要";
@@ -2747,13 +2712,9 @@
 
 "today.entry.personalCountdown" = "个人停留倒计时";
 
-"today.receipt.saved" = "封存日期";
 
-"today.receipt.return" = "最早重逢日期";
 
-"today.receipt.explanation" = "这一刻仍在封存中。到上述日期后，回到原地点附近，它才会再次浮现。";
 
-"today.receipt.title" = "封存回执";
 
 "cityos.kit.link.failed" = "未能打开 %@。请确认已安装对应应用，再试一次。";
 
@@ -2816,84 +2777,7 @@
 "paywall.products.errorTitle" = "方案加载失败";
 
 // Life Studio — local creative space
-"studio.brand" = "小木";
 // Preserve the existing artwork's English brand copy in both localizations.
-"studio.collection_stamp" = "小木 / 私人收藏";
-"studio.collection_tagline" = "把生活，慢慢收好。";
-"studio.headline" = "把喜欢的日常，\n慢慢住进来。";
-"studio.subtitle" = "一杯咖啡、一本书、一片偶然遇见的风景。";
-"studio.account" = "我的与设置";
-"studio.back" = "回到空间";
-"studio.empty.title" = "这里，留给你的生活。";
-"studio.empty.body" = "带回一张照片，放下一件小东西。\n不必完美，也不必一次完成。";
-"studio.sample.action" = "先玩一下示例";
-"studio.sample.title" = "示例 · 一个慢下来的午后";
-"studio.sample.coffee" = "示例咖啡";
-"studio.sample.book" = "日常的\n小小发现";
-"studio.sample.note" = "把今天，\n留一点给自己";
-"studio.untitled" = "我的小小世界";
-"studio.undo" = "撤销上一步";
-"studio.share" = "分享作品";
-"studio.canvas.hint" = "拖动摆放 · 轻点修改";
-"studio.piece.hint" = "轻点编辑；也可拖动摆放";
-"studio.paper.0" = "米白纸面";
-"studio.paper.1" = "苔绿纸面";
-"studio.paper.2" = "陶土纸面";
-"studio.collection" = "收进来的小事";
-"studio.count" = "%d 件";
-"studio.collection.empty" = "下一件，可以来自你今天的生活。";
-"studio.explore" = "出去走走";
-"studio.explore.body" = "打开地图，寻找下一份生活的灵感。";
-"studio.collect" = "收进一点生活";
-"studio.importing" = "正在收进来…";
-"studio.more" = "更多选项";
-"studio.add.photo" = "一张照片 / 一件物品";
-"studio.add.scenery" = "把风景变成背景";
-"studio.add.book" = "放一本自己的书";
-"studio.add.note" = "留一句自己的话";
-"studio.local" = "只读取你选中的照片。这些素材保存在本机，不会自动上传。";
-"studio.done" = "完成";
-"studio.cancel" = "取消";
-"studio.ok" = "知道了";
-"studio.reset" = "清空这个空间";
-"studio.reset.confirm" = "清空所有物件和背景？本次打开期间可以撤销。";
-"studio.book.default" = "我的一本书";
-"studio.note.default" = "今天，想留下……";
-"studio.photo.default" = "今天的小发现";
-"studio.title.placeholder" = "给这个空间取个名字";
-"studio.title.edit" = "空间的名字";
-"studio.export.signature" = "小木 · 把日常，住成自己的样子";
-"studio.editor.heading" = "让它更像你";
-"studio.editor.story" = "它的故事";
-"studio.editor.title" = "名字 / 文字";
-"studio.editor.detail" = "作者、来源，或想记住的一句话";
-"studio.editor.arrange" = "自由摆放";
-"studio.editor.size" = "大小";
-"studio.editor.angle" = "角度";
-"studio.editor.horizontal" = "水平位置";
-"studio.editor.vertical" = "垂直位置";
-"studio.editor.cover" = "书的颜色";
-"studio.cover.green" = "苔绿";
-"studio.cover.clay" = "陶土";
-"studio.cover.blue" = "雾蓝";
-"studio.editor.original" = "恢复完整照片";
-"studio.editor.extract" = "提取照片里的物件";
-"studio.editor.extract.body" = "使用 iPhone 本机识别。复杂背景可能无法提取；原图始终保留。";
-"studio.editor.front" = "移到最上层";
-"studio.editor.delete" = "移出这个空间";
-"studio.editor.undo.body" = "返回空间后可撤销最近的修改。";
-"studio.error.title" = "这一步还没完成";
-"studio.error.load" = "暂时无法读取保存的空间。原文件已保留，请稍后重试。";
-"studio.error.save" = "保存未成功，这次修改还没有生效。请检查设备空间后重试。";
-"studio.error.import" = "这张照片暂时无法读取，请重新选择。";
-"studio.error.export" = "作品暂时无法导出，请重试。";
-"studio.error.extract" = "暂时无法分离这张照片的主体。可以继续使用完整照片，原图没有改变。";
-"studio.preview.map" = "地图 · 请在完整 App 中体验";
-"studio.preview.account" = "我的 · 请在完整 App 中体验";
-"studio.preview.boundary" = "这是使用真实编辑器的离线预览。地图和账户服务保留在完整的小木 App 中。";
-"studio.welcome.title" = "把日常，\n住成自己的样子。";
-"studio.welcome.body" = "拍到的咖啡、读过的书、想留下的一句话。\n收进来，随你摆放。\n没有关卡，也没有标准答案。";
-"studio.welcome.begin" = "开始我的小小世界";
 
 /* Continuous companion */
 "companion.place.directions" = "步行导航";
@@ -2970,6 +2854,11 @@
 "companion.nearby.locationDenied" = "定位未开启，仍可移动地图查看。可在系统设置中更改权限。";
 "companion.service_unavailable" = "暂时无法回应，原话已保留，可以稍后重试。";
 "companion.response_failed" = "这次没有完成，原话已保留，可以重试。";
+"companion.reply.signInRequired" = "登录后就能继续，消息已保存。";
+"companion.reply.guestSignIn" = "登录后可以提问。这条消息保留在访客记录里。";
+"ai.error.inputTooLarge" = "这条消息太长，请缩短后再发送。";
+"companion.reply.rateLimited" = "请求太频繁，请稍后重试。";
+"companion.reply.offline" = "网络已断开，连接后可以重试。";
 "companion.storage_recovery" = "旧记录暂时无法读取，原文件已保留。新内容将另行保存。";
 "companion.storage_failed" = "暂时无法保存到本机，请保留当前页面后重试。";
 "companion.clear_failed" = "本机记录未能全部清除，请稍后重试。";

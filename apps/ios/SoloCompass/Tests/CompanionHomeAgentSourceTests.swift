@@ -6,6 +6,29 @@ import SwiftData
 
 @MainActor
 final class CompanionHomeAgentSourceTests: XCTestCase {
+    func testModelHistorySkipsIncompleteOlderTurnsButKeepsTheRetriedEntry() async throws {
+        let fixture = EvaluationFixture()
+        defer { fixture.cleanUp() }
+        let memory = DeviceAgentMemoryStore(url: fixture.url.deletingLastPathComponent().appendingPathComponent("memory.json"))
+        fixture.agent.memory = memory
+        let epoch = memory.context(for: fixture.store.agentSession).epoch
+        let completed = CompanionHomeEntry(role: .user, text: "Earlier completed question", status: .delivered, memoryEpoch: epoch)
+        let failed = CompanionHomeEntry(role: .user, text: "Earlier failed question", status: .failed, memoryEpoch: epoch)
+        let pending = CompanionHomeEntry(role: .user, text: "Earlier queued question", status: .queued, memoryEpoch: epoch)
+        let retry = CompanionHomeEntry(role: .user, text: "Please continue this discussion", status: .failed, memoryEpoch: epoch)
+        var captured: [UUID] = []
+        fixture.agent.messageSender = { messages, _ in
+            captured = messages.filter { $0.role != .system }.map(\.id)
+            return .init(content: "Continuing our conversation.", toolCalls: [])
+        }
+        let completedReply = CompanionHomeEntry(role: .companion, text: "Earlier answer", status: .delivered, replyToID: completed.id)
+        let failedReply = CompanionHomeEntry(role: .companion, text: "Incomplete answer", status: .delivered, replyToID: failed.id)
+
+        _ = try await fixture.agent.respond(to: [completed, completedReply, failed, failedReply, pending, retry])
+
+        XCTAssertEqual(captured, [completed.id, completedReply.id, retry.id])
+    }
+
     func testNearbyCardShowsCandidatesBeforeRoutingAndRecalculatesInPlace() async throws {
         let fixture = EvaluationFixture()
         defer { fixture.cleanUp() }

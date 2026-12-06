@@ -34,12 +34,8 @@ public final class ExperienceDetailViewModel {
         subscriptionService?.entitlement.isActive ?? true
     }
 
-    /// US-004: gate for the "Ask Solo about this" button. Mirrors the "+" plus
-    /// button gate — hidden iff the user is not on the Pro tier AND no local
-    /// DeepSeek key is configured. Either Pro entitlement (Edge-routed) OR a
-    /// local key is enough to keep the button visible.
     public var canAskSolo: Bool {
-        aiService.isProTier || !Secrets.resolvedDeepSeekApiKey.isEmpty
+        Secrets.usesFirstPartyAccountAuth || aiService.isProTier || !Secrets.resolvedDeepSeekApiKey.isEmpty
     }
 
     public init(

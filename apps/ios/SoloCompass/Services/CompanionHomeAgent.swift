@@ -305,9 +305,12 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         }
         let footprintIntent = input.flatMap(Self.footprintDayIntent)
         let privateReplyIDs = Set(entries.filter { $0.containsPrivateFootprints == true }.map(\.id))
+        let incompleteTurnIDs = Set(entries.lazy.filter { $0.role == .user && $0.status != .delivered }.map(\.id))
         let entries = entries.compactMap { entry -> CompanionHomeEntry? in
+            let repliesToIncompleteTurn = entry.replyToID.map(incompleteTurnIDs.contains) == true
             guard !privateReplyIDs.contains(entry.id),
-                  entry.id == input?.id || (memoryContext.isAvailable && entry.createdAt > cutoff) else { return nil }
+                  entry.id == input?.id || (entry.status == .delivered && !repliesToIncompleteTurn
+                    && memoryContext.isAvailable && entry.createdAt > cutoff) else { return nil }
             guard let quote = entry.quotedMessage, privateReplyIDs.contains(quote.entryID) else { return entry }
             var filtered = entry
             filtered.quotedMessage?.text = ""
@@ -495,7 +498,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         \(areaDirections)
         """
         // Bound transport context, never mutate or compact persisted history.
-        for entry in entries.suffix(20) where entry.role == .user || entry.status == .delivered {
+        for entry in entries.suffix(20) {
             if entry.id == currentUserID {
                 messages.append(.init(role: .system, content: currentAreaFact))
             }

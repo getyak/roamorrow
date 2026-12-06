@@ -12,7 +12,6 @@ final class V4NavigationUITests: XCTestCase {
         continueAfterFailure = false
         app = XCUIApplication(bundleIdentifier: ProcessInfo.processInfo.environment["COMPANION_UI_APP_ID"] ?? "com.solocompass.app")
         app.launchArguments = ["-devSkipOnboarding", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
-        app.launchEnvironment["FF_CONTINUOUS_COMPANION"] = "1"
         launchHome()
         originalDraft = draft.value as? String ?? ""
         if originalDraft == draft.placeholderValue { originalDraft = "" }
@@ -88,7 +87,8 @@ final class V4NavigationUITests: XCTestCase {
 
     func testTestFlightUpdateAppearsOnlyWhenAvailable() {
         app.terminate()
-        app.launchEnvironment.removeValue(forKey: "FF_CONTINUOUS_COMPANION")
+        app.launchEnvironment["FF_CONTINUOUS_COMPANION"] = "0"
+        app.launchEnvironment["FF_LIFE_STUDIO"] = "1"
         let baseArguments = app.launchArguments
         let update = app.buttons["app.testFlightUpdate"]
         app.launchArguments = baseArguments + ["-testflightUpdateFixture", "current"]
@@ -326,7 +326,6 @@ final class DesktopWorkspaceUITests: XCTestCase {
 
         let app = XCUIApplication()
         app.launchArguments = ["-devSkipOnboarding", "-devDesktopWorkspace", "-AppleLanguages", "(en)"]
-        app.launchEnvironment["FF_CONTINUOUS_COMPANION"] = "1"
         app.launch()
 
         let footprints = app.navigationBars["Footprints"]
