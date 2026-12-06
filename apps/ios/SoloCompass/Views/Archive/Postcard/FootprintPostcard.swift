@@ -13,9 +13,8 @@ struct FootprintPostcard: View {
 
     static let size = CGSize(width: 360, height: 450)
 
-    // roughMaps Paper cut-outs, MIT (see Resources/Postcard/roughMaps-LICENSE.txt).
-    static let paper = Color(red: 244.0 / 255, green: 236.0 / 255, blue: 216.0 / 255)
-    static let ink = Color(red: 31.0 / 255, green: 42.0 / 255, blue: 68.0 / 255)
+    static let paper = FootprintPaperMap.paper
+    static let ink = FootprintPaperMap.ink
     fileprivate static let blue = Color(red: 47.0 / 255, green: 111.0 / 255, blue: 181.0 / 255)
     fileprivate static let coral = Color(red: 232.0 / 255, green: 85.0 / 255, blue: 45.0 / 255)
     fileprivate static let mustard = Color(red: 242.0 / 255, green: 182.0 / 255, blue: 50.0 / 255)
@@ -238,6 +237,9 @@ private struct FootprintPostcardMap: View {
 
 /// A paper-chart backdrop. These waves are decorative and contain no location data.
 enum FootprintPaperMap {
+    // roughMaps Paper cut-outs, MIT (see Resources/Postcard/roughMaps-LICENSE.txt).
+    static let paper = Color(red: 244.0 / 255, green: 236.0 / 255, blue: 216.0 / 255)
+    static let ink = Color(red: 31.0 / 255, green: 42.0 / 255, blue: 68.0 / 255)
     static let sea = Color(red: 0.07, green: 0.23, blue: 0.25)
     static let mint = Color(red: 0.57, green: 0.87, blue: 0.82)
     static let clay = Color(red: 0.99, green: 0.65, blue: 0.43)
@@ -245,8 +247,8 @@ enum FootprintPaperMap {
 
     static func drawField(in context: GraphicsContext, size: CGSize, dark: Bool) {
         let rect = CGRect(origin: .zero, size: size)
-        context.fill(Path(rect), with: .color(dark ? sea : FootprintPostcard.paper))
-        let ink = dark ? mint : FootprintPostcard.ink
+        context.fill(Path(rect), with: .color(dark ? sea : paper))
+        let ink = dark ? mint : Self.ink
         var waves = Path()
         for row in stride(from: -30.0, through: size.height + 35, by: 12) {
             for x in stride(from: 0.0, through: size.width + 12, by: 12) {
