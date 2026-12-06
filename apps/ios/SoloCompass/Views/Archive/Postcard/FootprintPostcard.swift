@@ -143,13 +143,8 @@ private struct FootprintPostcardMap: View {
     var body: some View {
         Canvas { context, size in
             let rect = CGRect(origin: .zero, size: size)
-            context.fill(Path(rect), with: .color(FootprintPostcard.paper))
-            for row in stride(from: 11.0, to: size.height, by: 12) {
-                for column in stride(from: 11.0, to: size.width, by: 12) {
-                    let dot = CGRect(x: column, y: row, width: 1.15, height: 1.15)
-                    context.fill(Path(ellipseIn: dot), with: .color(FootprintPostcard.ink.opacity(0.14)))
-                }
-            }
+            let darkField = basemap.isEmpty
+            FootprintPaperMap.drawField(in: context, size: size, dark: darkField)
             guard let viewport = content.viewport else { return }
             var clipped = context
             clipped.clip(to: Path(rect))
@@ -159,15 +154,18 @@ private struct FootprintPostcardMap: View {
                 guard points.count > 1 else { continue }
                 var path = Path()
                 path.addLines(points)
-                let ink = FootprintPostcard.ink
-                clipped.stroke(path, with: .color(FootprintPostcard.paper), style: .init(lineWidth: 7, lineCap: .round, lineJoin: .round))
-                clipped.stroke(path, with: .color(ink), style: .init(lineWidth: 3.5, lineCap: .round, lineJoin: .round))
+                let outline = darkField ? FootprintPaperMap.sea : FootprintPostcard.paper
+                let routeInk = darkField ? FootprintPaperMap.mint : FootprintPostcard.ink
+                clipped.stroke(path, with: .color(outline), style: .init(lineWidth: 6, lineCap: .round, lineJoin: .round))
+                clipped.stroke(path, with: .color(routeInk), style: .init(lineWidth: 2.75, lineCap: .round, lineJoin: .round))
             }
-            drawStops(in: clipped, viewport: viewport, size: size)
+            drawStops(in: clipped, viewport: viewport, size: size, dark: darkField)
         }
     }
 
-    private func drawStops(in context: GraphicsContext, viewport: FootprintPostcardViewport, size: CGSize) {
+    private func drawStops(in context: GraphicsContext, viewport: FootprintPostcardViewport, size: CGSize, dark: Bool) {
+        let surface = dark ? FootprintPaperMap.sea : FootprintPostcard.paper
+        let marker = dark ? FootprintPostcard.paper : FootprintPostcard.ink
         var occupied: [CGRect] = []
         for (offset, entry) in content.stops.prefix(3).enumerated() {
             guard let coordinate = entry.coordinate else { continue }
@@ -181,11 +179,11 @@ private struct FootprintPostcardMap: View {
             var leader = Path()
             leader.move(to: point)
             leader.addLine(to: center)
-            context.stroke(leader, with: .color(FootprintPostcard.ink), lineWidth: 1.5)
-            context.fill(Path(ellipseIn: badge.insetBy(dx: -2, dy: -2)), with: .color(FootprintPostcard.paper))
-            context.fill(Path(ellipseIn: badge), with: .color(FootprintPostcard.ink))
+            context.stroke(leader, with: .color(marker), lineWidth: 1.25)
+            context.fill(Path(ellipseIn: badge.insetBy(dx: -2, dy: -2)), with: .color(surface))
+            context.fill(Path(ellipseIn: badge), with: .color(marker))
             let number = Text(verbatim: "\(offset + 1)").font(.system(size: 10, weight: .bold, design: .monospaced))
-            context.draw(number.foregroundColor(FootprintPostcard.paper), at: center)
+            context.draw(number.foregroundColor(surface), at: center)
         }
     }
 
@@ -235,5 +233,37 @@ private struct FootprintPostcardMap: View {
             shape.closeSubpath()
             cutouts.fill(shape, with: .color(colors[seed % colors.count].opacity(0.57)))
         }
+    }
+}
+
+/// A paper-chart backdrop. These waves are decorative and contain no location data.
+enum FootprintPaperMap {
+    static let sea = Color(red: 0.07, green: 0.23, blue: 0.25)
+    static let mint = Color(red: 0.57, green: 0.87, blue: 0.82)
+    static let clay = Color(red: 0.99, green: 0.65, blue: 0.43)
+    static let gold = Color(red: 0.99, green: 0.82, blue: 0.54)
+
+    static func drawField(in context: GraphicsContext, size: CGSize, dark: Bool) {
+        let rect = CGRect(origin: .zero, size: size)
+        context.fill(Path(rect), with: .color(dark ? sea : FootprintPostcard.paper))
+        let ink = dark ? mint : FootprintPostcard.ink
+        var waves = Path()
+        for row in stride(from: -30.0, through: size.height + 35, by: 12) {
+            for x in stride(from: 0.0, through: size.width + 12, by: 12) {
+                let y = row + 16 * sin(x / 53 + row / 97) + 9 * cos(x / 82 - row / 45) + x * 0.08
+                if x == 0 { waves.move(to: CGPoint(x: x, y: y)) }
+                else { waves.addLine(to: CGPoint(x: x, y: y)) }
+            }
+        }
+        var clipped = context
+        clipped.clip(to: Path(rect))
+        clipped.stroke(waves, with: .color(ink.opacity(dark ? 0.19 : 0.10)), lineWidth: 0.62)
+        var grid = Path()
+        for row in stride(from: 9.0, to: size.height, by: 18) {
+            for column in stride(from: 9.0, to: size.width, by: 18) {
+                grid.addEllipse(in: CGRect(x: column, y: row, width: 0.8, height: 0.8))
+            }
+        }
+        clipped.fill(grid, with: .color(ink.opacity(0.32)))
     }
 }
