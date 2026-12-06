@@ -37,7 +37,7 @@ struct CompanionConversation: View {
     var body: some View {
         let projection = store.timelineProjection
         let inlineNoticeID = replyNoticeID(in: projection)
-        return Group {
+        return ZStack(alignment: .bottom) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     if !store.activeCommitments.isEmpty {
@@ -200,12 +200,12 @@ struct CompanionConversation: View {
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { notification in restoreAfterKeyboardLayout(source: "did-hide", notification: notification) }
             .modifier(CompanionScrollExecution(scrolling: scrolling,
                 isActive: isActive, reduceMotion: reduceMotion, trace: traceScroll))
-            .overlay(alignment: .bottom) {
-                CompanionScrollLatestControl(scrolling: scrolling, isActive: isActive) {
-                    scrolling.revealLatest()
-                    requestLatest(force: true)
-                    saveReading()
-                }
+            // A sibling keeps the control's accessibility frame separate
+            // from the scroll view when returning from the map.
+            CompanionScrollLatestControl(scrolling: scrolling, isActive: isActive) {
+                scrolling.revealLatest()
+                requestLatest(force: true)
+                saveReading()
             }
         }
     }
@@ -372,8 +372,12 @@ private struct CompanionScrollLatestControl: View {
                     : companionText("companion.scroll.latest", "回到最新"), systemImage: "arrow.down")
                     .font(.subheadline.weight(.medium)).padding(.horizontal, 16).frame(minHeight: 44)
                     .background(.regularMaterial, in: Capsule())
-            }.padding(.bottom, 8)
-                .accessibilityIdentifier("companion.stream.latest")
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .accessibilityIdentifier("companion.stream.latest")
+            .padding(.bottom, 8)
         }
     }
 }

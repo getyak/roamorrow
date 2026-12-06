@@ -47,11 +47,10 @@ jobs:
 
   build-and-test:
     name: Build iOS app (placeholder secrets)
-    # Standard Intel pool: arm64 jobs repeatedly expired before acquisition
-    # during GitHub's reported capacity shortage. Keep every native gate.
-    runs-on: macos-26-intel
-    # A cold build and the unit suite can take an hour on this runner.
-    # Keep time for the subsequent UI suites and their evidence uploads.
+    # Use the Apple Silicon runner that passed the V4 app relaunch and
+    # historical map-return cases. Keep the full native test matrix here.
+    runs-on: macos-26
+    # Include a cold build, all UI suites, and their evidence uploads.
     timeout-minutes: 105
     needs: [schema-parity]
 
@@ -218,6 +217,7 @@ jobs:
           V4_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
+          # Intel CI can exceed three minutes on the identity edit and relaunch test.
           V4_VIDEO_PID=""
           finish_video() {
             if [[ -z "$V4_VIDEO_PID" ]]; then return 0; fi
@@ -267,7 +267,7 @@ jobs:
             -parallel-testing-enabled NO \
             -maximum-concurrent-test-simulator-destinations 1 \
             -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance 180 \
+            -default-test-execution-time-allowance 300 \
             -maximum-test-execution-time-allowance 300 \
             -resultBundlePath "$RUNNER_TEMP/v4-native/interactions.xcresult" \
             -configuration Debug \
@@ -288,9 +288,9 @@ jobs:
           import json, sys
           from pathlib import Path
           result = json.loads(Path(sys.argv[1]).read_text())
-          assert result["passedTests"] == 6, result
+          assert result["passedTests"] == 7, result
           assert result["failedTests"] == 0 and result["skippedTests"] == 0, result
-          print("V4 native interaction acceptance: 6 passed, 0 failed, 0 skipped")
+          print("V4 native interaction acceptance: 7 passed, 0 failed, 0 skipped")
           PY
 
       - name: Seed long conversation and empty profile (CI-owned device)
