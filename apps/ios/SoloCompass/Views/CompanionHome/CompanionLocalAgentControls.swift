@@ -95,7 +95,11 @@ struct CompanionLocalAgentActivity: View {
             } else {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small).accessibilityHidden(true)
-                    if let tool = toolName {
+                    if store.workingProgress == .authorizingLocation {
+                        Text(companionText("companion.nearby.authorizing", "正在等待定位授权…"))
+                    } else if store.workingProgress == .locating {
+                        Text(companionText("companion.location.progress", "正在获取当前位置…"))
+                    } else if let tool = toolName {
                         Text(tool)
                             .accessibilityIdentifier("companion.activity.agent.tool")
                     } else if preview.isEmpty {

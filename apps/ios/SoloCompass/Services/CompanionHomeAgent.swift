@@ -745,6 +745,83 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         return receipt
     }
 
+    struct LocalNearbyScope {
+        let context: String
+        let isCurrent: @MainActor () -> Bool
+        let resolveOrigin: @MainActor () async throws -> LocalNearbyOrigin?
+    }
+
+    struct LocalNearbyOrigin {
+        let snapshot: AgentToolOriginSnapshot
+        let minimumRadius: Int
+        var isApproximate = false
+    }
+
+    enum LocalNearbyPreparation {
+        case waiting(CompanionHomeAgentResult)
+        case ready(LocalNearbyScope)
+    }
+
+    static func isLocalNearbySearch(_ entry: CompanionHomeEntry) -> Bool {
+        if entry.nearbyRequest?.state.isPending == true || explicitlyUsesLocation(entry) { return true }
+        return entry.quotedMessage == nil && frozenSearchCenter(for: entry) == nil
+            && CompanionNearbySearch.requestsCurrentLocation(locationIntentText(entry))
+    }
+
+    func prepareLocalNearbySearch(_ entry: CompanionHomeEntry, consent: Bool,
+                                  isCurrent: @escaping @MainActor () -> Bool) async throws -> LocalNearbyPreparation {
+        let generation = nearbyGeneration
+        func ownsSearch() -> Bool {
+            isCurrent() && scopeIsCurrent() && !Task.isCancelled && generation == nearbyGeneration
+        }
+        guard ownsSearch() else { throw CancellationError() }
+        let request = entry.nearbyRequest
+        if let area = request?.manualArea {
+            onProgress?(.tool("search_places"))
+            let fix = try? await resolveNearbyArea(area)
+            guard ownsSearch() else { throw CancellationError() }
+            guard let fix, fix.isFresh() else {
+                return .waiting(.init(text: NSLocalizedString("companion.nearby.manualUnresolved",
+                    value: "地图没能确认这个地点。可以加上城市名，或输入更具体的地标。", comment: ""), nearbyRequestState: .manual))
+            }
+            return .ready(.init(context: "Search the public area the user chose: \(area). Attribute results to that area.",
+                isCurrent: ownsSearch, resolveOrigin: {
+                    guard ownsSearch() else { return nil }
+                    return .init(snapshot: .init(source: "explicit_coordinates", latitude: fix.latitude, longitude: fix.longitude),
+                                 minimumRadius: 500)
+                }))
+        }
+        if let state = request?.state, state == .manual || state == .denied {
+            return .waiting(.init(text: "", nearbyRequestState: state))
+        }
+        guard consent else {
+            return .waiting(.init(text: "", nearbyRequestState: .consent))
+        }
+        if !nearbyLocationAuthorized() {
+            onProgress?(.authorizingLocation)
+            let status = try await requestNearbyPermission()
+            guard ownsSearch() else { throw CancellationError() }
+            if status == .denied || status == .restricted {
+                return .waiting(.init(text: "", nearbyRequestState: .denied))
+            }
+        }
+        let accuracy = nearbyAccuracyAuthorization()
+        func hasLocationAccess() -> Bool {
+            ownsSearch() && nearbyLocationAuthorized() && nearbyAccuracyAuthorization() == accuracy
+        }
+        guard hasLocationAccess() else { return .waiting(.init(text: "", nearbyRequestState: .needsFix)) }
+        onProgress?(.thinking)
+        return .ready(.init(context: "The user approved using their device location to find nearby places. Respect is_approximate_location in the search result.",
+            isCurrent: hasLocationAccess, resolveOrigin: {
+                guard hasLocationAccess() else { return nil }
+                self.onProgress?(.locating)
+                defer { if ownsSearch() { self.onProgress?(.thinking) } }
+                guard let fix = try await self.acquireNearbyFix(isCurrent: hasLocationAccess), hasLocationAccess(),
+                      let origin = self.toolRouter?.companionForegroundOrigin(fix) else { return nil }
+                return .init(snapshot: origin, minimumRadius: fix.minimumSearchRadius, isApproximate: fix.isApproximate)
+            }))
+    }
+
     private func acquireNearbyFix(isCurrent: () -> Bool) async throws -> CompanionNearbySearch.Fix? {
         guard isCurrent() else { return nil }
         if let fix = currentNearbyFix(), fix.isFresh() { return fix }

@@ -4189,7 +4189,9 @@
 "acp.chat.timeout" = "本机 Agent 回复超时。";
 "acp.chat.empty" = "本机 Agent 返回了空回复。";
 "acp.chat.text_only" = "此 Agent 支持文本消息。附件或研究上下文可用 Roamorrow 发送。";
-"acp.chat.clear_location" = "请清除当前位置标记，或选择 Roamorrow 使用当前位置。";
+"acp.chat.nearby_consent" = "Roamorrow 将用当前位置搜索附近地点，并把这次搜到的地点交给 %@。";
+"acp.chat.nearby_chip" = "使用当前位置查询，所选助手会收到地点结果";
+"acp.chat.nearby_no_result" = "这次没有查到可核实的附近地点。可以换一种问法，或在地图上选个范围。";
 "acp.chat.deny" = "拒绝";
 "acp.chat.allow" = "允许一次";
 "acp.status.disconnected" = "未连接";

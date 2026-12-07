@@ -4178,7 +4178,9 @@
 "acp.chat.timeout" = "The local Agent didn't finish in time.";
 "acp.chat.empty" = "The local Agent returned an empty reply.";
 "acp.chat.text_only" = "Send a text-only message with this Agent, or choose Roamorrow for attachments and research context.";
-"acp.chat.clear_location" = "Clear the current-location chip or choose Roamorrow to use your current location.";
+"acp.chat.nearby_consent" = "Roamorrow will use your location to search nearby and share the place results with %@ for this request.";
+"acp.chat.nearby_chip" = "Search around my location and share place results with the selected Agent";
+"acp.chat.nearby_no_result" = "This search returned no verified nearby places. Try a different query or choose an area on the map.";
 "acp.chat.deny" = "Deny";
 "acp.chat.allow" = "Allow once";
 "acp.status.disconnected" = "Disconnected";

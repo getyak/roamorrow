@@ -131,7 +131,7 @@ final class CompanionLocalACP {
 
     func respond(
         agent: LocalACPAgent, turn: UUID, prompt: String, tools: [[String: Any]],
-        memoryEpoch: Date?, isHistoricalRetry: Bool,
+        memoryEpoch: Date?, isolated: Bool,
         execute: @escaping (LocalACPConversation.MCPCall) async -> (text: String, isError: Bool)
     ) async throws -> String {
         guard let bridge = LocalACPBridgeConfiguration.load(), bridge.agents.contains(agent) else { throw Failure.bridge }
@@ -139,7 +139,7 @@ final class CompanionLocalACP {
         let sortedTools = tools.sorted { ($0["name"] as? String ?? "") < ($1["name"] as? String ?? "") }
         let catalog = try JSONSerialization.data(withJSONObject: sortedTools, options: [.sortedKeys])
         let conversation: LocalACPConversation
-        if !isHistoricalRetry, let existing = sessions[agent], existing.bridge == bridge,
+        if !isolated, let existing = sessions[agent], existing.bridge == bridge,
            existing.catalog == catalog, existing.memoryEpoch == memoryEpoch, existing.conversation.phase == .ready {
             conversation = existing.conversation
         } else {
@@ -158,7 +158,7 @@ final class CompanionLocalACP {
             if activeTurn == turn {
                 if completed {
                     conversation.executeMCP = nil
-                    if usedPrivateTool || isHistoricalRetry {
+                    if usedPrivateTool || isolated {
                         sessions.removeValue(forKey: agent)?.conversation.disconnect()
                     }
                     usedPrivateTool = false

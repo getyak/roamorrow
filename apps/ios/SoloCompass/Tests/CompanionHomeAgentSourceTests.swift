@@ -6,6 +6,63 @@ import SwiftData
 
 @MainActor
 final class CompanionHomeAgentSourceTests: XCTestCase {
+    func testLocalNearbySearchRequiresItsOwnConsentBeforeReadingLocation() async throws {
+        let fixture = EvaluationFixture()
+        defer { fixture.cleanUp() }
+        var reads = 0
+        fixture.agent.currentNearbyFix = {
+            reads += 1
+            return fixture.fix()
+        }
+        let input = CompanionHomeEntry(role: .user, text: "我附近有什么好吃的吗")
+        XCTAssertTrue(CompanionHomeAgent.isLocalNearbySearch(input))
+        let before = try await fixture.agent.prepareLocalNearbySearch(input, consent: false, isCurrent: { true })
+        guard case .waiting(let pending) = before else { return XCTFail("Expected a consent card") }
+        XCTAssertEqual(pending.nearbyRequestState, .consent)
+        XCTAssertEqual(reads, 0)
+
+        let after = try await fixture.agent.prepareLocalNearbySearch(input, consent: true, isCurrent: { true })
+        guard case .ready(let scope) = after else { return XCTFail("Expected a fresh search origin") }
+        XCTAssertEqual(reads, 0, "Acquire the fix when the tool is called")
+        let resolved = try await scope.resolveOrigin()
+        let origin = try XCTUnwrap(resolved?.snapshot)
+        XCTAssertEqual(origin.source, "authorized_location")
+        XCTAssertEqual(origin.latitude, EvaluationFixture.current.latitude)
+        XCTAssertEqual(reads, 1)
+        XCTAssertTrue(scope.isCurrent())
+        fixture.agent.nearbyLocationAuthorized = { false }
+        XCTAssertFalse(scope.isCurrent())
+    }
+
+    func testLocalNearbySearchResolvesManualAreaAfterDenialWithoutReadingDevice() async throws {
+        let fixture = EvaluationFixture()
+        defer { fixture.cleanUp() }
+        fixture.agent.nearbyLocationAuthorized = { false }
+        fixture.agent.requestNearbyPermission = { .denied }
+        fixture.agent.currentNearbyFix = { XCTFail("Manual search must not read the device"); return nil }
+        var input = CompanionHomeEntry(role: .user, text: "我附近有什么好吃的吗")
+        let denied = try await fixture.agent.prepareLocalNearbySearch(input, consent: true, isCurrent: { true })
+        guard case .waiting(let result) = denied else { return XCTFail("Expected system denial") }
+        XCTAssertEqual(result.nearbyRequestState, .denied)
+
+        input.nearbyRequest = .init(state: .manual, manualArea: "静安寺")
+        fixture.agent.resolveNearbyArea = { area in
+            XCTAssertEqual(area, "静安寺")
+            return .init(latitude: 31.223, longitude: 121.446, expiresAt: Date().addingTimeInterval(60), isApproximate: false)
+        }
+        let manual = try await fixture.agent.prepareLocalNearbySearch(input, consent: false, isCurrent: { true })
+        guard case .ready(let scope) = manual else { return XCTFail("Expected the manually selected public area") }
+        let origin = try await scope.resolveOrigin()
+        XCTAssertEqual(origin?.snapshot.source, "explicit_coordinates")
+        XCTAssertEqual(origin?.snapshot.latitude, 31.223)
+    }
+
+    func testLocalNearbySearchLeavesNamedAreasAndMapRequestsPublic() {
+        for text in ["清迈古城附近有什么好吃的？", "地图这片附近有什么餐厅？", "不用我的定位，附近找咖啡馆"] {
+            XCTAssertFalse(CompanionHomeAgent.isLocalNearbySearch(.init(role: .user, text: text)), text)
+        }
+    }
+
     func testNearbyCardShowsCandidatesBeforeRoutingAndRecalculatesInPlace() async throws {
         let fixture = EvaluationFixture()
         defer { fixture.cleanUp() }

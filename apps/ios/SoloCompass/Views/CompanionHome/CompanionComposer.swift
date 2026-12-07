@@ -49,12 +49,12 @@ struct CompanionComposer: View {
         #endif
     }
     private var acceptsFollowUp: Bool {
-        !isLocalAgentSelected && store?.acceptsNearbyFollowUp(text) == true
+        store?.acceptsNearbyFollowUp(text) == true
     }
     private var canSendText: Bool {
         #if targetEnvironment(macCatalyst)
         if isLocalAgentSelected, let store,
-           !store.draftAttachments.isEmpty || store.nextTurnResearchReference != nil || store.nextTurnUsesCurrentLocation {
+           !store.draftAttachments.isEmpty || store.nextTurnResearchReference != nil {
             return false
         }
         #endif
@@ -71,7 +71,7 @@ struct CompanionComposer: View {
             if let store, store.nextTurnUsesCurrentLocation {
                 HStack(spacing: 8) {
                     Label(isLocalAgentSelected
-                        ? companionText("acp.chat.clear_location", "请清除当前位置标记，或选择 Roamorrow 使用当前位置。")
+                        ? companionText("acp.chat.nearby_chip", "使用当前位置查询，所选助手会收到地点结果")
                         : companionText("companion.location.nextMessage", "本条消息使用当前位置"), systemImage: "location.fill")
                         .font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("companion.location.selected")
