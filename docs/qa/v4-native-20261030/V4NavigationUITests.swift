@@ -4,6 +4,7 @@ import UIKit
 /// Exercises the shipping root with seeded local history and bundled IDs where needed.
 @MainActor
 final class V4NavigationUITests: XCTestCase {
+    private let identityStyles = ["moss", "pixel", "moon", "landscape"]
     private var app: XCUIApplication!
     private var originalDraft = ""
     private var editedDraft = false
@@ -12,7 +13,6 @@ final class V4NavigationUITests: XCTestCase {
         continueAfterFailure = false
         app = XCUIApplication(bundleIdentifier: ProcessInfo.processInfo.environment["COMPANION_UI_APP_ID"] ?? "com.solocompass.app")
         app.launchArguments = ["-devSkipOnboarding", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
-        app.launchEnvironment["FF_CONTINUOUS_COMPANION"] = "1"
         launchHome()
         originalDraft = draft.value as? String ?? ""
         if originalDraft == draft.placeholderValue { originalDraft = "" }
@@ -88,7 +88,8 @@ final class V4NavigationUITests: XCTestCase {
 
     func testTestFlightUpdateAppearsOnlyWhenAvailable() {
         app.terminate()
-        app.launchEnvironment.removeValue(forKey: "FF_CONTINUOUS_COMPANION")
+        app.launchEnvironment["FF_CONTINUOUS_COMPANION"] = "0"
+        app.launchEnvironment["FF_LIFE_STUDIO"] = "1"
         let baseArguments = app.launchArguments
         let update = app.buttons["app.testFlightUpdate"]
         app.launchArguments = baseArguments + ["-testflightUpdateFixture", "current"]
@@ -147,14 +148,9 @@ final class V4NavigationUITests: XCTestCase {
         let title = app.buttons["companion.identity.open"].firstMatch
         let originalName = title.label
         app.buttons["companion.identity.open"].tap()
-        let styles = ["moss", "pixel", "moon", "landscape"]
-        let originalStyle = try XCTUnwrap(styles.first {
+        let originalStyle = try XCTUnwrap(identityStyles.first {
             app.buttons["companion.identity.style.\($0)"].isSelected
         })
-        for style in styles {
-            app.buttons["companion.identity.style.\(style)"].tap()
-            capture("identity-style-\(style)")
-        }
         func editName(_ value: String) {
             let field = app.textFields["companion.identity.name"].firstMatch
             XCTAssertTrue(field.waitForExistence(timeout: 5))
@@ -186,10 +182,23 @@ final class V4NavigationUITests: XCTestCase {
         app.buttons["companion.identity.save"].tap()
         XCTAssertEqual(title.label, originalName)
         XCTAssertEqual(draft.value as? String, originalDraft)
+    }
+
+    func testIdentityStylePreviewsAndLargeTextEditor() throws {
+        guard originalDraft == "V4 fixture draft" else {
+            throw XCTSkip("Identity editing requires the isolated CI UI fixture")
+        }
+        let title = app.buttons["companion.identity.open"].firstMatch
+        title.tap()
+        for style in identityStyles {
+            app.buttons["companion.identity.style.\(style)"].tap()
+            capture("identity-style-\(style)")
+        }
+        app.buttons["取消"].tap()
 
         app.terminate()
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
-        app.launch()
+        launchHome()
         XCTAssertTrue(title.waitForExistence(timeout: 25))
         XCTAssertTrue(app.buttons["companion.identity.open"].isHittable)
         capture("identity-large-type-header")
@@ -207,6 +216,15 @@ final class V4NavigationUITests: XCTestCase {
         let sourceID = "40000000-0000-0000-0000-000000000005"
         let source = app.buttons["companion.message.map.\(sourceID).\(placeID)"]
         let stream = app.scrollViews["companion.stream"]
+        func waitForHistoricalSource() -> Bool {
+            let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                guard source.exists, stream.exists else { return false }
+                let sourceFrame = source.frame
+                let viewport = stream.frame.intersection(self.app.frame)
+                return !sourceFrame.isEmpty && !viewport.isEmpty && viewport.contains(sourceFrame)
+            }, object: source)
+            return XCTWaiter.wait(for: [visible], timeout: 20) == .completed
+        }
         for _ in 0..<8 {
             if source.exists && source.isHittable { break }
             stream.swipeDown()
@@ -239,28 +257,55 @@ final class V4NavigationUITests: XCTestCase {
         XCTAssertFalse(scope.exists)
         dismissKeyboard()
         XCTAssertTrue(tab("now").isSelected)
-        XCTAssertTrue(source.isHittable, "Returning from the map must restore the historical source rather than the newest message")
+        XCTAssertTrue(waitForHistoricalSource(), "Returning from the map must restore the historical source rather than the newest message")
         capture("v4-original-reading-restored")
+
+        // Check the real touch route: XCTest's isHittable probes the retained
+        // map hierarchy even when the exact source is visibly in the chat.
+        let sourceFrame = source.frame
+        let appFrame = app.frame
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+            dx: sourceFrame.midX - appFrame.minX, dy: sourceFrame.midY - appFrame.minY
+        )).tap()
+        let returnSource = app.buttons["map.workspace.source.return"]
+        XCTAssertTrue(returnSource.waitForExistence(timeout: 10))
+        XCTAssertTrue(tab("nearby").isSelected)
+        let nearbyMode = app.buttons["map.workspace.mode.nearby"]
+        XCTAssertTrue(nearbyMode.isSelected)
+        XCTAssertTrue(ask.waitForExistence(timeout: 5))
 
         // Restore only the favorite introduced by this case. The fixture never
         // authorizes changing an already-saved place in a developer profile.
-        tab("nearby").tap()
         if !wasSaved {
+            savedMode.tap()
+            XCTAssertTrue(savedMode.isSelected)
+            // Saved restores the detail selected earlier in this test.
             XCTAssertTrue(save.waitForExistence(timeout: 5))
             XCTAssertTrue(save.isSelected)
             save.tap()
+            let unfavorited = XCTNSPredicateExpectation(
+                predicate: NSPredicate { _, _ in !save.exists || !save.isSelected }, object: save
+            )
+            XCTAssertEqual(XCTWaiter.wait(for: [unfavorited], timeout: 10), .completed)
+
+            // Reopen the saved collection to check the persisted favorite state.
+            nearbyMode.tap()
+            XCTAssertTrue(nearbyMode.isSelected)
+            savedMode.tap()
+            XCTAssertTrue(savedMode.isSelected)
+            let collection = app.descendants(matching: .any)["companion.nearby.candidates"].firstMatch
+            XCTAssertTrue(collection.waitForExistence(timeout: 10))
             XCTAssertFalse(savedPlace.exists)
             capture("v4-final-unsave-clears-selection")
         }
-        let returnSource = app.buttons["map.workspace.source.return"]
         XCTAssertTrue(returnSource.waitForExistence(timeout: 5))
         returnSource.tap()
-        XCTAssertTrue(source.isHittable)
+        XCTAssertTrue(waitForHistoricalSource(), "Returning from the map must restore the same historical source")
         XCTAssertEqual(draft.value as? String, "V4 fixture draft")
         app.terminate()
         launchHome()
         XCTAssertEqual(draft.value as? String, "V4 fixture draft")
-        XCTAssertTrue(source.isHittable, "A native relaunch must restore the persisted historical reading position")
+        XCTAssertTrue(waitForHistoricalSource(), "A native relaunch must restore the persisted historical reading position")
         capture("v4-native-relaunch-restored")
     }
 
@@ -292,6 +337,12 @@ final class V4NavigationUITests: XCTestCase {
         let coffee = app.buttons["companion.nearby.filter.coffee"].firstMatch
         XCTAssertTrue(coffee.waitForExistence(timeout: 5))
         app.buttons["companion.panel.collapse"].tap()
+        let expand = app.buttons["companion.panel.expand"].firstMatch
+        let collapsed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            expand.exists && expand.isHittable && !coffee.exists && filters.exists && filters.isHittable
+        }, object: expand)
+        XCTAssertEqual(XCTWaiter.wait(for: [collapsed], timeout: 8), .completed,
+                       "The collapsed panel and filter button must be ready before the next tap")
         filters.tap()
         XCTAssertTrue(coffee.waitForExistence(timeout: 5), "Reopening collapsed filters must show the categories on the first tap")
         XCTAssertTrue(coffee.isHittable)
@@ -326,7 +377,6 @@ final class DesktopWorkspaceUITests: XCTestCase {
 
         let app = XCUIApplication()
         app.launchArguments = ["-devSkipOnboarding", "-devDesktopWorkspace", "-AppleLanguages", "(en)"]
-        app.launchEnvironment["FF_CONTINUOUS_COMPANION"] = "1"
         app.launch()
 
         let footprints = app.navigationBars["Footprints"]

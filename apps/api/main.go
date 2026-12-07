@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -28,6 +29,10 @@ func main() {
 	cfg, err := harness.LoadConfig()
 	if err != nil {
 		log.Fatalf("harness config: %v", err)
+	}
+
+	if cfg.FirstPartyAuth && cfg.DatabaseDSN == "" {
+		log.Fatal("first-party accounts require a reachable Harness database")
 	}
 
 	// Harness private database: separate from DATABASE_URL so this service
@@ -99,8 +104,12 @@ func main() {
 	if port == "" {
 		port = "8080"
 	}
+	bindHost := os.Getenv("ROAMORROW_BIND_HOST")
+	if bindHost != "" && bindHost != "127.0.0.1" && bindHost != "::1" {
+		log.Fatal("Roamorrow bind host must be loopback when explicitly configured")
+	}
 	httpSrv := &http.Server{
-		Addr:              ":" + port,
+		Addr:              net.JoinHostPort(bindHost, port),
 		Handler:           r,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second,

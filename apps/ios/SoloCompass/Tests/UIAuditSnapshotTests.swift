@@ -198,14 +198,10 @@ final class UIAuditSnapshotTests: XCTestCase {
         try renderFilterBar(bar, "filter-saved")
     }
 
-    // MARK: - 4. OnboardingView
+    // MARK: - 4. Account setup
 
     func testOnboardingPage() throws {
-        let page = OnboardingView(onComplete: {})
-            .environment(LocationService.shared)
-            .environment(UserPreferences())
-            .environment(SubscriptionService())
-        try write(renderPage(page), "onboarding")
+        try write(renderPage(AccountSetupView()), "onboarding")
     }
 
     // MARK: - 5. PaywallView
@@ -347,12 +343,12 @@ final class UIAuditSnapshotTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let preferences = UserPreferences(defaults: defaults)
-        let page = TodayEntryDateSheet(preferences: preferences, onDismiss: {})
+        let page = StayDatesSheet(preferences: preferences, onDismiss: {})
         try write(renderPage(page), "personal-countdown-form")
         try write(renderPage(page.environment(\.dynamicTypeSize, .accessibility5)), "personal-countdown-form-largest")
         preferences.visaLengthDays = 30
         preferences.visaEntryDate = Date()
-        let filled = TodayEntryDateSheet(preferences: preferences, onDismiss: {})
+        let filled = StayDatesSheet(preferences: preferences, onDismiss: {})
         try write(renderPage(filled), "personal-countdown-form-filled")
     }
     func testRouteDetailDock() throws {

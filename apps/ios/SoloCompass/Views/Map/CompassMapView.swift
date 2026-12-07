@@ -1197,15 +1197,15 @@ struct CompassMapContentView: View {
             .onChange(of: notificationService.pendingDeepLink, initial: true) { _, link in
                 switch link {
                 case .friendRequestInbox:
+                    notificationService.pendingDeepLink = nil
+                    guard !Secrets.usesFirstPartyAccountAuth else { return }
                     deepLinkConversationId = nil
                     isShowingMe = true
-                    notificationService.pendingDeepLink = nil
                 case .chatConversation(let conversationId):
-                    // US-024: a tapped message push opens the personal hub's
-                    // Messages list, which auto-pushes the matching ChatView.
+                    notificationService.pendingDeepLink = nil
+                    guard !Secrets.usesFirstPartyAccountAuth else { return }
                     deepLinkConversationId = conversationId
                     isShowingMe = true
-                    notificationService.pendingDeepLink = nil
                 case .experienceDetail(let experienceId):
                     if let exp = experienceService.getExperience(id: experienceId) {
                         viewModel.openExperienceDetail(exp)
