@@ -1,5 +1,8 @@
 import SwiftUI
 import UIKit
+#if DEBUG
+import OSLog
+#endif
 
 enum CompanionDesktopReturnAction: Equatable {
     case system, send, newline
@@ -146,6 +149,13 @@ struct CompanionTextEditor: UIViewRepresentable {
 
         func textViewDidBeginEditing(_ textView: UITextView) { editor.isFocused = true }
 
+        #if DEBUG
+        func textViewShouldEndEditing(_ textView: UITextView) -> Bool {
+            (textView as? EditorView)?.traceFocusEnd("delegate-end")
+            return true
+        }
+        #endif
+
         func textViewDidEndEditing(_ textView: UITextView) {
             if let view = textView as? EditorView { publishText(from: view) }
             editor.isFocused = false
@@ -199,6 +209,23 @@ struct CompanionTextEditor: UIViewRepresentable {
             case .system: break
             }
         }
+
+        #if DEBUG
+        private static let traceFocusEndEnabled = ProcessInfo.processInfo.environment["ROAMORROW_CI_CHAT_FOCUS_STACKS"] == "1"
+        private static let focusLog = Logger(subsystem: "com.solocompass.voice-composer", category: "focus")
+
+        func traceFocusEnd(_ event: String) {
+            guard Self.traceFocusEndEnabled else { return }
+            let caller = Thread.callStackSymbols.prefix(24).joined(separator: " | ")
+            Self.focusLog.notice("event=\(event, privacy: .public) caller=\(caller, privacy: .public)")
+        }
+
+        @discardableResult
+        override func resignFirstResponder() -> Bool {
+            if isFirstResponder { traceFocusEnd("responder-resign") }
+            return super.resignFirstResponder()
+        }
+        #endif
 
         override func didMoveToWindow() {
             super.didMoveToWindow()

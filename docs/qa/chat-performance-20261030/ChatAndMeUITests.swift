@@ -17,11 +17,12 @@ final class ChatAndMeUITests: XCTestCase {
         app.terminate()
     }
 
-    private func launch(large: Bool = false, dark: Bool = false, restoreLatest: Bool = false) {
+    private func launch(large: Bool = false, dark: Bool = false, restoreLatest: Bool = false, traceFocus: Bool = false) {
         app.launchArguments = ["-devSkipOnboarding", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
                                "-AppleInterfaceStyle", dark ? "Dark" : "Light"]
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launchEnvironment["FF_CONTINUOUS_COMPANION"] = "1"
+        if traceFocus { app.launchEnvironment["ROAMORROW_CI_CHAT_FOCUS_STACKS"] = "1" }
         app.launch()
         if !restoreLatest {
             XCTAssertTrue(tab("now").waitForExistence(timeout: 30))
@@ -58,7 +59,7 @@ final class ChatAndMeUITests: XCTestCase {
     }
 
     func testLongHistoryScrollAndSendRetainTheNewDraftAndKeyboard() throws {
-        launch(restoreLatest: true)
+        launch(restoreLatest: true, traceFocus: true)
         let last = lastMessage
         XCTAssertTrue(last.waitForExistence(timeout: 20))
         XCTAssertTrue(last.isHittable)
