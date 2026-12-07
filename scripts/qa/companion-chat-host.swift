@@ -282,6 +282,48 @@ import Observation
         require(reopened.composerDraft == "canonical account draft", "the UUID path takes precedence when it exists")
     }
 
+    @MainActor static func privateFootprintChecks(root: URL) async throws {
+        let file = root.appendingPathComponent("private-footprint.json")
+        let store = CompanionHomeStore(url: file)
+        let agent = Agent()
+        let privateStop = "Sensitive garden at 17:43"
+        agent.response = .init(text: privateStop, containsPrivateFootprints: true)
+        store.configure(agent: agent)
+        await store.send(text: "Where did I go today?")
+
+        require(store.entries.last?.text == privateStop, "an authorized footprint reply is visible for the live turn")
+        let persisted = try Data(contentsOf: file)
+        require(!String(decoding: persisted, as: UTF8.self).contains(privateStop), "the durable transcript omits the private stop")
+        let restored = CompanionHomeStore(url: file)
+        require(restored.entries.last?.containsPrivateFootprints == true && restored.entries.last?.text != privateStop,
+                "restored history retains a private marker without the private stop")
+        let exported = try store.exportedSnapshotData()
+        require(!String(decoding: exported, as: UTF8.self).contains(privateStop), "the chat export omits the private stop")
+
+        let legacyFile = root.appendingPathComponent("legacy-private-footprint.json")
+        let legacyReply = CompanionHomeEntry(role: .companion, text: privateStop, status: .delivered,
+                                             containsPrivateFootprints: true)
+        let publicReply = CompanionHomeEntry(role: .companion, text: "Public trip notes", status: .delivered)
+        var legacy = Fixture(entries: [publicReply, legacyReply])
+        legacy.composerDraft = "Unsent trip question"
+        try JSONEncoder().encode(legacy).write(to: legacyFile)
+        let migrated = CompanionHomeStore(url: legacyFile)
+        require(migrated.entries.first?.text == publicReply.text && migrated.composerDraft == legacy.composerDraft,
+                "migrating preview history preserves ordinary messages and drafts")
+        require(migrated.entries.last?.id == legacyReply.id && migrated.entries.last?.text != privateStop,
+                "legacy private text is redacted before the history is restored")
+        let migratedBytes = try Data(contentsOf: legacyFile)
+        require(!String(decoding: migratedBytes, as: UTF8.self).contains(privateStop),
+                "legacy private text is removed from the on-disk transcript")
+
+        let revokedStop = "Revoked dock at 18:51"
+        agent.response = .init(text: revokedStop, containsPrivateFootprints: true,
+                               privateFootprintAccessIsCurrent: { false })
+        await store.send(text: "Where did I go yesterday?")
+        require(store.entries.last?.status == .failed && !store.entries.contains { $0.text == revokedStop },
+                "access revoked before publication leaves the input retryable and suppresses the reply")
+    }
+
     @MainActor static func persistenceChecks(root: URL) async throws {
         let writer = CompanionSnapshotWriter()
         let old = writer.reserve()
@@ -621,8 +663,11 @@ import Observation
         withObservationTracking { _ = physical.pinsLatestDuringLayout; _ = physical.presentation } onChange: { physicalObserver.mark() }
         physical.updateNativeViewport(CGSize(width: 390, height: 607))
         require(physical.request.revision == 0, "initial native container measurement does not dispatch")
+        physical.updateNativeViewport(CGSize(width: 390, height: 550))
+        require(physical.request.revision == 0, "native sizing keeps an already visible latest tail without another command")
         physical.enqueue(kind: .explicit)
         let physicalExplicit = physical.request
+        physical.setNearLatest(false)
         physical.updateNativeViewport(CGSize(width: 390, height: 361))
         require(physical.request.revision > physicalExplicit.revision && physical.request.kind == .explicit,
             "native keyboard resize coalesces without downgrading a pending explicit send")
@@ -748,6 +793,7 @@ import Observation
             "map return restores the actual source while keeping history intention")
         try await messageActionChecks(root: root)
         try voiceTranscriptChecks(root: root)
+        try await privateFootprintChecks(root: root)
         try await persistenceChecks(root: root)
         try await accountScopeChecks(root: root)
         await transcriptAccountChecks(root: root)

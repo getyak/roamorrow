@@ -100,7 +100,9 @@
         </div>
         <button class="primary" name="action" value="password">{{if .Chinese}}继续{{else}}Continue{{end}}</button>
         <div class="actions">
+          {{if not .PasswordOnly}}
           <button class="secondary" name="action" value="reset" formnovalidate>{{if .Chinese}}使用邮箱验证码{{else}}Use an email code{{end}}</button>
+          {{end}}
           <button class="secondary" name="action" value="deny" formnovalidate>{{if .Chinese}}取消{{else}}Cancel{{end}}</button>
         </div>
       </form>

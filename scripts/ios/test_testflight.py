@@ -211,9 +211,12 @@ sys.exit('Expected the constrained filesystem write to fail')
             (repo / 'fastlane').mkdir(parents=True)
             for name in ['Fastfile', 'release_config.rb']:
                 (repo / 'fastlane' / name).write_text('release tooling fixture')
+            (repo / 'scripts/travel-backend').mkdir(parents=True)
+            for name in ('archive_receipt.py', 'probe.py'):
+                (repo / 'scripts/travel-backend' / name).write_text('validator fixture')
             artifact.mkdir()
             runtime = root / 'app.env'
-            runtime.write_text('CLIENT_SETTING=fixture\n')
+            runtime.write_text('SOLO_FIRST_PARTY_AUTH=true\nSOLO_HARNESS_BASE_URL=https://api.example.test\n')
             config = root / 'release.env'
             config.write_text('ROAMORROW_APP_ENV_FILE=' + str(runtime) + '\n')
             config.chmod(0o600)
@@ -247,6 +250,9 @@ sys.exit('Expected the constrained filesystem write to fail')
                         'found': True, 'apple_build_id': 'exact-build',
                         'processing_state': 'VALID', 'internal_build_state': 'IN_BETA_TESTING'}))
             def archive(source, env):
+                self.assertEqual(source, artifact / 'Source')
+                self.assertEqual(Path(env['ROAMORROW_ARCHIVE_VERIFIER']),
+                                 repo / 'scripts/travel-backend/archive_receipt.py')
                 exported = Path(env['ROAMORROW_OUTPUT_DIR'])
                 exported.mkdir()
                 (exported / 'SoloCompass.ipa').write_bytes(b'verified fixture export')
