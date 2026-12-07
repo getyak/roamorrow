@@ -100,10 +100,13 @@ class ChatFixtureTests(unittest.TestCase):
         snapshot = json.loads(self.snapshot.read_bytes())
         self.assertEqual(len(snapshot["entries"]), 2)
         self.assertEqual(snapshot["conversationID"], MODULE.MARKER)
-        self.assertEqual(json.loads(draft.read_bytes())["text"], "")
+        short_draft = json.loads(draft.read_bytes())
+        self.assertEqual(short_draft["text"], "")
+        self.assertEqual(short_draft["agentSessionID"], snapshot["agentSessionID"])
         self.assertEqual(json.loads(receipt.read_bytes())["messages"], 2)
         previous = json.loads((receipt.parent / "prior-fixture-snapshot.json").read_bytes())
         self.assertEqual(len(previous["entries"]), 5000)
+        self.assertNotEqual(snapshot["agentSessionID"], previous["agentSessionID"])
 
 
 if __name__ == "__main__":

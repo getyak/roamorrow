@@ -90,7 +90,9 @@ def seed(container: Path, receipt: Path, populated: bool = False, messages: int 
             entry["attachments"] = [{"id": str(uuid.UUID(int=base + 10000 + index)).upper(),
                 "kind": "file", "name": "CI note.txt", "mimeType": "text/plain", "data": "ZGVtbw=="}]
         entries.append(entry)
-    session = "62000000-0000-0000-0000-000000000001"
+    # A failed stress run can leave an outbox entry behind. Keep the ownership
+    # marker but use a separate Agent session for each fixture variant.
+    session = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{MARKER}/{messages}/{populated}")).upper()
     snapshot = {"version": 1, "entries": entries, "composerDraft": "", "people": [],
                 "selectedPeopleIDs": [], "invites": [], "conversationID": MARKER, "agentSessionID": session,
                 "draftRevision": 0,
