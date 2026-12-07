@@ -356,13 +356,18 @@ enum CompanionNearbySearch {
         return chinese.contains(where: text.contains) || text.range(of: english, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
+    private static func hasDirectionsOrigin(_ query: String) -> Bool {
+        let origin = #"\b(?:from|starting|departing|leaving)\b|\b(?:start|depart)\s+(?:at|in|near|by)\b|[由从從]|起[点點]|出[发發]"#
+        return query.range(of: origin, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     /// Direct directions questions can need a starting point even without saying "near me".
     /// The model may request a card only for a plain, single-line user question.
     static func allowsLocationRequestTool(_ text: String) -> Bool {
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard query.count <= 160, query.rangeOfCharacter(from: .newlines) == nil,
-              !declinesLocation(query), !requestsPublicMapArea(query),
-              query.range(of: #"(?i)(?:\b(?:from|without|avoid|except|not|never|don't|hide|skip|private|yesterday|previously)\b|\b(?:start(?:ing)?|depart(?:ing)?)\s+(?:at|in|near|by)\b|[由从從：:\"“”「」；;，,、]|昨天|之前|上次|上回|以前|[过過]去|出[发發]|起[点點]|不用|不要|[别別]|无需|無需|禁止|[请請]勿)"#,
+              !declinesLocation(query), !requestsPublicMapArea(query), !hasDirectionsOrigin(query),
+              query.range(of: #"(?i)(?:\b(?:without|avoid|except|not|never|don't|hide|skip|private|yesterday|previously)\b|[：:\"“”「」；;，,、]|昨天|之前|上次|上回|以前|[过過]去|不用|不要|[别別]|无需|無需|禁止|[请請]勿)"#,
                           options: .regularExpression) == nil else { return false }
         let chinese = #"^(?:(?:请问|請問|帮我|幫我)\s*)?(?:怎[么麼](?:去|到)[^到至。！？?!]+|(?:[^到至，,。！？?!]{1,50})怎[么麼](?:去|走|到))[。！？?!]?$"#
         let english = #"^(?:(?:please|hey)\s+)?how (?:do i|can i) get to [^.!?]+[.!?]?$"#
@@ -383,6 +388,8 @@ enum CompanionNearbySearch {
             || query.range(of: #"\b(?:what|where|find|look for|recommend|search|food|eat|restaurant|cafe|coffee|shop|park|bookstore)s?\b"#,
                            options: .regularExpression) != nil
         guard placeQuery, !namesWalkingOrigin(query) else { return false }
+        // Explicit origins are handled separately, including a direct request to start here.
+        if requestsDirections(query), hasDirectionsOrigin(query) { return false }
         let constraints = Constraints(query)
         if constraints.excludesYesterdayVisits, constraints.walkingMinutes != nil,
            query.range(of: #"^(?:(?:我)?昨天|(?:find |recommend )?(?:nearby )?(?:cafés?|cafes?|restaurants?) (?:i|that i)\b)"#,
