@@ -4144,3 +4144,4 @@
 "companion.footprints.areaOnly" = "%@一带";
 "companion.footprints.noDeparture" = "离开时间未记录";
 "companion.footprints.resend" = "请重发这条问题，我会读取这台设备保存的足迹。";
+"companion.footprints.localReply" = "在足迹中查看这台设备保存的停留记录。";

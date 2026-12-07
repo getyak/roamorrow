@@ -211,12 +211,14 @@ final class CompanionHomeStore: AgentExecutionJournal {
         else { self.memory = DeviceAgentMemoryStore.shared }
         self.url = storageURL
         self.originalURL = storageURL
+        let needsFootprintRedaction = admitted ? load() : false
         if admitted {
-            load()
             loadDraft()
             loadOutbox()
         }
         isLoading = false
+        // Commit after recovering sidecars so an upgrade retains drafts and accepted turns.
+        if needsFootprintRedaction { persist() }
         rebuildTimeline()
     }
 
@@ -1374,13 +1376,15 @@ final class CompanionHomeStore: AgentExecutionJournal {
         return nil
     }
 
-    /// Export only this store's full in-memory state, including unsent text and tool receipts.
-    /// No credentials, service configuration, or unrelated local stores are read.
+    /// Export this store's conversation state, including unsent text and tool receipts.
+    /// Private footprint replies use the same placeholder as saved history.
     func exportedSnapshotData() throws -> Data {
         guard isTranscriptAccountCurrent else { throw CancellationError() }
+        var snapshot = currentSnapshot()
+        snapshot.entries = snapshot.entries.map(\.redactingPrivateFootprints)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return try encoder.encode(currentSnapshot())
+        return try encoder.encode(snapshot)
     }
 
     /// Call only after the settings UI receives explicit confirmation to clear local data.
@@ -1645,9 +1649,11 @@ final class CompanionHomeStore: AgentExecutionJournal {
         activeTask = task
         let result: CompanionHomeAgentResult?
         do {
-            result = try await withTaskCancellationHandler {
+            let response = try await withTaskCancellationHandler {
                 try await task.value
             } onCancel: { task.cancel() }
+            guard response.privateFootprintAccessIsCurrent?() != false else { throw CancellationError() }
+            result = response
         } catch {
             guard ownsAttempt(id, attemptID, session) else { return }
             if !Task.isCancelled, var card = liveNearbyCard, card.id == id, !card.candidates.isEmpty {
@@ -2029,8 +2035,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
         return id
     }
 
-    private func load() {
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
+    private func load() -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path) else { return false }
         do {
             let data = try Data(contentsOf: url)
             let snapshot = try JSONDecoder().decode(Snapshot.self, from: data)
@@ -2042,8 +2048,10 @@ final class CompanionHomeStore: AgentExecutionJournal {
                 guard let sessionID = scopedSessionID(savedID) else { throw CocoaError(.fileReadCorruptFile) }
                 agentSession = .init(id: sessionID, scope: "global")
             }
+            var needsFootprintRedaction = false
             entries = snapshot.entries.map { entry in
-                var restored = entry
+                var restored = entry.redactingPrivateFootprints
+                if restored.text != entry.text { needsFootprintRedaction = true }
                 if restored.status == .working { restored.status = .failed }
                 restored.placeScope = restored.placeScope.flatMap { $0.isValid ? $0 : nil }
                 restored.searchArea = restored.placeScope == nil ? restored.searchArea.flatMap { $0.isValid ? $0 : nil } : nil
@@ -2076,16 +2084,19 @@ final class CompanionHomeStore: AgentExecutionJournal {
             people = snapshot.people
             selectedPeopleIDs = snapshot.selectedPeopleIDs.intersection(Set(people.map(\.id)))
             durableAttachmentIDs = snapshot.attachmentIDs
+            return needsFootprintRedaction
         } catch {
             // Preserve the original bytes at the original URL. Save new work to a distinct
             // recovery namespace; never silently replace a damaged or future-version store.
+            var needsFootprintRedaction = false
             if url.lastPathComponent.hasSuffix(".recovery.json") {
                 storageBlocked = true
             } else {
                 url = url.appendingPathExtension("recovery.json")
-                if FileManager.default.fileExists(atPath: url.path) { load() }
+                needsFootprintRedaction = load()
             }
             errorMessage = NSLocalizedString("companion.storage_recovery", value: "旧记录暂时无法读取，原文件已保留。新内容将另行保存。", comment: "Recovery")
+            return needsFootprintRedaction
         }
     }
 

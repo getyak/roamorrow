@@ -12,6 +12,7 @@ struct CompanionHomeAgentResult: Sendable {
     var text: String
     var sourceTitles: [String] = []
     var containsPrivateFootprints: Bool? = nil
+    var privateFootprintAccessIsCurrent: (@MainActor @Sendable () -> Bool)? = nil
     var researchReference: TravelResearchReference? = nil
     var placeID: String?
     var placeIDs: [String] = []
@@ -1655,15 +1656,17 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             completed.resultJSON = visits == nil ? #"{"outcome":"unavailable"}"# : #"{"outcome":"read"}"#
             return completed
         }
-        if !didRead, receipts.first?.state == .completed {
-            // Re-open evidence under the current access scope. The checkpoint
-            // freezes the requested day and never keeps visit names or times.
+        if !didRead, let receipt = receipts.first, receipt.state == .completed || receipt.state == .uncertain {
+            // The frozen read can be reopened under current access without changing its receipt.
             visits = try await readVisits()
         }
         try Task.checkCancellation()
         guard isCurrent() else { throw CancellationError() }
         return .init(text: CompanionFootprintDay.reply(query: query, language: intent.language, visits: visits),
-                     containsPrivateFootprints: true)
+                     containsPrivateFootprints: true, privateFootprintAccessIsCurrent: { [weak self] in
+                         guard let self else { return false }
+                         return scope == nil || self.savedVisitScope() == scope
+                     })
     }
 
     private static func privateRecallAuthorization(_ input: CompanionHomeEntry) -> AgentPrivateRecall.Authorization? {

@@ -1011,6 +1011,19 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
         XCTAssertEqual(fixture.store.entries.last?.status, .failed)
         XCTAssertFalse(fixture.store.entries.contains { $0.role == .companion })
         XCTAssertNil(try fixture.checkpoints().first?.resultJSON)
+
+        let original = try XCTUnwrap(fixture.store.entries.last)
+        scope = EvaluationFixture.footprintLease
+        fixture.agent.savedVisits = { day in
+            XCTAssertEqual(day, Calendar.current.dateInterval(of: .day, for: original.createdAt))
+            return [.init(kind: .visit, at: FootprintEntry.timestamp(day.start), label: "Restored library")]
+        }
+        await fixture.store.retry(id: original.id)
+
+        XCTAssertEqual(fixture.store.entries.last?.status, .delivered)
+        XCTAssertTrue(fixture.store.entries.last?.text.contains("Restored library") == true)
+        XCTAssertFalse(fixture.store.entries.last?.text.contains("Earlier scope") == true)
+        XCTAssertFalse(try fixture.resultJSON().contains("Restored library"))
     }
 
     func testFootprintDayDistinguishesEmptyAndUnavailable() async throws {
