@@ -82,7 +82,7 @@ func footprintLoopback(host string) bool {
 func (s *Server) footprintOAuthReady() bool {
 	store, ok := s.store.(*PostgresStore)
 	return ok && store != nil && store.db != nil && s.verifier != nil &&
-		s.footprintOAuthIssuer() != "" && s.cfg.SupabaseURL != "" && s.cfg.SupabaseAnonKey != ""
+		s.footprintOAuthIssuer() != "" && (s.accountAuth != nil || s.cfg.SupabaseURL != "" && s.cfg.SupabaseAnonKey != "")
 }
 
 func (s *Server) footprintOAuthIssuer() string {
@@ -350,6 +350,12 @@ func (s *Server) footprintOAuthToken(c *gin.Context) {
 	default:
 		c.JSON(400, gin.H{"error": "unsupported_grant_type"})
 		return
+	}
+	if err == nil && s.cfg.FirstPartyAuth {
+		var activeOwner string
+		err = tx.QueryRowContext(ctx, `SELECT a.id::text FROM harness.accounts a
+            JOIN harness.footprint_oauth_sessions g ON g.user_id=a.id
+            WHERE g.id=$1 AND a.disabled_at IS NULL FOR SHARE OF a`, session).Scan(&activeOwner)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		c.JSON(400, gin.H{"error": "invalid_grant"})

@@ -701,14 +701,18 @@ final class FootprintDisk {
         }
     }
 
-    nonisolated static func companionVisits(at url: URL, in range: Range<Int64>) throws -> [FootprintEntry] {
+    nonisolated static func companionVisits(at url: URL, in range: Range<Int64>,
+                                           includeOpen: Bool = false) throws -> [FootprintEntry] {
         try reading(at: url) { handle in
             try read(handle, """
-                SELECT body FROM entries WHERE kind='visit' AND deleted=0 AND at<?
-                AND json_extract(CAST(body AS TEXT), '$.end')>MAX(at,?) ORDER BY at,id
+                SELECT body FROM entries WHERE kind='visit' AND deleted=0 AND at<?1
+                AND (json_extract(CAST(body AS TEXT), '$.end')>MAX(at,?2)
+                    OR (?3=1 AND at>=?2 AND json_extract(CAST(body AS TEXT), '$.end') IS NULL))
+                ORDER BY at,id
                 """) { statement in
                 sqlite3_bind_int64(statement, 1, range.upperBound)
                 sqlite3_bind_int64(statement, 2, range.lowerBound)
+                sqlite3_bind_int(statement, 3, includeOpen ? 1 : 0)
             }
         }
     }
@@ -921,7 +925,7 @@ enum FootprintSyncIndicator {
     case syncing, synced, waitingForNetwork, retrying, paused, needsLogin, partial
 }
 
-struct FootprintJournalIdentity: Equatable {
+struct FootprintJournalIdentity: Equatable, Sendable {
     let scope: String
     let generation: UInt64
 }
@@ -931,7 +935,7 @@ struct FootprintJournalSnapshot: Equatable {
     let accessRevision: UInt64
 }
 
-struct CompanionVisitEvidenceScope: Equatable {
+struct CompanionVisitEvidenceScope: Equatable, Sendable {
     let journal: FootprintJournalIdentity
     let accessRevision: UInt64
 }
@@ -1319,6 +1323,11 @@ final class FootprintRecorder: NSObject {
         return CompanionVisitEvidenceScope(journal: journalIdentity, accessRevision: companionVisitAccessRevision)
     }
 
+    var savedVisitEvidenceScope: CompanionVisitEvidenceScope? {
+        guard !isClearingRoutes, let journalIdentity else { return nil }
+        return CompanionVisitEvidenceScope(journal: journalIdentity, accessRevision: reviewAccessRevision)
+    }
+
     var canClearDownloadedCopies: Bool { hasAccount && journalIdentity != nil && !isSyncing && !isClearingRoutes }
 
     func clearRoutes(for journal: FootprintJournalIdentity) async throws {
@@ -1412,11 +1421,23 @@ final class FootprintRecorder: NSObject {
     }
 
     func companionVisitHistory(on day: DateInterval) async throws -> [FootprintEntry]? {
-        guard let expectedScope = companionVisitEvidenceScope, day.duration > 0 else { return nil }
-        let window = FootprintEntry.timestamp(day.start)..<FootprintEntry.timestamp(day.end)
-        let visits = try await readHistory { try FootprintDisk.companionVisits(at: $0, in: window) }
+        guard let expectedScope = companionVisitEvidenceScope else { return nil }
+        let visits = try await readSavedVisits(on: day)
         guard companionVisitEvidenceScope == expectedScope else { throw CancellationError() }
         return visits
+    }
+
+    func savedVisitHistory(on day: DateInterval) async throws -> [FootprintEntry]? {
+        guard let expectedScope = savedVisitEvidenceScope else { return nil }
+        let visits = try await readSavedVisits(on: day, includeOpen: true)
+        guard savedVisitEvidenceScope == expectedScope else { throw CancellationError() }
+        return visits
+    }
+
+    private func readSavedVisits(on day: DateInterval, includeOpen: Bool = false) async throws -> [FootprintEntry]? {
+        guard day.duration > 0 else { return nil }
+        let window = FootprintEntry.timestamp(day.start)..<FootprintEntry.timestamp(day.end)
+        return try await readHistory { try FootprintDisk.companionVisits(at: $0, in: window, includeOpen: includeOpen) }
     }
 
     func photoPreview(for entry: FootprintEntry) async -> Data? {

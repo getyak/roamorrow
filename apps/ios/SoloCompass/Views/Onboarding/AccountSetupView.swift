@@ -10,11 +10,13 @@ struct AccountSetupView: View {
     let onComplete: () -> Void
     @State private var account = EmailAccountService.shared
     @State private var authorization = AccountBrowserAuthorization()
+    @State private var nativeAppleAuthorization = AccountNativeAppleAuthorization()
+    @State private var nativeAppleAvailable = false
     @State private var stage: Stage = .email
     @State private var email = ""
     @State private var password = ""
     @State private var code = ""
-    @State private var usesPassword = false
+    @State private var usesPassword = Secrets.usesFirstPartyAccountAuth
     @State private var enableFootprintSync = false
     @State private var capabilities: TravelerHarnessClient.Capabilities?
     @State private var chatRunsGeneration: UInt64?
@@ -40,7 +42,7 @@ struct AccountSetupView: View {
 
     init(isSettings: Bool = false, reauthenticate: Bool = false, onComplete: @escaping () -> Void = {}) {
         self.isSettings = isSettings
-        self.reauthenticate = reauthenticate
+        self.reauthenticate = reauthenticate || EmailAccountService.shared.needsFirstPartyReauthentication
         self.onComplete = onComplete
     }
 
@@ -113,10 +115,8 @@ struct AccountSetupView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }.padding(.top, 28)
 
-                if showsSocialSignIn {
-                    if !reauthenticate { footprintSignInContext }
-                    socialSignIn
-                }
+                if account.codeSentTo == nil && !reauthenticate { footprintSignInContext }
+                if showsSocialSignIn { socialSignIn }
 
                 VStack(alignment: .leading, spacing: 12) {
                     emailFields
@@ -125,7 +125,7 @@ struct AccountSetupView: View {
                     if account.codeSentTo != nil { codeActions }
                 }
 
-                if account.codeSentTo == nil {
+                if account.codeSentTo == nil && !Secrets.usesFirstPartyAccountAuth {
                     Button(accountText(usesPassword ? "account.useCode" : "account.usePassword")) {
                         account.resetCode(); usesPassword.toggle(); notice = nil; password = ""; code = ""
                         focus = usesPassword && !email.isEmpty ? .password : .email
@@ -147,6 +147,7 @@ struct AccountSetupView: View {
             .frame(maxWidth: 480, alignment: .leading).frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
+        .task { nativeAppleAvailable = await account.firstPartyAppleAvailable() }
         .task {
             if !reauthenticate { await FootprintRecorder.shared.preloadLocalSyncDisclosure() }
             syncDisclosureReady = true
@@ -175,20 +176,24 @@ struct AccountSetupView: View {
         .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 16))
     }
 
-    private var showsSocialSignIn: Bool { account.codeSentTo == nil }
+    private var showsSocialSignIn: Bool {
+        account.codeSentTo == nil && (!Secrets.usesFirstPartyAccountAuth || nativeAppleAvailable)
+    }
 
     private var socialSignIn: some View {
         VStack(spacing: 10) {
-            socialSignInButton(.google) {
-                HStack(spacing: 12) {
-                    Image("GoogleSignInMark").resizable().scaledToFit().frame(width: 18, height: 18)
-                    Text(accountText("account.social.google")).font(.subheadline.weight(.medium))
+            if !Secrets.usesFirstPartyAccountAuth {
+                socialSignInButton(.google) {
+                    HStack(spacing: 12) {
+                        Image("GoogleSignInMark").resizable().scaledToFit().frame(width: 18, height: 18)
+                        Text(accountText("account.social.google")).font(.subheadline.weight(.medium))
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .foregroundStyle(Color(white: 0.12))
+                    .background(.white, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color(white: 0.46), lineWidth: 1))
                 }
-                .padding(.horizontal, 16).padding(.vertical, 10)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .foregroundStyle(Color(white: 0.12))
-                .background(.white, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color(white: 0.46), lineWidth: 1))
             }
 
             socialSignInButton(.apple) {
@@ -212,8 +217,13 @@ struct AccountSetupView: View {
         Button {
             focus = nil
             run(cancellationNotice: "account.social.cancelled") {
-                try await account.signIn(provider: provider, reauthenticate: reauthenticate,
-                                         prepareNewAccount: prepareNewFootprintAccount, authenticate: authorization.authenticate)
+                if Secrets.usesFirstPartyAccountAuth && provider == .apple {
+                    try await account.signInWithNativeApple(reauthenticate: reauthenticate,
+                        prepareNewAccount: prepareNewFootprintAccount, authorize: nativeAppleAuthorization.authenticate)
+                } else {
+                    try await account.signIn(provider: provider, reauthenticate: reauthenticate,
+                        prepareNewAccount: prepareNewFootprintAccount, authenticate: authorization.authenticate)
+                }
                 finishSignIn()
             }
         } label: {
@@ -231,6 +241,7 @@ struct AccountSetupView: View {
         if let recipient = account.codeSentTo {
             return String(format: accountText("account.codeRecipient"), recipient)
         }
+        if Secrets.usesFirstPartyAccountAuth { return accountText("account.firstParty.subtitle") }
         return accountText(reauthenticate ? "account.social.reauthenticate" : "account.social.subtitle")
     }
 

@@ -111,12 +111,24 @@ final class VoiceComposerUITests: XCTestCase {
 
     func testLargeTypeNavigationStopsCaptureAndRetainsOriginal() {
         record()
-        button("companion.surface.nearby").tap()
-        XCTAssertTrue(button("companion.surface.now").waitForExistence(timeout: 8))
-        button("companion.surface.now").tap()
-        XCTAssertTrue(composer.waitForExistence(timeout: 8))
+        let nearby = button("companion.surface.nearby")
+        let chat = button("companion.surface.now")
+        nearby.tap()
+        let leftChat = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            nearby.isSelected && chat.isHittable
+        }, object: nearby)
+        XCTAssertEqual(XCTWaiter.wait(for: [leftChat], timeout: 10), .completed,
+                       "The map must be selected before returning to chat")
+        chat.tap()
+        let returned = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            chat.isSelected && self.composer.exists && self.composer.isHittable
+        }, object: chat)
+        XCTAssertEqual(XCTWaiter.wait(for: [returned], timeout: 10), .completed,
+                       "Returning to chat must restore the text composer")
         XCTAssertFalse(button("companion.audio.pause").exists)
         XCTAssertTrue(draftMedia.waitForExistence(timeout: 5))
+        let retainedVoice = draftMedia.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'companion.audio.play.'")).firstMatch
+        XCTAssertTrue(retainedVoice.isHittable, "The recording must be retained and playable after navigation")
         capture("large-type-retained")
     }
 }
