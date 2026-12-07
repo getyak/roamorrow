@@ -59,6 +59,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     @ObservationIgnored private let isCurrentAccount: @MainActor () -> Bool
 
     var isTranscriptAccountCurrent: Bool { isCurrentAccount() }
+    var canResolveCompanionReminder: Bool { !isLoading && isTranscriptAccountCurrent && !storageBlocked }
 
     var canPublishWorkspace: Bool {
         // A missing or damaged device transcript is not an instruction to
