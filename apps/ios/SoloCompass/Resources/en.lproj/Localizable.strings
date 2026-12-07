@@ -564,19 +564,6 @@
 "onboarding.style.skip" = "Decide later";
 
 /* Onboarding cohort step (Nomad OS B1-e) — city-change frequency */
-"onboarding.cohort.title" = "How often do you move?";
-"onboarding.cohort.subtitle" = "Roughly how many cities you settle into in a year. It tunes your visa and day-count reminders.";
-"onboarding.cohort.cta" = "That's me";
-"onboarding.cohort.skip" = "Skip for now";
-"onboarding.cohort.settled.title" = "Home base";
-"onboarding.cohort.settled.desc" = "1–2 cities a year";
-"onboarding.cohort.slow.title" = "Slow travel";
-"onboarding.cohort.slow.desc" = "3–5 cities a year";
-"onboarding.cohort.active.title" = "Active nomad";
-"onboarding.cohort.active.desc" = "6–11 cities a year";
-"onboarding.cohort.frequent.title" = "Always moving";
-"onboarding.cohort.frequent.desc" = "12+ cities a year";
-"onboarding.cohort.unset.title" = "Not set";
 
 "onboarding.skip" = "Skip";
 
@@ -2252,8 +2239,6 @@
 "dev.flag.companionLayer.subtitle" = "In-map toggle for nearby presence cells.";
 "dev.flag.cityOS.title" = "City OS";
 "dev.flag.cityOS.subtitle" = "Landing kit, local events, compliance banner, and city modes.";
-"dev.flag.todayHome.title" = "Today Home";
-"dev.flag.todayHome.subtitle" = "New Today home flow with the map demoted to a pull-up layer.";
 
 /* City OS v2: visa-expiry local reminder (PRD §5.2) */
 "cityos.visa.reminder.title" = "Visa reminder";
@@ -2422,35 +2407,15 @@
 "settings.theme.obsidian" = "Obsidian";
 
 /* Nomad OS B1 — Today home container (nomad-os-b1-today-home-20260719) */
-"today.scaffold.placeholder" = "Your day, your city, your ledger — coming here soon.";
-"today.map.open" = "Open map";
-"today.map.backToToday" = "Back to Today";
 
 /* B1-c — today's three things */
-"today.threeThings.empty" = "Nothing to surface here yet — open the map and explore to fill this in.";
-"today.card.work.eyebrow" = "Work today";
-"today.card.now.eyebrow" = "Worth it now";
-"today.card.tonight.eyebrow" = "Tonight";
 
 /* B1-f — one-shot "new home" banner */
-"today.newHome.title" = "Your map has a new home";
-"today.newHome.subtitle" = "Pull down any time to get back to the map.";
-"today.newHome.dismiss" = "Dismiss";
 
 /* Nomad OS B1-b — Today status header */
-"today.header.noCity" = "Pick a city";
-"today.header.dayInCity" = "Day %d in this city";
-"today.header.firstDay" = "Just arrived";
-"today.header.visaRemaining" = "%d visa days left";
 "today.header.setEntryDate" = "Set entry";
 
 /* Nomad OS B1-d — Today nearby row + seal receipt */
-"today.nearby.count" = "%d nomads nearby";
-"today.nearby.beFirst" = "No nomads here yet — be the first";
-"today.seal.yesterdayTitle" = "Yesterday you sealed a moment";
-"today.seal.type.photo" = "a photo, waiting to resurface";
-"today.seal.type.voice" = "a voice note, waiting to resurface";
-"today.seal.type.text" = "a note, waiting to resurface";
 
 /* Localization gate repairs + ritual surfaces */
 "agent.step.clarify" = "Clarifying what you need";
@@ -2736,13 +2701,9 @@
 
 "today.entry.personalCountdown" = "Personal stay countdown";
 
-"today.receipt.saved" = "Sealed";
 
-"today.receipt.return" = "Ready from";
 
-"today.receipt.explanation" = "Your moment stays sealed here. After the date above, return near the original place to let it resurface.";
 
-"today.receipt.title" = "Sealed receipt";
 
 "cityos.kit.link.failed" = "Couldn’t open %@. Check that its app is installed, then try again.";
 
@@ -2805,84 +2766,7 @@
 "paywall.products.errorTitle" = "Could not load plans";
 
 // Life Studio — local creative space
-"studio.brand" = "Xiaomu";
 // Preserve the existing artwork's English brand copy in both localizations.
-"studio.collection_stamp" = "XIAOMU / PRIVATE COLLECTION";
-"studio.collection_tagline" = "LIFE, COLLECTED.";
-"studio.headline" = "Make room for\nthe things you love.";
-"studio.subtitle" = "A coffee. A book. A view you happened upon.";
-"studio.account" = "Account and settings";
-"studio.back" = "Back to my space";
-"studio.empty.title" = "A little space for your life.";
-"studio.empty.body" = "Bring a photo. Place a little something.\nIt doesn’t have to be finished today.";
-"studio.sample.action" = "Try a sample composition";
-"studio.sample.title" = "Sample · A slower afternoon";
-"studio.sample.coffee" = "Sample coffee";
-"studio.sample.book" = "Small\nEveryday\nDiscoveries";
-"studio.sample.note" = "Keep a little\nof today\nfor yourself.";
-"studio.untitled" = "My little world";
-"studio.undo" = "Undo last change";
-"studio.share" = "Share composition";
-"studio.canvas.hint" = "Drag to arrange · Tap to edit";
-"studio.piece.hint" = "Tap to edit, or drag to arrange";
-"studio.paper.0" = "Ivory paper";
-"studio.paper.1" = "Sage paper";
-"studio.paper.2" = "Clay paper";
-"studio.collection" = "Little things collected";
-"studio.count" = "%d pieces";
-"studio.collection.empty" = "The next piece could come from your day.";
-"studio.explore" = "Step outside";
-"studio.explore.body" = "Find a place for your next little discovery.";
-"studio.collect" = "Bring a little life in";
-"studio.importing" = "Bringing it in…";
-"studio.more" = "More options";
-"studio.add.photo" = "A photo / an object";
-"studio.add.scenery" = "A view for the background";
-"studio.add.book" = "Add a book";
-"studio.add.note" = "Leave a little note";
-"studio.local" = "Only the photos you select are read. Materials stay on this device and are not automatically uploaded.";
-"studio.done" = "Done";
-"studio.cancel" = "Cancel";
-"studio.ok" = "OK";
-"studio.reset" = "Clear this space";
-"studio.reset.confirm" = "Clear every piece and the background? You can undo during this session.";
-"studio.book.default" = "A book of mine";
-"studio.note.default" = "Today, I want to keep…";
-"studio.photo.default" = "A little discovery";
-"studio.title.placeholder" = "Name this space";
-"studio.title.edit" = "Name your space";
-"studio.export.signature" = "Xiaomu · A little world, made from life";
-"studio.editor.heading" = "Make it yours";
-"studio.editor.story" = "Its story";
-"studio.editor.title" = "Name / text";
-"studio.editor.detail" = "Author, source, or a thought to remember";
-"studio.editor.arrange" = "Arrangement";
-"studio.editor.size" = "Size";
-"studio.editor.angle" = "Angle";
-"studio.editor.horizontal" = "Horizontal position";
-"studio.editor.vertical" = "Vertical position";
-"studio.editor.cover" = "Cover color";
-"studio.cover.green" = "Moss";
-"studio.cover.clay" = "Clay";
-"studio.cover.blue" = "Slate";
-"studio.editor.original" = "Restore full photo";
-"studio.editor.extract" = "Lift the subject from this photo";
-"studio.editor.extract.body" = "Processed on this iPhone. Complex backgrounds may not work. Your original is always kept.";
-"studio.editor.front" = "Bring to front";
-"studio.editor.delete" = "Remove from this space";
-"studio.editor.undo.body" = "Undo recent changes after returning to your space.";
-"studio.error.title" = "This step didn’t finish";
-"studio.error.load" = "Your saved space could not be read. Its file has been preserved. Please try again later.";
-"studio.error.save" = "The change could not be saved and was not applied. Check available storage and try again.";
-"studio.error.import" = "This photo could not be loaded. Please select it again.";
-"studio.error.export" = "The composition could not be exported. Please try again.";
-"studio.error.extract" = "The subject could not be separated. You can keep the full photo; your original is unchanged.";
-"studio.preview.map" = "Explore · full app only";
-"studio.preview.account" = "Account · full app only";
-"studio.preview.boundary" = "This offline preview runs the real Studio editor. Maps and account services are available in the full Solo Compass app.";
-"studio.welcome.title" = "A little world,\nmade from your life.";
-"studio.welcome.body" = "Collect a photo, add a book, or leave a thought.\nArrange them however you like.\nThere is no right way to begin.";
-"studio.welcome.begin" = "Make a little space";
 
 /* Continuous companion */
 "companion.place.directions" = "Walking directions";
@@ -2959,6 +2843,11 @@
 "companion.nearby.locationDenied" = "Location is off. You can still browse the map, or change access in Settings.";
 "companion.service_unavailable" = "I cannot reply right now. Your words are saved; try again later.";
 "companion.response_failed" = "This did not finish. Your words are saved and ready to retry.";
+"companion.reply.signInRequired" = "Sign in to continue. Your message is saved.";
+"companion.reply.guestSignIn" = "Sign in to ask. This message stays in guest history.";
+"ai.error.inputTooLarge" = "This message is too long. Send a shorter version.";
+"companion.reply.rateLimited" = "Too many requests. Try again in a moment.";
+"companion.reply.offline" = "You’re offline. Retry once you’re connected.";
 "companion.storage_recovery" = "Older records could not be opened. The original is preserved; new work is saved separately.";
 "companion.storage_failed" = "Unable to save on this device. Keep this screen open and try again.";
 "companion.clear_failed" = "Some local records could not be cleared. Please try again.";
@@ -3208,6 +3097,7 @@
 "account.social.apple" = "Sign in with Apple";
 "account.social.google" = "Sign in with Google";
 "account.social.orEmail" = "or use email";
+"account.firstParty.subtitle" = "Sign in with your existing Roamorrow account.";
 "account.social.subtitle" = "Choose how to sign in or create an account.";
 "account.social.reauthenticate" = "Sign in again with the same Roamorrow account.";
 "account.social.cancelled" = "Sign-in cancelled. You can choose another way to sign in.";
@@ -4173,14 +4063,21 @@
 "footprints.postcard.shareHelp" = "Use Save Image in the share menu, then post it to Moments.";
 
 /* Local Agents */
-"acp.title" = "Local Agents";
-"acp.agent" = "Agent";
-"acp.disconnect" = "Disconnect";
-"acp.close" = "Close Local Agents";
-"acp.code" = "Connection code";
-"acp.connect" = "Connect";
-"acp.setup" = "Start the Roamorrow ACP bridge in Terminal and paste the connection code it gives you.";
-"acp.local_access" = "The chosen Agent runs under your Mac user account and can use its own tools. Use a workspace and adapter you trust.";
+"acp.composer.agent" = "Choose reply assistant";
+"acp.composer.refresh" = "Refresh local assistant status";
+"acp.composer.optionUnavailable" = "%@ (Unavailable)";
+"acp.composer.unavailable" = "%@ is unavailable on this Mac. Check the local assistant setup.";
+"acp.composer.attachments" = "Remove the attachments or switch to Roamorrow to send.";
+"acp.composer.research" = "Clear the travel research context or switch to Roamorrow to send.";
+"acp.chat.bridge_missing" = "Roamorrow couldn't find the local Agent bridge.";
+"acp.chat.timeout" = "The local Agent didn't finish in time.";
+"acp.chat.empty" = "The local Agent returned an empty reply.";
+"acp.chat.text_only" = "Send a text-only message with this Agent, or choose Roamorrow for attachments and research context.";
+"acp.chat.nearby_consent" = "Roamorrow will use your location to search nearby and share the place results with %@ for this request.";
+"acp.chat.nearby_chip" = "Search around my location and share place results with the selected Agent";
+"acp.chat.nearby_no_result" = "This search returned no verified nearby places. Try a different query or choose an area on the map.";
+"acp.chat.deny" = "Deny";
+"acp.chat.allow" = "Allow once";
 "acp.status.disconnected" = "Disconnected";
 "acp.status.connecting" = "Starting ACP session…";
 "acp.status.ready" = "Connected · ACP v1";
@@ -4205,6 +4102,7 @@
 "acp.error.stop" = "The adapter did not acknowledge Stop. The connection was closed.";
 "acp.error.rpc" = "The adapter could not complete the request (ACP %d). Check its login and model configuration.";
 
+"acp.chat.share_private" = "Share this tool result with %@?";
 "footprints.replay.title" = "Replay the day";
 "footprints.replay.openDetail" = "Follow the saved route and its stops";
 "footprints.replay.summary" = "%ld location samples · %ld visits";
@@ -4230,3 +4128,14 @@
 "footprints.protectStopDetail" = "Changes apply immediately on this device. Postcards hide this stop and nearby locations and routes.";
 "footprints.postcard.privatePlaces" = "Stops marked as home or private and nearby locations are hidden.";
 "footprints.postcard.privacyUnavailable" = "Privacy settings are unavailable. Sharing is paused.";
+
+"companion.footprints.readUnavailable" = "I couldn’t read the saved footprints for %@ on this device. Open the Footprint journal to check what’s available.";
+"companion.footprints.noStops" = "There are no saved stops for %@ on this device. You may still see recorded movement on the footprint map.";
+"companion.footprints.stops" = "Here are the saved stops for %@ (%ld recorded).";
+"companion.footprints.unnamedStop" = "Unnamed stop";
+"companion.footprints.partial" = "These are the stops this device recorded. There may be gaps.";
+"companion.footprints.moreStops" = "Showing the first 10 saved stops. Open the Footprint journal for the rest.";
+"companion.footprints.areaOnly" = "%@ area";
+"companion.footprints.noDeparture" = "departure not recorded";
+"companion.footprints.resend" = "Send your question again to read the saved footprints from this device.";
+"companion.footprints.localReply" = "Open Footprints to review the saved stops on this device.";

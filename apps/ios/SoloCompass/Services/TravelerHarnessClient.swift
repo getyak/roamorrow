@@ -178,11 +178,54 @@ final class TravelerHarnessClient {
     private func call<T: Decodable>(_ path: String, method: String = "GET", body: Data? = nil,
                                    authenticated: Bool = true, maxResponseBytes: Int = 512 * 1_024,
                                    decoder: JSONDecoder = JSONDecoder()) async throws -> T {
+        let expectedIdentity = account.identity
+        let data = try await request("v1/harness/" + path, method: method, body: body,
+                                     authenticated: authenticated, maxResponseBytes: maxResponseBytes)
+        do {
+            let value = try decoder.decode(T.self, from: data)
+            if let profile = value as? Profile, profile.user_id != expectedIdentity?.userID { throw Failure.rejected }
+            return value
+        }
+        catch { throw Failure.rejected }
+    }
+
+    #if targetEnvironment(macCatalyst)
+    /// Relay only the account service's advertised tools, using the account
+    /// transport here. The local Agent receives results and never the bearer.
+    func localAgentMCP(method: String, arguments: [String: Any]) async throws -> [String: Any] {
+        guard ["tools/list", "tools/call"].contains(method), let identity = account.identity else {
+            throw Failure.signInRequired
+        }
+        let generation = account.identityGeneration
+        guard try await profile().ai_context_consent, account.identity == identity,
+              account.identityGeneration == generation else { throw Failure.permissionRequired }
+        let id = UUID().uuidString
+        let input = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0", "id": id, "method": method, "params": arguments
+        ])
+        let data = try await request("mcp", method: "POST", body: input,
+                                     authenticated: true, maxResponseBytes: 64_000)
+        guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              envelope["id"] as? String == id, let result = envelope["result"] as? [String: Any] else {
+            throw Failure.rejected
+        }
+        if method == "tools/call" {
+            guard try await profile().ai_context_consent else { throw Failure.permissionRequired }
+        }
+        try Task.checkCancellation()
+        guard account.identity == identity, account.identityGeneration == generation else { throw Failure.signInRequired }
+        return result
+    }
+    #endif
+
+    private func request(_ path: String, method: String, body: Data?, authenticated: Bool,
+                         maxResponseBytes: Int) async throws -> Data {
         guard let baseURL else { throw Failure.unconfigured }
-        var request = URLRequest(url: baseURL.appendingPathComponent("v1/harness").appendingPathComponent(path), timeoutInterval: path == "chat" ? 60 : 15)
+        var request = URLRequest(url: baseURL.appendingPathComponent(path), timeoutInterval: path == "v1/harness/chat" ? 60 : 15)
         request.httpMethod = method
         request.httpBody = body
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if path == "mcp" { request.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept") }
         try Task.checkCancellation()
         let expectedIdentity = account.identity
         let identityGeneration = account.identityGeneration
@@ -215,17 +258,12 @@ final class TravelerHarnessClient {
         case 200..<300: break
         case 401: throw Failure.signInRequired
         case 403: throw Failure.permissionRequired
-        case 410 where path == "agent-memory/sync": throw AgentMemoryCloudFailure.accountDeleting
-        case 410 where path == "companion-workspace/sync": throw CompanionWorkspaceError.accountDeleting
+        case 410 where path == "v1/harness/agent-memory/sync": throw AgentMemoryCloudFailure.accountDeleting
+        case 410 where path == "v1/harness/companion-workspace/sync": throw CompanionWorkspaceError.accountDeleting
         case 429, 503: throw Failure.unavailable
         default: throw Failure.rejected
         }
         guard data.count <= maxResponseBytes else { throw Failure.rejected }
-        do {
-            let value = try decoder.decode(T.self, from: data)
-            if let profile = value as? Profile, profile.user_id != expectedIdentity?.userID { throw Failure.rejected }
-            return value
-        }
-        catch { throw Failure.rejected }
+        return data
     }
 }

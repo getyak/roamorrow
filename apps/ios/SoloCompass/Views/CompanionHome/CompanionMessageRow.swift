@@ -8,6 +8,7 @@ struct CompanionMessageRow: View {
     var isActive = true
     var desktop = false
     var replyNotice: String? = nil
+    var showsRetry = true
     let onRetry: () -> Void
     let onSources: () -> Void
     let onPlace: (String) -> Void
@@ -21,16 +22,22 @@ struct CompanionMessageRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.openURL) private var openURL
     private var isUser: Bool { entry.role == .user }
+    private var localAgentName: String? {
+        #if targetEnvironment(macCatalyst)
+        if !isUser, let raw = entry.agentLoop { return LocalACPAgent(rawValue: raw)?.name }
+        #endif
+        return nil
+    }
     private var parts: [String] {
         if !isUser, entry.nearbyRouteCard?.replacesRouteText == true { return [] }
         let response = isUser
             ? ([entry.text] + (entry.nearbyRequest?.amendments ?? [])).filter { !$0.isEmpty }.joined(separator: "\n\n")
-            : CompanionHomeAgent.userFacingResponse(entry.text)
+            : (localAgentName == nil ? CompanionHomeAgent.userFacingResponse(entry.text) : entry.text)
         guard !isUser, (entry.attachments ?? []).isEmpty, entry.quotedMessage == nil,
               replyContext == nil, entry.placeID == nil else { return response.isEmpty ? [] : [response] }
         return CompanionReplyLayout.parts(response)
     }
-    private var offersRetry: Bool { isUser && (entry.status == .failed || entry.status == .queued) }
+    private var offersRetry: Bool { showsRetry && isUser && (entry.status == .failed || entry.status == .queued) }
     private var hasSources: Bool { !entry.sourceTitles.isEmpty || !entry.mapPlaceIDs.isEmpty }
 
     var body: some View {
@@ -38,6 +45,13 @@ struct CompanionMessageRow: View {
         return HStack(alignment: .top, spacing: 8) {
             if isUser { Spacer(minLength: typeSize.isAccessibilitySize ? 8 : 30) }
             VStack(alignment: desktop && isUser ? .trailing : .leading, spacing: desktop ? 3 : 6) {
+                if let localAgentName {
+                    Text(localAgentName)
+                        .companionMetadata()
+                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                        .padding(.leading, 4)
+                        .accessibilityIdentifier("companion.message.agent.\(entry.id)")
+                }
                 ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
                     let isLast = index == parts.count - 1
                     let selectedText = actionText(part, isLast: isLast)
@@ -215,7 +229,7 @@ struct CompanionMessageRow: View {
 }
 
 /// Value-only inputs let SwiftUI retain parsed text while scroll state changes.
-private struct CompanionFormattedMessageText: View, Equatable {
+struct CompanionFormattedMessageText: View, Equatable {
     let response: String
     let isUser: Bool
     var body: some View { rendered }
