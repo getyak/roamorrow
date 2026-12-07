@@ -59,6 +59,16 @@ final class ChatAndMeUITests: XCTestCase {
         add(image)
     }
 
+    private func assertTailVisibleWithKeyboard(_ tail: XCUIElement, _ message: String,
+                                               file: StaticString = #filePath, line: UInt = #line) {
+        let keyboard = app.keyboards.firstMatch
+        let ready = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in keyboard.exists && tail.isHittable },
+            object: tail
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed, message, file: file, line: line)
+    }
+
     func testLongHistoryScrollAndSendRetainTheNewDraftAndKeyboard() throws {
         launch(restoreLatest: true)
         let last = lastMessage
@@ -67,7 +77,7 @@ final class ChatAndMeUITests: XCTestCase {
         let marker = "[native send] keep scrolling with 5000 messages"
         composer.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        XCTAssertTrue(last.isHittable, "Opening the keyboard at latest keeps the tail visible")
+        assertTailVisibleWithKeyboard(last, "Opening the keyboard at latest keeps the tail visible")
         // Paste through the system edit menu to exercise a wrapping draft
         // without a burst of XCTest key events through the simulated keyboard.
         UIPasteboard.general.setItems(
@@ -81,8 +91,7 @@ final class ChatAndMeUITests: XCTestCase {
         XCTAssertTrue(paste.isHittable)
         paste.tap()
         XCTAssertEqual(composer.value as? String, marker)
-        XCTAssertTrue(last.isHittable, "Composer line wrapping keeps the latest tail visible")
-        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        assertTailVisibleWithKeyboard(last, "Composer line wrapping keeps the latest tail and keyboard visible")
         capture("latest-with-keyboard")
         for _ in 0..<3 { stream.swipeDown(velocity: .fast) }
         XCTAssertEqual(composer.value as? String, marker)
