@@ -24,12 +24,13 @@ var footprintOAuthPageHTML string
 var footprintOAuthPage = template.Must(template.New("footprintOAuth").Parse(footprintOAuthPageHTML))
 
 type footprintBrowserView struct {
-	Chinese bool
-	Attempt string
-	Email   string
-	Stage   string
-	Resent  bool
-	Error   bool
+	Chinese      bool
+	PasswordOnly bool
+	Attempt      string
+	Email        string
+	Stage        string
+	Resent       bool
+	Error        bool
 }
 
 func newFootprintBrowserView(c *gin.Context, attempt, email, stage string) footprintBrowserView {
@@ -111,7 +112,16 @@ func (s *Server) footprintOAuthAuthorize(c *gin.Context) {
 		MaxAge: int(footprintAttemptTTL.Seconds()), Secure: strings.HasPrefix(s.footprintOAuthIssuer(), "https:"),
 		SameSite: http.SameSiteLaxMode,
 	})
-	renderFootprintBrowser(c, 200, newFootprintBrowserView(c, attempt, "", "email"))
+	renderFootprintBrowser(c, 200, s.footprintAccountBrowserView(c, attempt, ""))
+}
+
+func (s *Server) footprintAccountBrowserView(c *gin.Context, attempt, email string) footprintBrowserView {
+	view := newFootprintBrowserView(c, attempt, email, "email")
+	if s.accountAuth != nil {
+		view.Stage = "password"
+		view.PasswordOnly = true
+	}
+	return view
 }
 
 type footprintAttempt struct {
@@ -154,10 +164,10 @@ func (s *Server) footprintOAuthAuthorizeForm(c *gin.Context) {
 		return
 	}
 
-	view := newFootprintBrowserView(c, attemptToken, a.email, "email")
+	view := s.footprintAccountBrowserView(c, attemptToken, a.email)
 	if a.owner != "" {
 		view.Stage = "consent"
-	} else if a.email != "" {
+	} else if a.email != "" && !view.PasswordOnly {
 		view.Stage = "code"
 	}
 	switch form.Get("action") {
@@ -179,8 +189,7 @@ func (s *Server) footprintOAuthAuthorizeForm(c *gin.Context) {
 	case "reset":
 		if result, err := db.ExecContext(ctx, `UPDATE harness.footprint_oauth_attempts SET email=NULL,user_id=NULL
 			WHERE id=$1 AND browser_digest=$2 AND code_digest IS NULL AND expires_at>$3`, a.id, a.browser, s.now()); err == nil && footprintChangedOne(result) {
-			view.Stage = "email"
-			view.Email = ""
+			view = s.footprintAccountBrowserView(c, attemptToken, "")
 			renderFootprintBrowser(c, 200, view)
 			return
 		}
@@ -214,7 +223,7 @@ func (s *Server) footprintOAuthAuthorizeForm(c *gin.Context) {
 			path = "token?grant_type=password"
 			body = map[string]string{"email": email, "password": form.Get("password")}
 		}
-		if a.owner == "" && email != "" && (path != "verify" || footprintLoginCode(body["token"])) &&
+		if a.owner == "" && email != "" && (path != "verify" || !view.PasswordOnly && footprintLoginCode(body["token"])) &&
 			s.footprintOAuthVerify(c, db, a, email, path, body) {
 			view.Email = email
 			view.Stage = "consent"
@@ -305,18 +314,38 @@ func (s *Server) footprintOAuthSendCode(c *gin.Context, db *sql.DB, a footprintA
 }
 
 func (s *Server) footprintOAuthVerify(c *gin.Context, db *sql.DB, a footprintAttempt, email, path string, body map[string]string) bool {
-	data, err := s.footprintOAuthLoginRequest(c, path, body)
-	if err != nil {
-		return false
+	var identity Identity
+	if s.accountAuth != nil {
+		if path != "token?grant_type=password" {
+			return false
+		}
+		release, err := s.acquireAccountAuth(c)
+		if err != nil {
+			return false
+		}
+		defer release()
+		user, _, err := s.accountAuth.verifyPassword(c.Request.Context(), email, body["password"])
+		if err != nil {
+			return false
+		}
+		identity = Identity{ID: user.ID, Email: user.Email}
+	} else {
+		data, err := s.footprintOAuthLoginRequest(c, path, body)
+		if err != nil {
+			return false
+		}
+		var tokens struct {
+			AccessToken string `json:"access_token"`
+		}
+		if json.Unmarshal(data, &tokens) != nil || tokens.AccessToken == "" || len(tokens.AccessToken) > 8192 {
+			return false
+		}
+		identity, err = s.verifier.Verify(c.Request.Context(), tokens.AccessToken)
+		if err != nil {
+			return false
+		}
 	}
-	var tokens struct {
-		AccessToken string `json:"access_token"`
-	}
-	if json.Unmarshal(data, &tokens) != nil || tokens.AccessToken == "" || len(tokens.AccessToken) > 8192 {
-		return false
-	}
-	identity, err := s.verifier.Verify(c.Request.Context(), tokens.AccessToken)
-	if err != nil || !footprintUUID.MatchString(identity.ID) || !strings.EqualFold(identity.Email, email) {
+	if !footprintUUID.MatchString(identity.ID) || !strings.EqualFold(identity.Email, email) {
 		return false
 	}
 	result, err := db.ExecContext(c.Request.Context(), `UPDATE harness.footprint_oauth_attempts SET user_id=$3,email=$4
@@ -343,6 +372,13 @@ func (s *Server) footprintOAuthAllow(c *gin.Context, db *sql.DB, a footprintAtte
 	// immediately revocable even if its authorization code is not exchanged.
 	if err = footprintOAuthOwnerLock(ctx, tx, a.owner); err != nil {
 		return "", false
+	}
+	if s.cfg.FirstPartyAuth {
+		var activeOwner string
+		if err = tx.QueryRowContext(ctx, `SELECT id::text FROM harness.accounts
+            WHERE id=$1 AND disabled_at IS NULL FOR SHARE`, a.owner).Scan(&activeOwner); err != nil {
+			return "", false
+		}
 	}
 	session := footprintOAuthDigest(footprintOAuthSecret(""))
 	code := footprintOAuthSecret("")

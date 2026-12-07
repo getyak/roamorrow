@@ -26,13 +26,15 @@ final class AgentMapSafetyTests: XCTestCase {
 
     func testPolicyCatalogIsExhaustiveAndUnknownActionsAreConservative() {
         let registeredTools = Set(VoiceAgentToolRouter.allTools.map(\.name))
-            .union(TravelResearchTools.all.map(\.name)).union([CompanionHomeAgent.followUpTool.name, CompanionCurrentLocationRoute.tool.name])
+            .union(TravelResearchTools.all.map(\.name))
+            .union([CompanionHomeAgent.followUpTool.name, CompanionCurrentLocationRoute.tool.name, CompanionFootprintDay.toolName])
         XCTAssertEqual(AgentToolPolicy.knownTools, registeredTools)
         for tool in ["navigate_to", "expand_radius", "save_to_favorites", "unknown_future_action",
                      "save_research", "save_itinerary_draft", "preview_itinerary_changes", "preview_calendar_changes"] {
             XCTAssertEqual(AgentToolPolicy.recovery(for: tool), .neverReplayStarted)
         }
         XCTAssertEqual(AgentToolPolicy.recovery(for: "recall_memory"), .retryRead)
+        XCTAssertEqual(AgentToolPolicy.recovery(for: CompanionFootprintDay.toolName), .retryRead)
         XCTAssertEqual(AgentToolPolicy.recovery(for: CompanionCurrentLocationRoute.tool.name), .retryRead)
     }
 

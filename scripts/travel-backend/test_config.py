@@ -63,23 +63,51 @@ class RuntimeConfigTests(unittest.TestCase):
             with self.assertRaises(ValueError):self.probe.validated_origin(raw)
         self.assertEqual(self.probe.validated_origin('https://api.example.test/'),'https://api.example.test')
 
-    def test_archive_receipt_checks_main_executable_without_leaking_auth_key(self):
-        receipt_module=module('archive_receipt')
-        values={'SUPABASE_URL':'https://project.supabase.co','SUPABASE_ANON_KEY':'public-fixture-token','SOLO_HARNESS_BASE_URL':'https://api.example.test'}
-        ipa=Path(self.temp.name)/'fixture.ipa'
-        info={'CFBundleExecutable':'SoloCompass','CFBundleIdentifier':'com.solocompass.app','CFBundleShortVersionString':'1.0.1','CFBundleVersion':'1','RoamorrowSourceRevision':'a'*40}
-        def write(binary):
-            with zipfile.ZipFile(ipa,'w') as z:
-                z.writestr('Payload/SoloCompass.app/Info.plist',plistlib.dumps(info))
-                z.writestr('Payload/SoloCompass.app/SoloCompass',binary)
-                z.writestr('Payload/SoloCompass.app/irrelevant.txt',' '.join(values.values()))
-        write(' '.join(values.values()))
-        receipt=receipt_module.verify_archive(ipa,values,'a'*40)
-        self.assertEqual(receipt['build'],'1')
-        self.assertNotIn(values['SUPABASE_ANON_KEY'],str(receipt))
-        with self.assertRaises(ValueError):receipt_module.verify_archive(ipa,values,'b'*40)
+    def test_archive_receipt_requires_first_party_route_in_main_executable(self):
+        receipt_module = module('archive_receipt')
+        origin = 'https://api.example.test'
+        values = {'SOLO_FIRST_PARTY_AUTH': 'true', 'SOLO_HARNESS_BASE_URL': origin}
+        ipa = Path(self.temp.name) / 'fixture.ipa'
+        info = {
+            'CFBundleExecutable': 'SoloCompass', 'CFBundleIdentifier': 'com.solocompass.app',
+            'CFBundleShortVersionString': '1.0.1', 'CFBundleVersion': '1',
+            'RoamorrowSourceRevision': 'a' * 40, 'RoamorrowFirstPartyAuth': 'true',
+        }
+
+        def write(binary, **overrides):
+            with zipfile.ZipFile(ipa, 'w') as bundle:
+                bundle.writestr('Payload/SoloCompass.app/Info.plist', plistlib.dumps(dict(info, **overrides)))
+                bundle.writestr('Payload/SoloCompass.app/SoloCompass', binary)
+                bundle.writestr('Payload/SoloCompass.app/irrelevant.txt', origin)
+
+        write(origin)
+        receipt = receipt_module.verify_archive(ipa, values, 'a' * 40)
+        self.assertEqual(receipt['publicBackendOrigin'], origin)
+        self.assertFalse(receipt['supabaseConfigurationPresent'])
+        with self.assertRaises(ValueError):
+            receipt_module.verify_archive(ipa, values, 'b' * 40)
+
+        for field in ('DEEPSEEK_API_KEY', 'SUPABASE_URL', 'SUPABASE_ANON_KEY',
+                      'FOURSQUARE_API_KEY', 'OPENWEATHER_API_KEY', 'SOLO_API_BASE_URL'):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                receipt_module.verify_archive(ipa, dict(values, **{field: 'private-fixture'}), 'a' * 40)
+        for origin_value in ('http://api.example.test', 'https://user:secret@api.example.test',
+                             'https://api.example.test/path', 'https://api.example.test?value=private'):
+            with self.subTest(origin=origin_value), self.assertRaises(ValueError):
+                receipt_module.verify_archive(ipa, dict(values, SOLO_HARNESS_BASE_URL=origin_value), 'a' * 40)
+
         write('unconfigured executable')
-        with self.assertRaises(ValueError):receipt_module.verify_archive(ipa,values,'a'*40)
+        with self.assertRaises(ValueError):
+            receipt_module.verify_archive(ipa, values, 'a' * 40)
+        write(origin, RoamorrowFirstPartyAuth='false')
+        with self.assertRaises(ValueError):
+            receipt_module.verify_archive(ipa, values, 'a' * 40)
+
+        legacy = {'SOLO_HARNESS_BASE_URL': origin, 'SUPABASE_URL': 'https://fixture.supabase.co',
+                  'SUPABASE_ANON_KEY': 'public-fixture'}
+        write(' '.join(legacy.values()), RoamorrowFirstPartyAuth='false')
+        with self.assertRaises(ValueError):
+            receipt_module.verify_archive(ipa, legacy, 'a' * 40)
 
     def test_public_probe_requires_body_and_exact_revision(self):
         class Response(io.BytesIO):
@@ -99,9 +127,9 @@ class RuntimeConfigTests(unittest.TestCase):
         root=Path(self.temp.name)
         ipa=root/'export'/'SoloCompass.ipa';ipa.parent.mkdir()
         output=ipa.parent/'testflight-archive-receipt.json'
-        values={'SUPABASE_URL':'https://project.supabase.co','SUPABASE_ANON_KEY':'public-fixture-token','SOLO_HARNESS_BASE_URL':'https://api.example.test'}
+        values={'SOLO_FIRST_PARTY_AUTH':'true','SOLO_HARNESS_BASE_URL':'https://api.example.test'}
         self.path.write_text('\n'.join(k+'='+v for k,v in values.items())+'\n')
-        info={'CFBundleExecutable':'SoloCompass','CFBundleIdentifier':'com.solocompass.app','CFBundleShortVersionString':'1.0.1','CFBundleVersion':'1','RoamorrowSourceRevision':'a'*40}
+        info={'CFBundleExecutable':'SoloCompass','CFBundleIdentifier':'com.solocompass.app','CFBundleShortVersionString':'1.0.1','CFBundleVersion':'1','RoamorrowSourceRevision':'a'*40,'RoamorrowFirstPartyAuth':'true'}
         with zipfile.ZipFile(ipa,'w') as archive:
             archive.writestr('Payload/SoloCompass.app/Info.plist',plistlib.dumps(info))
             archive.writestr('Payload/SoloCompass.app/SoloCompass',' '.join(values.values()))
@@ -111,7 +139,7 @@ class RuntimeConfigTests(unittest.TestCase):
         self.assertEqual(result.returncode,0,result.stderr)
         record=json.loads(output.read_text())
         self.assertEqual(record['sourceRevision'],'a'*40)
-        self.assertNotIn(values['SUPABASE_ANON_KEY'],result.stdout)
+        self.assertFalse(record['supabaseConfigurationPresent'])
         result=subprocess.run(command[:-1]+['b'*40],text=True,capture_output=True)
         self.assertNotEqual(result.returncode,0)
         self.assertEqual(json.loads(output.read_text()),record)
