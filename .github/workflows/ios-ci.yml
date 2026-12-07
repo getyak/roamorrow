@@ -125,6 +125,7 @@ jobs:
           cp Package.resolved SoloCompass.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 
       - name: Build iOS App
+        id: ios_build
         shell: bash
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
@@ -173,6 +174,8 @@ jobs:
           echo "✅ TESTS PASSED"
 
       - name: Run account onboarding UI tests
+        id: account_ui
+        if: ${{ always() && !cancelled() && steps.ios_build.outcome == 'success' }}
         shell: bash
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
@@ -196,6 +199,8 @@ jobs:
       # Use only this runner's installed app container. The writer rejects local
       # machines and existing non-fixture conversations; no production test hook.
       - name: Seed V4 public-place UI fixture
+        id: v4_fixture
+        if: ${{ always() && !cancelled() && steps.account_ui.outcome == 'success' }}
         shell: bash
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
@@ -211,6 +216,7 @@ jobs:
             --receipt "$RUNNER_TEMP/v4-native/fixture-receipt.json"
 
       - name: Run V4 native interaction tests and record video
+        if: ${{ always() && !cancelled() && steps.v4_fixture.outcome == 'success' }}
         shell: bash
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
@@ -295,6 +301,8 @@ jobs:
 
       - name: Seed long conversation and empty profile (CI-owned device)
         id: chat_fixture
+        # This suite needs the fixture, even if an independent V4 assertion failed.
+        if: ${{ always() && !cancelled() && steps.v4_fixture.outcome == 'success' }}
         shell: bash
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
@@ -313,6 +321,7 @@ jobs:
           xcrun simctl ui "$SIMULATOR_UDID" content_size large
 
       - name: Long conversation scroll and send
+        if: ${{ always() && !cancelled() && steps.chat_fixture.outcome == 'success' }}
         shell: bash
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
