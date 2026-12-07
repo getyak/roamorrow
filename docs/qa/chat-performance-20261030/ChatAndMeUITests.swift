@@ -74,11 +74,12 @@ final class ChatAndMeUITests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.exists)
         capture("latest-with-keyboard")
         for _ in 0..<3 { stream.swipeDown(velocity: .fast) }
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5),
+                      "A deliberate history scroll dismisses the keyboard")
         XCTAssertEqual(composer.value as? String, marker)
         XCTAssertFalse(last.isHittable)
         capture("history-with-draft")
-        // Interactive scrolling is allowed to dismiss the keyboard. Explicitly
-        // resume composing before testing that send itself keeps it open.
+        // Resume composing in history before checking that send keeps the keyboard open.
         composer.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         XCTAssertFalse(last.isHittable)

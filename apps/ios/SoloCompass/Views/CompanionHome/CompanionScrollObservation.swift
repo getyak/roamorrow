@@ -44,6 +44,7 @@ struct CompanionScrollInteractionObserver: ViewModifier {
     let onVisibility: (Bool) -> Void
     let onViewportSize: (CGSize) -> Void
     let action: (Bool) -> Void
+    let onUserScroll: () -> Void
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
@@ -57,11 +58,12 @@ struct CompanionScrollInteractionObserver: ViewModifier {
                     if isActive { onVisibility(layout.nearLatest) }
                     onViewportSize(layout.containerSize)
                 }
-                .onScrollPhaseChange { _, phase, context in
+                .onScrollPhaseChange { previous, phase, context in
                     guard isActive else { return }
                     onVisibility(CompanionScrollVisibility.isNearLatest(contentHeight: context.geometry.contentSize.height,
                         visibleRect: context.geometry.visibleRect))
                     action(phase == .tracking || phase == .interacting || phase == .decelerating)
+                    if previous != .interacting && phase == .interacting { onUserScroll() }
                 }
         } else { content }
     }

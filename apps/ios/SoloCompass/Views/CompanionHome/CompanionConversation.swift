@@ -14,6 +14,7 @@ struct CompanionConversation: View {
     let onCommitments: () -> Void
     let onMedia: (CompanionMediaAttachment) -> Void
     let onQuote: (CompanionQuotedMessage) -> Void
+    let onUserScroll: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
     @Environment(\.timeZone) private var timeZone
@@ -26,10 +27,11 @@ struct CompanionConversation: View {
          onSources: @escaping (CompanionHomeEntry) -> Void,
          onPlace: @escaping (CompanionHomeEntry, String?) -> Void,
          onCommitments: @escaping () -> Void, onMedia: @escaping (CompanionMediaAttachment) -> Void,
-         onQuote: @escaping (CompanionQuotedMessage) -> Void) {
+         onQuote: @escaping (CompanionQuotedMessage) -> Void, onUserScroll: @escaping () -> Void) {
         self.store = store; self.desktop = desktop; self.isActive = isActive; self.onSources = onSources
         self.onPlace = onPlace; self.onCommitments = onCommitments; self.onMedia = onMedia
         self.onQuote = onQuote
+        self.onUserScroll = onUserScroll
         _legacyAnchorID = State(initialValue: store.readingState.anchorID)
         _scrolling = State(initialValue: CompanionScrollState(reading: store.readingState))
     }
@@ -157,7 +159,7 @@ struct CompanionConversation: View {
                 if resized { traceScroll("viewport-resized") }
             }
             .contentMargins(.horizontal, CompanionHomeStyle.inset, for: .scrollContent)
-            .scrollDismissesKeyboard(.immediately)
+            .scrollDismissesKeyboard(dismissesKeyboardOnUserScroll ? .never : .immediately)
             .modifier(CompanionScrollAnchors(scrolling: scrolling, isActive: isActive, desktop: desktop))
             .modifier(CompanionReadingPositionObserver(legacyID: $legacyAnchorID, isActive: isActive,
                 onVisibleIDs: observeVisibleIDs))
@@ -166,7 +168,9 @@ struct CompanionConversation: View {
                     let revision = scrolling.request.revision
                     scrolling.updateNativeViewport(size, isActive: isActive)
                     if scrolling.request.revision != revision { traceScroll("native-viewport-resized") }
-                }, action: observeInteraction))
+                }, action: observeInteraction, onUserScroll: {
+                    if dismissesKeyboardOnUserScroll { onUserScroll() }
+                }))
             .onPreferenceChange(CompanionConversationBottom.self) { bottom in
                 if #available(iOS 18.0, *) { return }
                 guard isActive, scrolling.viewport.height > 0 else { return }
@@ -248,6 +252,10 @@ struct CompanionConversation: View {
             scrolling.enqueue(target: target, kind: .restoration)
         }
     }
+
+    // A keyboard or composer resize can reposition the lazy timeline. Only
+    // a user drag should revoke mobile input on the native scroll path.
+    private var dismissesKeyboardOnUserScroll: Bool { nativeSizingEnabled && !desktop }
 
     private var nativeSizingEnabled: Bool {
         if #available(iOS 18.0, *) { return true }
