@@ -103,7 +103,9 @@ final class ChatAndMeUITests: XCTestCase {
         print("GET338 bridge-inclusive send-to-visible seconds: \(Date().timeIntervalSince(started))")
         app.typeText("[native draft] next message")
         XCTAssertEqual(composer.value as? String, "[native draft] next message")
-        app.buttons["companion.keyboard.dismiss"].tap()
+        let dismissKeyboard = app.buttons["companion.keyboard.dismiss"].firstMatch
+        if dismissKeyboard.isHittable { dismissKeyboard.tap() }
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         tab("me").tap()
         tab("now").tap()
         XCTAssertEqual(composer.value as? String, "[native draft] next message")
