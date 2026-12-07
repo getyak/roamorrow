@@ -3,22 +3,37 @@ package harness
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
-	"github.com/getyak/solo-compass/api/internal/travel"
-	"github.com/gin-gonic/gin"
 	"net/http"
 	"net/url"
 	"strconv"
 	"time"
+
+	"github.com/getyak/solo-compass/api/internal/travel"
+	"github.com/gin-gonic/gin"
 )
 
 const ScopeCalendarEventsOwned = "https://www.googleapis.com/auth/calendar.events.owned"
 
-func (s *Server) registerTravel(r *gin.Engine) {
+func (s *Server) registerTravel(r *gin.Engine, calendarTransport http.RoundTripper) {
 	var service *travel.Service
 	if store, ok := s.store.(*PostgresStore); ok && store != nil {
 		service = travel.NewService(travel.NewPostgresStore(store.db))
+		service.SetBookingProvider(s.cfg.BookingProvider, func(ctx context.Context, owner string, action func() error) error {
+			return store.withOwnerLock(ctx, owner, func(tx *sql.Tx, _ int64) error {
+				var deleting bool
+				if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM harness.account_deletion_requests WHERE user_id=$1)`, owner).Scan(&deleting); err != nil {
+					return err
+				}
+				if deleting {
+					return travel.ErrPermissionRequired
+				}
+				return action()
+			})
+		})
 		if s.google != nil && s.crypto != nil {
+			service.SetCalendarAddressResolver(s.resolveCalendarAddress)
 			service.SetCalendarProvider(travel.NewGoogleCalendarProvider(func(ctx context.Context, owner string, write bool) (travel.CalendarCredential, error) {
 				scope := ScopeCalendarReadonly
 				if write {
@@ -39,7 +54,7 @@ func (s *Server) registerTravel(r *gin.Engine) {
 				return travel.CalendarCredential{AccessToken: token.AccessToken, GrantRevision: strconv.FormatInt(token.generation, 10), CheckScope: func(ctx context.Context) error {
 					return environment.checkGoogleReadDelivery(ctx, token.generation, scope)
 				}}, nil
-			}))
+			}, calendarTransport))
 			service.SetCalendarCoordinationGrantCheck(func(ctx context.Context, owner, revision string) error {
 				generation, err := strconv.ParseInt(revision, 10, 64)
 				if err != nil {
@@ -69,6 +84,12 @@ func (s *Server) registerTravel(r *gin.Engine) {
 	group := r.Group("/v1/travel", s.AuthMiddleware)
 	s.registerItineraryImport(group)
 	group.POST("/google/start", s.handleTravelGoogleStart)
+	group.GET("/calendar/coordination-address", s.handleCalendarAddress)
+	group.POST("/calendar/coordination-connect", s.handleCalendarCoordinationConnect)
+	if origin := footprintOAuthOrigin(s.cfg.CalendarAgentOrigin); origin != "" && service != nil && s.crypto != nil && s.google != nil {
+		s.registerCalendarAgent(r, group, service, origin)
+		handler.SetCalendarAgentAvailable()
+	}
 	serve := func(c *gin.Context) {
 		identity, ok := IdentityFrom(c)
 		if !ok {
@@ -83,6 +104,11 @@ func (s *Server) registerTravel(r *gin.Engine) {
 				return s.limiter.acquire(owner, "\x00calendar-availability:"+owner, 24)
 			}
 		}
+		if c.Request.Method == http.MethodGet && c.FullPath() == "/v1/travel/calendar/coordination/:id" {
+			acquire = func(owner string) (func(), error) {
+				return s.limiter.acquire(owner, "\x00calendar-coordination-status:"+owner, 24)
+			}
+		}
 		release, err := acquire(identity.ID)
 		if err != nil {
 			c.Header("Retry-After", "60")
@@ -94,6 +120,7 @@ func (s *Server) registerTravel(r *gin.Engine) {
 	}
 	for _, route := range []struct{ method, path string }{
 		{"GET", "/capabilities"}, {"POST", "/source"}, {"POST", "/tools/call"},
+		{"POST", "/bookings/preview"}, {"POST", "/bookings/confirm"}, {"GET", "/bookings/operations/:id"},
 		{"POST", "/plans/preview-user-edit"}, {"POST", "/plans/preview"}, {"POST", "/proposals/confirm"}, {"GET", "/plans"}, {"GET", "/plans/:id"},
 		{"POST", "/calendar/bindings/preview-delete"}, {"POST", "/calendar/list"}, {"POST", "/calendar/availability"}, {"GET", "/calendar/availability-revision"},
 		{"POST", "/calendar/preview"}, {"POST", "/calendar/confirm"}, {"GET", "/calendar/bindings"},

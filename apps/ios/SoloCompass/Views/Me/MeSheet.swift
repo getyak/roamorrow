@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 /// The personal hub: identity, travel archive, people, then preferences.
@@ -5,95 +6,64 @@ struct MeSheet: View {
     var pendingRequestCount: Int = 0
     var deepLinkConversationId: String? = nil
     var embedded = false
+    var desktop = false
     var onOpenSettings: (() -> Void)? = nil
     var onExplore: (() -> Void)? = nil
+    var onConversation: (() -> Void)? = nil
+    var onFootprintsMap: (() -> Void)? = nil
+    var latestConversationAt: Date? = nil
+    var workspace: CompanionWorkspace? = nil
+    var refreshWorkspace: (() async -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(UserPreferences.self) private var preferences
     @Environment(\.modelContext) private var modelContext
     @State private var showingSettings = false
+    @State private var account = EmailAccountService.shared
+    @State private var footprints = FootprintRecorder.shared
+    @State private var profile: TravelerHarnessClient.Profile?
+    @State private var accountStatus: AccountStatus = .checking
     @State private var admin = AdminService.shared
     @State private var path: [MeDestination] = []
     @State private var handledInitialDestination = false
 
     private enum MeDestination: Hashable {
         case messages(deepLinkConversationId: String?)
-        case friends, archive
+        case friends, archive, account, reauthenticate, footprints, agentActivity, accountMap
     }
 
     var body: some View {
         NavigationStack(path: $path) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 30) {
-                    NavigationLink {
-                        MyProfileEditView()
-                    } label: {
-                        MeProfileHeader()
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("me.profile.edit")
-
-                    MeTravelCounts(saved: preferences.favoritedExperiences.count,
-                                   explored: preferences.completedExperiences.count)
-
-                    archiveEntry
-
-                    if preferences.favoritedExperiences.isEmpty {
-                        emptyGuidance
-                    }
-
-                    peopleSection
-
-                    MeHubSection(title: text("me.section.account")) {
-                        EntitlementBanner()
-                        separator
-                        Button(action: openSettings) {
-                            MeHubRow(symbol: "slider.horizontal.3", title: text("me.settings"),
-                                     subtitle: text("me.settings.detail"))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("me.settings")
-                    }
-
-                    if admin.canModerate {
-                        MeHubSection(title: text("me.admin.section")) {
-                            NavigationLink {
-                                ModerationView()
-                            } label: {
-                                MeHubRow(symbol: "shield.lefthalf.filled", title: text("me.moderation"),
-                                         badge: admin.reports.filter { $0.resolvedAt == nil }.count)
-                            }.buttonStyle(.plain)
-                        }
-                    }
-
-                    Text("Roamorrow")
-                        .font(.footnote).tracking(1.5)
-                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
-                        .frame(maxWidth: .infinity).padding(.top, 2).padding(.bottom, 12)
+            Group {
+                if desktop {
+                    desktopHub
+                } else {
+                    mobileHub
                 }
-                .padding(.horizontal, 22).padding(.top, 18).padding(.bottom, 24)
-                .frame(maxWidth: 640).frame(maxWidth: .infinity)
             }
-            .background(CompanionHomeStyle.paper.ignoresSafeArea())
             .tint(CompanionHomeStyle.accent)
             .accessibilityIdentifier("me.hub")
-            .navigationTitle(text("me.title"))
-            .navigationBarTitleDisplayMode(.large)
-            .toolbarBackground(CompanionHomeStyle.paper, for: .navigationBar)
+            .navigationTitle(desktop ? "" : text("me.title"))
+            .navigationBarTitleDisplayMode(desktop ? .inline : .large)
+            .toolbar(desktop && path.isEmpty ? .hidden : .visible, for: .navigationBar)
+            .toolbarBackground(desktop ? CompanionHomeStyle.desktopCanvas : CompanionHomeStyle.paper, for: .navigationBar)
             .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button(action: openSettings) {
-                        Image(systemName: "gearshape")
-                            .font(.body).frame(width: 44, height: 44).contentShape(Rectangle())
-                    }
-                    .accessibilityLabel(text("me.settings"))
-                    .accessibilityIdentifier("me.settings.toolbar")
-                    if !embedded {
-                        Button(NSLocalizedString("common.done", comment: "Done")) { dismiss() }
+                if !desktop || !embedded {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        Button(action: openSettings) {
+                            Image(systemName: "gearshape")
+                                .font(.body).frame(width: 44, height: 44).contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(text("me.settings"))
+                        .accessibilityIdentifier("me.settings.toolbar")
+                        if !embedded {
+                            Button(NSLocalizedString("common.done", comment: "Done")) { dismiss() }
+                        }
                     }
                 }
             }
-            .task {
+            .task(id: account.identityGeneration) {
                 await admin.refreshRole()
                 if admin.canModerate { await admin.refreshReports() }
             }
@@ -105,6 +75,22 @@ struct MeSheet: View {
                     FriendsHubView()
                 case .archive:
                     ArchiveView(modelContainer: modelContext.container)
+                case .account:
+                    AccountSetupView(isSettings: true)
+                case .reauthenticate:
+                    AccountSetupView(isSettings: true, reauthenticate: true)
+                case .footprints:
+                    FootprintJournalView(inHistory: true)
+                case .agentActivity:
+                    if let workspace, let refreshWorkspace {
+                        MeAgentActivity(workspace: workspace, refresh: refreshWorkspace)
+                    }
+                case .accountMap:
+                    if let workspace {
+                        MeWorkspaceMap(places: accountPlaces(in: workspace))
+                            .navigationTitle(text("me.cloud.map"))
+                            .navigationBarTitleDisplayMode(.inline)
+                    }
                 }
             }
             .sheet(isPresented: $showingSettings) {
@@ -129,7 +115,296 @@ struct MeSheet: View {
             .onChange(of: deepLinkConversationId) { _, conversationId in
                 if let conversationId { path = [.messages(deepLinkConversationId: conversationId)] }
             }
+            .onChange(of: account.identityGeneration) { _, _ in
+                path = []
+                profile = nil
+                accountStatus = .checking
+            }
         }
+    }
+
+    private var mobileHub: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 30) {
+                NavigationLink {
+                    MyProfileEditView()
+                } label: {
+                    MeProfileHeader()
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("me.profile.edit")
+                travelCounts
+                archiveEntry
+                if workspace != nil {
+                    MeHubSection(title: text("me.desktop.activity")) {
+                        agentActivityEntry
+                        if let workspace, !accountPlaces(in: workspace).isEmpty {
+                            separator
+                            accountMapEntry
+                        }
+                    }
+                }
+                if preferences.favoritedExperiences.isEmpty { emptyGuidance }
+                peopleSection
+                settingsSection
+                moderationSection
+            }
+            .padding(.horizontal, 22).padding(.vertical, 24)
+            .frame(maxWidth: 640).frame(maxWidth: .infinity)
+        }
+        .background(CompanionHomeStyle.paper.ignoresSafeArea())
+    }
+
+    private var desktopHub: some View {
+        GeometryReader { viewport in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    Text(text("me.title"))
+                        .font(.system(.largeTitle, design: .serif, weight: .semibold))
+                        .foregroundStyle(CompanionHomeStyle.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    desktopIdentity
+                    if viewport.size.width >= 790 && !typeSize.isAccessibilitySize {
+                        HStack(alignment: .top, spacing: 24) {
+                            desktopTravel
+                            desktopSettings.frame(width: min(340, viewport.size.width * 0.32))
+                        }
+                    } else {
+                        VStack(alignment: .leading, spacing: 24) {
+                            desktopTravel
+                            desktopSettings
+                        }
+                    }
+                }
+                .padding(.horizontal, viewport.size.width >= 790 ? 36 : 22)
+                .padding(.top, 24)
+                .padding(.bottom, 36)
+                .frame(maxWidth: 1120)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .background(CompanionHomeStyle.desktopCanvas.ignoresSafeArea())
+        .task(id: account.identityGeneration) { await loadAccountProfile() }
+        .refreshable { await loadAccountProfile(); refreshAccountActivity() }
+    }
+
+    private var desktopIdentity: some View {
+        let destination: MeDestination = accountStatus == .expired ? .reauthenticate : .account
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 20) { desktopIdentityLabel; desktopAccountAction(destination) }
+            VStack(alignment: .leading, spacing: 16) { desktopIdentityLabel; desktopAccountAction(destination) }
+        }
+        .padding(22)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 20))
+        .overlay {
+            RoundedRectangle(cornerRadius: 20).strokeBorder(CompanionHomeStyle.line)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var desktopIdentityLabel: some View {
+        HStack(spacing: 16) {
+            Image(systemName: account.identity == nil ? "safari" : "person.crop.circle.fill")
+                .font(.system(size: 28, weight: .regular))
+                .foregroundStyle(CompanionHomeStyle.accent)
+                .frame(width: 56, height: 56)
+                .background(CompanionHomeStyle.desktopComposerSurface, in: Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                let email = account.identity?.email
+                let name = profile?.display_name.trimmingCharacters(in: .whitespacesAndNewlines)
+                Text(name.flatMap { $0.isEmpty ? nil : $0 } ?? email ?? text("me.desktop.guest"))
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(CompanionHomeStyle.ink)
+                    .lineLimit(2)
+                    .accessibilityIdentifier("me.desktop.identity")
+                if name?.isEmpty == false, let email {
+                    Text(email).font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                }
+                Label(text(accountStatusKey), systemImage: accountStatusSymbol)
+                    .font(.subheadline)
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    .accessibilityIdentifier("me.desktop.accountStatus")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func desktopAccountAction(_ destination: MeDestination) -> some View {
+        NavigationLink(value: destination) {
+            Text(account.identity == nil ? text("account.signIn") :
+                    (destination == .reauthenticate ? FootprintText.text("syncSignInAgain") : text("me.desktop.manageAccount")))
+                .fixedSize()
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
+        .accessibilityIdentifier("me.desktop.account")
+    }
+
+    private var desktopTravel: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            MeHubSection(title: text("me.desktop.activity")) {
+                if let onConversation {
+                    Button(action: onConversation) {
+                        MeHubRow(symbol: "bubble.left", title: text("me.desktop.agent"),
+                            subtitle: latestConversationAt?.formatted(date: .abbreviated, time: .shortened)
+                                ?? text("me.desktop.conversationDetail"))
+                    }
+                    .buttonStyle(.plain).accessibilityIdentifier("me.desktop.conversation")
+                    separator
+                }
+                agentActivityEntry
+                if let workspace, !accountPlaces(in: workspace).isEmpty {
+                    separator
+                    accountMapEntry
+                }
+                separator
+                Button { onExplore?() } label: {
+                    MeHubRow(symbol: "map", title: text("me.desktop.map"), subtitle: text("me.desktop.mapDetail"))
+                }
+                .buttonStyle(.plain).accessibilityIdentifier("me.desktop.map")
+                separator
+                NavigationLink(value: MeDestination.footprints) {
+                    MeHubRow(symbol: "point.topleft.down.to.point.bottomright.curvepath",
+                        title: text("footprints.title"), subtitle: footprintDetail)
+                }
+                .buttonStyle(.plain).accessibilityIdentifier("me.desktop.footprints")
+                if let onFootprintsMap, footprints.isAccountReady, footprints.hasStarted {
+                    separator
+                    Button(action: onFootprintsMap) {
+                        MeHubRow(symbol: "map.circle", title: text("me.desktop.footprintsMap"))
+                    }
+                    .buttonStyle(.plain).accessibilityIdentifier("me.desktop.footprintsMap")
+                }
+            }
+            MeHubSection(title: text("me.desktop.onThisMac")) {
+                travelCounts.padding(.horizontal, 20).padding(.vertical, 16)
+            }
+            archiveEntry
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var desktopSettings: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            peopleSection
+            settingsSection
+            moderationSection
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var travelCounts: some View {
+        MeTravelCounts(saved: preferences.favoritedExperiences.count,
+                       explored: preferences.completedExperiences.count)
+    }
+
+    private var settingsSection: some View {
+        MeHubSection(title: text("me.section.account")) {
+            if desktop {
+                NavigationLink {
+                    MyProfileEditView()
+                } label: {
+                    MeHubRow(symbol: "person.text.rectangle", title: text("me.profile.edit"))
+                }
+                .buttonStyle(.plain).accessibilityIdentifier("me.profile.edit")
+                separator
+            }
+            EntitlementBanner()
+            separator
+            Button(action: openSettings) {
+                MeHubRow(symbol: "slider.horizontal.3", title: text("me.settings"),
+                         subtitle: text("me.settings.detail"))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("me.settings")
+        }
+    }
+
+    @ViewBuilder private var moderationSection: some View {
+        if admin.canModerate {
+            MeHubSection(title: text("me.admin.section")) {
+                NavigationLink {
+                    ModerationView()
+                } label: {
+                    MeHubRow(symbol: "shield.lefthalf.filled", title: text("me.moderation"),
+                             badge: admin.reports.filter { $0.resolvedAt == nil }.count)
+                }.buttonStyle(.plain)
+            }
+        }
+    }
+
+    private enum AccountStatus { case checking, connected, unavailable, expired }
+
+    private var accountStatusSymbol: String {
+        guard account.identity != nil else { return "person.crop.circle" }
+        switch accountStatus {
+        case .checking: return "arrow.triangle.2.circlepath"
+        case .connected: return "checkmark.circle"
+        case .unavailable, .expired: return "exclamationmark.circle"
+        }
+    }
+
+    private var accountStatusKey: String {
+        guard account.identity != nil else { return "me.desktop.guestDetail" }
+        switch accountStatus {
+        case .checking: return "me.desktop.checking"
+        case .connected: return "me.desktop.connected"
+        case .unavailable: return "me.desktop.unavailable"
+        case .expired: return "harness.error.signInRequired"
+        }
+    }
+
+    private var footprintDetail: String {
+        guard let status = footprints.syncIndicator else {
+            return FootprintText.text(account.identity == nil ? "syncSignInDetail" : "macJournalSyncDetail")
+        }
+        if status == .synced, let time = footprints.lastSyncedAt {
+            return String.localizedStringWithFormat(text("me.desktop.footprintsSynced"),
+                time.formatted(date: .abbreviated, time: .shortened))
+        }
+        return FootprintText.text(status.labelKey)
+    }
+
+    private func loadAccountProfile() async {
+        guard let owner = account.identity else { return }
+        let generation = account.identityGeneration
+        do {
+            let loaded = try await TravelerHarnessClient().profile()
+            guard !Task.isCancelled, account.identity == owner, account.identityGeneration == generation else { return }
+            profile = loaded
+            accountStatus = .connected
+        } catch {
+            guard !Task.isCancelled, account.identity == owner, account.identityGeneration == generation else { return }
+            accountStatus = (error as? TravelerHarnessClient.Failure) == .signInRequired ? .expired : .unavailable
+        }
+    }
+
+    private func refreshAccountActivity() {
+        footprints.syncNow()
+        Task { await refreshWorkspace?() }
+    }
+
+    private var agentActivityEntry: some View {
+        NavigationLink(value: account.identity == nil ? MeDestination.account : .agentActivity) {
+            MeHubRow(symbol: "icloud", title: text("me.desktop.agentActivity"),
+                subtitle: text("me.desktop.agentActivityDetail"))
+        }
+        .buttonStyle(.plain).accessibilityIdentifier("me.desktop.agentActivity")
+    }
+
+    private var accountMapEntry: some View {
+        NavigationLink(value: MeDestination.accountMap) {
+            MeHubRow(symbol: "mappin.and.ellipse", title: text("me.cloud.map"), subtitle: text("me.cloud.mapDetail"))
+        }
+        .buttonStyle(.plain).accessibilityIdentifier("me.cloud.openMap")
+    }
+
+    private func accountPlaces(in workspace: CompanionWorkspace) -> [CompanionWorkspacePlace] {
+        guard workspace.canUseAccount else { return [] }
+        var seen: Set<String> = []
+        return workspace.turns.flatMap(\.places).filter { seen.insert($0.id).inserted }
     }
 
     private var archiveEntry: some View {

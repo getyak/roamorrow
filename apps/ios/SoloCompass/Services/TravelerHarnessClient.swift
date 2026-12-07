@@ -119,6 +119,11 @@ final class TravelerHarnessClient {
                               maxResponseBytes: 3 * 1_024 * 1_024, decoder: AgentRuntimeJSON.decoder())
     }
 
+    func syncCompanionWorkspace(_ input: CompanionWorkspaceRequest) async throws -> CompanionWorkspaceResponse {
+        try await call("companion-workspace/sync", method: "POST", body: AgentRuntimeJSON.encoder().encode(input),
+            maxResponseBytes: 3 * 1_024 * 1_024, decoder: AgentRuntimeJSON.decoder())
+    }
+
     func chatRunsAvailable() async throws -> Bool {
         let response: ChatRunCapabilities = try await call("chat-runs/capabilities")
         return response.available
@@ -184,7 +189,14 @@ final class TravelerHarnessClient {
         if authenticated {
             let token: String
             do { token = try await account.accessToken() }
-            catch { try Task.checkCancellation(); throw Failure.signInRequired }
+            catch {
+                try Task.checkCancellation()
+                switch error as? EmailAccountService.Failure {
+                case .network: throw Failure.network
+                case .unavailable, .storage: throw Failure.unavailable
+                default: throw Failure.signInRequired
+                }
+            }
             try Task.checkCancellation()
             guard account.identity == expectedIdentity, account.identityGeneration == identityGeneration else {
                 throw Failure.signInRequired
@@ -204,6 +216,7 @@ final class TravelerHarnessClient {
         case 401: throw Failure.signInRequired
         case 403: throw Failure.permissionRequired
         case 410 where path == "agent-memory/sync": throw AgentMemoryCloudFailure.accountDeleting
+        case 410 where path == "companion-workspace/sync": throw CompanionWorkspaceError.accountDeleting
         case 429, 503: throw Failure.unavailable
         default: throw Failure.rejected
         }

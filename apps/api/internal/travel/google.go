@@ -43,8 +43,8 @@ type GoogleCalendarProvider struct {
 	token   CalendarTokenProvider
 }
 
-func NewGoogleCalendarProvider(tokens CalendarTokenProvider) *GoogleCalendarProvider {
-	return &GoogleCalendarProvider{baseURL: "https://www.googleapis.com/calendar/v3", token: tokens, client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+func NewGoogleCalendarProvider(tokens CalendarTokenProvider, transport http.RoundTripper) *GoogleCalendarProvider {
+	return &GoogleCalendarProvider{baseURL: "https://www.googleapis.com/calendar/v3", token: tokens, client: &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
 func (p *GoogleCalendarProvider) CheckAccess(ctx context.Context, owner string, write bool) error {

@@ -33,7 +33,16 @@ final class CompanionHomeStore: AgentExecutionJournal {
     private(set) var workingProgress: CompanionHomeAgent.Progress = .thinking
     private(set) var liveNearbyCard: CompanionNearbyCardState?
     private(set) var nearbyLocationPreview: CompanionNearbySearch.LocationPreview?
-    private(set) var errorMessage: String?
+    private(set) var notice: Notice?
+    private(set) var errorMessage: String? {
+        get { notice?.message }
+        set { notice = newValue.map { Notice(message: $0) } }
+    }
+
+    struct Notice {
+        let message: String
+        var replyID: UUID? = nil
+    }
     private var storedPeople: [CompanionHomePerson] = []
     var people: [CompanionHomePerson] {
         get { storedPeople }
@@ -51,6 +60,13 @@ final class CompanionHomeStore: AgentExecutionJournal {
     @ObservationIgnored private let isCurrentAccount: @MainActor () -> Bool
 
     var isTranscriptAccountCurrent: Bool { isCurrentAccount() }
+
+    var canPublishWorkspace: Bool {
+        // A missing or damaged device transcript is not an instruction to
+        // replace the account's good copy with a recovery transcript.
+        isTranscriptAccountCurrent && url == originalURL && !storageBlocked &&
+            FileManager.default.fileExists(atPath: originalURL.path)
+    }
 
     @ObservationIgnored private var transcribeAudio: (@MainActor (CompanionMediaAttachment) async throws -> String)?
     @ObservationIgnored private var agent: (any CompanionHomeResponding)?
@@ -1451,7 +1467,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
         guard let agent else {
             entries[index].status = .failed
             activity = .failed(id)
-            errorMessage = NSLocalizedString("companion.service_unavailable", value: "暂时无法回应，原话已保留，可以稍后重试。", comment: "Companion unavailable")
+            notice = Notice(message: NSLocalizedString("companion.service_unavailable",
+                value: "暂时无法回应，原话已保留，可以稍后重试。", comment: "Continuous travel companion"), replyID: id)
             persist()
             return
         }
@@ -1554,7 +1571,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
             } else {
                 result = nil
                 if errorMessage == nil {
-                    errorMessage = NSLocalizedString("companion.response_failed", value: "这次没有完成，原话已保留，可以重试。", comment: "Companion failed")
+                    notice = Notice(message: NSLocalizedString("companion.response_failed",
+                        value: "这次没有完成，原话已保留，可以重试。", comment: "Continuous travel companion"), replyID: id)
                 }
             }
         }

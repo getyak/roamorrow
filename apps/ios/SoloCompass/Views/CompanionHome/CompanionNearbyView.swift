@@ -18,6 +18,7 @@ struct CompanionNearbyView: View {
     var onAskPlace: (Experience) -> Void = { _ in }
     var onAskArea: (CompanionHomeAreaScope) -> Void = { _ in }
     var messageRevealToken = 0
+    var footprintsRevealToken = 0
     @Environment(LocationService.self) private var location
     @Environment(ExperienceService.self) private var experiences
     @Environment(AIService.self) private var ai
@@ -32,7 +33,7 @@ struct CompanionNearbyView: View {
                     location: location, model: model,
                     onModelReady: onModelReady, onConversation: onConversation,
                     onReturnToSource: onReturnToSource, onAskPlace: onAskPlace, onAskArea: onAskArea,
-                    messageRevealToken: messageRevealToken)
+                    messageRevealToken: messageRevealToken, footprintsRevealToken: footprintsRevealToken)
             } else { Color(.systemGroupedBackground) }
         }
         .task {
@@ -58,6 +59,7 @@ private struct CompanionNearbyMap: View {
     var onAskPlace: (Experience) -> Void = { _ in }
     var onAskArea: (CompanionHomeAreaScope) -> Void = { _ in }
     var messageRevealToken = 0
+    var footprintsRevealToken = 0
     @State private var didReportModel = false
     @State private var hasActivatedMap = false
     @State private var consumedMessageRevealToken = 0
@@ -209,6 +211,9 @@ private struct CompanionNearbyMap: View {
             }
             .onChange(of: preferences.favoritedExperiences) { _, _ in
                 model.refreshFavorites()
+            }
+            .onChange(of: footprintsRevealToken, initial: true) { _, request in
+                if request != 0 { openFootprintsOnMap() }
             }
             .onChange(of: messageRevealToken) { _, _ in
                 consumeMessageReveal()

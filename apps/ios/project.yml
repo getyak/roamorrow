@@ -45,6 +45,7 @@ targets:
       properties:
         CFBundleDevelopmentRegion: en
         CFBundleDisplayName: Roamorrow
+        LSApplicationCategoryType: public.app-category.travel
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         RoamorrowSourceRevision: $(ROAMORROW_SOURCE_REVISION)
@@ -92,16 +93,20 @@ targets:
           - CFBundleURLName: com.daypage.solocompass
             CFBundleURLSchemes:
               - solocompass
-        # localhost ATS exception is only exercised in DEBUG. Release builds short-circuit
-        # in ReviewsService before any network request when SOLO_API_BASE_URL is unset.
+        # Allow offline development services and the Mac ACP bridge on loopback.
         NSAppTransportSecurity:
           NSExceptionDomains:
             localhost:
               NSExceptionAllowsInsecureHTTPLoads: true
               NSIncludesSubdomains: false
+            "127.0.0.1":
+              NSExceptionAllowsInsecureHTTPLoads: true
+              NSIncludesSubdomains: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.solocompass.app
+        DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO
+        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": SoloCompass/Resources/SoloCompassMac.entitlements
         INFOPLIST_FILE: SoloCompass/Resources/Info.plist
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "Apple Distribution"
@@ -151,6 +156,7 @@ targets:
       # this dependency the extension builds but is never copied into
       # SoloCompass.app/PlugIns, so iOS can't surface the Dynamic Island UI.
       - target: SoloCompassWidgets
+        platformFilter: iOS
 
   # Live Activities / Dynamic Island widget extension (US-026). Renders the four
   # Live Activity scenarios (route / countdown / recording / compile) on the
@@ -182,6 +188,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.solocompass.app.widgets
+        SUPPORTS_MACCATALYST: NO
         INFOPLIST_FILE: SoloCompassWidgets/Info.plist
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "Apple Distribution"

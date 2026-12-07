@@ -429,7 +429,8 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         }
         if let nearby, !routeEnabled, nearby.constraints.venue != nil,
            nearby.constraints.usesEvidenceSelection || manualArea != nil || locationRequest?.amendments.isEmpty == false {
-            return try await recommendNearby(nearby, request: locationRequest, invocation: invocation, reportProgress: reportProgress)
+            return try await recommendNearby(nearby, request: locationRequest, invocation: invocation,
+                                             reportProgress: reportProgress, isMemoryCurrent: isMemoryCurrent)
         }
         nearbyCard?.card.phase = .searching
         nearbyCard?.publish()
@@ -1118,7 +1119,8 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
     }
 
     private func recommendNearby(_ search: NearbySearch, request: CompanionNearbySearch.Request?, invocation: UUID,
-                                 reportProgress: (@MainActor @Sendable (Progress) -> Void)?) async throws
+                                 reportProgress: (@MainActor @Sendable (Progress) -> Void)?,
+                                 isMemoryCurrent: @MainActor @Sendable @escaping () -> Bool) async throws
         -> CompanionHomeAgentResult {
         guard let venue = search.constraints.venue, let journalStore else { throw Failure.checkpointUnavailable }
         let query = try JSONSerialization.data(withJSONObject: ["query": venue.query, "categories": [venue.category],
@@ -1131,7 +1133,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         var messages: [VoiceAgentSession.Message] = []
         let (sources, placeIDs) = try await finishBatch(batch, turn: search.turn, invocation: invocation,
             messages: &messages, reportProgress: reportProgress, frozenSearchCenter: nil, nearby: search,
-            map: nil, allowedNames: ["search_places"], nearbyCard: nil)
+            map: nil, allowedNames: ["search_places"], nearbyCard: nil, isMemoryCurrent: isMemoryCurrent)
         let choices = Array(placeIDs.prefix(3))
         var paragraphs: [String] = []
         if let area = search.manualArea {

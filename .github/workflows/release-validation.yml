@@ -1,0 +1,81 @@
+name: Release platform validation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/agent-worker/**'
+      - 'apps/ios/**'
+      - 'scripts/generate_secrets.sh'
+      - '.github/workflows/release-validation.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/agent-worker/**'
+      - 'apps/ios/**'
+      - 'scripts/generate_secrets.sh'
+      - '.github/workflows/release-validation.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  catalyst:
+    name: Mac Catalyst build
+    runs-on: macos-26-intel
+    # A cold Release build on this runner can consume the former 45-minute limit.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Generate project and pin Swift packages
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: |
+          brew install xcodegen
+          printf '%s\n' DEEPSEEK_API_KEY= DEEPSEEK_BASE_URL= DEEPSEEK_MODEL= SUPABASE_URL= \
+            SUPABASE_ANON_KEY= SENTRY_DSN= FOURSQUARE_API_KEY= OPENWEATHER_API_KEY= \
+            AMAP_API_KEY= SOLO_API_BASE_URL= SOLO_HARNESS_BASE_URL= > .env
+          bash scripts/generate_secrets.sh
+          cd apps/ios
+          xcodegen generate --spec project.yml
+          lock_dir=SoloCompass.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+          mkdir -p "$lock_dir"
+          cp Package.resolved "$lock_dir/Package.resolved"
+      - name: Compile for Mac Catalyst
+        working-directory: apps/ios
+        run: |
+          build_log="$RUNNER_TEMP/catalyst-build.log"
+          if ! xcodebuild build -jobs 2 -project SoloCompass.xcodeproj -scheme SoloCompass \
+            -configuration Release -destination 'generic/platform=macOS,variant=Mac Catalyst' \
+            -derivedDataPath "$RUNNER_TEMP/catalyst" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/catalyst-packages" -disablePackageRepositoryCache \
+            -onlyUsePackageVersionsFromResolvedFile CODE_SIGNING_ALLOWED=NO > "$build_log" 2>&1; then
+            grep -Ei 'error:|failed|killed|signal' "$build_log" | tail -25 || true
+            tail -40 "$build_log"
+            exit 1
+          fi
+          tail -5 "$build_log"
+
+  agent-worker:
+    name: Agent Worker Node 24 runtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/agent-worker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.3'
+      - run: npm ci --ignore-scripts --include=optional --omit=dev --no-audit --no-fund
+      - run: node -e "require('node-addon-require-builtin').getBindingInfo()"
+      - run: npm audit --omit=dev --audit-level=moderate
+      - run: npm test
+      - run: npm run test:runtime
+      - run: npm run test:x03

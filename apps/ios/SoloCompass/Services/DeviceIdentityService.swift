@@ -11,7 +11,7 @@ import Security
 public final class DeviceIdentityService {
     public static let shared = DeviceIdentityService()
 
-    private let keychainService = "com.solocompass.device"
+    private let keychainService = KeychainStore.scopedService("com.solocompass.device")
     private let keychainAccount = "device-id"
 
     /// Keychain account under which the Supabase anonymous userId is stored (US-030).
@@ -35,6 +35,14 @@ public final class DeviceIdentityService {
         let new = UUID().uuidString
         writeToKeychain(new)
         return new
+    }
+
+    /// Check that an installation identity really persisted before it can
+    /// own a replaceable cloud snapshot and device-specific consent.
+    var persistentDeviceUUID: UUID? {
+        let candidate = deviceID
+        guard readFromKeychain() == candidate else { return nil }
+        return UUID(uuidString: candidate)
     }
 
     /// The Supabase anonymous userId persisted in Keychain after first sign-in.

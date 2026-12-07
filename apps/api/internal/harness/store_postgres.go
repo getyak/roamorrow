@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/getyak/solo-compass/api/internal/dailybrief"
@@ -70,6 +71,9 @@ func (s *PostgresStore) RequestAccountDeletion(ctx context.Context, owner Identi
 			return time.Time{}, err
 		}
 		if _, err = tx.ExecContext(ctx, `DELETE FROM harness.agent_memory_owners WHERE user_id=$1`, owner.ID); err != nil {
+			return time.Time{}, err
+		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM harness.companion_workspace_owners WHERE user_id=$1`, strings.ToLower(owner.ID)); err != nil {
 			return time.Time{}, err
 		}
 	}
@@ -359,10 +363,19 @@ func (s *PostgresStore) Disconnect(ctx context.Context, userID string) (bool, er
 // the owner row lock, so it always reflects the epoch current at start.
 func (s *PostgresStore) CreateState(ctx context.Context, st StateRecord) error {
 	return s.withOwnerLock(ctx, st.UserID, func(tx *sql.Tx, epoch int64) error {
-		if len(st.ExpectedGoogleAccount) != 0 {
-			if st.Generation != epoch {
+		if st.RequireDisconnected {
+			var connected bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM harness.google_tokens WHERE user_id=$1)`, st.UserID).Scan(&connected); err != nil {
+				return err
+			}
+			if connected {
 				return ErrStaleConnection
 			}
+		}
+		if len(st.ExpectedGoogleAccount) != 0 && st.Generation != epoch {
+			return ErrStaleConnection
+		}
+		if st.ExpectedChatRun != "" || st.ExpectedChatConversation != "" {
 			if err := lockAgentReconnect(ctx, tx, st, st.ExpiresAt.Add(-stateTTL)); err != nil {
 				return err
 			}

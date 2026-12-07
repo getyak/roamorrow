@@ -34,7 +34,7 @@ struct CompanionDesktopEditor: UIViewRepresentable {
         view.tintColor = UIColor(CompanionHomeStyle.accent)
         view.font = .preferredFont(forTextStyle: .body)
         view.adjustsFontForContentSizeCategory = true
-        view.textContainerInset = UIEdgeInsets(top: 12, left: 14, bottom: 8, right: 14)
+        view.textContainerInset = UIEdgeInsets(top: 11, left: 15, bottom: 7, right: 15)
         view.textContainer.lineFragmentPadding = 0
         view.isScrollEnabled = true
         view.alwaysBounceVertical = false
@@ -56,9 +56,10 @@ struct CompanionDesktopEditor: UIViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: EditorView, context: Context) -> CGSize? {
         guard let width = proposal.width, width.isFinite, width > 0, let font = uiView.font else { return nil }
         let inset = uiView.textContainerInset.top + uiView.textContainerInset.bottom
-        let maximumHeight = max(44, ceil(font.lineHeight * CGFloat(maximumLines) + inset))
+        let minimumHeight = max(40, ceil(font.lineHeight + inset))
+        let maximumHeight = ceil(font.lineHeight * CGFloat(maximumLines) + inset)
         let contentHeight = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-        return CGSize(width: width, height: min(maximumHeight, max(44, ceil(contentHeight))))
+        return CGSize(width: width, height: max(minimumHeight, min(maximumHeight, ceil(contentHeight))))
     }
 
     static func dismantleUIView(_ view: EditorView, coordinator: Coordinator) {
@@ -155,6 +156,45 @@ struct CompanionDesktopEditor: UIViewRepresentable {
         var onSend: ((EditorView) -> Void)?
         private(set) var isUpdatingMarkedText = false
         private var handledPresses: Set<UIPress> = []
+        private lazy var returnCommands: [UIKeyCommand] = {
+            let modifiers: [UIKeyModifierFlags] = [[], .shift, .command]
+            return modifiers.map { flags in
+                let command = UIKeyCommand(input: "\r", modifierFlags: flags, action: #selector(handleReturnCommand(_:)))
+                command.wantsPriorityOverSystemBehavior = true
+                return command
+            }
+        }()
+
+        override var keyCommands: [UIKeyCommand]? {
+            guard canHandleReturn else { return super.keyCommands }
+            return returnCommands + (super.keyCommands ?? [])
+        }
+
+        override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+            if action == #selector(handleReturnCommand(_:)) { return canHandleReturn }
+            return super.canPerformAction(action, withSender: sender)
+        }
+
+        private var canHandleReturn: Bool {
+            isFirstResponder && isUserInteractionEnabled && markedTextRange == nil && !isUpdatingMarkedText
+        }
+
+        // Catalyst may deliver Enter as a command instead of a hardware press.
+        @objc private func handleReturnCommand(_ command: UIKeyCommand) {
+            guard canHandleReturn else { return }
+            onWillEdit?(self)
+            let action = CompanionDesktopReturnAction.resolve(.keyboardReturnOrEnter, modifiers: command.modifierFlags,
+                                                               hasMarkedText: false)
+            performReturnAction(action)
+        }
+
+        private func performReturnAction(_ action: CompanionDesktopReturnAction) {
+            switch action {
+            case .send: onSend?(self)
+            case .newline: insertText("\n")
+            case .system: break
+            }
+        }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
@@ -196,23 +236,18 @@ struct CompanionDesktopEditor: UIViewRepresentable {
         }
 
         override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-            guard isFirstResponder else {
+            guard canHandleReturn else {
                 super.pressesBegan(presses, with: event)
                 return
             }
             onWillEdit?(self)
             for press in presses where !handledPresses.contains(press) {
                 guard let key = press.key else { continue }
-                switch CompanionDesktopReturnAction.resolve(key.keyCode, modifiers: key.modifierFlags,
-                                                            hasMarkedText: markedTextRange != nil) {
-                case .system: continue
-                case .send:
-                    handledPresses.insert(press)
-                    onSend?(self)
-                case .newline:
-                    handledPresses.insert(press)
-                    insertText("\n")
-                }
+                let action = CompanionDesktopReturnAction.resolve(key.keyCode, modifiers: key.modifierFlags,
+                                                                   hasMarkedText: markedTextRange != nil)
+                guard action != .system else { continue }
+                handledPresses.insert(press)
+                performReturnAction(action)
             }
             let unhandled = presses.subtracting(handledPresses)
             if !unhandled.isEmpty { super.pressesBegan(unhandled, with: event) }
