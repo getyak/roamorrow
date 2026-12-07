@@ -323,8 +323,6 @@ struct CompanionHomeView: View {
                         onQuote: { quote in
                             store.setDraftQuote(quote)
                             focusComposer = true
-                        }, onUserScroll: {
-                            if isEditingConversation { dismissKeyboard(reason: "conversation-scroll") }
                         })
                         .frame(width: viewport.size.width, height: viewport.size.height)
                 }

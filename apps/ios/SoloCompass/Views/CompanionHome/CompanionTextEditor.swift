@@ -14,16 +14,16 @@ enum CompanionDesktopReturnAction: Equatable {
     }
 }
 
-/// Owns physical key handling so UIKit can finish IME composition before a send.
-struct CompanionDesktopEditor: UIViewRepresentable {
+/// Keeps native focus and IME ownership in one editor while SwiftUI lays out the composer.
+struct CompanionTextEditor: UIViewRepresentable {
     @Binding var text: String
     @Binding var isFocused: Bool
     @Binding var isComposing: Bool
     let isActive: Bool
     let maximumLines: Int
     let label: String
-    let keyboardHint: String
-    let onSend: () -> Void
+    var keyboardHint: String? = nil
+    var onKeyboardSend: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -34,7 +34,9 @@ struct CompanionDesktopEditor: UIViewRepresentable {
         view.tintColor = UIColor(CompanionHomeStyle.accent)
         view.font = .preferredFont(forTextStyle: .body)
         view.adjustsFontForContentSizeCategory = true
-        view.textContainerInset = UIEdgeInsets(top: 11, left: 15, bottom: 7, right: 15)
+        view.textContainerInset = onKeyboardSend == nil
+            ? UIEdgeInsets(top: 9, left: 0, bottom: 9, right: 0)
+            : UIEdgeInsets(top: 11, left: 15, bottom: 7, right: 15)
         view.textContainer.lineFragmentPadding = 0
         view.isScrollEnabled = true
         view.alwaysBounceVertical = false
@@ -73,11 +75,11 @@ struct CompanionDesktopEditor: UIViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, UITextViewDelegate {
-        var editor: CompanionDesktopEditor
+        var editor: CompanionTextEditor
         private var synchronizedText: String
         private var isApplyingText = false
 
-        init(_ editor: CompanionDesktopEditor) {
+        init(_ editor: CompanionTextEditor) {
             self.editor = editor
             synchronizedText = editor.text
         }
@@ -90,10 +92,12 @@ struct CompanionDesktopEditor: UIViewRepresentable {
                 guard let self, !view.isUpdatingMarkedText, editor.text != synchronizedText else { return }
                 applyText(to: view)
             }
-            view.onSend = { [weak self] view in
-                guard let self, editor.isActive else { return }
-                publishText(from: view)
-                editor.onSend()
+            if editor.onKeyboardSend != nil {
+                view.onSend = { [weak self] view in
+                    guard let self, editor.isActive else { return }
+                    publishText(from: view)
+                    editor.onKeyboardSend?()
+                }
             }
         }
 
@@ -176,7 +180,7 @@ struct CompanionDesktopEditor: UIViewRepresentable {
         }
 
         private var canHandleReturn: Bool {
-            isFirstResponder && isUserInteractionEnabled && markedTextRange == nil && !isUpdatingMarkedText
+            onSend != nil && isFirstResponder && isUserInteractionEnabled && markedTextRange == nil && !isUpdatingMarkedText
         }
 
         // Catalyst may deliver Enter as a command instead of a hardware press.
