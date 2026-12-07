@@ -30,11 +30,11 @@ final class CompanionHomeV4ContinuityTests: XCTestCase {
     func testDesktopEditorKeepsTheFirstEditAfterAnAcceptedSend() {
         var draft = "Previous trip note"
         var sendCount = 0
-        let editor = CompanionTextEditor(text: Binding(get: { draft }, set: { draft = $0 }),
+        let editor = CompanionDesktopEditor(text: Binding(get: { draft }, set: { draft = $0 }),
             isFocused: .constant(false), isComposing: .constant(false), isActive: true,
-            maximumLines: 6, label: "", keyboardHint: "", onKeyboardSend: { sendCount += 1 })
+            maximumLines: 6, label: "", keyboardHint: "", onSend: { sendCount += 1 })
         let coordinator = editor.makeCoordinator()
-        let view = CompanionTextEditor.EditorView()
+        let view = CompanionDesktopEditor.EditorView()
         coordinator.connect(to: view)
         coordinator.applyText(to: view)
 
@@ -49,11 +49,11 @@ final class CompanionHomeV4ContinuityTests: XCTestCase {
     func testDesktopEditorPersistsMarkedTextOnlyAfterConfirmation() {
         var draft = "Trip note "
         var composing = false
-        let editor = CompanionTextEditor(text: Binding(get: { draft }, set: { draft = $0 }),
+        let editor = CompanionDesktopEditor(text: Binding(get: { draft }, set: { draft = $0 }),
             isFocused: .constant(false), isComposing: Binding(get: { composing }, set: { composing = $0 }),
-            isActive: true, maximumLines: 6, label: "", keyboardHint: "", onKeyboardSend: { XCTFail("Unexpected send") })
+            isActive: true, maximumLines: 6, label: "", keyboardHint: "", onSend: { XCTFail("Unexpected send") })
         let coordinator = editor.makeCoordinator()
-        let view = CompanionTextEditor.EditorView()
+        let view = CompanionDesktopEditor.EditorView()
         coordinator.connect(to: view)
         coordinator.applyText(to: view)
 

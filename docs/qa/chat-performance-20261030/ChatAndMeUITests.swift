@@ -1,3 +1,5 @@
+import UIKit
+import UniformTypeIdentifiers
 import XCTest
 
 /// Shipping views with an externally seeded, explicitly owned CI fixture.
@@ -17,12 +19,11 @@ final class ChatAndMeUITests: XCTestCase {
         app.terminate()
     }
 
-    private func launch(large: Bool = false, dark: Bool = false, restoreLatest: Bool = false, traceFocus: Bool = false) {
+    private func launch(large: Bool = false, dark: Bool = false, restoreLatest: Bool = false) {
         app.launchArguments = ["-devSkipOnboarding", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
                                "-AppleInterfaceStyle", dark ? "Dark" : "Light"]
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launchEnvironment["FF_CONTINUOUS_COMPANION"] = "1"
-        if traceFocus { app.launchEnvironment["ROAMORROW_CI_CHAT_FOCUS_STACKS"] = "1" }
         app.launch()
         if !restoreLatest {
             XCTAssertTrue(tab("now").waitForExistence(timeout: 30))
@@ -59,7 +60,7 @@ final class ChatAndMeUITests: XCTestCase {
     }
 
     func testLongHistoryScrollAndSendRetainTheNewDraftAndKeyboard() throws {
-        launch(restoreLatest: true, traceFocus: true)
+        launch(restoreLatest: true)
         let last = lastMessage
         XCTAssertTrue(last.waitForExistence(timeout: 20))
         XCTAssertTrue(last.isHittable)
@@ -67,9 +68,18 @@ final class ChatAndMeUITests: XCTestCase {
         composer.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(last.isHittable, "Opening the keyboard at latest keeps the tail visible")
-        // Send input to the native first responder. SwiftUI may replace the
-        // field's accessibility snapshot while the long timeline relayouts.
-        app.typeText(marker)
+        // Paste through the system edit menu to exercise a wrapping draft
+        // without a burst of XCTest key events through the simulated keyboard.
+        UIPasteboard.general.setItems(
+            [[UTType.utf8PlainText.identifier: marker]],
+            options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)]
+        )
+        composer.press(forDuration: 0.7)
+        let paste = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label IN %@", ["粘贴", "Paste"])).firstMatch
+        XCTAssertTrue(paste.waitForExistence(timeout: 5))
+        XCTAssertTrue(paste.isHittable)
+        paste.tap()
         XCTAssertEqual(composer.value as? String, marker)
         XCTAssertTrue(last.isHittable, "Composer line wrapping keeps the latest tail visible")
         XCTAssertTrue(app.keyboards.firstMatch.exists)

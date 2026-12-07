@@ -1,8 +1,5 @@
 import SwiftUI
 import UIKit
-#if DEBUG
-import OSLog
-#endif
 
 enum CompanionDesktopReturnAction: Equatable {
     case system, send, newline
@@ -17,16 +14,16 @@ enum CompanionDesktopReturnAction: Equatable {
     }
 }
 
-/// Keeps native focus and IME ownership in one editor while SwiftUI lays out the composer.
-struct CompanionTextEditor: UIViewRepresentable {
+/// Owns physical key handling so UIKit can finish IME composition before a send.
+struct CompanionDesktopEditor: UIViewRepresentable {
     @Binding var text: String
     @Binding var isFocused: Bool
     @Binding var isComposing: Bool
     let isActive: Bool
     let maximumLines: Int
     let label: String
-    var keyboardHint: String? = nil
-    var onKeyboardSend: (() -> Void)? = nil
+    let keyboardHint: String
+    let onSend: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -37,9 +34,7 @@ struct CompanionTextEditor: UIViewRepresentable {
         view.tintColor = UIColor(CompanionHomeStyle.accent)
         view.font = .preferredFont(forTextStyle: .body)
         view.adjustsFontForContentSizeCategory = true
-        view.textContainerInset = onKeyboardSend == nil
-            ? UIEdgeInsets(top: 9, left: 0, bottom: 9, right: 0)
-            : UIEdgeInsets(top: 11, left: 15, bottom: 7, right: 15)
+        view.textContainerInset = UIEdgeInsets(top: 11, left: 15, bottom: 7, right: 15)
         view.textContainer.lineFragmentPadding = 0
         view.isScrollEnabled = true
         view.alwaysBounceVertical = false
@@ -78,11 +73,11 @@ struct CompanionTextEditor: UIViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, UITextViewDelegate {
-        var editor: CompanionTextEditor
+        var editor: CompanionDesktopEditor
         private var synchronizedText: String
         private var isApplyingText = false
 
-        init(_ editor: CompanionTextEditor) {
+        init(_ editor: CompanionDesktopEditor) {
             self.editor = editor
             synchronizedText = editor.text
         }
@@ -95,12 +90,10 @@ struct CompanionTextEditor: UIViewRepresentable {
                 guard let self, !view.isUpdatingMarkedText, editor.text != synchronizedText else { return }
                 applyText(to: view)
             }
-            if editor.onKeyboardSend != nil {
-                view.onSend = { [weak self] view in
-                    guard let self, editor.isActive else { return }
-                    publishText(from: view)
-                    editor.onKeyboardSend?()
-                }
+            view.onSend = { [weak self] view in
+                guard let self, editor.isActive else { return }
+                publishText(from: view)
+                editor.onSend()
             }
         }
 
@@ -149,13 +142,6 @@ struct CompanionTextEditor: UIViewRepresentable {
 
         func textViewDidBeginEditing(_ textView: UITextView) { editor.isFocused = true }
 
-        #if DEBUG
-        func textViewShouldEndEditing(_ textView: UITextView) -> Bool {
-            (textView as? EditorView)?.traceFocusEnd("delegate-end")
-            return true
-        }
-        #endif
-
         func textViewDidEndEditing(_ textView: UITextView) {
             if let view = textView as? EditorView { publishText(from: view) }
             editor.isFocused = false
@@ -190,7 +176,7 @@ struct CompanionTextEditor: UIViewRepresentable {
         }
 
         private var canHandleReturn: Bool {
-            onSend != nil && isFirstResponder && isUserInteractionEnabled && markedTextRange == nil && !isUpdatingMarkedText
+            isFirstResponder && isUserInteractionEnabled && markedTextRange == nil && !isUpdatingMarkedText
         }
 
         // Catalyst may deliver Enter as a command instead of a hardware press.
@@ -209,23 +195,6 @@ struct CompanionTextEditor: UIViewRepresentable {
             case .system: break
             }
         }
-
-        #if DEBUG
-        private static let traceFocusEndEnabled = ProcessInfo.processInfo.environment["ROAMORROW_CI_CHAT_FOCUS_STACKS"] == "1"
-        private static let focusLog = Logger(subsystem: "com.solocompass.voice-composer", category: "focus")
-
-        func traceFocusEnd(_ event: String) {
-            guard Self.traceFocusEndEnabled else { return }
-            let caller = Thread.callStackSymbols.prefix(24).joined(separator: " | ")
-            Self.focusLog.notice("event=\(event, privacy: .public) caller=\(caller, privacy: .public)")
-        }
-
-        @discardableResult
-        override func resignFirstResponder() -> Bool {
-            if isFirstResponder { traceFocusEnd("responder-resign") }
-            return super.resignFirstResponder()
-        }
-        #endif
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
