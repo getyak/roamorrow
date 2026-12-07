@@ -201,7 +201,7 @@ final class CompanionScrollState {
     }
 
     /// Native scroll bounds can shrink while the surrounding SwiftUI frame
-    /// stays unchanged. Size changes are layout events, never reading intent.
+    /// stays unchanged. Repair the position only if native layout lost the tail.
     func updateNativeViewport(_ size: CGSize, isActive: Bool = true) {
         guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else {
             nativeViewportSize = .zero
@@ -210,7 +210,7 @@ final class CompanionScrollState {
         let previous = nativeViewportSize
         nativeViewportSize = size
         guard previous.width > 0, previous.height > 0, previous != size, isActive,
-              intent.followsLatest, !intent.isInteracting else { return }
+              intent.followsLatest, !intent.isInteracting, !intent.nearLatest else { return }
         request.enqueue(kind: .following)
     }
 

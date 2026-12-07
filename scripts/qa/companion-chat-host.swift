@@ -663,8 +663,11 @@ import Observation
         withObservationTracking { _ = physical.pinsLatestDuringLayout; _ = physical.presentation } onChange: { physicalObserver.mark() }
         physical.updateNativeViewport(CGSize(width: 390, height: 607))
         require(physical.request.revision == 0, "initial native container measurement does not dispatch")
+        physical.updateNativeViewport(CGSize(width: 390, height: 550))
+        require(physical.request.revision == 0, "native sizing keeps an already visible latest tail without another command")
         physical.enqueue(kind: .explicit)
         let physicalExplicit = physical.request
+        physical.setNearLatest(false)
         physical.updateNativeViewport(CGSize(width: 390, height: 361))
         require(physical.request.revision > physicalExplicit.revision && physical.request.kind == .explicit,
             "native keyboard resize coalesces without downgrading a pending explicit send")
