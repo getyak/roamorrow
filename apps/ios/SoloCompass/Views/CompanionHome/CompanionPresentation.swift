@@ -3,7 +3,7 @@ import SwiftUI
 
 /// One presenter owns both map tasks and conversation tasks.
 enum CompanionHomePresentation: Identifiable {
-    case people, journey, settings, addMedia, identity
+    case people, journey, settings, addMedia, identity, signIn
     case reminder(UUID)
     case media(CompanionMediaAttachment)
     case sources(CompanionHomeEntry)
@@ -11,9 +11,6 @@ enum CompanionHomePresentation: Identifiable {
     case cities(MapViewModel, onSelect: () -> Void)
     case dailyBrief(DailyBriefPresentation)
     case calendarCoordination(CalendarCoordinationPresentation)
-    #if targetEnvironment(macCatalyst)
-    case localAgents
-    #endif
 
     var id: String {
         switch self {
@@ -24,14 +21,12 @@ enum CompanionHomePresentation: Identifiable {
         case .reminder(let id): return "reminder-\(id)"
         case .settings: return "settings"
         case .identity: return "identity"
+        case .signIn: return "signIn"
         case .sources(let entry): return "sources-\(entry.id)"
         case .place(let place, _, _): return "place-\(place.id)"
         case .cities: return "cities"
         case .dailyBrief(let presentation): return "dailyBrief-\(presentation.id)"
         case .calendarCoordination(let presentation): return presentation.id
-        #if targetEnvironment(macCatalyst)
-        case .localAgents: return "localAgents"
-        #endif
         }
     }
 

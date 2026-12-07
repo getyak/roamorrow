@@ -197,13 +197,9 @@ struct SoloCompassApp: App {
 
     var body: some Scene {
         WindowGroup {
-            // The companion shares the existing service graph and consent gate.
-            // Prior roots remain available through reversible feature flags.
             Group {
-                if !TermsConsentSheet.hasAccepted { CompanionHomeStyle.paper.ignoresSafeArea() }
-                else if FeatureFlags.continuousCompanion { CompanionHomeView(surface: $companionSurface) }
-                else if FeatureFlags.lifeStudio { StudioHomeView() }
-                else { TodayContainer() }
+                if TermsConsentSheet.hasAccepted { CompanionHomeView(surface: $companionSurface) }
+                else { CompanionHomeStyle.paper.ignoresSafeArea() }
             }
                 .id(memoryAccount.identityGeneration)
                 .modifier(FootprintSession(ready: firstLaunchCover == nil && TermsConsentSheet.hasAccepted && preferences.hasCompletedOnboarding))
@@ -245,17 +241,6 @@ struct SoloCompassApp: App {
                                 // that race is exactly what hid onboarding on
                                 // fresh installs.
                                 firstLaunchCover = preferences.hasCompletedOnboarding ? nil : .onboarding
-                                // First user-initiated tap is the right moment to
-                                // ask for push permission — the iOS prompt now has
-                                // context ("I just said yes to Solo Compass, of
-                                // course it wants to notify me"). PushTokenService
-                                // is idempotent so a re-grant on later launches
-                                // is a no-op. Without this hook, push was never
-                                // requested cold-start and the user discovered it
-                                // only after opening Friends or Settings.
-                                if !FeatureFlags.continuousCompanion && !FeatureFlags.lifeStudio {
-                                    Task { await PushTokenService.shared.requestAuthorizationAndRegister() }
-                                }
                             },
                             onDecline: {
                                 // Per Apple 5.1.1 / PIPL / GDPR: refusal must NOT
@@ -267,30 +252,9 @@ struct SoloCompassApp: App {
                             }
                         )
                     case .onboarding:
-                        if FeatureFlags.continuousCompanion {
-                            AccountSetupView {
-                                preferences.completeOnboarding()
-                                firstLaunchCover = nil
-                            }
-                        } else if FeatureFlags.lifeStudio {
-                            StudioWelcomeView {
-                                preferences.completeOnboarding()
-                                firstLaunchCover = nil
-                            }
-                        } else {
-                            OnboardingView {
-                                // OnboardingView sets preferences.hasCompletedOnboarding
-                                // internally via preferences.completeOnboarding().
-                                firstLaunchCover = nil
-                            }
-                            .environment(locationService)
-                            .environment(preferences)
-                            // OnboardingView reads `SubscriptionService` on the
-                            // paywall step; without this injection SwiftUI hits
-                            // a fatal "No Observable of type SubscriptionService"
-                            // as soon as the view resolves environment.
-                            .environment(subscriptionService)
-                            .environment(aiService)
+                        AccountSetupView {
+                            preferences.completeOnboarding()
+                            firstLaunchCover = nil
                         }
                     }
                 }
@@ -372,21 +336,8 @@ struct SoloCompassApp: App {
         // / non-throwing; tips just no-op on failure.
         SoloCompassTips.bootstrap()
 
-        // Location wiring stays inline: it is cheap, must happen before any
-        // region monitoring fires, and requestPermission() already hands off
-        // to the system asynchronously.
         locationService.preferences = preferences
         locationService.notificationService = notificationService
-        // P0 (UX audit 2026-07-16 #1): only fire the location prompt once
-        // onboarding is also done. Bootstrap is terms-gated (the legal line),
-        // but a warm re-entry where terms were accepted yet onboarding never
-        // finished would otherwise pop the system location alert *above* the
-        // re-presented onboarding cover — the exact stacking the audit flagged.
-        // CompassMapView's `onChange(of: hasCompletedOnboarding)` still fires
-        // the request the moment onboarding completes, so nothing is lost.
-        if preferences.hasCompletedOnboarding && !FeatureFlags.continuousCompanion && !FeatureFlags.lifeStudio {
-            locationService.requestPermission()
-        }
 
         // P1.1 #110: passive visit recorder. Chains onto LocationService's
         // region enter/exit callbacks; the model container injection lets it

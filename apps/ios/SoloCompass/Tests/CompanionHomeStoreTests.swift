@@ -71,6 +71,28 @@ final class CompanionHomeStoreTests: XCTestCase {
         XCTAssertEqual(restored.entries, store.entries)
     }
 
+    func testAuthenticationFailureKeepsMessageAndSurfacesAccountAction() async {
+        let url = location()
+        let store = CompanionHomeStore(url: url)
+        let agent = CompanionTestAgent()
+        agent.failure = AIService.AIError.authenticationRequired
+        store.configure(agent: agent)
+
+        await store.send(text: "Keep this message")
+
+        XCTAssertEqual(store.notice?.requiresSignIn, true)
+        XCTAssertEqual(store.notice?.replyID, store.entries.first?.id)
+        let restored = CompanionHomeStore(url: url)
+        XCTAssertEqual(restored.entries.first?.text, "Keep this message")
+        XCTAssertEqual(restored.entries.first?.status, .failed)
+
+        agent.shouldFail = false
+        if let id = store.entries.first?.id { await store.retry(id: id) }
+        XCTAssertNil(store.notice)
+        XCTAssertEqual(store.entries.last?.replyToID, restored.entries.first?.id)
+        XCTAssertEqual(agent.calls, 2)
+    }
+
     func testCorruptionPreservesBytesAndRecoversNewDraftOnNextLaunch() throws {
         let url = location()
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -132,12 +154,13 @@ final class CompanionHomeStoreTests: XCTestCase {
 @MainActor
 private final class CompanionTestAgent: CompanionHomeResponding {
     var shouldFail = true
+    var failure: Error = URLError(.notConnectedToInternet)
     var calls = 0
     var onResponse: (() -> Void)?
     func respond(to entries: [CompanionHomeEntry]) async throws -> CompanionHomeAgentResult {
         calls += 1
         onResponse?()
-        if shouldFail { throw URLError(.notConnectedToInternet) }
+        if shouldFail { throw failure }
         return .init(text: "已收到", sourceTitles: ["测试来源"])
     }
 }

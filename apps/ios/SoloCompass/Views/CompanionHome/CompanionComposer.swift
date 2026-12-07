@@ -41,8 +41,24 @@ struct CompanionComposer: View {
     private var hasContent: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !(store?.draftAttachments.isEmpty ?? true)
     }
+    private var isLocalAgentSelected: Bool {
+        #if targetEnvironment(macCatalyst)
+        return store?.selectedLocalAgent != nil
+        #else
+        return false
+        #endif
+    }
+    private var acceptsFollowUp: Bool {
+        store?.acceptsNearbyFollowUp(text) == true
+    }
     private var canSendText: Bool {
-        isActive && (!isWorking || store?.acceptsNearbyFollowUp(text) == true) && !isComposing && recordTask == nil
+        #if targetEnvironment(macCatalyst)
+        if isLocalAgentSelected, let store,
+           !store.draftAttachments.isEmpty || store.nextTurnResearchReference != nil {
+            return false
+        }
+        #endif
+        return isActive && (!isWorking || acceptsFollowUp) && !isComposing && recordTask == nil
             && !audio.isRecording && transcribingID == nil && hasContent
     }
 
@@ -54,7 +70,9 @@ struct CompanionComposer: View {
         VStack(spacing: 8) {
             if let store, store.nextTurnUsesCurrentLocation {
                 HStack(spacing: 8) {
-                    Label(companionText("companion.location.nextMessage", "本条消息使用当前位置"), systemImage: "location.fill")
+                    Label(isLocalAgentSelected
+                        ? companionText("acp.chat.nearby_chip", "使用当前位置查询，所选助手会收到地点结果")
+                        : companionText("companion.location.nextMessage", "本条消息使用当前位置"), systemImage: "location.fill")
                         .font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("companion.location.selected")
                     CompanionIconButton(symbol: "xmark", label: companionText("companion.location.remove", "取消使用当前位置")) {
@@ -271,24 +289,59 @@ struct CompanionComposer: View {
                     }
                 }
             HStack(spacing: 2) {
-                addMediaButton
-                if let store { locationButton(store) }
-                recordingButton.disabled(isWorking || isComposing)
+                if !isLocalAgentSelected {
+                    addMediaButton
+                    if let store { locationButton(store) }
+                    recordingButton.disabled(isWorking || isComposing)
+                }
+                #if targetEnvironment(macCatalyst)
+                if let store {
+                    CompanionLocalAgentMenu(store: store)
+                        .disabled(isWorking || isComposing)
+                }
+                #endif
                 Spacer(minLength: 8)
                 if desktopFocused && !isWorking && !typeSize.isAccessibilitySize {
                     Text(keyboardHint).font(.caption2).foregroundStyle(CompanionHomeStyle.secondaryInk)
                         .lineLimit(1).truncationMode(.tail).accessibilityHidden(true)
                         .padding(.trailing, 6)
                 }
-                if isWorking && store?.acceptsNearbyFollowUp(text) != true {
+                if isWorking && !acceptsFollowUp {
                     stopButton
                 } else {
                     desktopSendButton
                 }
             }
             .padding(.horizontal, 8).padding(.bottom, 7)
+            #if targetEnvironment(macCatalyst)
+            if let store, let agent = store.selectedLocalAgent {
+                localAgentNotice(agent: agent, store: store)
+            }
+            #endif
         }
     }
+
+    #if targetEnvironment(macCatalyst)
+    @ViewBuilder
+    private func localAgentNotice(agent: LocalACPAgent, store: CompanionHomeStore) -> some View {
+        let notice: String? = if !store.draftAttachments.isEmpty {
+            companionText("acp.composer.attachments", "请移除附件或切换到 Roamorrow 后发送。")
+        } else if !store.localAgentsAvailable.contains(agent) && store.activeLocalAgent == nil {
+            String(format: companionText("acp.composer.unavailable", "%@ 在这台 Mac 上暂不可用。请检查本地助手设置。"), agent.name)
+        } else {
+            nil
+        }
+        if let notice {
+            Text(notice)
+                .font(.caption)
+                .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 15)
+                .padding(.bottom, 9)
+                .accessibilityIdentifier("companion.composer.agent.notice")
+        }
+    }
+    #endif
 
     private var desktopSendButton: some View {
         let label = companionText("companion.send", "发送")

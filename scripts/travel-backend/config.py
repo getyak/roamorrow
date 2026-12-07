@@ -8,7 +8,8 @@ import stat
 import urllib.parse
 
 ALLOWED={'POSTGRES_USER','POSTGRES_DB','POSTGRES_PASSWORD','HARNESS_DATABASE_URL','SUPABASE_URL','SUPABASE_ANON_KEY','HARNESS_RATE_LIMIT_PER_MIN','HARNESS_MAX_CONCURRENT_PER_USER','HARNESS_MAX_CONCURRENT_TOTAL'}
-REQUIRED={'POSTGRES_USER','POSTGRES_DB','POSTGRES_PASSWORD','HARNESS_DATABASE_URL','SUPABASE_URL','SUPABASE_ANON_KEY'}
+REQUIRED={'POSTGRES_USER','POSTGRES_DB','POSTGRES_PASSWORD','HARNESS_DATABASE_URL'}
+ALLOWED |= {'HARNESS_FIRST_PARTY_AUTH', 'HARNESS_APPLE_CLIENT_ID', 'HARNESS_AUTH_PROXY_IP', 'DEEPSEEK_API_KEY', 'TAVILY_API_KEY'}
 BRIEF_APNS = {'HARNESS_DAILY_BRIEF_APNS_TEAM', 'HARNESS_DAILY_BRIEF_APNS_KEY_ID',
               'HARNESS_DAILY_BRIEF_APNS_TOPIC', 'HARNESS_DAILY_BRIEF_APNS_KEY_BASE64'}
 BRIEF_WORKER = {'HARNESS_DAILY_BRIEF_WORKER_URL', 'HARNESS_DAILY_BRIEF_WORKER_TOKEN'}
@@ -57,9 +58,22 @@ def load_runtime(path):
     if not re.fullmatch(r'[A-Za-z0-9_-]{32,128}',values['POSTGRES_PASSWORD']):raise ValueError('generated URL-safe database password required')
     expected='postgres://'+values['POSTGRES_USER']+':'+values['POSTGRES_PASSWORD']+'@db:5432/'+values['POSTGRES_DB']+'?sslmode=disable'
     if values['HARNESS_DATABASE_URL']!=expected:raise ValueError('private database must be the dedicated Compose service')
-    origin=urllib.parse.urlsplit(values['SUPABASE_URL'])
-    if origin.scheme!='https' or not origin.hostname or not origin.hostname.endswith('.supabase.co') or origin.username or origin.password or origin.path not in ['', '/'] or origin.query or origin.fragment:
-        raise ValueError('approved Supabase HTTPS origin required')
+    account_mode = values.get('HARNESS_FIRST_PARTY_AUTH', 'false')
+    if account_mode not in {'true', 'false'}:
+        raise ValueError('Invalid first-party account mode')
+    if account_mode == 'true':
+        if values.get('SUPABASE_URL') or values.get('SUPABASE_ANON_KEY'):
+            raise ValueError('First-party account mode requires only the Roamorrow backend')
+        if values.get('HARNESS_APPLE_CLIENT_ID') and not re.fullmatch(r'[A-Za-z0-9.\-]{1,150}', values['HARNESS_APPLE_CLIENT_ID']):
+            raise ValueError('Invalid Apple application identifier')
+    else:
+        if {'DEEPSEEK_API_KEY', 'TAVILY_API_KEY'}.intersection(values):
+            raise ValueError('Provider keys are only allowed with first-party account auth')
+        if not values.get('SUPABASE_URL') or not values.get('SUPABASE_ANON_KEY'):
+            raise ValueError('Legacy account configuration missing')
+        origin=urllib.parse.urlsplit(values['SUPABASE_URL'])
+        if origin.scheme!='https' or not origin.hostname or not origin.hostname.endswith('.supabase.co') or origin.username or origin.password or origin.path not in ['', '/'] or origin.query or origin.fragment:
+            raise ValueError('approved Supabase HTTPS origin required')
     for key,maximum in [('HARNESS_RATE_LIMIT_PER_MIN',6),('HARNESS_MAX_CONCURRENT_PER_USER',2),('HARNESS_MAX_CONCURRENT_TOTAL',8)]:
         if key in values and (not values[key].isdigit() or not 1<=int(values[key])<=maximum):raise ValueError('public beta limit exceeds reviewed maximum: '+key)
     validate_daily_brief(values)
