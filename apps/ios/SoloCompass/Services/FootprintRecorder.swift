@@ -925,7 +925,7 @@ enum FootprintSyncIndicator {
     case syncing, synced, waitingForNetwork, retrying, paused, needsLogin, partial
 }
 
-struct FootprintJournalIdentity: Equatable {
+struct FootprintJournalIdentity: Equatable, Sendable {
     let scope: String
     let generation: UInt64
 }
@@ -935,7 +935,7 @@ struct FootprintJournalSnapshot: Equatable {
     let accessRevision: UInt64
 }
 
-struct CompanionVisitEvidenceScope: Equatable {
+struct CompanionVisitEvidenceScope: Equatable, Sendable {
     let journal: FootprintJournalIdentity
     let accessRevision: UInt64
 }
