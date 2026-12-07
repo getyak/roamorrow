@@ -173,6 +173,7 @@ targets:
       # The ActivityAttributes contract, compiled into BOTH targets so the app
       # and the widget agree on the ContentState shape. Single source of truth.
       - path: SoloCompass/Shared/SoloCompassActivityAttributes.swift
+      - path: SoloCompass/Shared/CompanionRouteArrivalIntent.swift
     info:
       path: SoloCompassWidgets/Info.plist
       properties:
@@ -188,6 +189,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.solocompass.app.widgets
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) COMPANION_WIDGET_EXTENSION"
         SUPPORTS_MACCATALYST: NO
         INFOPLIST_FILE: SoloCompassWidgets/Info.plist
         CODE_SIGN_STYLE: Manual

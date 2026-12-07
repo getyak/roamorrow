@@ -11,7 +11,9 @@ struct CompanionRouteProgress: Equatable, Sendable {
     var stopIndex: Int
     var totalStops: Int
     var etaText = ""
-    var contextID: String { "companion-route:" + routeID }
+    var contextID: String { Self.contextID(for: routeID) }
+
+    static func contextID(for routeID: String) -> String { "companion-route:" + routeID }
 }
 
 @MainActor
@@ -101,11 +103,14 @@ final class CompanionRouteSession {
     }
 
     @discardableResult
-    func arrived() async -> Bool {
+    func arrived(expectedContextID: String, expectedStopIndex: Int) async -> Bool {
         guard !isUpdating else { return false }
         isUpdating = true
         defer { isUpdating = false }
-        guard let current = store.loadActiveRoute(), current.stopIndex < current.route.experienceIds.count else { return false }
+        guard let current = store.loadActiveRoute(),
+              current.route.experienceIds.indices.contains(current.stopIndex),
+              CompanionRouteProgress.contextID(for: current.route.id.rawValue) == expectedContextID,
+              current.stopIndex == expectedStopIndex else { return false }
         let id = current.route.experienceIds[current.stopIndex]
         var completed = current.completedIds
         completed.insert(id)
@@ -124,12 +129,12 @@ final class CompanionRouteSession {
     }
 
     private func persist(_ route: Route, index: Int?, completed: Set<String>) async -> Bool {
-        let contextID = active?.contextID
+        let contextID = CompanionRouteProgress.contextID(for: route.id.rawValue)
         do {
             try store.persistCompanionProgress(route: route, index: index, completed: completed, commit: commit)
             errorMessage = nil
             reload()
-            if let contextID, active == nil {
+            if active == nil {
                 await publisher.end(contextID: contextID)
                 islandAvailable = false
             } else {

@@ -64,12 +64,40 @@ final class CompanionRouteSessionTests: XCTestCase {
         let outcome6 = await session.start(experience: place, cityCode: "cmi")
         XCTAssertTrue(outcome6)
         let contextID = try XCTUnwrap(session.active?.contextID)
-        let outcome7 = await session.arrived()
+        let differentRoute = await session.arrived(expectedContextID: "companion-route:previous", expectedStopIndex: 0)
+        let differentStop = await session.arrived(expectedContextID: contextID, expectedStopIndex: 1)
+        XCTAssertFalse(differentRoute)
+        XCTAssertFalse(differentStop)
+        XCTAssertEqual(session.active?.contextID, contextID)
+        let outcome7 = await session.arrived(expectedContextID: contextID, expectedStopIndex: 0)
         XCTAssertTrue(outcome7)
         XCTAssertNil(session.active)
         XCTAssertNil(store.loadActiveRoute())
         XCTAssertEqual(publisher.ended, [contextID])
         XCTAssertEqual(store.all().count, 1)
+    }
+    func testRepeatedArrivalFromAnotherSessionDoesNotAdvanceNextStop() async throws {
+        let container = SoloCompassModelContainer.makeInMemory()
+        let store = RouteStore(context: ModelContext(container))
+        let publisher = Publisher()
+        let route = Route(id: RouteId(rawValue: "companion-walk-two-stops"), title: "Two stops", summary: "",
+                          experienceIds: ["first", "second"], cityCode: "cmi", region: "",
+                          estimatedDuration: 0, distanceMeters: 0, pace: .relaxed, source: .userCreated)
+        try store.persistCompanionProgress(route: route, index: 0, completed: [])
+        let firstSession = CompanionRouteSession(routeStore: store, publisher: publisher)
+        let secondStore = RouteStore(context: ModelContext(container))
+        let secondSession = CompanionRouteSession(routeStore: secondStore, publisher: publisher)
+        XCTAssertEqual(secondSession.active?.stopIndex, 0)
+
+        let contextID = try XCTUnwrap(firstSession.active?.contextID)
+        let didAdvance = await firstSession.arrived(expectedContextID: contextID, expectedStopIndex: 0)
+        XCTAssertTrue(didAdvance)
+
+        let didRepeat = await secondSession.arrived(expectedContextID: contextID, expectedStopIndex: 0)
+        XCTAssertFalse(didRepeat)
+        XCTAssertEqual(store.loadActiveRoute()?.stopIndex, 1)
+        XCTAssertEqual(store.loadActiveRoute()?.completedIds, ["first"])
+        XCTAssertTrue(publisher.ended.isEmpty)
     }
     func testStartingAnotherPlaceDoesNotOverwriteExistingActiveTask() async {
         let (store, publisher, place) = fixture()
