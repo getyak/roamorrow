@@ -90,7 +90,12 @@ final class ChatAndMeUITests: XCTestCase {
         XCTAssertTrue(paste.waitForExistence(timeout: 5))
         XCTAssertTrue(paste.isHittable)
         paste.tap()
-        XCTAssertEqual(composer.value as? String, marker)
+        let pasted = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in self.composer.value as? String == marker },
+            object: composer
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [pasted], timeout: 5), .completed,
+                       "The system Paste action must insert the complete draft")
         assertTailVisibleWithKeyboard(last, "Composer line wrapping keeps the latest tail and keyboard visible")
         capture("latest-with-keyboard")
         for _ in 0..<3 { stream.swipeDown(velocity: .fast) }
