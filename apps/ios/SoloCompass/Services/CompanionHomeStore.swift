@@ -623,10 +623,13 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     func acceptsNearbyFollowUp(_ text: String) -> Bool {
-        guard let turnID = nearbyFollowUpTurnID else { return false }
         #if targetEnvironment(macCatalyst)
-        guard entries.first(where: { $0.id == turnID })?.agentLoop == selectedLocalAgent?.rawValue else { return false }
+        let selectedLoop = selectedLocalAgent?.rawValue
+        #else
+        let selectedLoop: String? = nil
         #endif
+        guard let turnID = nearbyFollowUpTurnID,
+              entries.first(where: { $0.id == turnID })?.agentLoop == selectedLoop else { return false }
         return CompanionNearbySearch.Request.isCancellation(text) || CompanionNearbySearch.Request.isRevision(text)
             || CompanionNearbySearch.Request.namedArea(in: text) != nil
     }
@@ -1797,7 +1800,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
                 return ("The tool could not run within the saved map scope or action budget.", true)
             }
         }
-        if let nearby, nearbyLocationUnavailable || !nearby.isCurrent() {
+        if let nearby, !nearby.isCurrent() || (nearbyLocationUnavailable && received.isEmpty) {
             return .init(text: "", nearbyRequestState: .needsFix)
         }
         guard !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !received.isEmpty else {
