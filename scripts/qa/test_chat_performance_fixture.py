@@ -87,6 +87,24 @@ class ChatFixtureTests(unittest.TestCase):
         self.assertEqual(len(settings["completedExperiences"]), 1)
         self.assertEqual(json.loads(self.receipt.read_bytes())["messages"], 5000)
 
+    def testShortFixtureResetsTheOwnedStressHistoryAndDraft(self):
+        MODULE.seed(self.container, self.receipt)
+        draft = self.snapshot.with_name(self.snapshot.name + ".draft.json")
+        sidecar = json.loads(draft.read_bytes())
+        sidecar["text"] = "Synthetic draft left by the scrolling test"
+        draft.write_text(json.dumps(sidecar))
+
+        receipt = self.root / "evidence/short/fixture.json"
+        MODULE.seed(self.container, receipt, messages=2)
+
+        snapshot = json.loads(self.snapshot.read_bytes())
+        self.assertEqual(len(snapshot["entries"]), 2)
+        self.assertEqual(snapshot["conversationID"], MODULE.MARKER)
+        self.assertEqual(json.loads(draft.read_bytes())["text"], "")
+        self.assertEqual(json.loads(receipt.read_bytes())["messages"], 2)
+        previous = json.loads((receipt.parent / "prior-fixture-snapshot.json").read_bytes())
+        self.assertEqual(len(previous["entries"]), 5000)
+
 
 if __name__ == "__main__":
     unittest.main()
