@@ -41,6 +41,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
     struct Notice {
         let message: String
         var replyID: UUID? = nil
+        var requiresSignIn = false
+        var allowsRetry = true
     }
     #if targetEnvironment(macCatalyst)
     var selectedLocalAgent: LocalACPAgent?
@@ -600,7 +602,13 @@ final class CompanionHomeStore: AgentExecutionJournal {
 
     func setDraftQuote(_ quote: CompanionQuotedMessage?) {
         let previous = draftQuote
-        draftQuote = quote.map { .init(entryID: $0.entryID, role: $0.role, text: String($0.text.prefix(600)), partIndex: $0.partIndex) }
+        draftQuote = quote.map { quote in
+            let isPrivate = entries.contains { $0.id == quote.entryID && $0.containsPrivateFootprints == true }
+            let text = isPrivate
+                ? NSLocalizedString("footprints.title", comment: "Quote placeholder for a local footprint reply")
+                : String(quote.text.prefix(600))
+            return .init(entryID: quote.entryID, role: quote.role, text: text, partIndex: quote.partIndex)
+        }
         if !persist() { draftQuote = previous }
     }
 
@@ -1541,6 +1549,12 @@ final class CompanionHomeStore: AgentExecutionJournal {
         workingProgress = .thinking
         activity = .working(id)
         activeID = id
+        #if targetEnvironment(macCatalyst)
+        // Direct saved-footprint reads belong to the on-device Roamorrow path.
+        if CompanionHomeAgent.footprintDayIntent(entries[index]) != nil {
+            entries[index].agentLoop = nil
+        }
+        #endif
         entries[index].status = .working
         let startedSaved = await persistAsynchronously()
         guard ownsAttempt(id, attemptID, session) else { return }
@@ -1647,14 +1661,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
             } else {
                 result = nil
                 if errorMessage == nil {
-                    let fallback = NSLocalizedString("companion.response_failed",
-                        value: "这次没有完成，原话已保留，可以重试。", comment: "Continuous travel companion")
-                    #if targetEnvironment(macCatalyst)
-                    let detail = (error as? CompanionLocalACP.Failure)?.localizedDescription ?? fallback
-                    #else
-                    let detail = fallback
-                    #endif
-                    notice = Notice(message: detail, replyID: id)
+                    notice = replyFailureNotice(error, id: id)
                 }
             }
         }
@@ -1933,6 +1940,28 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
     #endif
 
+    private func replyFailureNotice(_ error: Error, id: UUID) -> Notice {
+        #if targetEnvironment(macCatalyst)
+        if let failure = error as? CompanionLocalACP.Failure {
+            return Notice(message: failure.localizedDescription, replyID: id)
+        }
+        #endif
+        switch error {
+        case AIService.AIError.authenticationRequired:
+            return Notice(message: NSLocalizedString("companion.reply.signInRequired", value: "登录后就能继续，消息已保存。", comment: "Agent reply failure"),
+                          replyID: id, requiresSignIn: true, allowsRetry: false)
+        case AIService.AIError.inputTooLarge:
+            return Notice(message: NSLocalizedString("ai.error.inputTooLarge", value: "这条消息太长，请缩短后再发送。", comment: "Agent reply failure"),
+                          replyID: id, allowsRetry: false)
+        case AIService.AIError.requestFailed(status: 429, body: _):
+            return Notice(message: NSLocalizedString("companion.reply.rateLimited", value: "请求太频繁，请稍后重试。", comment: "Agent reply failure"), replyID: id)
+        case let network as URLError where network.code == .notConnectedToInternet || network.code == .networkConnectionLost:
+            return Notice(message: NSLocalizedString("companion.reply.offline", value: "网络已断开，连接后可以重试。", comment: "Agent reply failure"), replyID: id)
+        default:
+            return Notice(message: NSLocalizedString("companion.response_failed", value: "这次没有完成，原话已保留，可以重试。", comment: "Agent reply failure"), replyID: id)
+        }
+    }
+
     private func applyResponse(_ result: CompanionHomeAgentResult, to id: UUID, inputIndex: Int) {
         if let waiting = result.nearbyRequestState, waiting.isPending {
             var request = entries[inputIndex].nearbyRequest ?? .init(state: waiting)
@@ -1967,6 +1996,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         response.researchReference = result.researchReference
         response.text = result.text
         response.sourceTitles = result.sourceTitles
+        response.containsPrivateFootprints = result.containsPrivateFootprints
         response.placeID = result.placeID
         response.placeIDs = placeIDs.isEmpty ? nil : placeIDs
         response.requestsSearchArea = result.requestsSearchArea ? true : nil
@@ -1982,7 +2012,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         guard isTranscriptAccountCurrent,
               let user = entries.first(where: { $0.id == id && $0.role == .user && $0.status == .delivered }),
               let reply = entries.first(where: { $0.replyToID == id && $0.role == .companion && $0.status == .delivered }) else { return }
-        guard reply.researchReference == nil, reply.locationProblem == nil,
+        guard reply.researchReference == nil, reply.locationProblem == nil, reply.containsPrivateFootprints != true,
               reply.nearbyRouteCard?.replacesRouteText != true else { return }
         // Deliberately exclude attachments, selected people, tool blobs and private account data.
         _ = memory.recordCompletedTurn(.init(identity: .init(session: agentSession, turnID: id),

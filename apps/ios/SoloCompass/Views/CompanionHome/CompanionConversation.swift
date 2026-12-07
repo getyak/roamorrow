@@ -42,7 +42,7 @@ struct CompanionConversation: View {
         let activeLocalAgent = store.activeLocalAgent
         let localApproval = store.localACP.approval
         #endif
-        return Group {
+        return ZStack(alignment: .bottom) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     if !store.activeCommitments.isEmpty {
@@ -74,6 +74,7 @@ struct CompanionConversation: View {
                                         replyContext: projection.replyContexts[entry.id], isActive: isActive,
                                         desktop: desktop,
                                         replyNotice: inlineNoticeID == entry.id ? store.errorMessage : nil,
+                                        showsRetry: store.notice?.replyID != entry.id || store.notice?.allowsRetry != false,
                                         onRetry: { Task { await store.retry(id: entry.id) } },
                                         onSources: { onSources(entry) },
                                         onPlace: { id in onPlace(entry, id) },
@@ -120,9 +121,9 @@ struct CompanionConversation: View {
                     #else
                     workingIndicator
                     #endif
-                    if inlineNoticeID == nil, let error = store.errorMessage {
+                    if inlineNoticeID == nil, let notice = store.notice, !notice.requiresSignIn {
                         HStack(alignment: .top, spacing: 10) {
-                            Text(error).companionMetadata()
+                            Text(notice.message).companionMetadata()
                             Spacer(minLength: 0)
                             Button { store.clearError() } label: {
                                 Image(systemName: "xmark").frame(width: 44, height: 44)
@@ -214,12 +215,12 @@ struct CompanionConversation: View {
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { notification in restoreAfterKeyboardLayout(source: "did-hide", notification: notification) }
             .modifier(CompanionScrollExecution(scrolling: scrolling,
                 isActive: isActive, reduceMotion: reduceMotion, trace: traceScroll))
-            .overlay(alignment: .bottom) {
-                CompanionScrollLatestControl(scrolling: scrolling, isActive: isActive) {
-                    scrolling.revealLatest()
-                    requestLatest(force: true)
-                    saveReading()
-                }
+            // A sibling keeps the control's accessibility frame separate
+            // from the scroll view when returning from the map.
+            CompanionScrollLatestControl(scrolling: scrolling, isActive: isActive) {
+                scrolling.revealLatest()
+                requestLatest(force: true)
+                saveReading()
             }
         }
     }
@@ -412,8 +413,12 @@ private struct CompanionScrollLatestControl: View {
                     : companionText("companion.scroll.latest", "回到最新"), systemImage: "arrow.down")
                     .font(.subheadline.weight(.medium)).padding(.horizontal, 16).frame(minHeight: 44)
                     .background(.regularMaterial, in: Capsule())
-            }.padding(.bottom, 8)
-                .accessibilityIdentifier("companion.stream.latest")
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .accessibilityIdentifier("companion.stream.latest")
+            .padding(.bottom, 8)
         }
     }
 }
