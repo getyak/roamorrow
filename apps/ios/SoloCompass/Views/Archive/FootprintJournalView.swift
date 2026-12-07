@@ -62,6 +62,7 @@ struct FootprintMapDay: Sendable {
     static let routePointLimit = 128
     private let routeBounds: [MKMapRect]
     let routes: [[CLLocationCoordinate2D]]
+    let recordedSegments: [[FootprintEntry]]
     let routeSamples: [[FootprintEntry]]
     let postcardRedactions: [CLLocationCoordinate2D]
     let isolatedPoints: [CLLocationCoordinate2D]
@@ -82,20 +83,36 @@ struct FootprintMapDay: Sendable {
         } ?? []
         postcardRedactions = routeEnds + excludedVisits
         var segments: [[FootprintEntry]] = []
-        var previous: FootprintEntry?
+        var indices: [UUID: Int] = [:]
+        var legacyIndex: Int?
         for entry in entries where entry.kind == .point {
-            if let allowedEntryIDs, !allowedEntryIDs.contains(entry.id) {
-                previous = nil
+            if entry.segment != nil { legacyIndex = nil }
+            let previousIndex: Int?
+            if let id = entry.segment {
+                previousIndex = indices[id]
+            } else {
+                previousIndex = legacyIndex
+            }
+            let isIncluded = allowedEntryIDs?.contains(entry.id) ?? true
+            guard isIncluded, entry.coordinate != nil else {
+                if let id = entry.segment { indices.removeValue(forKey: id) }
+                else { legacyIndex = nil }
                 continue
             }
-            guard entry.coordinate != nil else { continue }
-            if !breakBefore.contains(entry.id), let old = previous, !entry.breaksRoute(from: old) {
-                segments[segments.count - 1].append(entry)
+            let index: Int
+            if let previousIndex, let previous = segments[previousIndex].last,
+               !breakBefore.contains(entry.id), !entry.breaksRoute(from: previous) {
+                index = previousIndex
+                segments[index].append(entry)
             } else {
+                index = segments.count
                 segments.append([entry])
             }
-            previous = entry
+            if let id = entry.segment { indices[id] = index }
+            else { legacyIndex = index }
         }
+        segments.sort { ($0.last?.at ?? .min) < ($1.last?.at ?? .min) }
+        recordedSegments = segments
         routeSamples = segments.filter { $0.count > 1 }
         routes = routeSamples.map { $0.compactMap(\.coordinate) }
         routeBounds = routes.map { segment in
@@ -494,6 +511,7 @@ struct FootprintJournalView: View {
     @State private var recorder = FootprintRecorder.shared
     @State private var date: Date
     @State private var day = FootprintMapDay()
+    @State private var loadedQuery: JournalQuery?
     @State private var drawingRevision = 0
     @State private var renderedDrawing = ProjectedFootprintDrawing.empty
     @State private var routePreview: FootprintRoutePreviewData?
@@ -510,6 +528,7 @@ struct FootprintJournalView: View {
     @State private var selectedPhoto: FootprintEntry?
     @State private var namingStop: FootprintEntry?
     @State private var postcard: FootprintPostcardSheet.Draft?
+    @State private var replay: FootprintReplayView.Draft?
     private let fixedDay: Bool
     private let allowedEntryIDs: Set<UUID>?
     private let inHistory: Bool
@@ -539,23 +558,27 @@ struct FootprintJournalView: View {
             await MapCalibrationTarget.refresh(calibrationTargets, using: coordinateSpace)
         }
         .task(id: drawingKey) { await projectDrawing() }
-        .task(id: scenePhase == .active ? JournalQuery(date: date, scope: recorder.historyScope) : nil) {
+        .task(id: scenePhase == .active ? journalQuery : nil) {
             if scenePhase == .active { await refreshEntries() }
         }
         .onChange(of: date) { old, new in
             guard !Calendar.current.isDate(old, inSameDayAs: new) else { return }
+            loadedQuery = nil
             showDay(FootprintMapDay())
             loadingDay = true
             selectedID = nil
             framedDay = false
             requestCamera(.automatic)
         }
-        .onChange(of: recorder.historyScope) { _, _ in
+        .onChange(of: recorder.journalSnapshot) { _, snapshot in
+            guard loadedQuery?.snapshot != snapshot || snapshot == nil else { return }
+            loadedQuery = nil
             showDay(FootprintMapDay())
             selectedPhoto = nil
             selectedID = nil
             namingStop = nil
             postcard = nil
+            replay = nil
             framedDay = false
             requestCamera(.automatic)
         }
@@ -606,6 +629,7 @@ struct FootprintJournalView: View {
             }
         }
         .sheet(item: $postcard) { FootprintPostcardSheet(draft: $0) }
+        .sheet(item: $replay) { FootprintReplayView(draft: $0) }
         .sheet(item: $namingStop) { entry in
             FootprintStopEditor(entry: entry)
         }
@@ -659,6 +683,7 @@ struct FootprintJournalView: View {
             }
             .id(Target.map)
         }
+        if !day.recordedSegments.isEmpty || day.stops.contains(where: { $0.coordinate != nil }) { replayButton }
         if !day.rows.isEmpty { postcardButton }
         if day.entries.isEmpty && loadingDay {
             ProgressView().frame(maxWidth: .infinity).padding(.vertical, 14)
@@ -691,10 +716,37 @@ struct FootprintJournalView: View {
         }
     }
 
+    private var replayButton: some View {
+        Button {
+            guard loadedQuery == journalQuery, let snapshot = loadedQuery?.snapshot else { return }
+            replay = .init(date: date, day: day, snapshot: snapshot)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(FootprintPaperMap.mint)
+                    .frame(width: 45, height: 42)
+                    .background(FootprintPaperMap.sea, in: .rect(cornerRadius: 8))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(t("replay.title")).font(.headline).foregroundStyle(.primary)
+                    Text(t("replay.openDetail")).font(.footnote).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            .padding(12)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 15))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(loadedQuery?.snapshot == nil || loadedQuery != journalQuery)
+        .accessibilityIdentifier("footprints.replay.open")
+    }
+
     private var postcardButton: some View {
         Button {
-            guard let journal = recorder.journalIdentity else { return }
-            postcard = .init(date: date, day: day, journal: journal)
+            guard loadedQuery == journalQuery, let snapshot = loadedQuery?.snapshot else { return }
+            postcard = .init(date: date, day: day, snapshot: snapshot)
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "map.fill")
@@ -714,7 +766,7 @@ struct FootprintJournalView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(recorder.journalIdentity == nil || recorder.isClearingRoutes)
+        .disabled(loadedQuery?.snapshot == nil || loadedQuery != journalQuery)
         .accessibilityIdentifier("footprints.postcard.create")
     }
 
@@ -1029,7 +1081,11 @@ struct FootprintJournalView: View {
 
     private struct JournalQuery: Equatable {
         let date: Date
-        let scope: String
+        let snapshot: FootprintJournalSnapshot?
+    }
+
+    private var journalQuery: JournalQuery {
+        JournalQuery(date: date, snapshot: recorder.journalSnapshot)
     }
 
     private func refreshEntries() async {
@@ -1038,12 +1094,17 @@ struct FootprintJournalView: View {
             let calendar = Calendar.current
             let entries = FootprintRoutePreviewFixture.entries(today: calendar.startOfDay(for: Date()))
             showDay(FootprintMapDay(entries: entries.filter { calendar.isDate($0.date, inSameDayAs: date) }))
+            loadedQuery = journalQuery
             loadingDay = false
             frameDay()
             return
         }
         #endif
-        let query = JournalQuery(date: date, scope: recorder.historyScope)
+        let query = journalQuery
+        guard query.snapshot != nil else {
+            loadingDay = false
+            return
+        }
         if !framedDay { showDay(FootprintMapDay()) }
         loadingDay = true
         var loadedRevision: Int?
@@ -1052,15 +1113,17 @@ struct FootprintJournalView: View {
             if loadedRevision != revision {
                 if loadedRevision == nil && day.entries.isEmpty {
                     if let movement = try? await recorder.journalDay(on: query.date, allowedEntryIDs: allowedEntryIDs, includePhotos: false),
-                       !Task.isCancelled, query == JournalQuery(date: date, scope: recorder.historyScope) {
+                       !Task.isCancelled, query == journalQuery {
                         showDay(movement)
+                        loadedQuery = query
                         if !framedDay { frameDay() }
                     }
                 }
                 let completed = try? await recorder.journalDay(on: query.date, allowedEntryIDs: allowedEntryIDs, includePhotos: true)
-                guard !Task.isCancelled, query == JournalQuery(date: date, scope: recorder.historyScope) else { return }
+                guard !Task.isCancelled, query == journalQuery else { return }
                 if let completed {
                     showDay(completed)
+                    loadedQuery = query
                     if !framedDay { frameDay() }
                 }
                 loadingDay = false
@@ -1133,11 +1196,12 @@ struct FootprintStopEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(ExperienceService.self) private var experiences
     @State private var recorder = FootprintRecorder.shared
-    @State private var scope = FootprintRecorder.shared.historyScope
+    @State private var journal = FootprintRecorder.shared.journalIdentity
     @State private var name: String
     @State private var selectedID: String?
     @State private var previouslyNamed: [FootprintEntry] = []
     @State private var saveFailed = false
+    @State private var privacySaveFailed = false
     let entry: FootprintEntry
 
     init(entry: FootprintEntry) {
@@ -1193,6 +1257,7 @@ struct FootprintStopEditor: View {
                         Text(FootprintText.text("storageError")).foregroundStyle(.secondary)
                     }
                 }
+                privacySection
             }
             .navigationTitle(FootprintText.text("nameStop"))
             .navigationBarTitleDisplayMode(.inline)
@@ -1206,13 +1271,41 @@ struct FootprintStopEditor: View {
             }
         }
         .task {
+            if let journal { _ = recorder.reloadPostcardPrivacy(for: journal) }
             if entry.placeSearchRadius != nil { previouslyNamed = await recorder.namedVisits(before: entry) }
         }
-        .onChange(of: recorder.historyScope) { _, current in if current != scope { dismiss() } }
+        .onChange(of: recorder.journalIdentity) { _, current in if current != journal { dismiss() } }
+    }
+
+    @ViewBuilder private var privacySection: some View {
+        if let journal {
+            if recorder.postcardPrivacy(for: journal) != nil {
+                let protected = recorder.postcardPrivacy(for: journal)?.protects(entry.id) == true
+                if entry.coordinate != nil || protected {
+                    Section {
+                        Toggle(FootprintText.text("protectStop"), isOn: Binding(
+                            get: { recorder.postcardPrivacy(for: journal)?.protects(entry.id) == true },
+                            set: { value in
+                                privacySaveFailed = !recorder.setPostcardProtection(value, for: entry, journal: journal)
+                            }
+                        ))
+                        .accessibilityIdentifier("footprints.protectStop")
+                        if privacySaveFailed {
+                            Text(FootprintText.text("storageError")).foregroundStyle(.secondary)
+                        }
+                    } footer: {
+                        Text(FootprintText.text("protectStopDetail"))
+                    }
+                }
+            } else if entry.coordinate != nil {
+                Section { Text(FootprintText.text("storageError")).foregroundStyle(.secondary) }
+            }
+        }
     }
 
     private func save() {
-        if recorder.nameStop(entry, name: name, scope: scope) { dismiss() }
+        if let journal, recorder.journalIdentity == journal,
+           recorder.nameStop(entry, name: name, scope: journal.scope) { dismiss() }
         else { saveFailed = true }
     }
 }
