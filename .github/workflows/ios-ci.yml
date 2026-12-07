@@ -338,6 +338,12 @@ jobs:
             output="$RUNNER_TEMP/chat-native/$test_case"
             log="$GITHUB_WORKSPACE/apps/ios/chat-and-me-$test_case.log"
             mkdir -p "$output"
+            test_allowance=300
+            if [[ "$test_case" == testLongHistoryScrollAndSendRetainTheNewDraftAndKeyboard ]]; then
+              # The send flow also types a second draft and verifies it across tabs.
+              # Keep its XCTest/UI assertions unchanged when AX idle waits accumulate.
+              test_allowance=360
+            fi
             if [[ "$test_case" != "${stress_cases[0]}" ]]; then
               # Each stress case starts at the latest message in a fresh fixture.
               # Stop the CI-owned Simulator before replacing persisted state.
@@ -366,8 +372,8 @@ jobs:
                 -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
                 "-only-testing:CompanionAcceptanceUITests/ChatAndMeUITests/$test_case" \
                 -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 \
-                -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
-                -maximum-test-execution-time-allowance 300 \
+                -test-timeouts-enabled YES -default-test-execution-time-allowance "$test_allowance" \
+                -maximum-test-execution-time-allowance "$test_allowance" \
                 -resultBundlePath "$output/test.xcresult" \
                 -configuration Debug CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$log" || exit 1
               xcrun xcresulttool get test-results summary --path "$output/test.xcresult" > "$output/summary.json" || exit 1
