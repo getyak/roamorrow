@@ -63,7 +63,7 @@ final class ChatAndMeUITests: XCTestCase {
                                                file: StaticString = #filePath, line: UInt = #line) {
         let keyboard = app.keyboards.firstMatch
         let ready = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in keyboard.exists && tail.isHittable },
+            predicate: NSPredicate { _, _ in keyboard.exists && tail.isHittable && keyboard.exists },
             object: tail
         )
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed, message, file: file, line: line)
