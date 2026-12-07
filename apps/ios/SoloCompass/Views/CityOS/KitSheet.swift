@@ -370,7 +370,7 @@ private struct VisaComplianceControl: View {
             .foregroundStyle(CT.actionTintAdaptive)
         }
         .sheet(isPresented: $showsSetup) {
-            TodayEntryDateSheet(preferences: preferences) { showsSetup = false }
+            StayDatesSheet(preferences: preferences) { showsSetup = false }
         }
     }
 
