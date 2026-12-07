@@ -112,15 +112,17 @@ struct DeveloperOptionsView: View {
 
     private var apiConfigSection: some View {
         Section {
-            NavigationLink {
-                AIProviderSettingsView()
-                    .environment(preferences)
-            } label: {
-                iconLabel(icon: "brain.head.profile", color: aiKeyConfigured ? .green : .orange,
-                          title: NSLocalizedString("settings.aiProvider", comment: "AI Provider"),
-                          subtitle: aiKeyConfigured
-                            ? preferences.aiProvider.displayName
-                            : NSLocalizedString("dev.api.notSet", comment: "Not set"))
+            if !Secrets.usesFirstPartyAccountAuth {
+                NavigationLink {
+                    AIProviderSettingsView()
+                        .environment(preferences)
+                } label: {
+                    iconLabel(icon: "brain.head.profile", color: aiKeyConfigured ? .green : .orange,
+                              title: NSLocalizedString("settings.aiProvider", comment: "AI Provider"),
+                              subtitle: aiKeyConfigured
+                                ? preferences.aiProvider.displayName
+                                : NSLocalizedString("dev.api.notSet", comment: "Not set"))
+                }
             }
 
             APIKeyOverrideField(

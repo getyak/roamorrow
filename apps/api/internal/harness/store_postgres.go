@@ -77,6 +77,17 @@ func (s *PostgresStore) RequestAccountDeletion(ctx context.Context, owner Identi
 			return time.Time{}, err
 		}
 	}
+	// The first-party login and all footprint grants become unusable when
+	// the deletion request and local data cleanup commit together.
+	if hasFootprintIdentity {
+		if _, err = tx.ExecContext(ctx, `UPDATE harness.accounts
+            SET disabled_at=COALESCE(disabled_at,$2) WHERE id=$1`, owner.ID, now); err != nil {
+			return time.Time{}, err
+		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM harness.account_sessions WHERE account_id=$1`, owner.ID); err != nil {
+			return time.Time{}, err
+		}
+	}
 	var requestedAt time.Time
 	err = tx.QueryRowContext(ctx, `
 		INSERT INTO harness.account_deletion_requests (user_id, email, requested_at)

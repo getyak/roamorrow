@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Explicit confirmation: changing a date picker never commits an assumed
 /// 30-day allowance. The traveler supplies the duration they have confirmed.
-struct TodayEntryDateSheet: View {
+struct StayDatesSheet: View {
     let preferences: UserPreferences
     let onDismiss: () -> Void
     @State private var entryDate: Date
@@ -78,36 +78,5 @@ struct TodayEntryDateSheet: View {
         }
         .presentationDetents([.large])
         .interactiveDismissDisabled()
-    }
-}
-
-/// A sealed receipt shows metadata without unwrapping content ahead of time.
-struct TodayCapsuleReceiptDetail: View {
-    let capsule: TimeCapsule
-    let onDismiss: () -> Void
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    Label(NSLocalizedString("today.seal.yesterdayTitle", comment: "Sealed moment"), systemImage: "archivebox.fill")
-                    LabeledContent(NSLocalizedString("today.receipt.saved", value: "Sealed", comment: "Sealed date")) {
-                        Text(capsule.createdAt, format: .dateTime.year().month().day())
-                    }
-                    LabeledContent(NSLocalizedString("today.receipt.return", value: "Ready from", comment: "Earliest eligible return date")) {
-                        Text(capsule.scheduledFor, format: .dateTime.year().month().day())
-                    }
-                } footer: {
-                    Text(NSLocalizedString("today.receipt.explanation", value: "Your moment stays sealed here. After the date above, return near the original place to let it resurface.", comment: "Receipt does not open capsule"))
-                }
-            }
-            .navigationTitle(NSLocalizedString("today.receipt.title", value: "Sealed receipt", comment: "Capsule metadata"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(NSLocalizedString("common.done", comment: "Done"), action: onDismiss)
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
     }
 }

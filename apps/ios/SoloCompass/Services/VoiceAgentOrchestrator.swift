@@ -377,19 +377,14 @@ public final class VoiceAgentOrchestrator: Identifiable {
     // MARK: - Public API
 
     /// Seed with system prompt and begin listening immediately.
-    /// US-003: If the resolved API key is empty, short-circuit to .unconfigured
-    /// before touching the session — no system prompt is seeded, no mic starts.
-    ///
-    /// Pro users whose traffic goes through the Supabase chat-proxy Edge
-    /// function don't need a local DeepSeek key — the Edge function holds it
-    /// server-side. Skip the local-key guard in that case so the orchestrator
-    /// actually starts and `handleTextInput` / `handleTranscript` can run.
+    /// The local model key is only required for direct provider requests.
+    /// The first-party relay authenticates each turn with the account session.
     public func start() {
         guard isTranscriptAccountCurrent, !isRunning else { return }
         let routesThroughEdge = FeatureFlags.routeAIThroughEdge
             && FeatureFlags.backendSync
             && aiService.isProTier
-        if !routesThroughEdge && Secrets.resolvedDeepSeekApiKey.isEmpty {
+        if !Secrets.usesFirstPartyAccountAuth && !routesThroughEdge && Secrets.resolvedDeepSeekApiKey.isEmpty {
             uiState = .unconfigured
             return
         }

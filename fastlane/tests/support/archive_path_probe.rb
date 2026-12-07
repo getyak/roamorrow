@@ -35,6 +35,7 @@ class ProbeBuildAppAction < Fastlane::Action
     raise 'Build action did not run at repository root' unless File.directory?('fastlane')
     revision = options.fetch(:xcargs)[/ROAMORROW_SOURCE_REVISION=([0-9a-f]{40})/, 1]
     raise 'Source revision was not propagated into the build' unless revision == 'a' * 40
+    raise 'First-party auth was not propagated into the build' unless options.fetch(:xcargs).include?('ROAMORROW_FIRST_PARTY_AUTH=true')
     directory = File.expand_path(options.fetch(:output_directory))
     FileUtils.mkdir_p(directory)
     ipa = File.join(directory, options.fetch(:output_name))
@@ -47,12 +48,13 @@ class ProbeBuildAppAction < Fastlane::Action
       <key>CFBundleShortVersionString</key><string>0.1.333</string>
       <key>CFBundleVersion</key><string>1789</string>
       <key>RoamorrowSourceRevision</key><string>#{revision}</string>
+      <key>RoamorrowFirstPartyAuth</key><string>true</string>
       </dict></plist>
     XML
     Zip::File.open(ipa, create: true) do |zip|
       zip.get_output_stream('Payload/SoloCompass.app/Info.plist') { |output| output.write(info) }
       zip.get_output_stream('Payload/SoloCompass.app/SoloCompass') do |output|
-        output.write('https://fixture.supabase.co public-fixture-anon https://api.example.test')
+        output.write('https://api.example.test')
       end
     end
     self.observed = { build_cwd: Dir.pwd, ipa: ipa, output_directory: directory }
@@ -67,10 +69,16 @@ Dir.mktmpdir('roamorrow-fastlane-path-') do |temporary_root|
     FileUtils.cp(File.join(source_root, relative), destination)
   end
   File.write(File.join(temporary_root, '.env'), <<~ENVFILE)
-    SUPABASE_URL=https://fixture.supabase.co
-    SUPABASE_ANON_KEY=public-fixture-anon
+    SOLO_FIRST_PARTY_AUTH=true
     SOLO_HARNESS_BASE_URL=https://api.example.test
   ENVFILE
+  File.write(File.join(temporary_root, 'scripts/travel-backend/probe.py'), <<~PYTHON)
+    def run_probe(origin, revision, first_party_auth=False):
+        assert origin == 'https://api.example.test'
+        assert revision == 'a' * 40
+        assert first_party_auth
+        return {'ready': True, 'sourceRevision': revision}
+  PYTHON
   ENV['ROAMORROW_OUTPUT_DIR'] = 'relative export' if mode == 'relative'
   ENV['ROAMORROW_OUTPUT_DIR'] = File.join(temporary_root, 'absolute export') if mode == 'absolute'
 
@@ -97,12 +105,14 @@ Dir.mktmpdir('roamorrow-fastlane-path-') do |temporary_root|
       original_sh.call(*command, **keywords, &block)
     end
     fastfile.runner.execute(:archive_beta, :ios)
-    raise 'Expected one executable verification call' unless verification_calls.length == 1
+    raise 'Config preflight missing' unless verification_calls.first.fetch(:command).include?('--check-backend')
+    raise 'Expected config and executable verification' unless verification_calls.length == 2
     record_path = File.join(ProbeBuildAppAction.observed.fetch(:output_directory), 'testflight-archive-receipt.json')
     record = JSON.parse(File.read(record_path))
     raise 'Wrong archived source revision' unless record.fetch('sourceRevision') == 'a' * 40
-    raise 'Executable configuration was not verified' unless record.fetch('supabaseConfigurationPresent')
+    raise 'First-party executable configuration was not verified' unless
+      record.fetch('publicBackendOrigin') == 'https://api.example.test' && record.fetch('supabaseConfigurationPresent') == false
     puts JSON.pretty_generate({ mode: mode, build: ProbeBuildAppAction.observed,
-      verification: verification_calls.first, receipt: record_path, result: 'PASS' })
+      verification: verification_calls.last, receipt: record_path, result: 'PASS' })
   end
 end

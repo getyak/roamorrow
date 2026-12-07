@@ -44,6 +44,7 @@ public final class WebSearchService {
     public static let shared = WebSearchService()
 
     private let client: SupabaseClientProtocol
+    private static let firstPartyTransport = AccountHTTP.transport()
     private let backendEnabled: @MainActor () -> Bool
 
     public init(
@@ -118,7 +119,7 @@ public final class WebSearchService {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .unavailable(.invalidQuery) }
         guard !Task.isCancelled else { return .unavailable(.cancelled) }
-        guard backendEnabled() else { return .unavailable(.backendDisabled) }
+        guard Secrets.usesFirstPartyAccountAuth || backendEnabled() else { return .unavailable(.backendDisabled) }
 
         var payload: [String: Any] = [
             "query": trimmed,
@@ -130,7 +131,12 @@ public final class WebSearchService {
             return .unavailable(.invalidQuery)
         }
 
-        let result = await client.invoke(function: "tavily-search", body: body)
+        let result: Result<Data, SupabaseClient.SupabaseError>
+        if Secrets.usesFirstPartyAccountAuth {
+            result = await firstPartySearch(body: body)
+        } else {
+            result = await client.invoke(function: "tavily-search", body: body)
+        }
         guard !Task.isCancelled else { return .unavailable(.cancelled) }
         let data: Data
         switch result {
@@ -161,4 +167,23 @@ public final class WebSearchService {
         }
         return .completed(decoded.results)
     }
+
+    private func firstPartySearch(body: Data) async -> Result<Data, SupabaseClient.SupabaseError> {
+        guard let base = Secrets.resolvedHarnessBaseURL() else { return .failure(.missingConfig) }
+        guard let token = try? await EmailAccountService.shared.accessToken() else { return .failure(.notSignedIn) }
+        var request = URLRequest(url: base.appendingPathComponent("v1/harness/web-search"), timeoutInterval: 15)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.httpBody = body
+        do {
+            let (data, response) = try await Self.firstPartyTransport.data(for: request)
+            guard let http = response as? HTTPURLResponse else { return .failure(.decoding("Invalid search response")) }
+            guard http.statusCode == 200 else { return .failure(.requestFailed(status: http.statusCode, body: "")) }
+            return .success(data)
+        } catch {
+            return .failure(.requestFailed(status: 0, body: ""))
+        }
+    }
+
 }
