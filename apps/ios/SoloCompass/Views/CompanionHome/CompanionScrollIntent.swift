@@ -215,7 +215,10 @@ final class CompanionScrollState {
     }
 
     private func publishPresentation() {
+        // Let the explicit jump position history before the size-change anchor
+        // can move a distant lazy layout. Once pinned, keep it through resizing.
         let pinsLatest = intent.followsLatest && !intent.isInteracting
+            && (pinsLatestDuringLayout || intent.nearLatest)
         if pinsLatest != pinsLatestDuringLayout { pinsLatestDuringLayout = pinsLatest }
         let updated = Presentation(intent)
         if updated != presentation { presentation = updated }
