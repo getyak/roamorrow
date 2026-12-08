@@ -1744,14 +1744,17 @@ final class CompanionHomeStore: AgentExecutionJournal {
         var nearbyLocationUnavailable = false
         var received: [AgentToolCheckpoint] = []
         let preceding = entries.prefix(while: { $0.id != input.id }).suffix(20)
-        let previousReceipts = preceding.filter {
+        let previousPublicInputs = preceding.filter {
             $0.role == .user && $0.agentLoop == agent.rawValue && !CompanionHomeAgent.isLocalNearbySearch($0)
         }
-            .flatMap { toolJournal(for: $0.id).flatMap(\.calls) }
-            .filter { $0.state == .completed && $0.name == "search_places" }
-        let previousPublicIDs = Set(previousReceipts.flatMap(\.placeIDs))
+        let previousReceipts: [AgentToolCheckpoint] = previousPublicInputs.flatMap { entry in
+            let batches = toolJournal(for: entry.id)
+            return batches.flatMap { $0.calls }
+        }
+        let previousSearches = previousReceipts.filter { $0.state == .completed && $0.name == "search_places" }
+        let previousPublicIDs = Set(previousSearches.flatMap { $0.placeIDs })
         let isHistoricalRetry = entries.last(where: { $0.role == .user })?.id != input.id
-        let reply = try await localACP.respond(agent: agent, turn: attemptID, prompt: prompt,
+        let reply: String = try await localACP.respond(agent: agent, turn: attemptID, prompt: prompt,
             tools: descriptors + accountCatalog, memoryEpoch: memory.memoryClearedAt,
             isolated: isHistoricalRetry || nearby != nil) { [weak self] call in
             guard let self, self.ownsAttempt(input.id, attemptID, session), !Task.isCancelled else {
