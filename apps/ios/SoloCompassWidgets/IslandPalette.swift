@@ -20,6 +20,10 @@ enum IP {
     static let sunGoldSoft  = hex(0xF5E9D2)
     static let rec          = hex(0xC0492F)   // recording red
 
+    static let routeMint = hex(0xC5E0A9)
+    static let routeTile = routeMint.opacity(0.15)
+    static let routeBackground = hex(0x182019)
+
     // Cream tones for text/lines on the black island (styles.css --cream*)
     static let cream        = hex(0xF5EFE6)
     static func cream(_ a: Double) -> Color { hex(0xF5EFE6).opacity(a) }

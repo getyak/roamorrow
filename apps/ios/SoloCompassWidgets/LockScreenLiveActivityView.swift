@@ -10,16 +10,30 @@ struct LockScreenLiveActivityView: View {
     let state: SoloCompassActivityState
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            leadingTile
-            VStack(alignment: .leading, spacing: 6) {
-                header
-                detail
+        if kind == .route, state.isCompanionWalk {
+            HStack(alignment: .top, spacing: 12) {
+                RouteWalkingMascot(stop: state.mascotPose, size: 38, showsTile: true)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 7) {
+                    RouteActivityTitle(state: state)
+                    RouteActivityContext(state: state)
+                    RouteActivityProgress(state: state)
+                }
+                RouteActivityMetric(state: state, presentation: .lockScreen)
             }
-            Spacer(minLength: 0)
-            trailing
+            .padding(14)
+        } else {
+            HStack(alignment: .top, spacing: 12) {
+                leadingTile
+                VStack(alignment: .leading, spacing: 6) {
+                    header
+                    detail
+                }
+                Spacer(minLength: 0)
+                trailing
+            }
+            .padding(14)
         }
-        .padding(14)
     }
 
     // MARK: leading icon tile

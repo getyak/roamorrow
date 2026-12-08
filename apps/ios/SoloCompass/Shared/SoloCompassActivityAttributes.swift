@@ -59,6 +59,9 @@ extension SoloCompassActivityAttributes: ActivityAttributes {}
 public struct SoloCompassActivityState: Codable, Hashable, Sendable {
     /// Optional for older activities. Identifies the durable task owning this projection.
     public var contextID: String? = nil
+    /// The first pose precedes a single stride. Older activities render the current stop's pose.
+    public var routeWalkingStarted: Bool? = nil
+    var isCompanionWalk: Bool { contextID?.hasPrefix("companion-route:") == true }
 
     // MARK: route — 路线进行中
 
