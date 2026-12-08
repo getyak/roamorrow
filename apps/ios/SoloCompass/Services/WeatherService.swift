@@ -90,6 +90,7 @@ public final class WeatherService {
     private let fetcher: WeatherDataFetching
     private let apiKeyProvider: @Sendable () -> String?
     private let isOnlineProvider: @MainActor () -> Bool
+    @ObservationIgnored private var tripForecasts: [String: (fetchedAt: Date, data: [TripWeatherReading])] = [:]
 
     /// - Parameters:
     ///   - container: SwiftData container holding `WeatherCacheRecord`. Defaults
@@ -154,6 +155,122 @@ public final class WeatherService {
         persist(snapshot, key: key)
         return snapshot
     }
+
+    /// The itinerary asks for a destination-local time, converted to an instant by the caller.
+    func tripForecast(at coordinate: CLLocationCoordinate2D, for interval: DateInterval, now: Date = Date()) async throws -> TripWeatherReading? {
+        guard interval.end >= now, interval.start <= now.addingTimeInterval(5 * 86_400) else { return nil }
+        let key = Self.coordKey(lat: coordinate.latitude, lon: coordinate.longitude)
+        let readings: [TripWeatherReading]
+        if let cached = tripForecasts[key], now.timeIntervalSince(cached.fetchedAt) < 1_800 {
+            readings = cached.data
+        } else {
+            guard isOnlineProvider() else { throw WeatherError.networkUnavailable }
+            readings = try await requestTripForecast(at: coordinate)
+            if tripForecasts.count >= 12 { tripForecasts.removeAll() }
+            tripForecasts[key] = (now, readings)
+        }
+        let usable = readings.filter { reading in
+            reading.provider == .openWeather
+                ? reading.date >= interval.start.addingTimeInterval(-5_400) && reading.date <= interval.end.addingTimeInterval(5_400)
+                : reading.date >= interval.start.addingTimeInterval(-1_800) && reading.date <= interval.end.addingTimeInterval(1_800)
+        }
+        return usable.max {
+            if $0.rainRisk != $1.rainRisk { return $0.rainRisk < $1.rainRisk }
+            return abs($0.date.timeIntervalSince(interval.start)) > abs($1.date.timeIntervalSince(interval.start))
+        }
+    }
+
+    private func requestTripForecast(at coordinate: CLLocationCoordinate2D) async throws -> [TripWeatherReading] {
+        if let key = apiKeyProvider(), !key.isEmpty,
+           let currentURL = Self.requestURL(coord: coordinate, apiKey: key),
+           var parts = URLComponents(url: currentURL, resolvingAgainstBaseURL: false) {
+            parts.path = "/data/2.5/forecast"
+            if let url = parts.url {
+                do {
+                    let (data, response) = try await fetcher.data(from: url)
+                    guard response is HTTPURLResponse, (response as? HTTPURLResponse)?.statusCode == 200 else {
+                        throw WeatherError.networkUnavailable
+                    }
+                    return try Self.decodeTripForecast(data)
+                } catch {
+                    #if DEBUG
+                    try Task.checkCancellation()
+                    #else
+                    throw error
+                    #endif
+                }
+            }
+        }
+        #if DEBUG
+        return try await developmentTripForecast(at: coordinate)
+        #else
+        throw WeatherError.noAPIKey
+        #endif
+    }
+
+    static func decodeTripForecast(_ data: Data) throws -> [TripWeatherReading] {
+        struct Response: Decodable {
+            struct Reading: Decodable {
+                struct Main: Decodable { let temp: Double }
+                struct Condition: Decodable { let id: Int }
+                struct Clouds: Decodable { let all: Int }
+                let dt: Double
+                let main: Main
+                let weather: [Condition]
+                let clouds: Clouds?
+                let pop: Double?
+            }
+            let list: [Reading]
+        }
+        return try JSONDecoder().decode(Response.self, from: data).list.compactMap {
+            guard let code = $0.weather.first?.id, $0.main.temp.isFinite else { return nil }
+            return TripWeatherReading(date: Date(timeIntervalSince1970: $0.dt), temperature: $0.main.temp,
+                probability: $0.pop.flatMap { (0...1).contains($0) ? Int(($0 * 100).rounded()) : nil },
+                condition: mapCondition(id: code, cloudPct: $0.clouds?.all ?? 0), provider: .openWeather)
+        }
+    }
+
+    #if DEBUG
+    private func developmentTripForecast(at coordinate: CLLocationCoordinate2D) async throws -> [TripWeatherReading] {
+        struct Result: Decodable {
+            struct Hourly: Decodable {
+                let time: [Int]
+                let temperature_2m: [Double?]
+                let precipitation_probability: [Int?]
+                let weather_code: [Int?]
+            }
+            let hourly: Hourly
+        }
+        var components = URLComponents(string: "https://api.open-meteo.com/v1/forecast")
+        components?.queryItems = [
+            URLQueryItem(name: "latitude", value: String(coordinate.latitude)),
+            URLQueryItem(name: "longitude", value: String(coordinate.longitude)),
+            URLQueryItem(name: "hourly", value: "temperature_2m,precipitation_probability,weather_code"),
+            URLQueryItem(name: "timeformat", value: "unixtime"), URLQueryItem(name: "forecast_days", value: "6")
+        ]
+        guard let url = components?.url else { throw WeatherError.networkUnavailable }
+        let (data, response) = try await fetcher.data(from: url)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw WeatherError.networkUnavailable }
+        let hourly = try JSONDecoder().decode(Result.self, from: data).hourly
+        return hourly.time.indices.compactMap { index in
+            guard hourly.temperature_2m.indices.contains(index), hourly.weather_code.indices.contains(index),
+                  let temp = hourly.temperature_2m[index], let code = hourly.weather_code[index] else { return nil }
+            let condition: WeatherCondition
+            switch code {
+            case 0: condition = .clear
+            case 1...2: condition = .partlyCloudy
+            case 3: condition = .cloudy
+            case 45...48: condition = .fog
+            case 71...77, 85...86: condition = .snow
+            case 95...99: condition = .storm
+            default: condition = .rain
+            }
+            let probability = hourly.precipitation_probability.indices.contains(index) ? hourly.precipitation_probability[index] : nil
+            return TripWeatherReading(date: Date(timeIntervalSince1970: Double(hourly.time[index])), temperature: temp,
+                probability: probability, condition: condition, provider: .openMeteo)
+        }
+    }
+    #endif
 
     // MARK: - Cache
 
@@ -285,4 +402,22 @@ public final class WeatherService {
         case .clear: return 0
         }
     }
+}
+
+struct TripWeatherReading: Equatable, Sendable {
+    enum Provider: String, Sendable { case openWeather = "OpenWeather", openMeteo = "Open-Meteo" }
+    let date: Date
+    let temperature: Double
+    let probability: Int?
+    let condition: WeatherCondition
+    let provider: Provider
+
+    var rainRisk: Int {
+        switch condition {
+        case .storm, .snow: return 110
+        case .rain: return max(70, probability ?? 0)
+        default: return probability ?? 0
+        }
+    }
+    var warrantsIndoorOption: Bool { rainRisk >= 55 }
 }

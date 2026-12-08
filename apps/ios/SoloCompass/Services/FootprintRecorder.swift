@@ -12,7 +12,7 @@ private struct FootprintVisitObservation: Sendable {
     var horizontalAccuracy: Double
 }
 
-struct FootprintEntry: Codable, Identifiable, Equatable {
+struct FootprintEntry: Codable, Identifiable, Equatable, Sendable {
     var id = UUID()
     var kind: Kind
     var at: Int64
@@ -56,12 +56,16 @@ struct FootprintEntry: Codable, Identifiable, Equatable {
 @MainActor
 private final class FootprintDisk {
     private let db: OpaquePointer
+    let url: URL
 
     init(scope: String) throws {
-        let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+        var root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                appropriateFor: nil, create: true).appendingPathComponent("Footprints")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
                                                 attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        var backupValues = URLResourceValues()
+        backupValues.isExcludedFromBackup = true
+        try root.setResourceValues(backupValues)
         var path = root.appendingPathComponent(scope + ".sqlite")
         var handle: OpaquePointer?
         guard sqlite3_open_v2(path.path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK,
@@ -76,6 +80,7 @@ private final class FootprintDisk {
             values.isExcludedFromBackup = true
             try path.setResourceValues(values)
             guard sqlite3_exec(handle, """
+                PRAGMA journal_mode=WAL;
                 CREATE TABLE IF NOT EXISTS entries(id TEXT PRIMARY KEY, kind TEXT, at INTEGER,
                     version INTEGER, pending INTEGER, deleted INTEGER, body BLOB);
                 CREATE INDEX IF NOT EXISTS entries_date ON entries(at);
@@ -87,6 +92,7 @@ private final class FootprintDisk {
             throw error
         }
         db = handle
+        url = path
     }
 
     // The handle owns no references to actor-isolated Swift values.
@@ -124,6 +130,21 @@ private final class FootprintDisk {
         }
     }
 
+    nonisolated static func history(at url: URL) throws -> [FootprintEntry] {
+        var handle: OpaquePointer?
+        guard sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK,
+              let handle else {
+            if let handle { sqlite3_close(handle) }
+            throw CocoaError(.fileReadUnknown)
+        }
+        defer { sqlite3_close(handle) }
+        sqlite3_busy_timeout(handle, 1_000)
+        return try read(handle, """
+            SELECT CASE WHEN kind = 'photo' THEN json_remove(CAST(body AS TEXT), '$.preview') ELSE body END
+            FROM entries WHERE deleted=0 ORDER BY at, id
+            """) { _ in }
+    }
+
     func photos() throws -> [FootprintEntry] {
         try read("SELECT json_remove(CAST(body AS TEXT),'$.preview') FROM entries WHERE kind='photo'") { _ in }
     }
@@ -154,17 +175,27 @@ private final class FootprintDisk {
     }
 
     private func read(_ sql: String, bind: (OpaquePointer) -> Void) throws -> [FootprintEntry] {
-        let q = try prepare(sql)
+        try Self.read(db, sql, bind: bind)
+    }
+
+    private nonisolated static func read(_ db: OpaquePointer, _ sql: String,
+                                         bind: (OpaquePointer) -> Void) throws -> [FootprintEntry] {
+        var query: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &query, nil) == SQLITE_OK, let q = query else {
+            throw CocoaError(.fileReadUnknown)
+        }
         defer { sqlite3_finalize(q) }
         bind(q)
+        let decoder = JSONDecoder()
         var values: [FootprintEntry] = []
         while true {
+            if Task.isCancelled { throw CancellationError() }
             switch sqlite3_step(q) {
             case SQLITE_DONE: return values
             case SQLITE_ROW:
                 guard let bytes = sqlite3_column_blob(q, 0) else { throw CocoaError(.fileReadCorruptFile) }
                 let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(q, 0)))
-                values.append(try JSONDecoder().decode(FootprintEntry.self, from: data))
+                values.append(try decoder.decode(FootprintEntry.self, from: data))
             default: throw CocoaError(.fileReadUnknown)
             }
         }
@@ -305,6 +336,24 @@ final class FootprintRecorder: NSObject {
     func entries(on date: Date) -> [FootprintEntry] {
         guard let day = Calendar.current.dateInterval(of: .day, for: date), let disk else { return [] }
         return (try? disk.day(FootprintEntry.timestamp(day.start), FootprintEntry.timestamp(day.end))) ?? []
+    }
+
+    var historyScope: String { scope }
+
+    func history(cities: [FootprintCity]) async throws -> FootprintHistory {
+        guard let url = disk?.url else {
+            if storageFailed { throw CocoaError(.fileReadUnknown) }
+            return FootprintHistory()
+        }
+        let task = Task.detached(priority: .userInitiated) {
+            let entries = try FootprintDisk.history(at: url)
+            return FootprintHistory(entries: entries, cities: cities)
+        }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
     }
 
     private func openDiskIfNeeded() {

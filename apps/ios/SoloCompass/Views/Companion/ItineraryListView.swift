@@ -7,11 +7,15 @@ public struct ItineraryListView: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverOn
 
     private let store: ItineraryStore
+    private let travel = TravelResearchService.shared
     private var onClose: (() -> Void)? = nil
     private var sourceCityCode: String? = nil
 
     @State private var itineraries: [Itinerary] = []
     @State private var showingCreateForm = false
+    @State private var showingMuse = false
+    @State private var tripStore: TripWorkspace?
+    @State private var sampleFailed = false
     @State private var lastDeleted: Itinerary?
     @State private var undoDismissTask: Task<Void, Never>?
     @State private var undoProgress: CGFloat = 1
@@ -34,26 +38,38 @@ public struct ItineraryListView: View {
     public var body: some View {
         NavigationStack {
             Group {
-                if itineraries.isEmpty {
-                    EmptyItineraryView(onCreate: { showingCreateForm = true })
+                if itineraries.isEmpty && trips.isEmpty {
+                    EmptyItineraryView(onCreate: { if workspace != nil { showingMuse = true } else { showingCreateForm = true } })
                         .transition(.scale(scale: 0.85).combined(with: .opacity))
                 } else {
-                    List(itineraries) { itinerary in
-                        NavigationLink(
-                            destination: ItineraryDetailView(itinerary: itinerary, store: store)
-                        ) {
-                            ItineraryRow(itinerary: itinerary)
-                        }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button(role: .destructive) {
-                                delete(itinerary)
-                            } label: {
-                                Label(
-                                    NSLocalizedString("itinerary.action.delete", comment: "Delete itinerary"),
-                                    systemImage: "trash"
-                                )
+                    List {
+                        if let workspace {
+                            ForEach(trips) { trip in
+                                NavigationLink {
+                                    TripDetailView(workspace: workspace, id: trip.id)
+                                } label: {
+                                    TripListRow(record: trip)
+                                }
+                                .accessibilityIdentifier("trip.list.\(trip.id)")
                             }
-                            .disabled(lastDeleted != nil)
+                        }
+                        ForEach(itineraries) { itinerary in
+                            NavigationLink {
+                                ItineraryDetailView(itinerary: itinerary, store: store)
+                            } label: {
+                                ItineraryRow(itinerary: itinerary)
+                            }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                Button(role: .destructive) {
+                                    delete(itinerary)
+                                } label: {
+                                    Label(
+                                        NSLocalizedString("itinerary.action.delete", comment: "Delete itinerary"),
+                                        systemImage: "trash"
+                                    )
+                                }
+                                .disabled(lastDeleted != nil)
+                            }
                         }
                     }
                     .listStyle(.plain)
@@ -76,18 +92,50 @@ public struct ItineraryListView: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showingCreateForm = true
+                    Menu {
+                        Button {
+                            showingMuse = true
+                        } label: {
+                            Label(tripText("muse.title", "Plan with Muse"), systemImage: "sparkles")
+                        }
+                        .disabled(workspace == nil)
+                        Button {
+                            showingCreateForm = true
+                        } label: {
+                            Label(tripText("create.manual", "New single-city itinerary"), systemImage: "square.and.pencil")
+                        }
+                        #if DEBUG
+                        Button {
+                            seedTrips()
+                        } label: {
+                            Label(tripText("examples", "Load sample trips"), systemImage: "suitcase.rolling")
+                        }
+                        .disabled(workspace == nil)
+                        #endif
                     } label: {
                         Image(systemName: "plus")
                     }
                     .accessibilityLabel(NSLocalizedString("itinerary.action.create.a11y", comment: "Create new itinerary"))
+                    .accessibilityIdentifier("trip.create")
                 }
             }
             .sheet(isPresented: $showingCreateForm, onDismiss: loadItineraries) {
                 ItineraryFormView(store: store, sourceCityCode: sourceCityCode)
             }
+            .sheet(isPresented: $showingMuse) {
+                if let workspace { TripMuseHandoffView(workspace: workspace) { _ in } }
+            }
         }
+        .task(id: travel.currentScope) {
+            tripStore = try? TripWorkspace.open(scope: travel.currentScope)
+            #if DEBUG
+            if !Task.isCancelled, workspace?.scope.owner == "device",
+               ProcessInfo.processInfo.arguments.contains("-roamorrow-trip-examples") {
+                seedTrips()
+            }
+            #endif
+        }
+        .onChange(of: travel.currentScope) { _, _ in showingMuse = false }
         .onAppear(perform: loadItineraries)
         .overlay(alignment: .bottom) {
             if lastDeleted != nil {
@@ -110,7 +158,24 @@ public struct ItineraryListView: View {
             }
             Button(NSLocalizedString("action.cancel", comment: "Cancel"), role: .cancel) { }
         }
+        .alert(tripText("examples.error", "Couldn’t load sample trips"), isPresented: $sampleFailed) {
+            Button(tripText("done", "Done"), role: .cancel) { }
+        }
     }
+
+    private var workspace: TripWorkspace? {
+        guard tripStore?.scope == travel.currentScope else { return nil }
+        return tripStore
+    }
+
+    private var trips: [TripRecord] { workspace?.trips ?? [] }
+
+    #if DEBUG
+    private func seedTrips() {
+        do { try workspace?.addTripExamples() }
+        catch { sampleFailed = true }
+    }
+    #endif
 
     private func loadItineraries() {
         itineraries = store.loadAll()
