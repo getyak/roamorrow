@@ -18,8 +18,19 @@ import (
 
 func main() {
 	cfg, err := harness.LoadConfig()
-	if err != nil || cfg.SupabaseURL == "" || cfg.SupabaseAnonKey == "" || cfg.DeepSeekAPIKey == "" {
-		log.Fatal("Roamorrow A2A requires the project's Supabase and DeepSeek configuration")
+	if err != nil || cfg.DeepSeekAPIKey == "" {
+		log.Fatal("Roamorrow A2A requires valid account and model configuration")
+	}
+	var store harness.Store
+	if cfg.FirstPartyAuth {
+		db, err := harness.OpenHarnessDB(cfg.DatabaseDSN)
+		if err != nil {
+			log.Fatal("Roamorrow A2A account database unavailable")
+		}
+		defer db.Close()
+		store = harness.NewPostgresStore(db)
+	} else if cfg.SupabaseURL == "" || cfg.SupabaseAnonKey == "" {
+		log.Fatal("Roamorrow A2A account configuration missing")
 	}
 	owner := strings.TrimSpace(os.Getenv("ROAMORROW_A2A_OWNER_ID"))
 	if owner == "" {
@@ -40,7 +51,7 @@ func main() {
 	router := gin.New()
 	router.Use(harness.NewRecovery(os.Stderr))
 	router.RedirectTrailingSlash = false
-	harness.NewServer(cfg, nil).RegisterPersonalA2A(router, lifetime, "http://"+host, owner)
+	harness.NewServer(cfg, store).RegisterPersonalA2A(router, lifetime, "http://"+host, owner)
 	server := &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Host != host {

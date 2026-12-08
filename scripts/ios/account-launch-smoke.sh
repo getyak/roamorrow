@@ -30,7 +30,6 @@ info=next(d for ds in inventory['devices'].values() for d in ds if d['udid']==de
 if info['state']=='Shutdown': sim('boot',device)
 sim('bootstatus',device,'-b',timeout=180)
 sim('install',device,app)
-os.environ['SIMCTL_CHILD_FF_CONTINUOUS_COMPANION']='1'
 os.environ['SIMCTL_CHILD_FF_BACKEND_SYNC']='0'
 result=sim('launch','--terminate-running-process',device,'com.solocompass.app',
  '-forceOnboarding','-SoloCompass.hasAcceptedTerms','YES','-AppleLanguages','(zh-Hans)','-AppleLocale','zh_CN')

@@ -5,13 +5,8 @@ import Observation
 import os
 import SwiftData
 
-/// Talks to DeepSeek via the OpenAI-compatible chat completions API.
-/// Resolves the API key via `Secrets.resolvedDeepSeekApiKey`
-/// (UserDefaults override > GeneratedSecrets > env var). When no key is
-/// available, calls return a fallback that ranks by Solo Score.
-///
-/// We keep this surface minimal — three intents the rest of the app actually
-/// needs. Adding more should require a real product reason.
+/// Sends model requests through the authenticated Roamorrow relay in first-party
+/// builds. Local builds can use the configured OpenAI-compatible provider.
 @Observable
 public final class AIService {
     private static let logger = Logger(subsystem: "com.solocompass", category: "AIService")
@@ -58,6 +53,8 @@ public final class AIService {
     /// the request failed, or the response couldn't be decoded.
     public enum AIError: Error, LocalizedError {
         case missingAPIKey
+        case authenticationRequired
+        case inputTooLarge
         case requestFailed(status: Int, body: String)
         case decodingFailed(String)
 
@@ -65,6 +62,10 @@ public final class AIService {
             switch self {
             case .missingAPIKey:
                 return NSLocalizedString("ai.error.missingKey", comment: "Missing API key")
+            case .authenticationRequired:
+                return NSLocalizedString("account.signInTitle", comment: "Sign in to use the Roamorrow model service")
+            case .inputTooLarge:
+                return NSLocalizedString("ai.error.inputTooLarge", comment: "The current model input exceeds the relay limit")
             case .requestFailed:
                 // Status code stays in the error case for logging; the user sees warm copy.
                 return NSLocalizedString("ai.error.request", comment: "AI request failed — warm retry copy")
@@ -118,8 +119,24 @@ public final class AIService {
     /// after the paywall gate in MapViewModel).
     public var isProTier: Bool = true
 
+    struct ModelRelay: Sendable {
+        let origin: URL?
+        let account: @MainActor @Sendable () -> EmailAccountService
+    }
+
+    private struct ModelRequest: Sendable {
+        let request: URLRequest
+        let identityGeneration: UInt64?
+
+        init(request: URLRequest, identityGeneration: UInt64? = nil) {
+            self.request = request
+            self.identityGeneration = identityGeneration
+        }
+    }
+
     private let session: URLSession
     private let modelContext: ModelContext?
+    private let relay: ModelRelay?
 
     /// Resolve the DeepSeek `/chat/completions` endpoint from current Secrets.
     /// We strip only a single trailing "/" — `trimmingCharacters` is wrong
@@ -160,9 +177,16 @@ public final class AIService {
         case synthesis, explanation, voice
     }
 
-    public init(session: URLSession = .shared, modelContext: ModelContext? = nil) {
-        self.session = session
+    public convenience init(session: URLSession? = nil, modelContext: ModelContext? = nil) {
+        let relay = Secrets.usesFirstPartyAccountAuth
+            ? ModelRelay(origin: Secrets.resolvedHarnessBaseURL(), account: { .shared }) : nil
+        self.init(session: session, modelContext: modelContext, relay: relay)
+    }
+
+    init(session: URLSession?, modelContext: ModelContext? = nil, relay: ModelRelay?) {
+        self.session = session ?? (relay == nil ? .shared : AccountHTTP.transport())
         self.modelContext = modelContext
+        self.relay = relay
         // Restore quota-exceeded from UserDefaults, but auto-clear if the
         // local day has rolled — daily caps reset at midnight per US-015.
         if let saved = UserDefaults.standard.object(forKey: Self.quotaExceededAtUDKey) as? Date {
@@ -184,7 +208,7 @@ public final class AIService {
 
     /// Initialise with an `ExperienceRepository`; the repository's context
     /// is reused so synthesis cache I/O shares the same actor-bound store.
-    public convenience init(session: URLSession = .shared, repository: ExperienceRepository?) {
+    public convenience init(session: URLSession? = nil, repository: ExperienceRepository?) {
         self.init(session: session, modelContext: repository?.modelContext)
     }
 
@@ -512,7 +536,7 @@ public final class AIService {
         isCurrent: (@MainActor @Sendable () -> Bool)? = nil,
         onMetrics: (@Sendable (AgentStreamMetrics) -> Void)? = nil
     ) -> AsyncThrowingStream<StreamEvent, Error> {
-        streamAgentMessage(requestBuilder: {
+        streamAgentMessage(modelRequestBuilder: {
             let body: [String: Any] = [
                 "model": Self.modelName(for: .voice),
                 "messages": Self.serializeAgentMessages(messages),
@@ -537,6 +561,14 @@ public final class AIService {
         requestBuilder: @escaping @MainActor () async throws -> URLRequest,
         onMetrics: (@Sendable (AgentStreamMetrics) -> Void)? = nil
     ) -> AsyncThrowingStream<StreamEvent, Error> {
+        streamAgentMessage(modelRequestBuilder: { ModelRequest(request: try await requestBuilder()) }, onMetrics: onMetrics)
+    }
+
+    @MainActor
+    private func streamAgentMessage(
+        modelRequestBuilder: @escaping @MainActor () async throws -> ModelRequest,
+        onMetrics: (@Sendable (AgentStreamMetrics) -> Void)?
+    ) -> AsyncThrowingStream<StreamEvent, Error> {
         AsyncThrowingStream { continuation in
             let producer = Task {
                 let started = ProcessInfo.processInfo.systemUptime
@@ -544,15 +576,16 @@ public final class AIService {
                 var completed = false
                 await MainActor.run { self.isProcessing = true }
                 do {
-                    let request = try await requestBuilder()
+                    let request = try await modelRequestBuilder()
                     try Task.checkCancellation()
-                    let (bytes, response) = try await self.session.bytes(for: request)
+                    let (bytes, response) = try await self.session.bytes(for: request.request)
                     // Also stop a response body rejected at its headers, or one
                     // held open after [DONE]. Do not leave its data task alive.
                     defer { bytes.task.cancel() }
                     guard let http = response as? HTTPURLResponse else {
                         throw AgentStreamingError.invalidResponse
                     }
+                    try await Self.validateRelayResponse(http.statusCode, for: request, relay: self.relay)
                     guard (200..<300).contains(http.statusCode) else {
                         if http.statusCode == 406 { throw AgentStreamingError.unsupportedStreaming }
                         if http.statusCode == 400 || http.statusCode == 422 {
@@ -567,6 +600,7 @@ public final class AIService {
                         .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                     if mimeType == "application/json" {
                         let body = try await Self.readAgentBody(bytes, limit: 1_048_576)
+                        try Self.requireRelayOwner(for: request, relay: self.relay)
                         guard let json = try JSONSerialization.jsonObject(with: body) as? [String: Any],
                               let choices = json["choices"] as? [[String: Any]],
                               let finish = choices.first?["finish_reason"] as? String,
@@ -595,6 +629,7 @@ public final class AIService {
                         var finishReason: String?
                         for try await line in bytes.lines {
                             try Task.checkCancellation()
+                            try Self.requireRelayOwner(for: request, relay: self.relay)
                             guard line.hasPrefix("data:") else { continue }
                             let payload = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
                             if payload == "[DONE]" { sawDone = true; break }
@@ -626,6 +661,7 @@ public final class AIService {
                             }
                         }
                         try Task.checkCancellation()
+                        try Self.requireRelayOwner(for: request, relay: self.relay)
                         guard (sawDone || finishReason != nil),
                               finishReason == nil || finishReason == "stop" || finishReason == "tool_calls",
                               hasText || !toolCalls.isEmpty else { throw AgentStreamingError.incompleteResponse }
@@ -637,6 +673,7 @@ public final class AIService {
                         }
                     }
                     try Task.checkCancellation()
+                    try Self.requireRelayOwner(for: request, relay: self.relay)
                     completed = true
                     continuation.yield(.done)
                     continuation.finish()
@@ -748,13 +785,14 @@ public final class AIService {
         try Task.checkCancellation()
 
         let callStart = CFAbsoluteTimeGetCurrent()
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.data(for: request.request)
         try Task.checkCancellation()
         if let isCurrent, await !isCurrent() { throw CancellationError() }
         let latencyMs = Int((CFAbsoluteTimeGetCurrent() - callStart) * 1000)
         guard let http = response as? HTTPURLResponse else {
             throw AIError.requestFailed(status: 0, body: "no response")
         }
+        try await Self.validateRelayResponse(http.statusCode, for: request, relay: relay)
         guard (200..<300).contains(http.statusCode) else {
             let bodyText = String(data: data, encoding: .utf8) ?? ""
             throw AIError.requestFailed(status: http.statusCode, body: bodyText)
@@ -770,6 +808,7 @@ public final class AIService {
             await AIObservability.shared.record(tokenUsage)
         }
 
+        try await Self.requireRelayOwner(for: request, relay: relay)
         return try Self.parseAgentResponse(data)
     }
 
@@ -912,11 +951,12 @@ public final class AIService {
         )
 
         let callStart = CFAbsoluteTimeGetCurrent()
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.data(for: request.request)
         let latencyMs = Int((CFAbsoluteTimeGetCurrent() - callStart) * 1000)
         guard let http = response as? HTTPURLResponse else {
             throw AIError.requestFailed(status: 0, body: "no response")
         }
+        try await Self.validateRelayResponse(http.statusCode, for: request, relay: relay)
         guard (200..<300).contains(http.statusCode) else {
             let bodyText = String(data: data, encoding: .utf8) ?? ""
             throw AIError.requestFailed(status: http.statusCode, body: bodyText)
@@ -942,6 +982,7 @@ public final class AIService {
             await AIObservability.shared.record(tokenUsage)
         }
 
+        try await Self.requireRelayOwner(for: request, relay: relay)
         return Self.stripMarkdownFences(content)
     }
 
@@ -989,7 +1030,11 @@ public final class AIService {
         kind: ModelKind,
         bodyDict: [String: Any],
         timeout: TimeInterval
-    ) async throws -> URLRequest {
+    ) async throws -> ModelRequest {
+        if let relay {
+            let body = try Self.encodeRelayBody(bodyDict)
+            return try await Self.buildRelayRequest(relay, stream: stream, body: body, timeout: timeout)
+        }
         let wireBody = Self.applyingDeepSeekOptions(to: bodyDict)
 
         // Edge path: Pro user + flags on + Supabase session available.
@@ -1012,7 +1057,7 @@ public final class AIService {
             }
             if var edgeRequest {
                 edgeRequest.timeoutInterval = timeout
-                return edgeRequest
+                return ModelRequest(request: edgeRequest)
             }
             // makeFunctionRequest returned nil — flag on but no session /
             // missing config. Fall through to the direct path; that
@@ -1033,7 +1078,90 @@ public final class AIService {
         }
         request.timeoutInterval = timeout
         request.httpBody = bodyData
-        return request
+        return ModelRequest(request: request)
+    }
+
+    /// Keep the relay's request-size and message limits in sync with client_model.go.
+    private static func encodeRelayBody(_ body: [String: Any]) throws -> Data {
+        let byteLimit = 192 * 1024
+        let messageLimit = 96
+        let data = try JSONSerialization.data(withJSONObject: body)
+        guard let messages = body["messages"] as? [[String: Any]] else {
+            throw AIError.decodingFailed("Missing model request messages")
+        }
+        if data.count <= byteLimit && messages.count <= messageLimit { return data }
+
+        let leadingInstructions = messages.prefix { $0["role"] as? String == "system" }
+        var discardedThrough = leadingInstructions.endIndex
+        var estimatedBytes = data.count
+        for index in messages.indices where messages[index]["role"] as? String == "user" {
+            var boundary = index
+            // Per-turn system context belongs to the question it immediately precedes.
+            while boundary > discardedThrough, messages[boundary - 1]["role"] as? String == "system" {
+                boundary -= 1
+            }
+            guard boundary > discardedThrough else { continue }
+            // Each removed JSON row always has a comma because a user row remains.
+            for row in messages[discardedThrough..<boundary] {
+                estimatedBytes -= try JSONSerialization.data(withJSONObject: row).count + 1
+            }
+            discardedThrough = boundary
+            let retainedCount = leadingInstructions.count + messages.count - boundary
+            guard retainedCount <= messageLimit, estimatedBytes <= byteLimit else { continue }
+
+            var trimmed = body
+            trimmed["messages"] = Array(leadingInstructions) + Array(messages[boundary...])
+            let encoded = try JSONSerialization.data(withJSONObject: trimmed)
+            if encoded.count <= byteLimit { return encoded }
+        }
+        throw AIError.inputTooLarge
+    }
+
+    @MainActor
+    private static func buildRelayRequest(_ relay: ModelRelay, stream: Bool, body: Data, timeout: TimeInterval) async throws -> ModelRequest {
+        guard let origin = relay.origin else {
+            throw AIError.requestFailed(status: 0, body: "Roamorrow model relay unavailable")
+        }
+        let account = relay.account()
+        let generation = account.identityGeneration
+        let token: String
+        do { token = try await account.accessToken() }
+        catch EmailAccountService.Failure.reauthenticationRequired {
+            try Task.checkCancellation()
+            guard account.identityGeneration == generation else { throw CancellationError() }
+            throw AIError.authenticationRequired
+        }
+        try Task.checkCancellation()
+        guard account.identityGeneration == generation else { throw CancellationError() }
+
+        var request = URLRequest(url: origin.appendingPathComponent("v1/harness/model/completions"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue(stream ? "text/event-stream" : "application/json", forHTTPHeaderField: "Accept")
+        request.timeoutInterval = timeout
+        request.httpBody = body
+        return ModelRequest(request: request, identityGeneration: generation)
+    }
+
+    @MainActor
+    private static func requireRelayOwner(for request: ModelRequest, relay: ModelRelay?) throws {
+        if let generation = request.identityGeneration, relay?.account().identityGeneration != generation {
+            throw CancellationError()
+        }
+    }
+
+    @MainActor
+    private static func validateRelayResponse(_ status: Int, for request: ModelRequest, relay: ModelRelay?) async throws {
+        try Task.checkCancellation()
+        try requireRelayOwner(for: request, relay: relay)
+        guard status == 401, let generation = request.identityGeneration, let relay,
+              let header = request.request.value(forHTTPHeaderField: "Authorization") else { return }
+        let token = String(header.dropFirst("Bearer ".count))
+        guard try await relay.account().rejectFirstPartySession(accessToken: token, expectedIdentityGeneration: generation) else {
+            throw CancellationError()
+        }
+        throw AIError.authenticationRequired
     }
 
     private static func edgeKindString(for kind: ModelKind) -> String {
