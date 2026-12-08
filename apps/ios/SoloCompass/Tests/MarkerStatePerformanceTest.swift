@@ -193,9 +193,8 @@ final class MarkerStatePerformanceTest: XCTestCase {
 
     @MainActor
     func testCachedMarkerStateP95DropsAtLeast40Percent() throws {
-        // Preserve all 10,000 measured passes and the p95/40% gate. The fixed
-        // workload took 127.648s on Intel, exceeding XCTest's 120s default.
-        executionTimeAllowance = 300
+        // The full benchmark took 324 seconds on a shared Intel runner.
+        executionTimeAllowance = 600
         let now = try fixtureNow()
         let experiences = makeExperiences(count: Self.markerCount, now: now)
         let vm = try makeViewModel(with: experiences)
