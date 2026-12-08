@@ -2951,6 +2951,8 @@
 "companion.route.saveFailed" = "路线暂时没能保存，请重试；原有资料仍在。";
 "companion.route.updateFailed" = "路线状态暂时没能保存，当前进度已保留，请重试。";
 "companion.route.timeUnknown" = "时间待更新 · 到达后请标记";
+"companion.route.markOnMap" = "到达后可在地图上确认";
+"companion.route.nextStop" = "下一站";
 "companion.route.start" = "开始前往这里";
 "companion.route.active" = "路线进行中";
 "companion.route.progress" = "第 %d 站，共 %d 站";

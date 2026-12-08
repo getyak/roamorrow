@@ -330,20 +330,42 @@ public final class LiveActivityService {
         }
         var state = SoloCompassActivityState(
             routeTitle: value.title, nextStopName: value.placeName,
-            nextStopMeta: NSLocalizedString("companion.route.timeUnknown", value: "时间待更新 · 到达后请标记", comment: "Route progress"),
+            nextStopMeta: NSLocalizedString("companion.route.markOnMap", value: "到达后可在地图上确认", comment: "Route progress"),
             etaText: value.etaText, currentStopIndex: value.stopIndex + 1, totalStops: value.totalStops)
         state.contextID = value.contextID
+        state.routeWalkingStarted = true
+        var firstPose = state
+        firstPose.routeWalkingStarted = false
         if let current {
+            let recovered = companionMonitoredID != current.id
             observeCompanionRoute(current)
-            await update(state)
+            if current.content.state == firstPose {
+                if recovered { completeFirstStride(of: current, from: firstPose, to: state) }
+            } else if current.content.state != state {
+                await update(state)
+            }
             return current.activityState == .active || current.activityState == .stale
         }
-        let started = start(kind: .route, state: state)
+        let started = start(kind: .route, state: firstPose)
         if started {
             UserDefaults.standard.set(value.contextID, forKey: "companion.route.lastActivityContext")
-            if let current { observeCompanionRoute(current) }
+            if let current {
+                observeCompanionRoute(current)
+                completeFirstStride(of: current, from: firstPose, to: state)
+            }
         }
         return started
+    }
+
+    private func completeFirstStride(of activity: Activity<SoloCompassActivityAttributes>,
+                                     from firstPose: SoloCompassActivityState, to state: SoloCompassActivityState) {
+        // Refreshing the same stop must leave the first pose visible until this update.
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(800))
+            guard !Task.isCancelled, let self, self.current?.id == activity.id,
+                  activity.activityState == .active, activity.content.state == firstPose else { return }
+            await self.update(state)
+        }
     }
 
     private func observeCompanionRoute(_ activity: Activity<SoloCompassActivityAttributes>) {
