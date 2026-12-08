@@ -135,21 +135,28 @@ final class FootprintReplayTests: XCTestCase {
         XCTAssertTrue(try FootprintDisk.history(at: restored.url, includePhotos: false).isEmpty)
     }
 
-    func testCorrectionsFollowOnlyTheirSealedGuestHistory() throws {
+    func testJourneyEvidenceAndCorrectionsFollowOnlyTheirSealedGuestHistory() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         let guest = try FootprintDisk(scope: "guest", directory: folder)
         let original = sample(0, 135.760, UUID())
         try guest.save(original)
         try guest.setActivityCorrection(.park, eventID: original.id.uuidString)
+        try guest.saveJourneyEvidence(.stroll, from: original.date, through: original.date)
         XCTAssertTrue(try guest.sealGuestJournal(for: "account", mayClaim: true))
         let later = sample(75, 135.761, UUID())
         try guest.save(later)
         try guest.setActivityCorrection(.walking, eventID: later.id.uuidString)
+        try guest.saveJourneyEvidence(.walking, from: later.date, through: later.date)
         let account = try FootprintDisk(scope: "account", directory: folder)
         try account.importGuestJournal(guest, scope: "account")
         XCTAssertEqual(try account.activityCorrections(), [original.id.uuidString: .park])
         XCTAssertEqual(try guest.activityCorrections(), [later.id.uuidString: .walking])
+        XCTAssertEqual(try FootprintDisk.history(at: account.url, includePhotos: false).map(\.journeyActivity), [.stroll])
+        XCTAssertEqual(try FootprintDisk.history(at: guest.url, includePhotos: false).map(\.journeyActivity), [.walking])
+        try guest.clearRoutes(through: later.at)
+        XCTAssertTrue(try guest.activityCorrections().isEmpty)
+        XCTAssertTrue(try FootprintDisk.history(at: guest.url, includePhotos: false).isEmpty)
     }
 
     func testInterleavedCaptureDoesNotBreakARecordedSegment() throws {
