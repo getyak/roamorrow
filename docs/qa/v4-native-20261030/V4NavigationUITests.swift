@@ -13,7 +13,6 @@ final class V4NavigationUITests: XCTestCase {
         continueAfterFailure = false
         app = XCUIApplication(bundleIdentifier: ProcessInfo.processInfo.environment["COMPANION_UI_APP_ID"] ?? "com.solocompass.app")
         app.launchArguments = ["-devSkipOnboarding", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
-        app.launchEnvironment["FF_CONTINUOUS_COMPANION"] = "1"
         launchHome()
         originalDraft = draft.value as? String ?? ""
         if originalDraft == draft.placeholderValue { originalDraft = "" }
@@ -89,7 +88,8 @@ final class V4NavigationUITests: XCTestCase {
 
     func testTestFlightUpdateAppearsOnlyWhenAvailable() {
         app.terminate()
-        app.launchEnvironment.removeValue(forKey: "FF_CONTINUOUS_COMPANION")
+        app.launchEnvironment["FF_CONTINUOUS_COMPANION"] = "0"
+        app.launchEnvironment["FF_LIFE_STUDIO"] = "1"
         let baseArguments = app.launchArguments
         let update = app.buttons["app.testFlightUpdate"]
         app.launchArguments = baseArguments + ["-testflightUpdateFixture", "current"]
@@ -146,22 +146,29 @@ final class V4NavigationUITests: XCTestCase {
             throw XCTSkip("Identity editing requires the isolated CI UI fixture")
         }
         let title = app.buttons["companion.identity.open"].firstMatch
+        let nameField = app.textFields["companion.identity.name"].firstMatch
+        func openEditor() {
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in title.isHittable }, object: title)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+            title.tap()
+            XCTAssertTrue(nameField.waitForExistence(timeout: 10))
+        }
+
         let originalName = title.label
-        app.buttons["companion.identity.open"].tap()
+        openEditor()
         let originalStyle = try XCTUnwrap(identityStyles.first {
             app.buttons["companion.identity.style.\($0)"].isSelected
         })
         func editName(_ value: String) {
-            let field = app.textFields["companion.identity.name"].firstMatch
-            XCTAssertTrue(field.waitForExistence(timeout: 5))
-            field.tap()
-            let old = field.value as? String ?? ""
-            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + value)
+            nameField.tap()
+            let old = nameField.value as? String ?? ""
+            nameField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + value)
         }
         editName("沿途小伴")
         app.buttons["companion.identity.style.pixel"].tap()
         capture("identity-pixel-editor")
         app.buttons["companion.identity.save"].tap()
+        XCTAssertTrue(nameField.waitForNonExistence(timeout: 10))
         XCTAssertEqual(title.label, "沿途小伴")
         XCTAssertEqual(draft.value as? String, originalDraft)
         capture("identity-compact-header")
@@ -170,16 +177,18 @@ final class V4NavigationUITests: XCTestCase {
         launchHome()
         XCTAssertTrue(title.waitForExistence(timeout: 25))
         XCTAssertEqual(title.label, "沿途小伴")
-        app.buttons["companion.identity.open"].tap()
+        openEditor()
         XCTAssertTrue(app.buttons["companion.identity.style.pixel"].isSelected)
         editName("取消这次")
         app.buttons["取消"].tap()
+        XCTAssertTrue(nameField.waitForNonExistence(timeout: 10))
         XCTAssertEqual(title.label, "沿途小伴")
 
-        app.buttons["companion.identity.open"].tap()
+        openEditor()
         editName(originalName)
         app.buttons["companion.identity.style.\(originalStyle)"].tap()
         app.buttons["companion.identity.save"].tap()
+        XCTAssertTrue(nameField.waitForNonExistence(timeout: 10))
         XCTAssertEqual(title.label, originalName)
         XCTAssertEqual(draft.value as? String, originalDraft)
     }
@@ -337,6 +346,12 @@ final class V4NavigationUITests: XCTestCase {
         let coffee = app.buttons["companion.nearby.filter.coffee"].firstMatch
         XCTAssertTrue(coffee.waitForExistence(timeout: 5))
         app.buttons["companion.panel.collapse"].tap()
+        let expand = app.buttons["companion.panel.expand"].firstMatch
+        let collapsed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            expand.exists && expand.isHittable && !coffee.exists && filters.exists && filters.isHittable
+        }, object: expand)
+        XCTAssertEqual(XCTWaiter.wait(for: [collapsed], timeout: 8), .completed,
+                       "The collapsed panel and filter button must be ready before the next tap")
         filters.tap()
         XCTAssertTrue(coffee.waitForExistence(timeout: 5), "Reopening collapsed filters must show the categories on the first tap")
         XCTAssertTrue(coffee.isHittable)
@@ -371,7 +386,6 @@ final class DesktopWorkspaceUITests: XCTestCase {
 
         let app = XCUIApplication()
         app.launchArguments = ["-devSkipOnboarding", "-devDesktopWorkspace", "-AppleLanguages", "(en)"]
-        app.launchEnvironment["FF_CONTINUOUS_COMPANION"] = "1"
         app.launch()
 
         let footprints = app.navigationBars["Footprints"]

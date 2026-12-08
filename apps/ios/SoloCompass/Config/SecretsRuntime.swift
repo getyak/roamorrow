@@ -189,8 +189,23 @@ extension Secrets {
     /// `plistRealtimeValue` / `secretsPlistValue` that used to live in
     /// SupabaseClient, ChatService, ChatAttachmentService, FriendService,
     /// and CompanionService.
+    static var usesFirstPartyAccountAuth: Bool {
+        let signedMode = Bundle.main.object(forInfoDictionaryKey: "RoamorrowFirstPartyAuth") as? String
+        if signedMode == "true" { return true }
+        let configured = ProcessInfo.processInfo.environment["SOLO_FIRST_PARTY_AUTH"]
+            ?? secretsPlistString("SOLO_FIRST_PARTY_AUTH")
+        return configured.map { $0 == "true" } ?? firstPartyAccountAuth
+    }
+
+    static func resolvedAccountAuthConfig() -> (url: URL, anonKey: String)? {
+        if usesFirstPartyAccountAuth {
+            return resolvedHarnessBaseURL().map { ($0, "") }
+        }
+        return resolvedSupabaseConfig()
+    }
+
     static func resolvedSupabaseConfig() -> (url: URL, anonKey: String)? {
-        guard !usesLocalOnlyRuntime else { return nil }
+        guard !usesLocalOnlyRuntime, !usesFirstPartyAccountAuth else { return nil }
         let envURL = ProcessInfo.processInfo.environment["SUPABASE_URL"]
         let envKey = ProcessInfo.processInfo.environment["SUPABASE_ANON_KEY"]
             ?? ProcessInfo.processInfo.environment["SUPABASE_KEY"]

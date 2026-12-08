@@ -74,7 +74,7 @@ final class CompanionHistoryEncoder: @unchecked Sendable {
             for entry in entries {
                 let cached: Cached
                 if let existing = previous[entry.id], existing.entry == entry { cached = existing }
-                else { cached = Cached(entry: entry, data: try encoder.encode(entry)) }
+                else { cached = Cached(entry: entry, data: try encoder.encode(entry.redactingPrivateFootprints)) }
                 replacement[entry.id] = cached
                 chunks.append(cached.data)
             }

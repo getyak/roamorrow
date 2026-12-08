@@ -151,8 +151,9 @@ public struct SettingsView: View {
             appearanceSection
             discoverySection
             tasteSection
-            companionSection
-            if preferences.aiProvider != .deepseek || !preferences.aiApiKey.isEmpty
+            if !Secrets.usesFirstPartyAccountAuth { companionSection }
+            if !Secrets.usesFirstPartyAccountAuth,
+               preferences.aiProvider != .deepseek || !preferences.aiApiKey.isEmpty
                 || !preferences.aiBaseURL.isEmpty || !preferences.aiModelName.isEmpty {
                 Section {
                     NavigationLink {

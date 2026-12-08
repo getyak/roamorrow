@@ -69,6 +69,7 @@ struct CompanionConversation: View {
                                         replyContext: projection.replyContexts[entry.id], isActive: isActive,
                                         desktop: desktop,
                                         replyNotice: inlineNoticeID == entry.id ? store.errorMessage : nil,
+                                        showsRetry: store.notice?.replyID != entry.id || store.notice?.allowsRetry != false,
                                         onRetry: { Task { await store.retry(id: entry.id) } },
                                         onSources: { onSources(entry) },
                                         onPlace: { id in onPlace(entry, id) },
@@ -110,9 +111,9 @@ struct CompanionConversation: View {
                         .accessibilityIdentifier("companion.activity.working")
                         .id("stream-working")
                     }
-                    if inlineNoticeID == nil, let error = store.errorMessage {
+                    if inlineNoticeID == nil, let notice = store.notice, !notice.requiresSignIn {
                         HStack(alignment: .top, spacing: 10) {
-                            Text(error).companionMetadata()
+                            Text(notice.message).companionMetadata()
                             Spacer(minLength: 0)
                             Button { store.clearError() } label: {
                                 Image(systemName: "xmark").frame(width: 44, height: 44)

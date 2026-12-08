@@ -6,6 +6,29 @@ import SwiftData
 
 @MainActor
 final class CompanionHomeAgentSourceTests: XCTestCase {
+    func testModelHistorySkipsIncompleteOlderTurnsButKeepsTheRetriedEntry() async throws {
+        let fixture = EvaluationFixture()
+        defer { fixture.cleanUp() }
+        let memory = DeviceAgentMemoryStore(url: fixture.url.deletingLastPathComponent().appendingPathComponent("memory.json"))
+        fixture.agent.memory = memory
+        let epoch = memory.context(for: fixture.store.agentSession).epoch
+        let completed = CompanionHomeEntry(role: .user, text: "Earlier completed question", status: .delivered, memoryEpoch: epoch)
+        let failed = CompanionHomeEntry(role: .user, text: "Earlier failed question", status: .failed, memoryEpoch: epoch)
+        let pending = CompanionHomeEntry(role: .user, text: "Earlier queued question", status: .queued, memoryEpoch: epoch)
+        let retry = CompanionHomeEntry(role: .user, text: "Please continue this discussion", status: .failed, memoryEpoch: epoch)
+        var captured: [UUID] = []
+        fixture.agent.messageSender = { messages, _ in
+            captured = messages.filter { $0.role != .system }.map(\.id)
+            return .init(content: "Continuing our conversation.", toolCalls: [])
+        }
+        let completedReply = CompanionHomeEntry(role: .companion, text: "Earlier answer", status: .delivered, replyToID: completed.id)
+        let failedReply = CompanionHomeEntry(role: .companion, text: "Incomplete answer", status: .delivered, replyToID: failed.id)
+
+        _ = try await fixture.agent.respond(to: [completed, completedReply, failed, failedReply, pending, retry])
+
+        XCTAssertEqual(captured, [completed.id, completedReply.id, retry.id])
+    }
+
     func testNearbyCardShowsCandidatesBeforeRoutingAndRecalculatesInPlace() async throws {
         let fixture = EvaluationFixture()
         defer { fixture.cleanUp() }
@@ -850,6 +873,8 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
                 .init(kind: .visit, at: at, end: at + 1_800_000,
                       latitude: 38.7212345, longitude: -9.1398765, label: "Garden library"),
                 .init(kind: .visit, at: at + 3_600_000, district: "Garden district"),
+                .init(kind: .visit, at: at + 7_200_000, latitude: 38.7223, longitude: -9.1393, accuracy: 30),
+                .init(kind: .visit, at: at + 8_400_000, latitude: 38.7223, longitude: -9.1393, accuracy: 800),
                 .init(kind: .point, at: at, label: "Passing point"),
                 .init(kind: .visit, at: at - 7_200_000, end: at - 3_600_001, label: "Yesterday only")
             ]
@@ -861,6 +886,8 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
         XCTAssertEqual(answer.containsPrivateFootprints, true)
         XCTAssertTrue(answer.text.contains("Garden library"))
         XCTAssertTrue(answer.text.contains("Garden district"))
+        XCTAssertEqual(answer.text.components(separatedBy: "Lisbon一带").count, 2)
+        XCTAssertTrue(answer.text.contains("未命名停留点"))
         XCTAssertTrue(answer.text.contains("离开时间未记录"))
         XCTAssertFalse(answer.text.contains("Yesterday only"))
         XCTAssertFalse(answer.text.contains("Passing point"))
@@ -870,9 +897,11 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
         XCTAssertEqual(checkpoints.map(\.name), ["get_footprint_day"])
         XCTAssertEqual(checkpoints.map(\.state), [.completed])
         XCTAssertFalse(try fixture.resultJSON().contains("Garden library"))
+        XCTAssertFalse(try fixture.resultJSON().contains("Lisbon"))
 
         fixture.agent.messageSender = { messages, tools in
             XCTAssertFalse(messages.contains { $0.content?.contains("Garden library") == true })
+            XCTAssertFalse(messages.contains { $0.content?.contains("Lisbon") == true })
             XCTAssertFalse(tools.contains { $0.name == "get_footprint_day" })
             return .init(content: "你好！", toolCalls: [])
         }
@@ -918,6 +947,19 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
         XCTAssertEqual(fixture.store.entries.last?.status, .failed)
         XCTAssertFalse(fixture.store.entries.contains { $0.role == .companion })
         XCTAssertNil(try fixture.checkpoints().first?.resultJSON)
+
+        let original = try XCTUnwrap(fixture.store.entries.last)
+        scope = EvaluationFixture.footprintLease
+        fixture.agent.savedVisits = { day in
+            XCTAssertEqual(day, Calendar.current.dateInterval(of: .day, for: original.createdAt))
+            return [.init(kind: .visit, at: FootprintEntry.timestamp(day.start), label: "Restored library")]
+        }
+        await fixture.store.retry(id: original.id)
+
+        XCTAssertEqual(fixture.store.entries.last?.status, .delivered)
+        XCTAssertTrue(fixture.store.entries.last?.text.contains("Restored library") == true)
+        XCTAssertFalse(fixture.store.entries.last?.text.contains("Earlier scope") == true)
+        XCTAssertFalse(try fixture.resultJSON().contains("Restored library"))
     }
 
     func testFootprintDayDistinguishesEmptyAndUnavailable() async throws {

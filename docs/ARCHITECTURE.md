@@ -1,17 +1,18 @@
 # Architecture
 
-The iOS companion and legacy map conversation share device-session, context,
-tool-journal recovery and memory contracts. See the [unified Agent runtime
-design](architecture/unified-agent-runtime.md) for execution guarantees,
-compatibility and the boundary around interrupted side effects. UI history
-adapters stay separate; this does not join account Harness context or the map MCP.
+The native app opens one SwiftUI travel workspace with conversation, map,
+itinerary and profile destinations. Account setup is the single onboarding
+flow. The workspace keeps conversation, draft and map selection across
+navigation. Its transcript and tool journal remain partitioned by account.
+See [unified Agent runtime](architecture/unified-agent-runtime.md) for retry and
+interrupted tool execution.
 
-The Go service in `apps/api` also exposes the email/context Harness and its
-authenticated MCP tools. The native account page uses a separate verified
-Supabase session; Harness profiles and encrypted Google tokens live in a private
-PostgreSQL schema. See the [Harness architecture](architecture/deepseek-onboarding-harness.md),
-[runtime guide](development/harness-backend.md) and
-[acceptance record](qa/harness-ios-20261024/README.md) for the exact boundary and pending validation.
+Roamorrow’s Go API in `apps/api` owns first-party authentication and model
+access. The native Agent sends its requests to the authenticated model relay.
+The server holds provider credentials. Existing local travel records remain
+readable while their owner signs in again. The first-party preview currently
+uses provisioned accounts. See [the Singapore migration](operations/singapore-migration.md)
+for account import and rollout requirements.
 
 ## Layered diagram
 

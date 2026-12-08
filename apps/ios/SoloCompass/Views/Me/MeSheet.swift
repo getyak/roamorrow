@@ -70,9 +70,9 @@ struct MeSheet: View {
             .navigationDestination(for: MeDestination.self) { destination in
                 switch destination {
                 case .messages(let conversationId):
-                    ConversationListView(deepLinkConversationId: conversationId)
+                    if !Secrets.usesFirstPartyAccountAuth { ConversationListView(deepLinkConversationId: conversationId) }
                 case .friends:
-                    FriendsHubView()
+                    if !Secrets.usesFirstPartyAccountAuth { FriendsHubView() }
                 case .archive:
                     ArchiveView(modelContainer: modelContext.container)
                 case .account:
@@ -99,11 +99,11 @@ struct MeSheet: View {
             .onAppear {
                 guard !handledInitialDestination else { return }
                 handledInitialDestination = true
-                if let conversationId = deepLinkConversationId, path.isEmpty {
+                if !Secrets.usesFirstPartyAccountAuth, let conversationId = deepLinkConversationId, path.isEmpty {
                     path = [.messages(deepLinkConversationId: conversationId)]
                 }
                 #if DEBUG
-                if ProcessInfo.processInfo.arguments.contains("-openFriends"), path.isEmpty {
+                if !Secrets.usesFirstPartyAccountAuth, ProcessInfo.processInfo.arguments.contains("-openFriends"), path.isEmpty {
                     path = [.friends]
                 }
                 if ProcessInfo.processInfo.arguments.contains("-openArchive"), path.isEmpty {
@@ -113,7 +113,9 @@ struct MeSheet: View {
                 #endif
             }
             .onChange(of: deepLinkConversationId) { _, conversationId in
-                if let conversationId { path = [.messages(deepLinkConversationId: conversationId)] }
+                if !Secrets.usesFirstPartyAccountAuth, let conversationId {
+                    path = [.messages(deepLinkConversationId: conversationId)]
+                }
             }
             .onChange(of: account.identityGeneration) { _, _ in
                 path = []
@@ -145,7 +147,7 @@ struct MeSheet: View {
                     }
                 }
                 if preferences.favoritedExperiences.isEmpty { emptyGuidance }
-                peopleSection
+                if !Secrets.usesFirstPartyAccountAuth { peopleSection }
                 settingsSection
                 moderationSection
             }
@@ -288,7 +290,7 @@ struct MeSheet: View {
 
     private var desktopSettings: some View {
         VStack(alignment: .leading, spacing: 20) {
-            peopleSection
+            if !Secrets.usesFirstPartyAccountAuth { peopleSection }
             settingsSection
             moderationSection
         }

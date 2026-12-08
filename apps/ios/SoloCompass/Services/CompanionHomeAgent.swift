@@ -12,6 +12,7 @@ struct CompanionHomeAgentResult: Sendable {
     var text: String
     var sourceTitles: [String] = []
     var containsPrivateFootprints: Bool? = nil
+    var privateFootprintAccessIsCurrent: (@MainActor @Sendable () -> Bool)? = nil
     var researchReference: TravelResearchReference? = nil
     var placeID: String?
     var placeIDs: [String] = []
@@ -305,9 +306,12 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         }
         let footprintIntent = input.flatMap(Self.footprintDayIntent)
         let privateReplyIDs = Set(entries.filter { $0.containsPrivateFootprints == true }.map(\.id))
+        let incompleteTurnIDs = Set(entries.lazy.filter { $0.role == .user && $0.status != .delivered }.map(\.id))
         let entries = entries.compactMap { entry -> CompanionHomeEntry? in
+            let repliesToIncompleteTurn = entry.replyToID.map(incompleteTurnIDs.contains) == true
             guard !privateReplyIDs.contains(entry.id),
-                  entry.id == input?.id || (memoryContext.isAvailable && entry.createdAt > cutoff) else { return nil }
+                  entry.id == input?.id || (entry.status == .delivered && !repliesToIncompleteTurn
+                    && memoryContext.isAvailable && entry.createdAt > cutoff) else { return nil }
             guard let quote = entry.quotedMessage, privateReplyIDs.contains(quote.entryID) else { return entry }
             var filtered = entry
             filtered.quotedMessage?.text = ""
@@ -502,7 +506,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         \(areaDirections)
         """
         // Bound transport context, never mutate or compact persisted history.
-        for entry in entries.suffix(20) where entry.role == .user || entry.status == .delivered {
+        for entry in entries.suffix(20) {
             if entry.id == currentUserID {
                 messages.append(.init(role: .system, content: currentAreaFact))
             }
@@ -1583,15 +1587,17 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             completed.resultJSON = visits == nil ? #"{"outcome":"unavailable"}"# : #"{"outcome":"read"}"#
             return completed
         }
-        if !didRead, receipts.first?.state == .completed {
-            // Re-open evidence under the current access scope. The checkpoint
-            // freezes the requested day and never keeps visit names or times.
+        if !didRead, let receipt = receipts.first, receipt.state == .completed || receipt.state == .uncertain {
+            // The frozen read can be reopened under current access without changing its receipt.
             visits = try await readVisits()
         }
         try Task.checkCancellation()
         guard isCurrent() else { throw CancellationError() }
         return .init(text: CompanionFootprintDay.reply(query: query, language: intent.language, visits: visits),
-                     containsPrivateFootprints: true)
+                     containsPrivateFootprints: true, privateFootprintAccessIsCurrent: { [weak self] in
+                         guard let self else { return false }
+                         return scope == nil || self.savedVisitScope() == scope
+                     })
     }
 
     private static func privateRecallAuthorization(_ input: CompanionHomeEntry) -> AgentPrivateRecall.Authorization? {
