@@ -17,7 +17,7 @@ import (
 
 func TestCompanionWorkspaceRequiresAuthentication(t *testing.T) {
 	router := gin.New()
-	server := NewServer(Config{}, nil)
+	server := NewServer(Config{}, nil, nil)
 	server.verifier = &fakeVerifier{}
 	server.Register(router)
 	response := httptest.NewRecorder()

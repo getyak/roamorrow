@@ -1,3 +1,4 @@
+#if DEBUG
 import SwiftUI
 #if canImport(UIKit)
 import UIKit
@@ -131,3 +132,4 @@ struct WorkspaceDock: View {
         .padding(.horizontal, 24)
     }
 }
+#endif

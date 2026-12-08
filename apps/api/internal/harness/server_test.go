@@ -62,7 +62,7 @@ func TestCapabilitiesHasExactBooleans(t *testing.T) {
 
 func TestCapabilitiesMissingConfig(t *testing.T) {
 	h := newTestHarness(t)
-	srv := NewServer(Config{TokenKey: testKey}, h.store)
+	srv := NewServer(Config{TokenKey: testKey}, h.store, nil)
 	engine := gin.New()
 	srv.Register(engine)
 	req := httptest.NewRequest(http.MethodGet, "/v1/harness/capabilities", nil)
@@ -298,7 +298,7 @@ func TestStrictJSONTrailingDataRejected(t *testing.T) {
 
 // P2-7: NewServer must never assign typed-nil clients to interfaces.
 func TestNewServerNoTypedNilClients(t *testing.T) {
-	srv := NewServer(Config{}, nil)
+	srv := NewServer(Config{}, nil, nil)
 	if srv.verifier != nil {
 		t.Fatalf("unconfigured verifier must be a true nil interface, got %#v", srv.verifier)
 	}
@@ -326,7 +326,7 @@ func TestNewServerMissingDeepSeekIs503(t *testing.T) {
 		TokenKey:        testKey,
 		RatePerMin:      10, MaxConcurrentUser: 2, MaxConcurrentTotal: 4,
 	}
-	srv := NewServer(cfg, newMemStore())
+	srv := NewServer(cfg, newMemStore(), nil)
 	engine := newEngine(srv)
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/harness/chat",
@@ -357,7 +357,7 @@ func TestNewServerMissingGoogleWithSavedTokens(t *testing.T) {
 		// Google client id/secret/redirect intentionally absent.
 		RatePerMin: 10, MaxConcurrentUser: 2, MaxConcurrentTotal: 4,
 	}
-	srv := NewServer(cfg, store)
+	srv := NewServer(cfg, store, nil)
 	engine := newEngine(srv)
 
 	c := srv.crypto

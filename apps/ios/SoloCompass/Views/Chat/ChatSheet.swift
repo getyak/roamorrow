@@ -1,3 +1,4 @@
+#if DEBUG
 import SwiftUI
 
 /// Messenger-style chat sheet — single entry point for talking to the Solo
@@ -2124,3 +2125,4 @@ private struct ChatScrollPositionObserver: ViewModifier {
         }
     }
 }
+#endif

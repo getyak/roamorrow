@@ -563,8 +563,6 @@
 "onboarding.style.cta" = "Start exploring";
 "onboarding.style.skip" = "Decide later";
 
-/* Onboarding cohort step (Nomad OS B1-e) — city-change frequency */
-
 "onboarding.skip" = "Skip";
 
 /* Favorites list */
@@ -721,7 +719,7 @@
 
 /* Settings data */
 "settings.data.header" = "My Data";
-"settings.clearData" = "Clear all data";
+"settings.clearData" = "Clear trip data";
 "settings.clearData.confirm.title" = "Clear all data?";
 "settings.clearData.confirm.action" = "Clear everything";
 "settings.clearData.confirm.message" = "This removes your completed experiences, favorites, and preferences. It cannot be undone.";
@@ -2235,8 +2233,6 @@
 "dev.flag.webSearchEnrichment.subtitle" = "Extra AI call to verify hours, website, and phone.";
 "dev.flag.companion.title" = "Companion mode";
 "dev.flag.companion.subtitle" = "Friends, DMs, and companion discovery.";
-"dev.flag.companionLayer.title" = "Companion map layer";
-"dev.flag.companionLayer.subtitle" = "In-map toggle for nearby presence cells.";
 "dev.flag.cityOS.title" = "City OS";
 "dev.flag.cityOS.subtitle" = "Landing kit, local events, compliance banner, and city modes.";
 
@@ -2852,7 +2848,7 @@
 "companion.storage_failed" = "Unable to save on this device. Keep this screen open and try again.";
 "companion.clear_failed" = "Some local records could not be cleared. Please try again.";
 "companion.clear_partial" = "Some files could not be restored, so clearing is incomplete. Your records remain on screen. Export them before trying again.";
-"companion.clear_confirm" = "This clears local conversations, unsent text, follow-ups, companion selections, invitation drafts, completed experiences, favorites, and preferences. This cannot be undone and does not delete copies you have already shared.";
+"companion.clear_confirm" = "This permanently clears the current travel chat, drafts, follow-ups, companion selections, completed experiences, favorites, and preferences. Manage saved conversations separately in Me. Recipients keep copies you already shared.";
 
 "companion.photo.cancel" = "Cancel image text extraction";
 "companion.photo.draft_changed" = "Your draft changed, so your current words were kept. Choose the image again if needed.";
@@ -3837,6 +3833,16 @@
 "dailyBrief.cafeNeedsDestination" = "Choose a recommendation city to get café options.";
 "dailyBrief.cafeDestinationNeedsDetail" = "Specify the city and region to find matching cafés.";
 "dailyBrief.pushReady" = "Your travel brief is ready.";
+
+"companion.link.title" = "Open link";
+"companion.link.missingPlace" = "This place is currently unavailable on this device.";
+"companion.link.missingRoute" = "This route is currently unavailable on this device.";
+"companion.route.empty" = "This route has no stops yet.";
+"me.archive.savedChats" = "Saved conversations";
+"chat.archive.you" = "You";
+"chat.archive.assistant" = "Assistant";
+"companion.link.noActiveRoute" = "There is no route in progress.";
+
 "companion.memory.writeFailed" = "The standing memory on this device couldn't be updated. Send the instruction again to retry.";
 "companion.memory.newerChange" = "There was a later update, so I kept the newer memory setting.";
 "companion.memory.budgetSaved" = "I saved a usual dining budget of %lld CNY per person. You can set a different budget for any request.";

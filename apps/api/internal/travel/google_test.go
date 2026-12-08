@@ -74,7 +74,7 @@ func TestAvailabilityReturnsOnlyMergedBusyWindowsForVerifiedOwner(t *testing.T) 
 	handler := NewHTTP(service, nil)
 	w := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/v1/travel/calendar/availability", strings.NewReader(body))
-	handler.ServeOwner(w, request, "verified-owner")
+	serveOwner(handler, w, request, "verified-owner")
 	var result CalendarAvailability
 	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || w.Code != http.StatusOK || tokenChecks != 1 || deliveryChecks != 2 {
 		t.Fatalf("expected availability and a delivery-time authorization check: status=%d admission=%d delivery=%d body=%s", w.Code, tokenChecks, deliveryChecks, w.Body)
@@ -90,12 +90,12 @@ func TestAvailabilityReturnsOnlyMergedBusyWindowsForVerifiedOwner(t *testing.T) 
 	}
 	forged := httptest.NewRequest(http.MethodPost, "/v1/travel/calendar/availability", strings.NewReader(body[:len(body)-1]+`,"calendarRef":"unrelated-calendar"}`))
 	denied := httptest.NewRecorder()
-	handler.ServeOwner(denied, forged, "verified-owner")
+	serveOwner(handler, denied, forged, "verified-owner")
 	if denied.Code != http.StatusBadRequest || tokenChecks != 1 {
 		t.Fatalf("caller-selected calendars must fail before a provider request: status=%d checks=%d", denied.Code, tokenChecks)
 	}
 	current := httptest.NewRecorder()
-	handler.ServeOwner(current, httptest.NewRequest(http.MethodGet, "/v1/travel/calendar/availability-revision", nil), "verified-owner")
+	serveOwner(handler, current, httptest.NewRequest(http.MethodGet, "/v1/travel/calendar/availability-revision", nil), "verified-owner")
 	var revision map[string]string
 	if err := json.Unmarshal(current.Body.Bytes(), &revision); err != nil || current.Code != http.StatusOK || len(revision) != 1 || revision["grantRevision"] != result.GrantRevision {
 		t.Fatalf("the host-only receipt check exceeded its scope: %d %s", current.Code, current.Body)

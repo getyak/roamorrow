@@ -20,19 +20,25 @@ client.
 
 ## Apply migrations
 
-Once the founder has provisioned the production project (PRD US-I2):
+Run `pnpm db:up` from the repository root to start the local Supabase stack
+and apply the canonical migration history. Use `pnpm db:migrate` to apply
+later migrations to that local stack. The commands require the Supabase CLI
+and a Docker runtime.
 
-```bash
-brew install supabase/tap/supabase
-supabase login
-supabase link --project-ref <project-ref>
+For an approved hosted rollout, link the intended project under `infra`,
+inspect `supabase --workdir infra migration list --remote` and preview
+`supabase --workdir infra db push --remote --dry-run` before applying it.
 
-cd infra/supabase
-supabase db push
-```
+### Retired standalone developer schema
 
-For a fresh remote project, `0001_init.sql` runs first and creates every
-table and RLS policy.
+The obsolete Drizzle and Web bootstrap SQL are available in Git at
+`9b3fab3c`. Their local Docker volume remains separate. In particular, the
+old Drizzle baseline used UUID experience IDs and recorded a timestamp later
+than migrations 0001–0004. An old volume can therefore lack those tables.
+Keep the volume and export any rows needed for an explicit data import into
+the Supabase schema. Running the new local setup never connects to that
+volume or replays its migration journal. The Go Harness keeps its private
+schema and migration runner under `apps/api/migrations/harness`.
 
 ## Schema overview
 

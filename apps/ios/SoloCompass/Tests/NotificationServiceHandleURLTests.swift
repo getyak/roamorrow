@@ -1,3 +1,4 @@
+import UserNotifications
 import XCTest
 @testable import SoloCompass
 
@@ -8,8 +9,7 @@ import XCTest
 /// path (experience / route / chat / friends).
 ///
 /// These tests run on the shared singleton because `pendingDeepLink` is
-/// observed by `CompassMapView` via that singleton — we reset it before each
-/// test so cross-test bleed can't fake a pass.
+/// shared by the default home and notification delegate.
 @MainActor
 final class NotificationServiceHandleURLTests: XCTestCase {
 
@@ -17,11 +17,11 @@ final class NotificationServiceHandleURLTests: XCTestCase {
 
     override func setUp() async throws {
         try await super.setUp()
-        service.pendingDeepLink = nil
+        _ = service.takeDeepLink(whenReady: true)
     }
 
     override func tearDown() async throws {
-        service.pendingDeepLink = nil
+        _ = service.takeDeepLink(whenReady: true)
         try await super.tearDown()
     }
 
@@ -77,6 +77,28 @@ final class NotificationServiceHandleURLTests: XCTestCase {
             service.pendingDeepLink,
             .friendRequestInbox(requestId: nil)
         )
+    }
+
+    func testColdLaunchRetainsRouteUntilNavigationIsReadyAndConsumesItOnce() {
+        XCTAssertTrue(service.handleURL(URL(string: "solocompass://route/mekong-sunset")!))
+        XCTAssertNil(service.takeDeepLink(whenReady: false))
+        XCTAssertEqual(service.takeDeepLink(whenReady: true), .routePreview(routeId: "mekong-sunset"))
+        XCTAssertNil(service.takeDeepLink(whenReady: true))
+    }
+
+    func testActiveRouteAndPushUseTheSameNavigationChannel() {
+        XCTAssertTrue(service.handleURL(URL(string: "solocompass://companion/route")!))
+        XCTAssertEqual(service.takeDeepLink(whenReady: true), .activeCompanionRoute)
+        service.handleRemotePayload(["type": "message", "conversationId": "conv_42"])
+        XCTAssertEqual(service.takeDeepLink(whenReady: true), .chatConversation(conversationId: "conv_42"))
+    }
+
+    func testDismissNeverRoutesAndRouteActionOpensTheAttachedRoute() {
+        let payload = ["kind": "departure", "routeId": "mekong-sunset"]
+        service.handleActionResponse(actionIdentifier: UNNotificationDismissActionIdentifier, userInfo: payload)
+        XCTAssertNil(service.pendingDeepLink)
+        service.handleActionResponse(actionIdentifier: SCNotificationCategory.actionViewRoute, userInfo: payload)
+        XCTAssertEqual(service.takeDeepLink(whenReady: true), .routePreview(routeId: "mekong-sunset"))
     }
 
     // MARK: - Defensive: empty ids and unknown paths

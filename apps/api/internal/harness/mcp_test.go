@@ -281,7 +281,7 @@ func TestMCPOriginValidation(t *testing.T) {
 		}
 	}
 	// Fail closed when no origin is configured.
-	srv := NewServer(Config{TokenKey: testKey, SupabaseURL: "https://s.test", SupabaseAnonKey: "a"}, h.store)
+	srv := NewServer(Config{TokenKey: testKey, SupabaseURL: "https://s.test", SupabaseAnonKey: "a"}, h.store, nil)
 	srv.verifier = h.verify
 	engine := newEngine(srv)
 	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(initMsg))

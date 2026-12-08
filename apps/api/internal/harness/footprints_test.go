@@ -41,7 +41,7 @@ func TestFootprintsLiveChain(t *testing.T) {
 			}
 		}
 	})
-	s := NewServer(Config{}, NewPostgresStore(db))
+	s := NewServer(Config{}, NewPostgresStore(db), db)
 	s.verifier = &fakeVerifier{tokens: map[string]Identity{"owner": {ID: owner}, "other": {ID: other}}}
 	r := gin.New()
 	s.Register(r)
@@ -217,7 +217,7 @@ func TestFootprintsLiveChain(t *testing.T) {
 }
 
 func TestClearFootprintRoutesRequiresAuthentication(t *testing.T) {
-	server := NewServer(Config{}, nil)
+	server := NewServer(Config{}, nil, nil)
 	server.verifier = &fakeVerifier{tokens: map[string]Identity{}}
 	router := gin.New()
 	server.Register(router)
@@ -241,7 +241,7 @@ func TestFootprintRouteClearance(t *testing.T) {
 	defer db.Close()
 	const owner = "877f1729-92cb-41ef-8656-da918e73cae7"
 	const other = "a73797e3-3db5-42ea-ba05-b0ba8496f802"
-	server := NewServer(Config{}, NewPostgresStore(db))
+	server := NewServer(Config{}, NewPostgresStore(db), db)
 	server.verifier = &fakeVerifier{tokens: map[string]Identity{"owner": {ID: owner}, "other": {ID: other}}}
 	router := gin.New()
 	server.Register(router)

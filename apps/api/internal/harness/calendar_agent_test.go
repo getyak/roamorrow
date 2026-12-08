@@ -74,6 +74,7 @@ func verifyCalendarAgentHandoff(t *testing.T, store *PostgresStore, failPeer boo
 	t.Helper()
 	h := newTestHarness(t)
 	h.srv.store = store
+	h.srv.domainDB = store.db
 	for _, fixture := range []struct{ actor, provider string }{{"a", "first-calendar"}, {"b", "second-calendar"}, {"c", "outsider"}} {
 		id, err := randomToken(16)
 		if err != nil {
@@ -231,7 +232,7 @@ func verifyCalendarAgentHandoff(t *testing.T, store *PostgresStore, failPeer boo
 
 	// A fresh server uses the same database and encryption key. Its grants
 	// must survive without any per-process request registry.
-	h.srv = NewServer(h.srv.cfg, store)
+	h.srv = NewServer(h.srv.cfg, store, store.db)
 	h.srv.verifier = h.verify
 	h.srv.google = h.google
 	h.engine = gin.New()
