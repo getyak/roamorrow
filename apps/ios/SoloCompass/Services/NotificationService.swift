@@ -37,6 +37,12 @@ public final class NotificationService {
     /// Companion consumes this ID and fetches the report using its current verified account.
     private(set) var pendingDailyBriefReportID: UUID?
     var pendingCalendarCoordinationID: String?
+    private(set) var pendingCompanionReminder: CompanionReminderTap?
+
+    struct CompanionReminderTap: Equatable {
+        let id: UUID
+        let identityGeneration: UInt64
+    }
 
     func takeDailyBriefReportID() -> UUID? {
         defer { pendingDailyBriefReportID = nil }
@@ -390,6 +396,31 @@ extension NotificationService {
         companionReminderPrefix + id.uuidString.lowercased()
     }
 
+    private static func companionReminderID(from identifier: String) -> UUID? {
+        guard identifier.hasPrefix(companionReminderPrefix) else { return nil }
+        return UUID(uuidString: String(identifier.dropFirst(companionReminderPrefix.count)))
+    }
+
+    @discardableResult
+    func routeCompanionReminderTap(action: String, identifier: String, isCalendarTrigger: Bool,
+                                   identityGeneration: UInt64) -> Bool {
+        guard action == UNNotificationDefaultActionIdentifier, isCalendarTrigger,
+              let id = Self.companionReminderID(from: identifier) else { return false }
+        pendingCompanionReminder = .init(id: id, identityGeneration: identityGeneration)
+        return true
+    }
+
+    func takeCompanionReminderID(for store: CompanionHomeStore, identityGeneration: UInt64) -> UUID? {
+        guard pendingDailyBriefReportID == nil, store.canResolveCompanionReminder,
+              let tap = pendingCompanionReminder else { return nil }
+        pendingCompanionReminder = nil
+        guard tap.identityGeneration == identityGeneration,
+              store.activeCommitments.contains(where: {
+                  $0.id == tap.id && $0.reminderEnabled == true && $0.dueAt != nil
+              }) else { return nil }
+        return tap.id
+    }
+
     /// A single stable OS request replaces the previous time when the user edits it.
     /// UTC components preserve the instant even when the traveler changes time zones.
     static func companionReminderTrigger(at due: Date) -> UNCalendarNotificationTrigger {
@@ -420,10 +451,7 @@ extension NotificationService {
         let delivered = await center.deliveredNotifications()
         guard isCurrent() else { return }
         let identifiers = pending.map(\.identifier) + delivered.map(\.request.identifier)
-        let ids = Set(identifiers.compactMap { value -> UUID? in
-            guard value.hasPrefix(Self.companionReminderPrefix) else { return nil }
-            return UUID(uuidString: String(value.dropFirst(Self.companionReminderPrefix.count)))
-        })
+        let ids = Set(identifiers.compactMap(Self.companionReminderID(from:)))
         let removals = ids.filter { !contains($0) }.map { id in
             removeCompanionReminder(id) { isCurrent() && !contains(id) }
         }

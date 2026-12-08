@@ -2866,6 +2866,7 @@
 
 "companion.commitments.kept" = "Things kept in mind";
 "companion.commitments.active" = "Things to do these days";
+"companion.reminder.due" = "Task reminder";
 "companion.commitments.empty" = "No tasks saved yet. Talk it through, then keep the things to do here.";
 "companion.commitments.complete" = "Mark complete";
 "companion.commitments.discuss" = "Talk about this";
@@ -2940,6 +2941,8 @@
 "companion.route.saveFailed" = "The route couldn’t be saved. Your existing information is safe; please retry.";
 "companion.route.updateFailed" = "The route update couldn’t be saved. Your current progress is retained; please retry.";
 "companion.route.timeUnknown" = "Time unavailable · mark your arrival";
+"companion.route.markOnMap" = "Mark your arrival on the map";
+"companion.route.nextStop" = "Next stop";
 "companion.route.start" = "Start heading here";
 "companion.route.active" = "Route in progress";
 "companion.route.progress" = "Stop %d of %d";

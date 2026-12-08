@@ -1,6 +1,7 @@
 import SwiftUI
 import WidgetKit
 import ActivityKit
+import AppIntents
 
 /// The Live Activity widget — one `ActivityConfiguration` driving all four
 /// scenarios (route / countdown / recording / compile) via `attributes.kind`.
@@ -19,15 +20,17 @@ struct SoloCompassLiveActivity: Widget {
         ActivityConfiguration(for: SoloCompassActivityAttributes.self) { context in
             // Lock Screen / banner presentation.
             LockScreenLiveActivityView(kind: context.attributes.kind, state: context.state)
-                .activityBackgroundTint(Color.black.opacity(0.92))
-                .activitySystemActionForegroundColor(IP.sunGoldSoft)
-                .widgetURL(context.state.contextID?.hasPrefix("companion-route:") == true
+                .activityBackgroundTint(context.attributes.kind == .route && context.state.isCompanionWalk
+                    ? IP.routeBackground : Color.black.opacity(0.92))
+                .activitySystemActionForegroundColor(context.attributes.kind == .route && context.state.isCompanionWalk
+                    ? IP.routeMint : IP.sunGoldSoft)
+                .widgetURL(context.state.isCompanionWalk
                     ? URL(string: "solocompass://companion/route") : nil)
         } dynamicIsland: { context in
             let kind = context.attributes.kind
             let state = context.state
             return DynamicIsland {
-                expandedRegions(kind: kind, state: state)
+                expandedRegions(kind: kind, state: state, activityID: context.activityID, isStale: context.isStale)
             } compactLeading: {
                 CompactLeading(kind: kind, state: state)
             } compactTrailing: {
@@ -35,8 +38,8 @@ struct SoloCompassLiveActivity: Widget {
             } minimal: {
                 MinimalGlyph(kind: kind, state: state)
             }
-            .keylineTint(IP.sunGold)
-            .widgetURL(context.state.contextID?.hasPrefix("companion-route:") == true
+            .keylineTint(kind == .route && state.isCompanionWalk ? IP.routeMint : IP.sunGold)
+            .widgetURL(state.isCompanionWalk
                 ? URL(string: "solocompass://companion/route") : nil)
         }
     }
@@ -51,10 +54,12 @@ struct SoloCompassLiveActivity: Widget {
     @DynamicIslandExpandedContentBuilder
     private func expandedRegions(
         kind: SoloCompassActivityAttributes.Kind,
-        state: SoloCompassActivityState
+        state: SoloCompassActivityState,
+        activityID: String,
+        isStale: Bool
     ) -> DynamicIslandExpandedContent<some View> {
         DynamicIslandExpandedRegion(.leading) {
-            ExpandedLeading(kind: kind)
+            ExpandedLeading(kind: kind, state: state)
         }
         DynamicIslandExpandedRegion(.trailing) {
             ExpandedTrailing(kind: kind, state: state)
@@ -63,7 +68,7 @@ struct SoloCompassLiveActivity: Widget {
             ExpandedCenter(kind: kind, state: state)
         }
         DynamicIslandExpandedRegion(.bottom) {
-            ExpandedBottom(kind: kind, state: state)
+            ExpandedBottom(kind: kind, state: state, activityID: activityID, isStale: isStale)
         }
     }
 }
@@ -72,9 +77,16 @@ struct SoloCompassLiveActivity: Widget {
 
 private struct ExpandedLeading: View {
     let kind: SoloCompassActivityAttributes.Kind
+    let state: SoloCompassActivityState
     var body: some View {
         switch kind {
-        case .route:          IslandIconTile(systemName: "location.north.circle.fill")
+        case .route:
+            if state.isCompanionWalk {
+                RouteWalkingMascot(stop: state.mascotPose, size: 38, showsTile: true)
+                    .accessibilityHidden(true)
+            } else {
+                IslandIconTile(systemName: "location.north.circle.fill")
+            }
         case .countdown:      IslandIconTile(systemName: "person.2.fill")
         case .recording:      IslandIconTile(systemName: "mic.fill", fill: IP.recTile, tint: IP.rec)
         case .compile:        IslandIconTile(systemName: "sparkles")
@@ -90,8 +102,13 @@ private struct ExpandedTrailing: View {
     let state: SoloCompassActivityState
     var body: some View {
         switch kind {
-        case .route:          IslandPill(text: "\(state.currentStopIndex)/\(state.totalStops)")
-                .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+        case .route:
+            if state.isCompanionWalk {
+                RouteActivityMetric(state: state, presentation: .expanded)
+            } else {
+                IslandPill(text: "\(state.currentStopIndex)/\(state.totalStops)")
+                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+            }
         case .countdown:      CountdownPill(date: state.departureDate)
         case .recording:      RecPill(start: state.recordingStartDate)
         case .compile:        IslandCompileDots()
@@ -108,7 +125,11 @@ private struct ExpandedCenter: View {
     var body: some View {
         switch kind {
         case .route:
-            ExpandedTitle(title: state.routeTitle, sub: "进行中 · 第 \(state.currentStopIndex) 站")
+            if state.isCompanionWalk {
+                RouteActivityTitle(state: state)
+            } else {
+                ExpandedTitle(title: state.routeTitle, sub: "进行中 · 第 \(state.currentStopIndex) 站")
+            }
         case .countdown:
             ExpandedTitle(title: state.groupTitle, sub: state.meetPointName, subIcon: "mappin.and.ellipse")
         case .recording:
@@ -134,10 +155,16 @@ private struct ExpandedCenter: View {
 private struct ExpandedBottom: View {
     let kind: SoloCompassActivityAttributes.Kind
     let state: SoloCompassActivityState
+    let activityID: String
+    let isStale: Bool
     var body: some View {
         switch kind {
         case .route:
-            RouteBottom(state: state)
+            if state.isCompanionWalk {
+                CompanionWalkBottom(state: state, activityID: activityID, isStale: isStale)
+            } else {
+                RouteBottom(state: state)
+            }
         case .countdown:
             CountdownBottom(state: state)
         case .recording:
@@ -212,9 +239,15 @@ private struct CompactLeading: View {
     var body: some View {
         switch kind {
         case .route:
-            Image(systemName: "location.north.circle.fill")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(IP.sunGold)
+            if state.isCompanionWalk {
+                RouteWalkingMascot(stop: state.mascotPose, size: 19)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text("activity.route.inProgress"))
+            } else {
+                Image(systemName: "location.north.circle.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(IP.sunGold)
+            }
         case .countdown:
             Image(systemName: "person.2.fill")
                 .font(.system(size: 14, weight: .semibold))
@@ -250,12 +283,21 @@ private struct CompactTrailing: View {
     var body: some View {
         switch kind {
         case .route:
-            HStack(spacing: 3) {
-                Image(systemName: "figure.walk").font(.system(size: 11)).foregroundStyle(IP.cream(0.5))
-                Text(state.etaText.isEmpty ? "\(state.currentStopIndex)/\(state.totalStops)" : state.etaText)
-                    .font(.islandMono(13, .medium))
-                    .foregroundStyle(IP.cream)
-                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+            if state.isCompanionWalk && state.etaText.isEmpty && state.totalStops <= 1 {
+                Image(systemName: "shoeprints.fill")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(IP.routeMint)
+                    .accessibilityHidden(true)
+            } else if state.isCompanionWalk {
+                RouteActivityMetric(state: state, presentation: .compact)
+            } else {
+                HStack(spacing: 3) {
+                    Image(systemName: "figure.walk").font(.system(size: 11)).foregroundStyle(IP.cream(0.5))
+                    Text(state.etaText.isEmpty ? "\(state.currentStopIndex)/\(state.totalStops)" : state.etaText)
+                        .font(.islandMono(13, .medium))
+                        .foregroundStyle(IP.cream)
+                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                }
             }
         case .countdown:
             CountdownText(date: state.departureDate, font: .islandMono(13, .medium))
@@ -282,7 +324,13 @@ private struct MinimalGlyph: View {
     var body: some View {
         switch kind {
         case .route:
-            Image(systemName: "location.north.circle.fill").foregroundStyle(IP.sunGold)
+            if state.isCompanionWalk {
+                RouteWalkingMascot(stop: state.mascotPose, size: 15)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text("activity.route.inProgress"))
+            } else {
+                Image(systemName: "location.north.circle.fill").foregroundStyle(IP.sunGold)
+            }
         case .countdown:
             Image(systemName: "person.2.fill").foregroundStyle(IP.sunGold)
         case .recording:
@@ -331,6 +379,142 @@ private struct RouteBottom: View {
                 } }
             }
             IslandStopProgress(current: state.currentStopIndex, total: state.totalStops)
+        }
+    }
+}
+
+/// The destination remains the most prominent value as the route advances.
+struct RouteActivityTitle: View {
+    let state: SoloCompassActivityState
+    @Environment(\.isLuminanceReduced) private var dimmed
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("activity.route.nextStop")
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(IP.routeMint)
+            Text(state.nextStopName.isEmpty ? state.routeTitle : state.nextStopName)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(IP.cream)
+                .lineLimit(2)
+                .privacySensitive()
+                .contentTransition(.opacity)
+                .animation(dimmed || reduceMotion ? nil : .easeInOut(duration: 0.2), value: state.nextStopName)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct RouteActivityMetric: View {
+    enum Presentation { case compact, expanded, lockScreen }
+
+    let state: SoloCompassActivityState
+    let presentation: Presentation
+    @Environment(\.isLuminanceReduced) private var dimmed
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var position: String { "\(min(max(state.currentStopIndex, 1), state.totalStops))/\(state.totalStops)" }
+
+    @ViewBuilder var body: some View {
+        if presentation != .expanded && !state.etaText.isEmpty {
+            VStack(alignment: .trailing, spacing: 2) {
+                metric(state.etaText)
+                if presentation == .lockScreen {
+                    Text("activity.route.arrival")
+                        .font(.caption2)
+                        .foregroundStyle(IP.cream(0.73))
+                }
+            }
+        } else if state.totalStops > 1 {
+            metric(position)
+                .accessibilityLabel(Text("activity.route.stopProgress \(min(max(state.currentStopIndex, 1), state.totalStops)) \(state.totalStops)"))
+        }
+    }
+
+    private func metric(_ value: String) -> some View {
+        Text(value)
+            .font((presentation == .lockScreen ? Font.headline : .caption).weight(.semibold))
+            .monospacedDigit()
+            .foregroundStyle(IP.routeMint)
+            .contentTransition(dimmed || reduceMotion ? .identity : .numericText())
+            .animation(dimmed || reduceMotion ? nil : .easeInOut(duration: 0.24), value: value)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+    }
+}
+
+private struct CompanionWalkBottom: View {
+    let state: SoloCompassActivityState
+    let activityID: String
+    let isStale: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let url = URL(string: "solocompass://companion/route") {
+                RouteActivityProgress(state: state)
+                HStack(spacing: 8) {
+                    Link(destination: url) {
+                        actionLabel("activity.route.view", icon: "map", prominent: false)
+                    }
+                    if !isStale {
+                        Button(intent: CompanionRouteArrivalIntent(activityID: activityID, stop: state.currentStopIndex)) {
+                            actionLabel("activity.route.markArrived", icon: "checkmark", prominent: true)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    private func actionLabel(_ title: LocalizedStringKey, icon: String, prominent: Bool) -> some View {
+        Label(title, systemImage: icon)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(prominent ? IP.routeBackground : IP.routeMint)
+            .lineLimit(1)
+            .minimumScaleFactor(0.78)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, minHeight: 35)
+            .background(prominent ? IP.routeMint : IP.routeTile, in: Capsule())
+    }
+}
+
+extension SoloCompassActivityState {
+    var mascotPose: Int { routeWalkingStarted == false ? 0 : currentStopIndex }
+}
+
+struct RouteActivityContext: View {
+    let state: SoloCompassActivityState
+
+    var body: some View {
+        HStack {
+            if !state.routeTitle.isEmpty && state.routeTitle != state.nextStopName && !state.nextStopName.isEmpty {
+                Text(state.routeTitle).lineLimit(1).privacySensitive()
+            } else if !state.nextStopMeta.isEmpty {
+                Text(state.nextStopMeta).lineLimit(1).privacySensitive()
+            }
+            Spacer(minLength: 0)
+        }
+        .font(.caption)
+        .foregroundStyle(IP.cream(0.73))
+    }
+}
+
+struct RouteActivityProgress: View {
+    let state: SoloCompassActivityState
+    @Environment(\.isLuminanceReduced) private var dimmed
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var completed: Int { min(max(state.currentStopIndex - 1, 0), state.totalStops) }
+
+    var body: some View {
+        if state.totalStops > 1 {
+            ProgressView(value: Double(completed), total: Double(state.totalStops))
+                .tint(IP.routeMint)
+                .animation(dimmed || reduceMotion ? nil : .easeInOut(duration: 0.24), value: completed)
+                .accessibilityLabel(Text("activity.route.completedProgress \(completed) \(state.totalStops)"))
         }
     }
 }

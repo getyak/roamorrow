@@ -4,6 +4,7 @@ import SwiftUI
 /// One presenter owns both map tasks and conversation tasks.
 enum CompanionHomePresentation: Identifiable {
     case people, journey, settings, addMedia, identity, signIn
+    case reminder(UUID)
     case media(CompanionMediaAttachment)
     case sources(CompanionHomeEntry)
     case place(Experience, distanceOrigin: CLLocationCoordinate2D?, usesGPS: Bool)
@@ -17,6 +18,7 @@ enum CompanionHomePresentation: Identifiable {
         case .media(let attachment): return "media-\(attachment.id)"
         case .people: return "people"
         case .journey: return "journey"
+        case .reminder(let id): return "reminder-\(id)"
         case .settings: return "settings"
         case .identity: return "identity"
         case .signIn: return "signIn"

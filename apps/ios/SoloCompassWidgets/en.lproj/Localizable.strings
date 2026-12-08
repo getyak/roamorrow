@@ -1,0 +1,8 @@
+"activity.route.inProgress" = "Route in progress";
+"activity.route.nextStop" = "Next stop";
+"activity.route.arrival" = "Arrival";
+"activity.route.stopProgress %lld %lld" = "Stop %lld of %lld";
+"activity.route.completedProgress %lld %lld" = "%lld of %lld stops completed";
+"activity.route.view" = "View route";
+"activity.route.markArrived" = "Mark arrived";
+"companion.route.arrived" = "Mark as arrived";
