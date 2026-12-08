@@ -24,6 +24,8 @@ public struct SettingsView: View {
     // favorites / preferences.
     @State private var showingForgetMeConfirm = false
     @State private var forgetMeToast: String?
+    @State private var agentMemorySyncEnabled = false
+    @State private var agentMemorySyncUpdateFailed = false
     // Data-sovereignty export twin of "Forget me". Renders the four
     // high-stickiness personal assets (visits / capsules / notes / taste) to
     // temp files and hands them to a share sheet so they survive device
@@ -161,8 +163,9 @@ public struct SettingsView: View {
             appearanceSection
             discoverySection
             tasteSection
-            companionSection
-            if preferences.aiProvider != .deepseek || !preferences.aiApiKey.isEmpty
+            if !Secrets.usesFirstPartyAccountAuth { companionSection }
+            if !Secrets.usesFirstPartyAccountAuth,
+               preferences.aiProvider != .deepseek || !preferences.aiApiKey.isEmpty
                 || !preferences.aiBaseURL.isEmpty || !preferences.aiModelName.isEmpty {
                 Section {
                     NavigationLink {
@@ -532,6 +535,28 @@ public struct SettingsView: View {
 
     private var dataPage: some View {
         List {
+            if let owner = account.identity.flatMap({ UUID(uuidString: $0.userID) }) {
+                Section {
+                    Toggle(isOn: Binding(
+                        get: { agentMemorySyncEnabled },
+                        set: { enabled in
+                            guard DeviceAgentMemoryStore.shared.setSyncEnabled(enabled, for: owner) else {
+                                agentMemorySyncUpdateFailed = true
+                                return
+                            }
+                            agentMemorySyncEnabled = enabled
+                        }
+                    )) {
+                        Text(NSLocalizedString("settings.agentMemorySync", comment: "Agent memory sync toggle"))
+                    }
+                    .accessibilityIdentifier("settings.agentMemorySync")
+                } footer: {
+                    Text(NSLocalizedString("settings.agentMemorySync.detail", comment: "What Agent memory sync uploads"))
+                }
+                .onChange(of: owner, initial: true) { _, owner in
+                    agentMemorySyncEnabled = AgentMemorySyncPreference.isEnabled(owner)
+                }
+            }
             dataAboutSection
             if FeatureFlags.backendSync, DeviceIdentityService.shared.anonymousUserId != nil,
                account.identity == nil {
@@ -553,6 +578,10 @@ public struct SettingsView: View {
         .listStyle(.insetGrouped)
         .navigationTitle(NSLocalizedString("settings.privacy.title", comment: "Data & Privacy"))
         .navigationBarTitleDisplayMode(.inline)
+        .alert(NSLocalizedString("settings.agentMemorySync.updateFailed", comment: "Sync preference update failed"),
+               isPresented: $agentMemorySyncUpdateFailed) {
+            Button(NSLocalizedString("common.ok", comment: "OK"), role: .cancel) { }
+        }
         // P2.0 #204: forget-me result toast. Writable-binding pattern (see
         // the restoreToast alert above for why `.constant` was wrong).
         .alert(
@@ -646,9 +675,13 @@ public struct SettingsView: View {
             ) {
                 Button(NSLocalizedString("settings.forgetMe.confirm.action", comment: "Forget me action"), role: .destructive) {
                     let ok = MemoryDigestService.shared.forgetMe()
-                    forgetMeToast = ok
-                        ? NSLocalizedString("settings.forgetMe.toast.success", comment: "Forget me success")
-                        : NSLocalizedString("settings.forgetMe.toast.failure", comment: "Forget me failure")
+                    if !ok {
+                        forgetMeToast = NSLocalizedString("settings.forgetMe.toast.failure", comment: "Forget me failure")
+                    } else if DeviceAgentMemoryStore.shared.hasPendingCloudErasure {
+                        forgetMeToast = NSLocalizedString("settings.agentMemorySync.erasurePending", comment: "Cloud erasure queued")
+                    } else {
+                        forgetMeToast = NSLocalizedString("settings.forgetMe.toast.success", comment: "Forget me success")
+                    }
                 }
                 Button(NSLocalizedString("common.cancel", comment: "Cancel"), role: .cancel) {}
             } message: {
@@ -686,7 +719,7 @@ public struct SettingsView: View {
             } message: {
                 Text(onClearAdditionalData == nil
                      ? NSLocalizedString("settings.clearData.confirm.message", comment: "Clear all data message")
-                     : NSLocalizedString("companion.clear_confirm", value: "这会永久清除当前旅行对话、草稿、待办、同行选择、已完成体验、收藏与偏好。归档对话和 Studio 作品可从「我的」单独管理。已分享的副本仍在接收方。", comment: "Companion clear scope"))
+                     : NSLocalizedString("companion.clear_confirm", value: "这会永久清除当前旅行对话、草稿、待办、同行选择、已完成体验、收藏与偏好。已保存的对话可从「我的」单独管理。已分享的副本仍在接收方。", comment: "Companion clear scope"))
             }
         }
         Section { LegalDocumentLinks() }

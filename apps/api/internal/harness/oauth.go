@@ -1,11 +1,14 @@
 package harness
 
 import (
+	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"net/url"
 	"regexp"
 	"time"
 
@@ -54,44 +57,47 @@ func (s *Server) handleGoogleStart(c *gin.Context) {
 		return
 	}
 
+	authorization, expiry, err := s.createGoogleAuthorization(c.Request.Context(), StateRecord{
+		UserID: ident.ID, WantCalendar: *body.Calendar, WantMail: *body.Mail,
+	}, s.now().UTC())
+	if err != nil {
+		failJSON(c, http.StatusServiceUnavailable, "authorization unavailable")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"authorization_url": authorization, "expires_at": expiry.Format(time.RFC3339)})
+}
+
+// createGoogleAuthorization issues one-use PKCE consent for the requested
+// scopes, optionally bound to the grant of a waiting run.
+func (s *Server) createGoogleAuthorization(ctx context.Context, st StateRecord, now time.Time) (string, time.Time, error) {
 	state, err := randomToken(32)
 	if err != nil {
-		failJSON(c, 500, "state generation failed")
-		return
+		return "", time.Time{}, err
 	}
-	verifier, err := randomToken(64) // 64 bytes -> 86-char PKCE verifier
+	verifier, err := randomToken(64)
 	if err != nil {
-		failJSON(c, 500, "state generation failed")
-		return
+		return "", time.Time{}, err
 	}
-	// The PKCE verifier is a secret: encrypted at rest, AAD-bound to the
-	// owner and the PKCE purpose.
-	verifierEnc, err := s.crypto.SealToken(ident.ID, purposePKCEVerifier, []byte(verifier))
+	st.VerifierEnc, err = s.crypto.SealToken(st.UserID, purposePKCEVerifier, []byte(verifier))
 	if err != nil {
-		failJSON(c, 500, "state generation failed")
-		return
+		return "", time.Time{}, err
 	}
+	st.State, st.ExpiresAt = state, now.Add(stateTTL)
 	sum := sha256.Sum256([]byte(verifier))
 	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
-
-	expiry := s.now().Add(stateTTL)
-	rec := StateRecord{
-		State:        state,
-		UserID:       ident.ID,
-		VerifierEnc:  verifierEnc,
-		WantCalendar: *body.Calendar,
-		WantMail:     *body.Mail,
-		ExpiresAt:    expiry,
+	authorization, err := url.Parse(s.google.AuthorizationURL(state, challenge, st.WantCalendar, st.WantMail))
+	if err != nil {
+		return "", time.Time{}, err
 	}
-	if err := s.store.CreateState(c.Request.Context(), rec); err != nil {
-		failJSON(c, 503, "store unavailable")
-		return
+	if st.WantCalendarWrite {
+		query := authorization.Query()
+		query.Set("scope", query.Get("scope")+" "+ScopeCalendarEventsOwned)
+		authorization.RawQuery = query.Encode()
 	}
-	url := s.google.AuthorizationURL(state, challenge, *body.Calendar, *body.Mail)
-	c.JSON(http.StatusOK, gin.H{
-		"authorization_url": url,
-		"expires_at":        expiry.UTC().Format(time.RFC3339),
-	})
+	if err := s.store.CreateState(ctx, st); err != nil {
+		return "", time.Time{}, err
+	}
+	return authorization.String(), st.ExpiresAt, nil
 }
 
 // handleGoogleCallback is the OAuth redirect target. It is authorized by the
@@ -135,7 +141,7 @@ func (s *Server) handleGoogleCallback(c *gin.Context) {
 	if err != nil {
 		return
 	}
-	tok.GoogleEmail = s.google.FetchGoogleEmail(c.Request.Context(), tok)
+	providerIdentity := s.google.FetchGoogleIdentity(c.Request.Context(), tok)
 
 	// include_granted_scopes=true lets Google return historic grants that this
 	// flow never selected. Only THIS state's selection may become effective:
@@ -151,6 +157,15 @@ func (s *Server) handleGoogleCallback(c *gin.Context) {
 		allowed = append(allowed, ScopeGmailReadonly)
 	}
 	tok.Scopes = intersectScopes(tok.Scopes, allowed)
+	if len(rec.ExpectedGoogleAccount) != 0 {
+		account := sha256.Sum256([]byte(providerIdentity.Subject))
+		if providerIdentity.Subject == "" || !bytes.Equal(rec.ExpectedGoogleAccount, account[:]) ||
+			(rec.WantCalendar && !tok.HasScope(ScopeCalendarReadonly)) ||
+			(rec.WantCalendarWrite && !tok.HasScope(ScopeCalendarEventsOwned)) ||
+			(rec.WantMail && !tok.HasScope(ScopeGmailReadonly)) {
+			return
+		}
+	}
 
 	accessEnc, err := s.crypto.SealToken(rec.UserID, purposeAccess, []byte(tok.AccessToken))
 	if err != nil {
@@ -161,12 +176,13 @@ func (s *Server) handleGoogleCallback(c *gin.Context) {
 		return
 	}
 	st := StoredTokens{
-		AccessEnc:   accessEnc,
-		RefreshEnc:  refreshEnc,
-		TokenType:   tok.TokenType,
-		Scopes:      tok.Scopes,
-		GoogleEmail: tok.GoogleEmail,
-		ExpiresAt:   tok.Expiry,
+		AccessEnc:     accessEnc,
+		RefreshEnc:    refreshEnc,
+		TokenType:     tok.TokenType,
+		Scopes:        tok.Scopes,
+		GoogleEmail:   providerIdentity.Email,
+		GoogleSubject: providerIdentity.Subject,
+		ExpiresAt:     tok.Expiry,
 	}
 	if st.TokenType == "" {
 		st.TokenType = "Bearer"
@@ -178,7 +194,12 @@ func (s *Server) handleGoogleCallback(c *gin.Context) {
 	// lock the state's epoch must still be current, the epoch advances, the
 	// tokens are stored under the NEW epoch and other pending states are
 	// cancelled. A racing disconnect or a second callback makes this fail.
-	if err := s.store.ReplaceConnection(c.Request.Context(), rec.UserID, rec.Generation, st); err != nil {
+	if rec.ExpectedChatRun != "" || rec.ExpectedChatConversation != "" {
+		postgres, ok := s.store.(*PostgresStore)
+		if !ok || postgres.replaceRunConnection(c.Request.Context(), rec, st, s.now().UTC()) != nil {
+			return
+		}
+	} else if err := s.store.ReplaceConnection(c.Request.Context(), rec.UserID, rec.Generation, st); err != nil {
 		return
 	}
 	status = callbackConnected

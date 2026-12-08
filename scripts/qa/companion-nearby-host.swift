@@ -22,6 +22,60 @@ import Foundation
         precondition(CompanionNearbySearch.requestsPublicMapArea("地图上那片附近有什么好吃的"))
         precondition(CompanionNearbySearch.requestsCurrentLocation("昨天没去过且步行十五分钟内的咖啡馆"))
         precondition(!CompanionNearbySearch.requestsCurrentLocation("昨天没去过、从东京站步行十五分钟内的咖啡馆"))
-        print("Companion nearby intent and coordinate-free search contracts passed")
+        let original = "附近有什么适合一个人吃饭的地方？人均 80 元以内，最好走路 15 分钟能到。"
+        precondition(CompanionNearbySearch.requestsCurrentLocation(original))
+        let dinner = CompanionNearbySearch.Constraints(original)
+        precondition(dinner.budgetCNY == 80 && dinner.soloDining && dinner.walkingMinutes == 15 && dinner.venue == .restaurant)
+        let revision = "改成找适合办公的咖啡馆，预算不变"
+        precondition(CompanionNearbySearch.Request.isRevision(revision))
+        let work = CompanionNearbySearch.Constraints(original, amendments: [revision])
+        precondition(work.workFriendly && work.budgetCNY == 80 && work.walkingMinutes == 15 && work.venue == .cafe && !work.soloDining)
+        let mapTags = ["source": "mapkit", "amenity": "restaurant"]
+        let mapListing = CompanionNearbySearch.VenueEvidence(tags: mapTags)
+        precondition(mapListing == nil)
+        let solo = CompanionNearbySearch.Constraints("附近有什么适合一个人吃饭的地方？")
+        let cafe = CompanionNearbySearch.Constraints("附近找适合办公的咖啡馆")
+        precondition(solo.venueMatch(mapListing, opening: nil) == .unverifiedSuitability)
+        precondition(cafe.venueMatch(mapListing, opening: nil) == .unverifiedSuitability)
+        precondition(dinner.venueMatch(mapListing, opening: nil) == .excluded)
+        let confirmedWork = CompanionNearbySearch.Constraints("附近找已核实适合办公的咖啡馆")
+        precondition(confirmedWork.venueMatch(mapListing, opening: nil) == .excluded)
+        let confirmedSolo = CompanionNearbySearch.Constraints("Only show nearby restaurants confirmed suitable for solo dining")
+        precondition(confirmedSolo.venueMatch(mapListing, opening: nil) == .excluded)
+        let openCafe = CompanionNearbySearch.Constraints("附近找适合办公的咖啡馆，必须现在营业")
+        precondition(!openCafe.requiresVerifiedSuitability)
+        precondition(openCafe.venueMatch(mapListing, opening: nil) == .excluded)
+        let knownUnsuitable = CompanionNearbySearch.VenueEvidence(tags: ["condition_source": "Map listing", "solo_friendly": "no"])
+        precondition(solo.venueMatch(knownUnsuitable, opening: nil) == .excluded)
+        let confirmedWorkRevised = CompanionNearbySearch.Constraints("附近找已核实适合一个人吃饭的餐厅", amendments: [revision])
+        precondition(confirmedWorkRevised.venueMatch(mapListing, opening: nil) == .unverifiedSuitability)
+        precondition(CompanionNearbySearch.Request.namedArea(in: "就在静安寺附近找") == "静安寺")
+        precondition(CompanionNearbySearch.Request.namedArea(in: "near me") == nil)
+        precondition(CompanionNearbySearch.Request.isCancellation("取消！"))
+        let stored = CompanionNearbySearch.Request(state: .manual, amendments: [revision], manualArea: "静安寺")
+        let data = try JSONEncoder().encode(stored)
+        let restored = try JSONDecoder().decode(CompanionNearbySearch.Request.self, from: data)
+        precondition(restored == stored)
+
+        let conditions = CompanionNearbySearch.Constraints("附近找人均 60 元以内、现在营业、有素食选项的餐厅")
+        let now = Date()
+        let verified = CompanionNearbySearch.VenueEvidence(tags: [
+            "condition_source": "Map listing", "open_now": "yes", "diet:vegetarian": "yes", "price_per_person_cny": "60",
+        ])
+        precondition(conditions.venueMatch(verified, opening: verified?.opening(at: now)) == .verified)
+        let expensive = CompanionNearbySearch.VenueEvidence(tags: [
+            "condition_source": "Map listing", "open_now": "yes", "diet:vegetarian": "yes", "price_per_person_cny_max": "61",
+        ])
+        precondition(conditions.venueMatch(expensive, opening: expensive?.opening(at: now)) == .excluded)
+        let closed = CompanionNearbySearch.VenueEvidence(tags: [
+            "condition_source": "Map listing", "open_now": "yes", "diet:vegetarian": "yes", "price_per_person_cny": "40",
+            "merchant_opening_source": "Restaurant announcement", "merchant_open_now": "no",
+            "opening_verified_at": now.addingTimeInterval(-600).ISO8601Format(),
+            "merchant_opening_verified_at": now.addingTimeInterval(-300).ISO8601Format(),
+        ])
+        let opening = closed?.opening(at: now)
+        precondition(opening?.status == .no && opening?.noticeTakesPriority == true)
+        precondition(conditions.venueMatch(closed, opening: opening) == .excluded)
+        print("Companion nearby intent, continuation, and venue evidence contracts passed")
     }
 }

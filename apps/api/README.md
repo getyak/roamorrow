@@ -89,3 +89,30 @@ docker run -p 8080:8080 -e DATABASE_URL=postgres://... solo-compass-api
 cd apps/api
 go test ./...
 ```
+
+## Local Roamorrow Agent for AgentRoom
+
+From `apps/api`, build the separate companion with
+`go build -o <private-output>/roamorrow-a2a ./cmd/roamorrow-a2a`. Give the
+process the project's existing `SUPABASE_URL`, `SUPABASE_ANON_KEY`,
+`DEEPSEEK_API_KEY` and optional `DEEPSEEK_BASE_URL` through its private
+configuration. Set `ROAMORROW_A2A_OWNER_ID` to the verified Supabase user ID
+of the person connecting their Agent. The process listens on
+`127.0.0.1:18856` by default. `PORT` can override the port.
+
+Using that person's signed-in Roamorrow session, send
+`POST /v1/harness/a2a/grant` with the session bearer. This issues a separate
+`travel-chat` bearer, shown once. In AgentRoom, add the Agent Card at
+`http://127.0.0.1:18856/.well-known/agent-card.json` and supply the returned
+travel-chat bearer in the credential field. The Roamorrow sign-in remains on
+the Roamorrow side. `DELETE /v1/harness/a2a/grant` from the owning session
+revokes access and cancels outstanding tasks.
+
+The gateway supports A2A 1.0 HTTP+JSON text chat, task polling and cancellation.
+It sends the current question to the Roamorrow DeepSeek client. It opens no
+travel-account database and offers no location, calendar, email, or write
+tools. Walking times and site conditions in a reply are model estimates.
+A grant expires after 24 hours and permits up to 60 tasks. Repeated message IDs
+reuse the same task while the grant is active. Grants and results live in the
+local process, so a restart requires a new grant. The separate executable
+does not change the deployed Roamorrow API.

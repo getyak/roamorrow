@@ -134,15 +134,21 @@ type IdempotencyRecord struct {
 // row lock for every update, including receipt/confirmation consumption.
 type AccountState struct {
 	// Creation generations are retained after bindings are removed.
+	CoordinationGrants  map[string]string            `json:"coordinationGrants,omitempty"`
 	CalendarGenerations map[string]uint64            `json:"calendarGenerations,omitempty"`
 	Plans               map[string]Plan              `json:"plans"`
 	Proposals           map[string]Proposal          `json:"proposals"`
 	Operations          map[string]Operation         `json:"operations"`
 	Keys                map[string]IdempotencyRecord `json:"keys"`
 	Bindings            map[string]CalendarBinding   `json:"bindings"`
+	BookingProposals    map[string]BookingProposal   `json:"bookingProposals,omitempty"`
+	BookingOperations   map[string]BookingOperation  `json:"bookingOperations,omitempty"`
 }
 
 func (a *AccountState) initialize() {
+	if a.CoordinationGrants == nil {
+		a.CoordinationGrants = map[string]string{}
+	}
 	if a.CalendarGenerations == nil {
 		a.CalendarGenerations = map[string]uint64{}
 	}
@@ -161,6 +167,12 @@ func (a *AccountState) initialize() {
 	if a.Bindings == nil {
 		a.Bindings = map[string]CalendarBinding{}
 	}
+	if a.BookingProposals == nil {
+		a.BookingProposals = map[string]BookingProposal{}
+	}
+	if a.BookingOperations == nil {
+		a.BookingOperations = map[string]BookingOperation{}
+	}
 	// Old JSON has no generation counters. Retained creation claims reserve
 	// their legacy identity even after the binding was successfully deleted.
 	for _, op := range a.Operations {
@@ -168,7 +180,11 @@ func (a *AccountState) initialize() {
 		if proposal.Calendar == nil {
 			continue
 		}
-		for _, item := range op.Items {
+		for i, item := range op.Items {
+			// Older reconciliation receipts could retain the original timeout.
+			if item.State == "succeeded" && item.ReadbackStatus == "verified" {
+				op.Items[i].ErrorCode = ""
+			}
 			if item.Change.Action != "create" {
 				continue
 			}
@@ -190,9 +206,13 @@ type Store interface {
 }
 
 type Service struct {
-	store    Store
-	now      func() time.Time
-	calendar CalendarProvider
+	store                      Store
+	now                        func() time.Time
+	calendar                   CalendarProvider
+	booking                    BookingProvider
+	bookingGuard               BookingOwnerGuard
+	checkCoordinationGrant     func(context.Context, string, string) error
+	resolveCoordinationAddress func(string) (string, error)
 }
 
 func NewService(store Store) *Service { return &Service{store: store, now: time.Now} }

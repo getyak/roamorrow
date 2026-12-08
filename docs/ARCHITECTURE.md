@@ -8,7 +8,8 @@ conversation, map, itinerary and account surfaces.
 
 `SoloCompassApp` opens `CompanionHomeView` after terms acceptance. Account
 setup and the route seed must be ready before the home consumes the newest
-pending navigation request.
+pending navigation request. Conversation, draft and map selection survive
+navigation. The account owns its transcript and tool journal.
 
 - `NotificationService` accepts the registered app URL scheme and explicit
   notification taps. Background delivery and dismiss actions do not navigate.
@@ -19,10 +20,9 @@ pending navigation request.
   RouteStore progress. A repeated start reveals the current stop. An active
   route continues from its saved progress. A late result cannot override a
   newer navigation decision.
-- The previous Today and onboarding experiments are retired. Existing Studio
-  documents and previous conversations remain accessible in Me. The previous
-  map and voice-chat screens are compiled only for Debug fixtures. Release
-  builds use the companion home.
+- The companion home is the release entry point. Today, Studio and legacy
+  onboarding are retired. Me keeps the owner’s saved conversations. The
+  previous map and voice-chat screens are compiled only for Debug fixtures.
 
 The active map view owns its camera and screen composition. The footprint map
 state owns the selected journal, filters and draw data. A filter or account
@@ -51,7 +51,11 @@ The account Harness remains a separate trust boundary.
   recoverable from Git for one-off export of legacy data.
 - Go runs account Harness, travel planning, footprints and Daily Brief in a
   single process. Startup injects the private database explicitly. Its
-  migration history lives under `apps/api/migrations/harness`.
+  migration history lives under `apps/api/migrations/harness`. The API owns
+  first-party sign-in and holds provider credentials for the authenticated
+  model relay. Local travel records remain readable while their owner signs
+  in again. See the [Singapore migration](operations/singapore-migration.md)
+  for account import and rollout requirements.
 - The travel HTTP package declares each owner route once. Gin mounts those
   handlers with verified identity and rate limiting. Public source reads have
   a separate entry point and do not access account storage.

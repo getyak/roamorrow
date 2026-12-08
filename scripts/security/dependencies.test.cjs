@@ -12,14 +12,16 @@ const web = createRequire(resolve(root, "apps/web/package.json"));
 const floors = {
   "@sentry/nextjs": "10.75.2",
   next: "15.5.28",
-  dompurify: "3.4.17",
+  dompurify: "3.5.1",
   vite: "7.3.7",
   "@vitest/mocker": "4.1.12",
   zod: "4.6.6",
   undici: "7.30.1",
   "fast-uri": "3.1.9",
   glob: "14.0.2",
-  minimatch: "11.0.1",
+  minimatch: "11.0.10",
+  "cross-spawn": "7.1.1",
+  terser: "5.51.3",
 };
 function versionParts(version) {
   assert.match(version, /^\d+\.\d+\.\d+$/, "security floors require stable releases");

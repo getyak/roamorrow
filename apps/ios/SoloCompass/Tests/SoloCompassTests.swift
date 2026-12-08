@@ -5297,6 +5297,35 @@ final class VoiceAgentOrchestratorUnconfiguredTests: XCTestCase {
                       "orchestrator must enter the running state for Pro users on Edge")
     }
 
+    func testFirstPartyAgentStartsWithoutOnDeviceModelKey() {
+        let previous = getenv("SOLO_FIRST_PARTY_AUTH").map { String(cString: $0) }
+        setenv("SOLO_FIRST_PARTY_AUTH", "true", 1)
+        let savedOverride = UserDefaults.standard.object(forKey: Secrets.RuntimeKeys.aiApiKey)
+        UserDefaults.standard.set("", forKey: Secrets.RuntimeKeys.aiApiKey)
+        let savedResolver = Secrets.apiKeyResolver
+        Secrets.apiKeyResolver = EmptyAPIKeyResolver()
+        defer {
+            if let previous { setenv("SOLO_FIRST_PARTY_AUTH", previous, 1) }
+            else { unsetenv("SOLO_FIRST_PARTY_AUTH") }
+            UserDefaults.standard.set(savedOverride, forKey: Secrets.RuntimeKeys.aiApiKey)
+            Secrets.apiKeyResolver = savedResolver
+        }
+        let ai = AIService()
+        ai.isProTier = false
+        let orchestrator = VoiceAgentOrchestrator(
+            aiService: ai, voiceService: VoiceService(),
+            mapViewModel: MapViewModel(locationService: LocationService(),
+                                       experienceService: ExperienceService(), aiService: ai,
+                                       preferences: UserPreferences()),
+            preferences: UserPreferences()
+        )
+
+        XCTAssertTrue(Secrets.resolvedDeepSeekApiKey.isEmpty)
+        orchestrator.start()
+        XCTAssertTrue(orchestrator.isRunning)
+        XCTAssertNotEqual(orchestrator.uiState, .unconfigured)
+    }
+
     // MARK: - US-010 Pan debounce: single long-lived Task, not N per-frame Tasks
 
     /// Simulates 60 fps of camera-change events for 5 s, then asserts that

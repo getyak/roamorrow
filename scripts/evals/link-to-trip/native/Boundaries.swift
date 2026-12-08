@@ -4,7 +4,7 @@ import MapKit
 @MainActor @Observable final class EmailAccountService {
  static let shared = EmailAccountService()
  struct Identity: Equatable { var userID: String }
- var identity: Identity?; var generation: UInt64 = 0
+ var identity: Identity?; var generation: UInt64 = 0; var identityGeneration: UInt64 = 0
  func accessToken() async throws -> String { "" }
 }
 enum AccountHTTP { static func transport() -> URLSession { .shared } }
@@ -23,7 +23,12 @@ enum VoiceAgentSession {
 @MainActor final class AIService {
  struct AgentTool { var name: String; var description: String; var parametersJSON: String }
  struct AgentResponse { var content: String?; var toolCalls: [VoiceAgentSession.ToolCall] }
- func sendAgentMessage(messages: [VoiceAgentSession.Message], tools: [AgentTool], maxOutputTokens: Int = 512) async throws -> AgentResponse { .init(content: nil, toolCalls: []) }
+ func sendAgentMessage(messages: [VoiceAgentSession.Message], tools: [AgentTool], maxOutputTokens: Int = 512,
+                       isCurrent: (@MainActor @Sendable () async -> Bool)? = nil) async throws -> AgentResponse {
+   try Task.checkCancellation()
+   if let isCurrent, await !isCurrent() { throw CancellationError() }
+   return .init(content: nil, toolCalls: [])
+ }
 }
 struct TravelResearchReference: Codable, Equatable, Sendable { var taskID: UUID; var scopeRef: String }
 struct CompanionHomeEntry {

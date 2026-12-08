@@ -86,7 +86,10 @@ enum HostPanelLevel: Equatable { case collapsed, expanded }
     var searchQuery = ""
     var searchTask: Task<Void, Never>?
     var isActive = false
-    var footprintsActive = true
+    var desktop = false
+    var keyboardDismissals: [String] = []
+    struct FootprintLayer { var isActive = true }
+    var footprintLayer = FootprintLayer()
     var pendingLocationCenter: Bool? = true
     var messageRevealToken = 0
     var consumedMessageRevealToken = 0
@@ -96,6 +99,7 @@ enum HostPanelLevel: Equatable { case collapsed, expanded }
     var level: HostPanelLevel = .collapsed
     var expansionCount = 0
     func expand() { level = .expanded; expansionCount += 1 }
+    func dismissMapKeyboard(reason: String) { keyboardDismissals.append(reason) }
     // REVEAL_WRAPPER
     func submit(_ query: String) { searchQuery = query; performSearch() }
 '''
@@ -166,10 +170,13 @@ MESSAGE_POSTAMBLE = r'''
         caller.isActive = true
         caller.consumeReveal()
         checks.append(("ordinary revisit does not expand consumed token", caller.level == .collapsed && caller.expansionCount == 1 && caller.selectedPlaceID == "book"))
+        checks.append(("mobile reveal leaves keyboard handling to navigation", caller.keyboardDismissals.isEmpty))
+        caller.desktop = true
         caller.messageRevealToken = 2
         caller.model.selectedExperience = HostExperience(id: "cafe")
         caller.consumeReveal()
         checks.append(("new token selects new place and expands once", caller.selectedPlaceID == "cafe" && caller.page == .place && caller.level == .expanded && caller.expansionCount == 2 && caller.consumedMessageRevealToken == 2))
+        checks.append(("desktop reveal requests dismissal of map search focus", caller.keyboardDismissals == ["message-reveal"]))
         caller.messageRevealToken = 3
         caller.model.selectedExperience = nil
         caller.consumeReveal()
@@ -224,7 +231,7 @@ def main() -> int:
         "scenario": args.scenario,
         "functions": [{"name": name, "lines": [first, last], "sha256": hashlib.sha256(body.encode()).hexdigest()} for name, body, first, last in functions],
         "extraction": "Caller functions copied verbatim; no production function edits",
-        "boundaries": ["SwiftUI owner replaced with @MainActor HostCaller", "UIKit resignFirstResponder no-op", "MapViewModel state/searchThisArea/search transport stub", "coordinate/origin value types stub", "panel state and expand side effect stub"],
+        "boundaries": ["SwiftUI owner replaced with @MainActor HostCaller", "map keyboard dismissal recorded without UIKit", "MapViewModel state/searchThisArea/search transport stub", "coordinate/origin value types stub", "panel state and expand side effect stub"],
         "scope": "Host caller cancellation/serialization or reveal state transitions only; callback invocation is explicit and does not establish SwiftUI lifecycle callback delivery, iOS, real MapViewModel, persistence, or network acceptance",
     }
     print(json.dumps(metadata, ensure_ascii=False, indent=2), flush=True)

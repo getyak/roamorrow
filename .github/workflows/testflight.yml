@@ -6,13 +6,12 @@ on:
   workflow_dispatch:
     inputs:
       lane:
-        description: "Fastlane lane to run"
+        description: "TestFlight recovery lane"
         required: true
         default: "beta"
         type: choice
         options:
           - beta
-          - release
       version_override:
         description: "Override version (e.g. 0.1.0). Leave empty to auto-bump patch."
         required: false
@@ -52,6 +51,8 @@ jobs:
       #                                            fallback to 1.0.1
       - name: Compute next version
         id: version
+        env:
+          OVERRIDE: ${{ inputs.version_override }}
         run: |
           set -euo pipefail
           git fetch --tags --force origin
@@ -63,8 +64,11 @@ jobs:
             return 1
           }
 
-          OVERRIDE="${{ github.event.inputs.version_override }}"
           if [ -n "$OVERRIDE" ]; then
+            if [[ ! "$OVERRIDE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Version override must use x.y.z."
+              exit 1
+            fi
             NEXT="$OVERRIDE"
             TAG="v$NEXT"
             if tag_exists "$TAG"; then
@@ -157,7 +161,7 @@ jobs:
 
       # ── 4. Setup Ruby (for Fastlane) ─────────────────────────────────────
       - name: Setup Ruby
-        uses: ruby/setup-ruby@b3aaceaef7e0ee231b499e7b5f49c03fc1d32199 # v1.338.0
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
         with:
           ruby-version: "3.1"
           bundler-cache: true
@@ -169,15 +173,25 @@ jobs:
           bundle exec fastlane lanes > /dev/null
 
       # ── 4b. Pre-seed GeneratedSecrets.swift so xcodegen sees it ──────────
-      # The Xcode preBuildScript that emits GeneratedSecrets.swift only runs
-      # at archive time; xcodegen builds the project's sources list before
-      # that. If the file isn't on disk when xcodegen runs, it's never added
-      # to the project and Swift compile fails with "cannot find 'Secrets' in
-      # scope". The script has a no-.env placeholder fallback, so this is
-      # safe to run before Create .env from secrets — the real values are
-      # written later when the preBuildScript re-runs during archive.
-      - name: Pre-seed GeneratedSecrets.swift
-        run: bash scripts/generate_secrets.sh
+      - name: Configure Roamorrow account and model access
+        env:
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          DEVELOPMENT_TEAM: ${{ secrets.DEVELOPMENT_TEAM }}
+          AMAP_API_KEY: ${{ secrets.AMAP_API_KEY }}
+          SOLO_HARNESS_BASE_URL: ${{ vars.SOLO_HARNESS_BASE_URL }}
+        run: |
+          set -euo pipefail
+          : "${SOLO_HARNESS_BASE_URL:?Set the reviewed first-party Roamorrow origin}"
+          umask 077
+          {
+            printf 'SOLO_FIRST_PARTY_AUTH=true\n'
+            printf 'SOLO_HARNESS_BASE_URL=%s\n' "${SOLO_HARNESS_BASE_URL%/}"
+            printf 'SENTRY_DSN=%s\n' "$SENTRY_DSN"
+            printf 'AMAP_API_KEY=%s\n' "$AMAP_API_KEY"
+            printf 'DEVELOPMENT_TEAM=%s\n' "$DEVELOPMENT_TEAM"
+          } > .env
+          python3 scripts/travel-backend/archive_receipt.py --check-config
+          bash scripts/generate_secrets.sh
 
       # ── 5. Generate .xcodeproj from project.yml ──────────────────────────
       - name: Install XcodeGen
@@ -220,63 +234,6 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" apps/ios/SoloCompass/Resources/Info.plist
           echo "--- pbxproj after patch ---"
           grep "CURRENT_PROJECT_VERSION\|MARKETING_VERSION" apps/ios/SoloCompass.xcodeproj/project.pbxproj
-
-      # ── 7. Write .env from GitHub Secrets ────────────────────────────────
-      - name: Create .env from secrets
-        env:
-          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-          DEEPSEEK_BASE_URL: ${{ secrets.DEEPSEEK_BASE_URL }}
-          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
-          DEVELOPMENT_TEAM: ${{ secrets.DEVELOPMENT_TEAM }}
-          AMAP_API_KEY: ${{ secrets.AMAP_API_KEY }}
-          FOURSQUARE_API_KEY: ${{ secrets.FOURSQUARE_API_KEY }}
-          OPENWEATHER_API_KEY: ${{ secrets.OPENWEATHER_API_KEY }}
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-          SOLO_HARNESS_BASE_URL: ${{ vars.SOLO_HARNESS_BASE_URL }}
-        run: |
-          set -euo pipefail
-          : "${SUPABASE_URL:?Set the project-owned Supabase URL}"
-          : "${SUPABASE_ANON_KEY:?Set the project-owned public anon key}"
-          : "${SOLO_HARNESS_BASE_URL:?Set the verified public research API origin}"
-          printf 'DEEPSEEK_API_KEY=%s\n'    "${DEEPSEEK_API_KEY}" > .env
-          printf 'DEEPSEEK_BASE_URL=%s\n'   "${DEEPSEEK_BASE_URL:-https://api.deepseek.com/v1}" >> .env
-          # All built-in routes ship on deepseek-flash; the model is not
-          # sourced from a repo secret so a stale value cannot pin an old
-          # model.
-          printf 'DEEPSEEK_MODEL=deepseek-flash\n' >> .env
-          printf 'SENTRY_DSN=%s\n'          "${SENTRY_DSN}" >> .env
-          printf 'AMAP_API_KEY=%s\n'        "${AMAP_API_KEY}" >> .env
-          printf 'FOURSQUARE_API_KEY=%s\n'  "${FOURSQUARE_API_KEY}" >> .env
-          printf 'OPENWEATHER_API_KEY=%s\n' "${OPENWEATHER_API_KEY}" >> .env
-          printf 'DEVELOPMENT_TEAM=%s\n'    "${DEVELOPMENT_TEAM}" >> .env
-          printf 'SUPABASE_URL=%s\n'        "${SUPABASE_URL}" >> .env
-          printf 'SUPABASE_ANON_KEY=%s\n'   "${SUPABASE_ANON_KEY}" >> .env
-          printf 'SOLO_HARNESS_BASE_URL=%s\n' "${SOLO_HARNESS_BASE_URL}" >> .env
-          echo ".env written ($(wc -l < .env) lines)"
-
-      # A GitHub-hosted runner has no tailnet membership. This proves the same
-      # HTTPS API origin is reachable by external beta devices, is running this
-      # exact source, reads public content and rejects unauthorized plan reads.
-      - name: Verify public research backend before signing or upload
-        env:
-          SOLO_HARNESS_BASE_URL: ${{ vars.SOLO_HARNESS_BASE_URL }}
-        run: |
-          python3 scripts/travel-backend/probe.py \
-            --origin "$SOLO_HARNESS_BASE_URL" --revision "$GITHUB_SHA"
-
-      # ── 7b. Re-seed GeneratedSecrets.swift with REAL .env values ─────────
-      # The pre-seed at step 4b ran before .env existed → it emitted empty
-      # strings. Re-run now so the file on disk holds the actual secrets even
-      # if the Xcode preBuildScript fails to re-run during fastlane archive
-      # (race / cache / Xcode version regressions have bitten us before).
-      # Idempotent: same script, regenerates from the now-complete .env.
-      - name: Re-seed GeneratedSecrets.swift from real .env
-        run: |
-          bash scripts/generate_secrets.sh
-          echo "--- GeneratedSecrets.swift summary (keys redacted) ---"
-          awk '/static let/ { sub(/= ".*"/, "= \"<redacted len=\" length($0) \">\""); print }' \
-            apps/ios/SoloCompass/Config/GeneratedSecrets.swift || true
 
       # ── 7. Setup match SSH key ────────────────────────────────────────────
       - name: Setup match SSH key
@@ -346,10 +303,7 @@ jobs:
           RELEASE_CHANGELOG_FILE: ${{ steps.changelog.outputs.changelog_path }}
           FASTLANE_XCODE_LIST_TIMEOUT: "120"
           FASTLANE_SKIP_UPDATE_CHECK: "1"
-        run: |
-          LANE="${{ github.event.inputs.lane || 'beta' }}"
-          echo "Running lane=$LANE for version=$RELEASE_VERSION"
-          bundle exec fastlane $LANE
+        run: bundle exec fastlane beta
 
       # ── 10. Tag the release ──────────────────────────────────────────────
       - name: Tag release and push

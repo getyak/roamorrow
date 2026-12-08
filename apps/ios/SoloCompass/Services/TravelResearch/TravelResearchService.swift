@@ -38,17 +38,22 @@ import MapKit
     func invalidate() {
         invocation = UUID(); activeRun?.cancel(); activeRun = nil; try? workspace?.pauseAll(); coordinator = nil; workspace = nil; initializedScope = nil
     }
-    func forgetAll() throws {
-        invocation = UUID(); activeRun?.cancel(); activeRun = nil; coordinator = nil
-        try workspace?.forgetAll()
-        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Roamorrow/TravelResearch/v1")
-        if FileManager.default.fileExists(atPath: root.path) {
-            for file in try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) where file.pathExtension == "sealed" {
-                try FileManager.default.removeItem(at: file)
-                guard KeychainStore.delete(account: "sc.travel-research.key." + file.deletingPathExtension().lastPathComponent) else { throw TravelResearchError.persistence }
-            }
-        }
-        workspace = nil; initializedScope = nil
+    func forgetLocalWorkspace(expectedOwnerRef: String) throws {
+        let scope = currentScope
+        guard scope.reference == expectedOwnerRef else { throw TravelResearchError.scopeChanged }
+        invalidate()
+        let url = Self.workspaceURL(for: scope)
+        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+        guard KeychainStore.delete(account: Self.workspaceKey(for: scope)) else { throw TravelResearchError.persistence }
+    }
+
+    private static func workspaceURL(for scope: TravelScope) -> URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Roamorrow/TravelResearch/v1").appendingPathComponent(scope.reference + ".sealed")
+    }
+
+    private static func workspaceKey(for scope: TravelScope) -> String {
+        "sc.travel-research.key." + scope.reference
     }
     static func firstURL(_ text: String) -> String? {
         guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return nil }
@@ -61,36 +66,49 @@ import MapKit
     }
     func respond(entries: [CompanionHomeEntry], area: CompanionHomeSearchArea?, progress: @escaping @MainActor (String) -> Void,
                  locationHint: @escaping @MainActor () -> TravelLocationHint? = { nil },
-                 isAdmitted: @escaping @MainActor () -> Bool = { true },
+                 isAdmitted: @escaping @MainActor @Sendable () -> Bool = { true },
                  onAccepted: @escaping @MainActor (TravelResearchReference) async throws -> Void = { _ in }) async throws -> TravelResearchReference? {
         guard let user = entries.last(where: { $0.role == .user }), let aiService else { return nil }
         let url = Self.firstURL(user.text)
+        let summaryOnly = TravelContext.requestsSourceSummary(user.text)
         let recentReply = entries.dropLast().last(where: { $0.role == .companion })
         let quotedReference = user.quotedMessage.flatMap { quote in entries.first(where: { $0.id == quote.entryID })?.researchReference ?? entries.first(where: { $0.replyToID == quote.entryID })?.researchReference }
-        let followsResearch = Self.isResearchFollowUp(user.text)
+        let followsResearch = summaryOnly ? TravelContext.refersToArticle(user.text) : Self.isResearchFollowUp(user.text)
         let previous = user.researchReference ?? quotedReference ?? (followsResearch ? recentReply?.researchReference : nil)
         guard url != nil || previous != nil else { return nil }
+        guard foreground, isAdmitted(), !Task.isCancelled else { throw CancellationError() }
         try await openWorkspace()
         guard let workspace, foreground, isAdmitted() else { throw CancellationError() }
         let scope = currentScope; let attempt = UUID(); invocation = attempt
+        let isCurrent: @MainActor @Sendable () -> Bool = { [weak self] in
+            guard let self else { return false }
+            return self.foreground && self.currentScope == scope && self.invocation == attempt && isAdmitted()
+        }
         if let selected = user.researchReference, selected.scopeRef != scope.reference { throw TravelResearchError.scopeChanged }
-        var context = TravelContext(message: CompanionHomeAgent.messageContent(user), selectedArea: area?.name, authorizedLocation: nil,
-                                    history: entries.suffix(12).filter { $0.researchReference == nil }.map { String($0.text.prefix(1000)) }.joined(separator: "\n"),
-                                    areaLongitude: area?.longitude, areaLatitude: area?.latitude)
-        let hint = locationHint()
+        var context = TravelContext(message: summaryOnly ? user.text : CompanionHomeAgent.messageContent(user),
+                                    selectedArea: summaryOnly ? nil : area?.name, authorizedLocation: nil,
+                                    history: "",
+                                    areaLongitude: summaryOnly ? nil : area?.longitude, areaLatitude: summaryOnly ? nil : area?.latitude,
+                                    sourceSummaryOnly: summaryOnly ? true : nil)
+        let hint = summaryOnly ? nil : locationHint()
         context.authorizedLocation = hint?.label
         context.authorizedAreaLongitude = hint?.longitude; context.authorizedAreaLatitude = hint?.latitude
         let previouslyUsedCalendar = previous.flatMap { workspace.task($0.taskID)?.usedCalendarContext } == true
-        let needsCalendar = previouslyUsedCalendar || ["日历", "calendar"].contains { user.text.lowercased().contains($0) }
-        let needsAccountActions = needsCalendar || ["采用", "正式行程", "保存行程", "adopt"].contains { user.text.lowercased().contains($0) }
-        let capabilities: TravelJSON? = scope.isAccount && needsAccountActions ? try? await gateway.call("capabilities") : nil
+        let needsCalendar = !summaryOnly && (previouslyUsedCalendar || ["日历", "calendar"].contains { user.text.lowercased().contains($0) })
+        let needsAccountActions = !summaryOnly && (needsCalendar || ["采用", "正式行程", "保存行程", "adopt"].contains { user.text.lowercased().contains($0) })
+        let capabilities: TravelJSON? = scope.isAccount && needsAccountActions ? try? await gateway.call("capabilities", isAdmitted: isCurrent) : nil
+        guard isCurrent() else { throw CancellationError() }
         let modelCalendarConsent = scope.isAccount && needsCalendar ? (try? await calendarConsent()) == true : false
         context.capabilities = ["account_plans": capabilities?["account_plans"] == TravelJSON.bool(true),
                                 "calendar_read": capabilities?["calendar_read"] == TravelJSON.bool(true) && modelCalendarConsent,
                                 "calendar_write": capabilities?["calendar_write"] == TravelJSON.bool(true) && modelCalendarConsent]
-        guard scope == currentScope, invocation == attempt, isAdmitted() else { throw CancellationError() }
+        guard isCurrent() else { throw CancellationError() }
         let task: TravelResearchTask; var followUp: String?
-        if let selected = user.researchReference, selected.scopeRef == scope.reference, let existing = workspace.task(selected.taskID) {
+        if summaryOnly {
+            let referencedURL = previous.flatMap { $0.scopeRef == scope.reference ? workspace.task($0.taskID)?.url : nil }
+            guard let sourceURL = url ?? referencedURL else { return nil }
+            task = try workspace.start(messageID: user.id, url: sourceURL, context: context)
+        } else if let selected = user.researchReference, selected.scopeRef == scope.reference, let existing = workspace.task(selected.taskID) {
             task = existing
             followUp = (existing.activeMessageID ?? existing.messageID) == user.id ? nil : context.message
         } else if let url {
@@ -100,9 +118,26 @@ import MapKit
             // Retrying the original persisted input restores its journal rather than starting new actions.
             followUp = (existing.activeMessageID ?? existing.messageID) == user.id ? nil : context.message
         } else { return nil }
+        try await checkCalendarAvailability(taskID: task.id, workspace: workspace, isAdmitted: isCurrent)
+        let admissionRevision: String?
+        if task.calendarAvailabilityRevision == nil, context.capabilities?["calendar_read"] == true {
+            let current = try? await gateway.call("calendar/availability-revision", isAdmitted: isCurrent)
+            let revision = current?["grantRevision"].string ?? ""
+            admissionRevision = revision.isEmpty ? nil : revision
+            if admissionRevision == nil {
+                context.capabilities?["calendar_read"] = false
+                context.capabilities?["calendar_write"] = false
+            }
+        } else { admissionRevision = nil }
+        guard isCurrent() else { throw CancellationError() }
         // Capability changes are host-owned. Refresh them on admission without
         // replacing the task's frozen destination/map/location snapshot.
-        try workspace.update(task.id) { $0.context.capabilities = context.capabilities }
+        try workspace.update(task.id) {
+            $0.context.capabilities = context.capabilities
+            $0.context.sourceSummaryOnly = context.sourceSummaryOnly
+            $0.context.history = ""
+            if let admissionRevision { $0.calendarAvailabilityRevision = admissionRevision }
+        }
         if let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
             let urls = detector.matches(in: user.text, range: NSRange(user.text.startIndex..., in: user.text)).compactMap { $0.url?.absoluteString }
             try workspace.registerSourceURLs(urls, taskID: task.id)
@@ -115,27 +150,34 @@ import MapKit
         }
         let reference = TravelResearchReference(taskID: task.id, scopeRef: scope.reference)
         try await onAccepted(reference)
-        guard scope == currentScope, invocation == attempt, isAdmitted() else { throw CancellationError() }
+        guard isCurrent() else { throw CancellationError() }
         if task.state == "completed", followUp == nil { return .init(taskID: task.id, scopeRef: scope.reference) }
         let coordinator = TravelResearchCoordinator(workspace: workspace, model: { [weak self] messages, names in
-            guard let self else { throw CancellationError() }
+            guard let self, isCurrent(), !Task.isCancelled else { throw CancellationError() }
             if workspace.task(task.id)?.usedCalendarContext == true, (try? await self.calendarConsent()) != true { throw TravelResearchError.unavailable }
-            guard self.currentScope == scope, self.invocation == attempt, self.foreground, isAdmitted(), !Task.isCancelled else { throw CancellationError() }
+            guard isCurrent(), !Task.isCancelled else { throw CancellationError() }
             let transport = messages.map { message in
                 VoiceAgentSession.Message(role: VoiceAgentSession.Role(rawValue: message.role) ?? .system, content: message.content,
                                           toolCalls: message.calls.map { .init(id: $0.id, name: $0.name, argumentsJSON: $0.arguments) },
                                           toolCallId: message.callID, name: message.name)
             }
-            let result = try await aiService.sendAgentMessage(messages: transport, tools: TravelResearchTools.all.filter { names.contains($0.name) }, maxOutputTokens: 4096)
+            let result = try await aiService.sendAgentMessage(messages: transport,
+                tools: TravelResearchTools.all.filter { names.contains($0.name) }, maxOutputTokens: 4096, isCurrent: {
+                    do { try await self.checkCalendarAvailability(taskID: task.id, workspace: workspace, isAdmitted: isCurrent) }
+                    catch { return false }
+                    return isCurrent()
+                })
+            guard isCurrent(), !Task.isCancelled else { throw CancellationError() }
             return .init(text: result.content, calls: result.toolCalls.map { .init(id: $0.id, name: $0.name, arguments: $0.argumentsJSON) })
         }, provider: { [weak self] name, args, task in
-            guard let self else { throw CancellationError() }
-            do { return try await self.provide(name, args: args, task: task) }
+            guard let self, isCurrent(), !Task.isCancelled else { throw CancellationError() }
+            do { return try await self.provide(name, args: args, task: task, isAdmitted: isCurrent) }
             catch is CancellationError { throw CancellationError() }
             catch let failure as TravelGatewayClient.Failure { return .problem(failure.code, status: failure.code == "permission_required" ? "blocked" : "unavailable") }
             catch { return .problem("provider_unavailable") }
-        }, isCurrent: { [weak self] in
-            guard let self else { return false }; return self.foreground && self.currentScope == scope && self.invocation == attempt && isAdmitted()
+        }, isCurrent: isCurrent, beforeDelivery: { [weak self] taskID in
+            guard let self else { throw CancellationError() }
+            try await self.checkCalendarAvailability(taskID: taskID, workspace: workspace, isAdmitted: isCurrent)
         })
         self.coordinator = coordinator; coordinator.progress = progress
         var allowed = TravelResearchCoordinator.toolNames
@@ -147,7 +189,8 @@ import MapKit
         activeRun = run
         defer { if invocation == attempt { activeRun = nil } }
         _ = try await withTaskCancellationHandler { try await run.value } onCancel: { run.cancel() }
-        guard currentScope == scope, invocation == attempt, foreground else { throw CancellationError() }
+        try await checkCalendarAvailability(taskID: task.id, workspace: workspace, isAdmitted: isCurrent)
+        guard isCurrent() else { throw CancellationError() }
         return .init(taskID: task.id, scopeRef: scope.reference)
     }
     private func openWorkspace() async throws {
@@ -158,9 +201,8 @@ import MapKit
         let scope = currentScope
         if initializedScope == scope, workspace != nil { return }
         invalidate()
-        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Roamorrow/TravelResearch/v1")
-        let url = root.appendingPathComponent(scope.reference + ".sealed")
-        let keyAccount = "sc.travel-research.key." + scope.reference
+        let url = Self.workspaceURL(for: scope)
+        let keyAccount = Self.workspaceKey(for: scope)
         let key: Data
         if let raw = KeychainStore.read(account: keyAccount), let existing = Data(base64Encoded: raw), existing.count == 32 { key = existing }
         else {
@@ -170,16 +212,18 @@ import MapKit
         }
         workspace = try TravelResearchWorkspace(url: url, scope: scope, key: key); initializedScope = scope
     }
-    private func provide(_ name: String, args: TravelJSON, task: TravelResearchTask) async throws -> TravelJSON {
+    private func provide(_ name: String, args: TravelJSON, task: TravelResearchTask,
+                         isAdmitted: @MainActor () -> Bool) async throws -> TravelJSON {
         switch name {
         case "read_source":
             guard let parsed = URLComponents(string: args["url"].string), ["https", "http"].contains(parsed.scheme), parsed.user == nil, parsed.password == nil else { throw TravelResearchError.invalidArguments }
             var body = args.object; body.removeValue(forKey: "refresh"); body.removeValue(forKey: "sourceId")
-            return try await gateway.call("public-source", method: "POST", body: .object(body), publicSource: true)
+            return try await gateway.call("public-source", method: "POST", body: .object(body), publicSource: true, isAdmitted: isAdmitted)
         case "web_search":
             var results: [TravelJSON] = []; var missing: [String] = []; var fetchRefs: [String: TravelJSON] = [:]
             for query in args["queries"].array {
                 try Task.checkCancellation()
+                guard isAdmitted() else { throw CancellationError() }
                 let outcome = await WebSearchService.shared.searchOutcome(query: query["query"].string)
                 if !outcome.available { missing.append("search_unavailable"); continue }
                 let pages = outcome.results.prefix(5).enumerated().map { index, page in
@@ -191,36 +235,44 @@ import MapKit
                 results.append(.object(["query": query["query"], "results": .array(pages)]))
             }
             return .webSearchResult(queries: results, missing: missing, fetchRefs: fetchRefs)
-        case "search_places": return try await searchPlaces(args, task: task)
+        case "search_places": return try await searchPlaces(args, task: task, isAdmitted: isAdmitted)
         case "get_place_evidence":
             let refs = args["placeRefs"].array
             guard (1...5).contains(refs.count), refs.allSatisfy({ task.places[$0.string] != nil }) else { throw TravelResearchError.notFound }
             return .result(.object(["places": .array(try refs.map { ref in
                 .object(["place": try .from(task.places[ref.string]!), "status": .string("partial"), "unknowns": .array(args["fields"].array.filter { $0.string != "identity" })])
             })]), status: "partial", missing: ["hours", "booking", "price", "solo_quality"])
-        case "estimate_route": return try await estimateRoute(args, task: task)
+        case "estimate_route": return try await estimateRoute(args, task: task, isAdmitted: isAdmitted)
         case "get_itinerary":
             guard let id = task.draft?.baseItinerary?["id"].string, args["target"]["id"].string == id else { throw TravelResearchError.notFound }
-            return .result(try await gateway.call("plans/" + id))
+            return .result(try await gateway.call("plans/" + id, isAdmitted: isAdmitted))
         case "preview_itinerary_changes":
             guard let draft = task.draft, args["draftId"].string == draft.id, args["draftVersion"].int == draft.version else { throw TravelResearchError.versionConflict }
             let target = args["target"]
             if target["kind"].string == "existing" {
                 guard target["itineraryId"] == draft.baseItinerary?["id"], target["expectedVersion"] == draft.baseItinerary?["version"] else { throw TravelResearchError.notFound }
             } else if target["kind"].string != "new" { throw TravelResearchError.invalidArguments }
-            return .result(try await previewPlan(taskID: task.id, target: target))
+            return .result(try await previewPlan(taskID: task.id, target: target, isAdmitted: isAdmitted))
         case "list_calendar_events":
             guard args["provider"].string == "google", args["purpose"].string == "availability" else { return .problem("capability_unsupported", status: "blocked") }
             guard try await calendarConsent() else { return .problem("model_context_consent_required", status: "blocked") }
             // The existing product's explicit primary-calendar connection is the only supported target.
             guard args["calendarRefs"].isNull || args["calendarRefs"].array == [.string("primary")] else { throw TravelResearchError.invalidArguments }
-            let page = try await gateway.call("calendar/list", method: "POST", body: .object(["calendarRef": .string("primary"), "range": args["range"]]))
-            return .result(page, status: page["hasMore"] == TravelJSON.bool(true) ? "partial" : "ok", missing: page["coverage"]["missing"].array.map(\.string))
+            let availability = try await gateway.call("calendar/availability", method: "POST",
+                body: .object(["range": args["range"]]), isAdmitted: isAdmitted)
+            let revision = availability["grantRevision"].string
+            guard isAdmitted(), let workspace, workspace.scope == currentScope else { throw CancellationError() }
+            guard !revision.isEmpty, !availability["busy"].isNull, !availability["queriedRange"].isNull else { throw TravelResearchError.unavailable }
+            try workspace.update(task.id) { saved in
+                guard saved.calendarAvailabilityRevision == nil || saved.calendarAvailabilityRevision == revision else { throw TravelResearchError.scopeChanged }
+                saved.calendarAvailabilityRevision = revision
+            }
+            return .result(.object(["busy": availability["busy"], "queriedRange": availability["queriedRange"]]))
         case "preview_calendar_changes":
             guard args["provider"].string == "google", args["calendarRef"].string == "primary", try await calendarConsent() else { return .problem("permission_required", status: "blocked") }
             guard let draft = task.draft, args["source"]["kind"].string == "draft", args["source"]["id"].string == draft.id,
                   args["source"]["version"].int == draft.version else { throw TravelResearchError.versionConflict }
-            return .result(try await previewCalendar(taskID: task.id, items: args["items"]))
+            return .result(try await previewCalendar(taskID: task.id, items: args["items"], isAdmitted: isAdmitted))
         case "get_operation":
             guard task.operations[args["operationId"].string] != nil else { throw TravelResearchError.notFound }
             let cached = task.operations[args["operationId"].string] ?? .null
@@ -228,17 +280,30 @@ import MapKit
                 guard try await calendarConsent() else { return .problem("model_context_consent_required", status: "blocked") }
             }
             let path = cached["id"].string.isEmpty ? "proposals/" + cached["proposalId"].string + "/operation" : "operations/" + cached["id"].string
-            let operation = try await gateway.call(path)
+            let operation = try await gateway.call(path, isAdmitted: isAdmitted)
             if !operation["items"].array.isEmpty, (try? await calendarConsent()) != true { return .problem("model_context_consent_required", status: "blocked") }
             return .result(operation)
         default: return .problem("capability_unsupported", status: "blocked")
         }
     }
+    private func checkCalendarAvailability(taskID: UUID, workspace: TravelResearchWorkspace,
+                                           isAdmitted: @MainActor () -> Bool) async throws {
+        guard isAdmitted(), let task = workspace.task(taskID) else { throw CancellationError() }
+        guard task.usedCalendarContext == true else { return }
+        // The earlier answer may contain protected context after its tool
+        // journal was reset. Unversioned research needs a fresh calendar task.
+        guard let expected = task.calendarAvailabilityRevision else { throw TravelResearchError.scopeChanged }
+        let current = try await gateway.call("calendar/availability-revision", isAdmitted: isAdmitted)
+        guard current["grantRevision"].string == expected else { throw TravelResearchError.scopeChanged }
+    }
+
     private func calendarConsent() async throws -> Bool {
         let profile = try await TravelerHarnessClient().profile()
         return profile.ai_context_consent
     }
-    func previewPlan(taskID: UUID, target: TravelJSON = .object(["kind": .string("new")]), userEdit: Bool = false) async throws -> TravelJSON {
+    func previewPlan(taskID: UUID, target: TravelJSON = .object(["kind": .string("new")]), userEdit: Bool = false,
+                     isAdmitted: @MainActor () -> Bool = { true }) async throws -> TravelJSON {
+        guard isAdmitted() else { throw CancellationError() }
         guard let workspace, initializedScope == currentScope, let task = workspace.task(taskID), let draft = task.draft else { throw TravelResearchError.notFound }
         if !currentScope.isAccount { return try workspace.previewDevicePlan(taskID: taskID) }
         let resolvedTarget = draft.baseItinerary.map { TravelJSON.object(["kind": .string("existing"), "itineraryId": $0["id"], "expectedVersion": $0["version"]]) } ?? target
@@ -246,7 +311,8 @@ import MapKit
         var body: [String: TravelJSON] = ["plan": try .from(draft.plan), "contextRevision": .number(Double(task.contextRevision)), "draftVersion": .number(Double(draft.version)),
                                           "idempotencyKey": .string("preview-" + UUID().uuidString)]
         if resolvedTarget["kind"].string == "existing" { body["targetId"] = resolvedTarget["itineraryId"]; body["expectedVersion"] = resolvedTarget["expectedVersion"] }
-        let proposal = try await gateway.call(userEdit ? "plans/preview-user-edit" : "plans/preview", method: "POST", body: .object(body))
+        let proposal = try await gateway.call(userEdit ? "plans/preview-user-edit" : "plans/preview", method: "POST",
+            body: .object(body), isAdmitted: isAdmitted)
         guard currentScope == beforeScope, workspace.task(taskID)?.draft?.version == draft.version, workspace.task(taskID)?.contextRevision == task.contextRevision else { throw TravelResearchError.scopeChanged }
         try workspace.update(taskID) { $0.proposals[proposal["id"].string] = proposal }
         return proposal
@@ -263,13 +329,13 @@ import MapKit
         }
         return try await previewPlan(taskID: taskID, userEdit: workspace.task(taskID)?.userEditedDraft == true)
     }
-    func previewCalendar(taskID: UUID, items: TravelJSON) async throws -> TravelJSON {
+    func previewCalendar(taskID: UUID, items: TravelJSON, isAdmitted: @MainActor () -> Bool = { true }) async throws -> TravelJSON {
         guard let workspace, initializedScope == currentScope, let task = workspace.task(taskID), let draft = task.draft else { throw TravelResearchError.notFound }
         let scope = currentScope
         let body: TravelJSON = .object(["sourceKind": .string("draft"), "sourceId": .string(draft.id), "sourceVersion": .number(Double(draft.version)),
                                        "contextRevision": .number(Double(task.contextRevision)), "plan": try .from(draft.plan), "calendarRef": .string("primary"), "changes": items,
                                        "idempotencyKey": .string("calendar-preview-" + UUID().uuidString)])
-        let proposal = try await gateway.call("calendar/preview", method: "POST", body: body)
+        let proposal = try await gateway.call("calendar/preview", method: "POST", body: body, isAdmitted: isAdmitted)
         guard scope == currentScope, workspace.task(taskID)?.draft?.version == draft.version, workspace.task(taskID)?.contextRevision == task.contextRevision else { throw TravelResearchError.scopeChanged }
         try workspace.update(taskID) { $0.proposals[proposal["id"].string] = proposal }; return proposal
     }
@@ -394,7 +460,7 @@ import MapKit
         let scope = currentScope
         let result = try await gateway.call("google/start", method: "POST", body: .object(["calendarWrite": .bool(true)]))
         guard scope == currentScope, let url = URL(string: result["authorization_url"].string), url.scheme == "https", url.host == "accounts.google.com", url.user == nil, url.password == nil else { throw TravelResearchError.unavailable }
-        try await GoogleAccountAuthorization().authorize(url)
+        try await AccountBrowserAuthorization().authorize(url)
     }
     static func displayURL(_ raw: String) -> String {
         guard var c = URLComponents(string: raw) else { return "" }; c.user = nil; c.password = nil; c.query = nil; c.fragment = nil
@@ -402,7 +468,7 @@ import MapKit
         if c.host == "muse.ai" && c.path.hasPrefix("/s/") { c.path = "/s/" }
         return c.string ?? ""
     }
-    private func searchPlaces(_ args: TravelJSON, task: TravelResearchTask) async throws -> TravelJSON {
+    private func searchPlaces(_ args: TravelJSON, task: TravelResearchTask, isAdmitted: @MainActor () -> Bool) async throws -> TravelJSON {
         let query = args["query"].string
         guard !query.isEmpty, query.count <= 300 else { throw TravelResearchError.invalidArguments }
         let request = MKLocalSearch.Request(); request.naturalLanguageQuery = query; request.resultTypes = .pointOfInterest
@@ -419,10 +485,12 @@ import MapKit
                 request.region = MKCoordinateRegion(center: center, latitudinalMeters: 40_000, longitudinalMeters: 40_000)
             }
         }
+        guard isAdmitted() else { throw CancellationError() }
         let response = try await MKLocalSearch(request: request).start()
         try Task.checkCancellation()
         var places: [TravelPlace] = []
         for item in response.mapItems.prefix(min(10, max(1, args["limit"].isNull ? 5 : args["limit"].int))) {
+            guard isAdmitted() else { throw CancellationError() }
             let space = MapKitCoordinateSpace.shared
             try await space.prepare(near: item.placemark.coordinate, countryCode: item.placemark.isoCountryCode)
             guard let coordinate = space.canonicalSearchCoordinate(item.placemark.coordinate, countryCode: item.placemark.isoCountryCode), let name = item.name else { continue }
@@ -431,17 +499,21 @@ import MapKit
         }
         return .result(.object(["places": .array(try places.map { try .from($0) }), "provider": .string("apple_maps"), "interpretation": .string("Candidates require disambiguation; no safety, hours or availability assessment.")]), status: places.isEmpty ? "empty" : "ok")
     }
-    private func estimateRoute(_ args: TravelJSON, task: TravelResearchTask) async throws -> TravelJSON {
+    private func estimateRoute(_ args: TravelJSON, task: TravelResearchTask, isAdmitted: @MainActor () -> Bool) async throws -> TravelJSON {
         guard ["walk", "drive"].contains(args["mode"].string) else { return .problem("capability_unsupported", status: "blocked") }
         let stops = args["stops"].array
         guard (2...10).contains(stops.count), stops.allSatisfy({ task.places[$0["placeRef"].string] != nil }) else { throw TravelResearchError.notFound }
         var segments: [TravelJSON] = []
         for index in 1..<stops.count {
             try Task.checkCancellation()
+            guard isAdmitted() else { throw CancellationError() }
             let a = task.places[stops[index-1]["placeRef"].string]!, b = task.places[stops[index]["placeRef"].string]!
             let space = MapKitCoordinateSpace.shared
             let ac = CLLocationCoordinate2D(latitude: a.coordinates[1], longitude: a.coordinates[0]), bc = CLLocationCoordinate2D(latitude: b.coordinates[1], longitude: b.coordinates[0])
-            try await space.prepare(near: ac); try await space.prepare(near: bc)
+            try await space.prepare(near: ac)
+            guard isAdmitted() else { throw CancellationError() }
+            try await space.prepare(near: bc)
+            guard isAdmitted() else { throw CancellationError() }
             guard let from = space.searchCoordinate(ac), let to = space.searchCoordinate(bc) else { continue }
             let request = MKDirections.Request(); request.source = MKMapItem(placemark: MKPlacemark(coordinate: from)); request.destination = MKMapItem(placemark: MKPlacemark(coordinate: to))
             request.transportType = args["mode"].string == "walk" ? .walking : .automobile

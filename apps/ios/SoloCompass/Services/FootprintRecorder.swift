@@ -1,3 +1,4 @@
+import CoreFoundation
 import CoreLocation
 import CryptoKit
 import Observation
@@ -89,6 +90,18 @@ struct FootprintEntry: Codable, Identifiable, Equatable, Sendable {
     static func startsNewSegment(elapsed: TimeInterval, distance: CLLocationDistance) -> Bool {
         elapsed > 10 * 60 || (elapsed > 0 && distance / elapsed > 175)
     }
+    func distance(to other: FootprintEntry) -> CLLocationDistance? {
+        guard let start = coordinate, let finish = other.coordinate else { return nil }
+        let from = CLLocation(latitude: start.latitude, longitude: start.longitude)
+        let to = CLLocation(latitude: finish.latitude, longitude: finish.longitude)
+        return from.distance(from: to)
+    }
+
+    func breaksRoute(from previous: FootprintEntry) -> Bool {
+        guard segment == previous.segment, let distance = distance(to: previous) else { return true }
+        return Self.startsNewSegment(elapsed: date.timeIntervalSince(previous.date), distance: distance)
+    }
+
     var date: Date { Date(timeIntervalSince1970: Double(at) / 1000) }
     var coordinate: CLLocationCoordinate2D? {
         guard let latitude, let longitude, latitude.isFinite, longitude.isFinite else { return nil }
@@ -279,6 +292,9 @@ final class FootprintDisk {
                 CREATE TABLE IF NOT EXISTS journal_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS remote_entries(id TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS rejected_uploads(id TEXT PRIMARY KEY,version INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS postcard_private_stops(
+                    id TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL,
+                    sealed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(id,sealed));
                 \(Self.entriesSchema)
                 """, nil, nil, nil) == SQLITE_OK else { throw CocoaError(.fileWriteUnknown) }
         } catch {
@@ -380,6 +396,66 @@ final class FootprintDisk {
         guard sqlite3_step(query) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
     }
 
+    // Privacy settings live alongside the device journal, outside entries and its upload queue.
+    func setPostcardProtection(_ protected: Bool, for id: UUID) throws {
+        try transaction {
+            if protected {
+                guard let coordinate = try visit(id: id)?.coordinate else { throw CocoaError(.fileReadUnknown) }
+                let query = try prepare("INSERT OR IGNORE INTO postcard_private_stops(id,latitude,longitude) VALUES(?,?,?)")
+                defer { sqlite3_finalize(query) }
+                sqlite3_bind_text(query, 1, id.uuidString, -1, transient)
+                sqlite3_bind_double(query, 2, coordinate.latitude)
+                sqlite3_bind_double(query, 3, coordinate.longitude)
+                guard sqlite3_step(query) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
+            } else {
+                let query = try prepare("DELETE FROM postcard_private_stops WHERE id=? AND sealed=0")
+                defer { sqlite3_finalize(query) }
+                sqlite3_bind_text(query, 1, id.uuidString, -1, transient)
+                guard sqlite3_step(query) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
+            }
+        }
+    }
+
+    func postcardPrivacy() throws -> FootprintPostcardPrivacy {
+        let query = try prepare("""
+            SELECT protection.id, protection.latitude, protection.longitude, entries.body
+            FROM postcard_private_stops AS protection
+            LEFT JOIN entries ON entries.id=protection.id AND entries.kind='visit' AND entries.deleted=0
+            WHERE protection.sealed=0 ORDER BY protection.id
+            """)
+        defer { sqlite3_finalize(query) }
+        let decoder = JSONDecoder()
+        var places: [FootprintPostcardPrivacy.Place] = []
+        while true {
+            switch sqlite3_step(query) {
+            case SQLITE_DONE: return FootprintPostcardPrivacy(places: places)
+            case SQLITE_ROW:
+                guard let rawID = sqlite3_column_text(query, 0), let id = UUID(uuidString: String(cString: rawID)),
+                      sqlite3_column_type(query, 1) == SQLITE_FLOAT,
+                      sqlite3_column_type(query, 2) == SQLITE_FLOAT else { throw CocoaError(.fileReadCorruptFile) }
+                let stored = CLLocationCoordinate2D(latitude: sqlite3_column_double(query, 1),
+                                                    longitude: sqlite3_column_double(query, 2))
+                guard let place = FootprintPostcardPrivacy.Place(id: id, coordinate: stored) else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                places.append(place)
+                if let bytes = sqlite3_column_blob(query, 3) {
+                    let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(query, 3)))
+                    let entry = try decoder.decode(FootprintEntry.self, from: data)
+                    guard entry.id == id, entry.kind == .visit else { throw CocoaError(.fileReadCorruptFile) }
+                    if let current = entry.coordinate,
+                       let updated = FootprintPostcardPrivacy.Place(id: id, coordinate: current), updated != place {
+                        // Keep the original area even if the visit's coordinate was refined.
+                        places.append(updated)
+                    }
+                } else if sqlite3_column_type(query, 3) != SQLITE_NULL {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+            default: throw CocoaError(.fileReadUnknown)
+            }
+        }
+    }
+
     func hasEntries() throws -> Bool {
         let query = try prepare("SELECT 1 FROM entries WHERE deleted=0 LIMIT 1")
         defer { sqlite3_finalize(query) }
@@ -413,6 +489,7 @@ final class FootprintDisk {
             guard mayClaim else { return }
             try exec("""
                 ALTER TABLE entries RENAME TO guest_archive;
+                UPDATE postcard_private_stops SET sealed=1;
                 DROP INDEX entries_date;
                 DROP INDEX entries_pending;
                 DROP INDEX entries_kind;
@@ -440,7 +517,9 @@ final class FootprintDisk {
                         )
                         ON CONFLICT(id) DO UPDATE SET at=excluded.at,version=excluded.version,pending=1,
                             deleted=excluded.deleted,body=excluded.body
-                        WHERE entries.kind=excluded.kind AND excluded.version>entries.version
+                        WHERE entries.kind=excluded.kind AND excluded.version>entries.version;
+                        INSERT OR IGNORE INTO postcard_private_stops(id,latitude,longitude)
+                        SELECT id,latitude,longitude FROM guest_journal.postcard_private_stops WHERE sealed=1;
                         """)
                     try setMetadata("guest_imported", value: "1")
                 }
@@ -450,7 +529,12 @@ final class FootprintDisk {
                 throw error
             }
         }
-        try guest.exec("DROP TABLE IF EXISTS guest_archive")
+        try guest.transaction {
+            try guest.exec("""
+                DROP TABLE IF EXISTS guest_archive;
+                DELETE FROM postcard_private_stops WHERE sealed=1;
+                """)
+        }
     }
 
     private func attachGuest(at url: URL) throws {
@@ -575,25 +659,60 @@ final class FootprintDisk {
             ? "CASE WHEN kind = 'photo' THEN json_remove(CAST(body AS TEXT), '$.preview') ELSE body END"
             : "body"
         let kinds = includePhotos ? "" : " AND kind IN ('point', 'visit')"
-        let dates = range == nil ? "" : " AND at >= ? AND at < ?"
+        let entries = "SELECT \(projection), at, id FROM entries WHERE deleted=0\(kinds)"
+        let query: String
+        if range != nil {
+            query = """
+                \(entries) AND at >= ?1 AND at < ?2
+                UNION ALL
+                SELECT body, at, id FROM entries
+                WHERE deleted=0 AND kind='visit' AND at < ?1
+                    AND json_extract(CAST(body AS TEXT), '$.end') > ?1
+                ORDER BY at, id
+                """
+        } else {
+            query = entries + " ORDER BY at, id"
+        }
         return try reading(at: url) { handle in
-            try read(handle, "SELECT \(projection) FROM entries WHERE deleted=0\(kinds)\(dates) ORDER BY at, id") {
+            try read(handle, query) { statement in
                 if let range {
-                    sqlite3_bind_int64($0, 1, range.lowerBound)
-                    sqlite3_bind_int64($0, 2, range.upperBound)
+                    sqlite3_bind_int64(statement, 1, range.lowerBound)
+                    sqlite3_bind_int64(statement, 2, range.upperBound)
                 }
             }
         }
     }
 
-    nonisolated static func companionVisits(at url: URL, in range: Range<Int64>) throws -> [FootprintEntry] {
+    nonisolated static func reviewEntries(at url: URL, window: FootprintReview.Window) throws -> [FootprintEntry] {
         try reading(at: url) { handle in
             try read(handle, """
-                SELECT body FROM entries WHERE kind='visit' AND deleted=0 AND at<?
-                AND json_extract(CAST(body AS TEXT), '$.end')>MAX(at,?) ORDER BY at,id
+                SELECT body FROM entries WHERE deleted=0 AND at<=? AND (
+                    (kind='point' AND at>=?) OR
+                    (kind='visit' AND (at>=? OR json_extract(CAST(body AS TEXT), '$.end')>?))
+                ) ORDER BY at,id
+                """) { statement in
+                sqlite3_bind_int64(statement, 1, FootprintEntry.timestamp(window.now))
+                let previousDay = window.calendar.date(byAdding: .day, value: -3, to: window.now) ?? window.dayBefore
+                let pointStart = window.calendar.startOfDay(for: previousDay)
+                sqlite3_bind_int64(statement, 2, FootprintEntry.timestamp(pointStart))
+                sqlite3_bind_int64(statement, 3, FootprintEntry.timestamp(window.recentStart))
+                sqlite3_bind_int64(statement, 4, FootprintEntry.timestamp(window.recentStart))
+            }
+        }
+    }
+
+    nonisolated static func companionVisits(at url: URL, in range: Range<Int64>,
+                                           includeOpen: Bool = false) throws -> [FootprintEntry] {
+        try reading(at: url) { handle in
+            try read(handle, """
+                SELECT body FROM entries WHERE kind='visit' AND deleted=0 AND at<?1
+                AND (json_extract(CAST(body AS TEXT), '$.end')>MAX(at,?2)
+                    OR (?3=1 AND at>=?2 AND json_extract(CAST(body AS TEXT), '$.end') IS NULL))
+                ORDER BY at,id
                 """) { statement in
                 sqlite3_bind_int64(statement, 1, range.upperBound)
                 sqlite3_bind_int64(statement, 2, range.lowerBound)
+                sqlite3_bind_int(statement, 3, includeOpen ? 1 : 0)
             }
         }
     }
@@ -806,12 +925,17 @@ enum FootprintSyncIndicator {
     case syncing, synced, waitingForNetwork, retrying, paused, needsLogin, partial
 }
 
-struct FootprintJournalIdentity: Equatable {
+struct FootprintJournalIdentity: Equatable, Sendable {
     let scope: String
     let generation: UInt64
 }
 
-struct CompanionVisitEvidenceScope: Equatable {
+struct FootprintJournalSnapshot: Equatable {
+    let journal: FootprintJournalIdentity
+    let accessRevision: UInt64
+}
+
+struct CompanionVisitEvidenceScope: Equatable, Sendable {
     let journal: FootprintJournalIdentity
     let accessRevision: UInt64
 }
@@ -853,6 +977,11 @@ final class FootprintRecorder: NSObject {
     private(set) var hasStarted = false
     private(set) var favoritesEnabled = false
     private(set) var cloudEnabled = false
+    private(set) var automaticallyReadsCloud = false
+    private var canReadCloud: Bool { cloudEnabled || automaticallyReadsCloud }
+    private var cloudReadDue: Bool {
+        foreground && (nextCloudRead.map { $0 <= Date() } ?? true)
+    }
     private(set) var authorization = CLAuthorizationStatus.notDetermined
     private(set) var photosAuthorization = PHAuthorizationStatus.notDetermined
     private(set) var isSyncing = false
@@ -877,6 +1006,7 @@ final class FootprintRecorder: NSObject {
     private let account = EmailAccountService.shared
     private let transport = AccountHTTP.transport()
     private var disk: FootprintDisk?
+    private var postcardPrivacySnapshot: FootprintPostcardPrivacy?
     private var scope = ""
     private var photoIdentityScope: String?
     private var nextCloudRead: Date?
@@ -886,6 +1016,8 @@ final class FootprintRecorder: NSObject {
     private var boundOwner: String?
     private var foreground = false
     private var companionVisitAccessRevision: UInt64 = 0
+    private(set) var reviewAccessRevision: UInt64 = 0
+    private(set) var photoAccessRevision: UInt64 = 0
     private var isRunning = false
     private var monitoringBackground = false
     private var retryAfter: Date?
@@ -902,7 +1034,7 @@ final class FootprintRecorder: NSObject {
     private var needsPhotoRescan = false
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
 
-    private var pref: String { "footprints.v1." + scope }
+    private var pref: String { Self.preferencePrefix(for: scope) }
     private var backgroundTrackSinceKey: String { pref + ".background-track-since" }
     var accountID: String? { account.identity?.userID }
     var hasAccount: Bool { accountID != nil }
@@ -914,10 +1046,10 @@ final class FootprintRecorder: NSObject {
     var syncIndicator: FootprintSyncIndicator? {
         guard hasAccount, accountID == boundOwner else { return nil }
         if needsLogin { return .needsLogin }
-        if !cloudEnabled { return .paused }
+        if !canReadCloud { return .paused }
         if !NetworkMonitor.shared.isConnected { return .waitingForNetwork }
         if isSyncing || (!preparedJournal && guestImport != nil) { return .syncing }
-        if storageFailed || hasUnclaimedHistory || hasRejectedUploads { return .partial }
+        if storageFailed || (cloudEnabled && (hasUnclaimedHistory || hasRejectedUploads)) { return .partial }
         if syncFailed { return confirmedCloudRoundTrip ? .partial : .retrying }
         return confirmedCloudRoundTrip ? .synced : .syncing
     }
@@ -931,6 +1063,8 @@ final class FootprintRecorder: NSObject {
     private static func scopeKey(_ owner: String) -> String {
         SHA256.hash(data: Data(owner.utf8)).map { String(format: "%02x", $0) }.joined()
     }
+
+    private static func preferencePrefix(for scope: String) -> String { "footprints.v1." + scope }
 
     private static let guestScope = scopeKey("device")
 
@@ -1008,7 +1142,8 @@ final class FootprintRecorder: NSObject {
         self.foreground = foreground
         let owner = accountID
         let key = owner.map(Self.scopeKey) ?? Self.guestScope
-        if key != scope {
+        let scopeChanged = key != scope
+        if scopeChanged {
             stop()
             cancelSync()
             cancelPhotoScan()
@@ -1020,7 +1155,6 @@ final class FootprintRecorder: NSObject {
             favoritesEnabled = false
             hasUnownedPendingFootprints = false
             hasUnclaimedHistory = false
-            cloudEnabled = owner != nil && UserDefaults.standard.bool(forKey: pref + ".cloud")
             scopeNeedsSetup = false
             lastSync = nil
             lastUpload = nil
@@ -1030,12 +1164,14 @@ final class FootprintRecorder: NSObject {
             preparedJournal = false
             nextCloudRead = nil
             disk = nil
+            postcardPrivacySnapshot = nil
             storageFailed = false
             revision += 1
         }
-        if boundGeneration != account.identityGeneration {
+        if scopeChanged || boundGeneration != account.identityGeneration {
             cancelSync()
             boundGeneration = account.identityGeneration
+            loadCloudPreference()
             needsLogin = false
             confirmedCloudRoundTrip = false
             syncFailed = false
@@ -1092,10 +1228,40 @@ final class FootprintRecorder: NSObject {
         cancelPhotoScan()
     }
 
+    // A fresh Mac can read its account journal without opting local recordings into upload.
+    private func loadCloudPreference() {
+        let defaults = UserDefaults.standard
+        let preference = defaults.object(forKey: pref + ".cloud") as? Bool
+        cloudEnabled = hasAccount && preference == true
+        let readPreference = defaults.object(forKey: pref + ".cloudRead") as? Bool
+        automaticallyReadsCloud = hasAccount && !cloudEnabled && ProcessInfo.processInfo.isMac
+            && (readPreference ?? (preference == nil))
+    }
+
+    func setCloudReading(_ enabled: Bool) {
+        guard isAccountReady, !cloudEnabled, ProcessInfo.processInfo.isMac else { return }
+        UserDefaults.standard.set(enabled, forKey: pref + ".cloudRead")
+        loadCloudPreference()
+        if enabled {
+            syncNow()
+        } else {
+            cancelSync()
+        }
+    }
+
+    static func saveSignInCloudPreference(_ enabled: Bool, owner: String,
+                                          applicationID: CFString = kCFPreferencesCurrentApplication) throws {
+        let key = preferencePrefix(for: scopeKey(owner)) + ".cloud"
+        CFPreferencesSetAppValue(key as CFString, enabled ? kCFBooleanTrue : kCFBooleanFalse, applicationID)
+        guard CFPreferencesAppSynchronize(applicationID) else { throw EmailAccountService.Failure.storage }
+    }
+
     func setCloud(_ enabled: Bool) {
         guard accountID == boundOwner, !scope.isEmpty else { return }
         cloudEnabled = enabled && hasAccount
+        automaticallyReadsCloud = false
         UserDefaults.standard.set(cloudEnabled, forKey: pref + ".cloud")
+        if !cloudEnabled { UserDefaults.standard.set(false, forKey: pref + ".cloudRead") }
         retryAfter = nil
         if cloudEnabled {
             syncNow()
@@ -1128,10 +1294,38 @@ final class FootprintRecorder: NSObject {
         return FootprintJournalIdentity(scope: scope, generation: boundGeneration)
     }
 
+    var journalSnapshot: FootprintJournalSnapshot? {
+        guard let journalIdentity, !isClearingRoutes else { return nil }
+        return FootprintJournalSnapshot(journal: journalIdentity, accessRevision: reviewAccessRevision)
+    }
+
+    func postcardPrivacy(for journal: FootprintJournalIdentity) -> FootprintPostcardPrivacy? {
+        guard journalIdentity == journal, !isClearingRoutes else { return nil }
+        return postcardPrivacySnapshot
+    }
+
+    func reloadPostcardPrivacy(for journal: FootprintJournalIdentity) -> FootprintPostcardPrivacy? {
+        guard journalIdentity == journal, !isClearingRoutes, let disk else { return nil }
+        postcardPrivacySnapshot = try? disk.postcardPrivacy()
+        return postcardPrivacySnapshot
+    }
+
+    func setPostcardProtection(_ protected: Bool, for entry: FootprintEntry,
+                               journal: FootprintJournalIdentity) -> Bool {
+        guard journalIdentity == journal, !isClearingRoutes, let disk, entry.kind == .visit else { return false }
+        let succeeded = (try? disk.setPostcardProtection(protected, for: entry.id)) != nil
+        return reloadPostcardPrivacy(for: journal) != nil && succeeded
+    }
+
     var companionVisitEvidenceScope: CompanionVisitEvidenceScope? {
         guard foreground, isEnabled, !isClearingRoutes, let journalIdentity,
               authorization == .authorizedAlways || authorization == .authorizedWhenInUse else { return nil }
         return CompanionVisitEvidenceScope(journal: journalIdentity, accessRevision: companionVisitAccessRevision)
+    }
+
+    var savedVisitEvidenceScope: CompanionVisitEvidenceScope? {
+        guard !isClearingRoutes, let journalIdentity else { return nil }
+        return CompanionVisitEvidenceScope(journal: journalIdentity, accessRevision: reviewAccessRevision)
     }
 
     var canClearDownloadedCopies: Bool { hasAccount && journalIdentity != nil && !isSyncing && !isClearingRoutes }
@@ -1179,6 +1373,7 @@ final class FootprintRecorder: NSObject {
 
     private func routesDidClear() {
         companionVisitAccessRevision &+= 1
+        reviewAccessRevision &+= 1
         segment = UUID()
         lastPoint = nil
         revision += 1
@@ -1191,6 +1386,7 @@ final class FootprintRecorder: NSObject {
         let removed = try disk.clearDownloadedCopies()
         if removed > 0 {
             companionVisitAccessRevision &+= 1
+            reviewAccessRevision &+= 1
             nextCloudRead = Date().addingTimeInterval(60)
             revision += 1
         }
@@ -1216,12 +1412,32 @@ final class FootprintRecorder: NSObject {
         } ?? FootprintMapDay()
     }
 
+    func reviewHistory(now: Date, calendar: Calendar) async throws -> FootprintReview {
+        let window = FootprintReview.Window(now: now, calendar: calendar)
+        return try await readHistory { url in
+            let entries = try FootprintDisk.reviewEntries(at: url, window: window)
+            return FootprintReview(entries: entries, now: now, calendar: calendar)
+        } ?? FootprintReview(entries: [], now: now, calendar: calendar)
+    }
+
     func companionVisitHistory(on day: DateInterval) async throws -> [FootprintEntry]? {
-        guard let expectedScope = companionVisitEvidenceScope, day.duration > 0 else { return nil }
-        let window = FootprintEntry.timestamp(day.start)..<FootprintEntry.timestamp(day.end)
-        let visits = try await readHistory { try FootprintDisk.companionVisits(at: $0, in: window) }
+        guard let expectedScope = companionVisitEvidenceScope else { return nil }
+        let visits = try await readSavedVisits(on: day)
         guard companionVisitEvidenceScope == expectedScope else { throw CancellationError() }
         return visits
+    }
+
+    func savedVisitHistory(on day: DateInterval) async throws -> [FootprintEntry]? {
+        guard let expectedScope = savedVisitEvidenceScope else { return nil }
+        let visits = try await readSavedVisits(on: day, includeOpen: true)
+        guard savedVisitEvidenceScope == expectedScope else { throw CancellationError() }
+        return visits
+    }
+
+    private func readSavedVisits(on day: DateInterval, includeOpen: Bool = false) async throws -> [FootprintEntry]? {
+        guard day.duration > 0 else { return nil }
+        let window = FootprintEntry.timestamp(day.start)..<FootprintEntry.timestamp(day.end)
+        return try await readHistory { try FootprintDisk.companionVisits(at: $0, in: window, includeOpen: includeOpen) }
     }
 
     func photoPreview(for entry: FootprintEntry) async -> Data? {
@@ -1286,11 +1502,12 @@ final class FootprintRecorder: NSObject {
             hasStarted = defaults.bool(forKey: pref + ".started")
             isEnabled = defaults.bool(forKey: pref + ".enabled")
             favoritesEnabled = defaults.bool(forKey: pref + ".favorites")
-            cloudEnabled = hasAccount && defaults.bool(forKey: pref + ".cloud")
+            loadCloudPreference()
             scopeNeedsSetup = !hasAccount && !defaults.bool(forKey: pref + ".setup")
             lastSync = defaults.object(forKey: pref + ".sync") as? Date
             lastUpload = defaults.object(forKey: pref + ".upload") as? Date
             hasRejectedUploads = try disk?.hasRejectedUploads() ?? false
+            postcardPrivacySnapshot = try? disk?.postcardPrivacy()
             storageFailed = false
             preparedJournal = true
         } catch {
@@ -1397,6 +1614,9 @@ final class FootprintRecorder: NSObject {
         guard let disk else { return false }
         do {
             guard try disk.save(entry) else { return false }
+            if entry.kind == .visit, postcardPrivacySnapshot?.protects(entry.id) == true {
+                postcardPrivacySnapshot = try? disk.postcardPrivacy()
+            }
             revision += 1
             if !hasAccount, !hasUnownedPendingFootprints, try disk.metadata("guest_owner") == nil {
                 hasUnownedPendingFootprints = !disk.hasPriorAccountJournal
@@ -1593,6 +1813,7 @@ final class FootprintRecorder: NSObject {
         guard !entries.isEmpty else { return true }
         do {
             try disk.savePhotos(entries)
+            photoAccessRevision &+= 1
             revision += 1
             if !hasAccount, !hasUnownedPendingFootprints, try disk.metadata("guest_owner") == nil {
                 hasUnownedPendingFootprints = !disk.hasPriorAccountJournal && entries.contains { $0.deleted != true }
@@ -1729,12 +1950,16 @@ final class FootprintRecorder: NSObject {
     }
 
     private func sync() {
-        guard cloudEnabled, !isClearingRoutes, !needsLogin, NetworkMonitor.shared.isConnected, syncing == nil,
-              let disk, hasAccount, accountID == boundOwner else { return }
-        let canRead = foreground && (nextCloudRead.map { $0 <= Date() } ?? true)
+        guard canReadCloud, !isClearingRoutes, !needsLogin, NetworkMonitor.shared.isConnected, syncing == nil,
+              let disk, isAccountReady else { return }
         do {
-            hasRejectedUploads = try disk.hasRejectedUploads()
-            if !canRead, try disk.outbox().isEmpty { return }
+            if cloudEnabled { hasRejectedUploads = try disk.hasRejectedUploads() }
+            if !cloudReadDue {
+                guard cloudEnabled, try !disk.outbox().isEmpty else {
+                    if let nextCloudRead { scheduleRetry(at: nextCloudRead) }
+                    return
+                }
+            }
         } catch {
             storageFailed = true
             return
@@ -1761,13 +1986,16 @@ final class FootprintRecorder: NSObject {
                     self.syncing = nil
                     self.endBackgroundTime()
                     self.isSyncing = false
+                    if self.canReadCloud, !self.needsLogin, self.foreground {
+                        self.scheduleRetry(at: self.retryAfter ?? self.nextCloudRead ?? Date())
+                    }
                 }
             }
             do {
                 var attemptedDownload = false
-                if canRead { await self.publishDayReceipt(disk, syncID: id, pendingOnly: true) }
-                while !Task.isCancelled, self.syncID == id, self.cloudEnabled {
-                    let batch = try disk.outbox()
+                if self.cloudReadDue && self.cloudEnabled { await self.publishDayReceipt(disk, syncID: id, pendingOnly: true) }
+                while !Task.isCancelled, self.syncID == id, self.canReadCloud {
+                    let batch = self.cloudEnabled ? try disk.outbox() : []
                     if !batch.isEmpty {
                         try await FootprintBatchUpload.send(batch, upload: { part in
                             let response = try await self.upload(part)
@@ -1781,17 +2009,19 @@ final class FootprintRecorder: NSObject {
                             try disk.rejectUpload(entry)
                             self.hasRejectedUploads = try disk.hasRejectedUploads()
                         })
-                    } else if canRead, !attemptedDownload {
+                    } else if self.cloudReadDue, !attemptedDownload {
                         attemptedDownload = true
                         try await self.restoreCloud(disk, syncID: id)
-                        self.nextCloudRead = Date().addingTimeInterval(60)
+                        self.nextCloudRead = Date().addingTimeInterval(30)
                     } else {
                         break
                     }
                 }
                 try self.checkSync(id)
-                self.hasRejectedUploads = try disk.hasRejectedUploads()
-                if attemptedDownload { await self.publishDayReceipt(disk, syncID: id, pendingOnly: false) }
+                if self.cloudEnabled {
+                    self.hasRejectedUploads = try disk.hasRejectedUploads()
+                    if attemptedDownload { await self.publishDayReceipt(disk, syncID: id, pendingOnly: false) }
+                }
             } catch is CancellationError {
                 return
             } catch {
@@ -1872,7 +2102,7 @@ final class FootprintRecorder: NSObject {
 
     private func checkSync(_ id: UUID) throws {
         try Task.checkCancellation()
-        guard syncID == id, cloudEnabled, isAccountReady else { throw CancellationError() }
+        guard syncID == id, canReadCloud, isAccountReady else { throw CancellationError() }
     }
 
     private struct CloudPage: Decodable {
@@ -1898,6 +2128,10 @@ final class FootprintRecorder: NSObject {
                 routesDidClear()
             }
             if !page.records.isEmpty {
+                if page.records.contains(where: { $0.kind == .photo }) { photoAccessRevision &+= 1 }
+                if page.records.contains(where: { postcardPrivacySnapshot?.protects($0.id) == true }) {
+                    postcardPrivacySnapshot = try? disk.postcardPrivacy()
+                }
                 let defaults = UserDefaults.standard
                 if !hasStarted {
                     hasStarted = true
@@ -1997,5 +2231,15 @@ extension FootprintRecorder: PHPhotoLibraryChangeObserver {
             if self.scanning == nil { self.scanFavorites() }
             else { self.needsPhotoRescan = true }
         }
+    }
+}
+
+extension ProcessInfo {
+    var isMac: Bool {
+        #if targetEnvironment(macCatalyst)
+        true
+        #else
+        isiOSAppOnMac
+        #endif
     }
 }

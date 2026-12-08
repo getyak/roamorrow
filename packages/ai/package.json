@@ -14,12 +14,12 @@
     "@solo-compass/core": "workspace:*",
     "@solo-compass/sources-core": "workspace:*",
     "fast-levenshtein": "^3.0.0",
-    "openai": "^7.56.0",
-    "posthog-node": "^5.71.0"
+    "openai": "^7.65.0",
+    "posthog-node": "^6.2.0"
   },
   "devDependencies": {
     "@types/fast-levenshtein": "^0.0.4",
     "typescript": "5.9.3",
-    "vitest": "5.1.0"
+    "vitest": "5.1.2"
   }
 }

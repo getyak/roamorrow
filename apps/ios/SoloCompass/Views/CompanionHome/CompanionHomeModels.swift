@@ -24,6 +24,8 @@ struct CompanionHomeEntry: Identifiable, Codable, Equatable, Sendable {
     var createdAt: Date = Date()
     var status: Status = .queued
     var sourceTitles: [String] = []
+    /// Saved visit details are displayed only in the live device transcript.
+    var containsPrivateFootprints: Bool? = nil
     var researchReference: TravelResearchReference? = nil
     var placeID: String?
     /// Frozen candidate identities returned for this reply, separate from map browsing.
@@ -31,6 +33,7 @@ struct CompanionHomeEntry: Identifiable, Codable, Equatable, Sendable {
     var requestsSearchArea: Bool? = nil
     var locationProblem: CompanionLocationProblem? = nil
     var nearbyRouteCard: CompanionNearbyCardState? = nil
+    var nearbyRequest: CompanionNearbySearch.Request? = nil
     /// Only the user's intent is saved. The foreground fix belongs to the running turn.
     var usesCurrentLocation: Bool? = nil
     /// One explicit user-selected question scope, persisted on this user entry.
@@ -44,6 +47,15 @@ struct CompanionHomeEntry: Identifiable, Codable, Equatable, Sendable {
     var replyToID: UUID?
     /// Captured when this user input is accepted; retries never reacquire forgotten memory authority.
     var memoryEpoch: UUID? = nil
+
+    var redactingPrivateFootprints: Self {
+        guard containsPrivateFootprints == true else { return self }
+        var entry = self
+        entry.text = NSLocalizedString("companion.footprints.localReply",
+            value: "Open Footprints to review the saved stops on this device.",
+            comment: "Placeholder for a private reply in saved or exported chat history")
+        return entry
+    }
 }
 
 struct CompanionHomePerson: Identifiable, Codable, Hashable, Sendable {
@@ -75,6 +87,9 @@ struct CompanionHomeCommitment: Identifiable, Codable, Equatable, Sendable {
     var status: Status = .active
     var updatedAt: Date = Date()
     var dueAt: Date?
+    /// Only explicit reminder requests opt in. Legacy due dates are ordinary follow-ups.
+    var reminderEnabled: Bool? = nil
+    var reminderOffsetSeconds: Int? = nil
     /// Retried turns can recognize their own previously persisted create operation.
     var originEntryID: UUID?
 }
@@ -87,6 +102,7 @@ struct CompanionHomeFollowUpRequest: Sendable {
     var title: String?
     var note: String?
     var dueAt: Date?
+    var dueOffsetSeconds: Int?
     var hasDueAt = false
 
     init(argumentsJSON: String) throws {
@@ -117,6 +133,16 @@ struct CompanionHomeFollowUpRequest: Sendable {
             formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
             guard let date = formatter.date(from: raw) ?? ISO8601DateFormatter().date(from: raw) else { throw Invalid.arguments }
             dueAt = date
+            if raw.hasSuffix("Z") {
+                dueOffsetSeconds = 0
+            } else if let offset = raw.range(of: #"[+-][0-9]{2}:?[0-9]{2}$"#, options: .regularExpression) {
+                let suffix = raw[offset]
+                let digits = suffix.dropFirst().filter(\.isNumber)
+                if let hour = Int(digits.prefix(2)), let minute = Int(digits.suffix(2)), minute < 60 {
+                    let seconds = (hour * 60 + minute) * 60 * (suffix.first == "-" ? -1 : 1)
+                    if TimeZone(secondsFromGMT: seconds) != nil { dueOffsetSeconds = seconds }
+                }
+            }
         }
         guard action != .create || (title != nil && id == nil),
               action == .create || id != nil else { throw Invalid.arguments }
@@ -127,10 +153,16 @@ struct CompanionHomeFollowUpRequest: Sendable {
     }
 }
 
+enum CompanionReminderStatus: String, Codable, Sendable {
+    case scheduled, removed, permissionRequired, unavailable, superseded
+}
+
 struct CompanionHomeFollowUpResult: Codable, Sendable {
     var success: Bool
     var commitment: CompanionHomeCommitment?
     var error: String?
+    var notificationStatus: CompanionReminderStatus? = nil
+    var reminderLocalTime: String? = nil
 }
 
 /// Compatibility names keep existing snapshots and UI callers on the common runtime contract.

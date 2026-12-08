@@ -1,7 +1,7 @@
 import SwiftUI
 import AuthenticationServices
 
-/// Email sign-in and account settings. Optional sources stay in account settings.
+/// Account sign-in and settings. Optional sources stay in account settings.
 @MainActor
 struct AccountSetupView: View {
     @Environment(\.dismiss) private var dismiss
@@ -9,13 +9,17 @@ struct AccountSetupView: View {
     let reauthenticate: Bool
     let onComplete: () -> Void
     @State private var account = EmailAccountService.shared
-    @State private var authorization = GoogleAccountAuthorization()
+    @State private var authorization = AccountBrowserAuthorization()
+    @State private var nativeAppleAuthorization = AccountNativeAppleAuthorization()
+    @State private var nativeAppleAvailable = false
     @State private var stage: Stage = .email
     @State private var email = ""
     @State private var password = ""
     @State private var code = ""
-    @State private var usesPassword = false
+    @State private var usesPassword = Secrets.usesFirstPartyAccountAuth
+    @State private var enableFootprintSync = false
     @State private var capabilities: TravelerHarnessClient.Capabilities?
+    @State private var chatRunsGeneration: UInt64?
     @State private var profile: TravelerHarnessClient.Profile?
     @State private var displayName = ""
     @State private var homeCity = ""
@@ -38,7 +42,7 @@ struct AccountSetupView: View {
 
     init(isSettings: Bool = false, reauthenticate: Bool = false, onComplete: @escaping () -> Void = {}) {
         self.isSettings = isSettings
-        self.reauthenticate = reauthenticate
+        self.reauthenticate = reauthenticate || EmailAccountService.shared.needsFirstPartyReauthentication
         self.onComplete = onComplete
     }
 
@@ -53,7 +57,12 @@ struct AccountSetupView: View {
         .confirmationDialog(accountText("account.delete.title"), isPresented: $confirmAccountDeletion, titleVisibility: .visible) {
             Button(accountText("account.delete.submit"), role: .destructive) {
                 run {
+                    let owner = account.identity
                     try await client.requestAccountDeletion()
+                    if let owner {
+                        AccountSourceChatSession.clearPending(for: owner)
+                        if let uuid = UUID(uuidString: owner.userID) { DeviceAgentMemoryStore.shared.discardDeletedAccount(uuid) }
+                    }
                     deletionRequested = true
                 }
             }
@@ -106,6 +115,9 @@ struct AccountSetupView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }.padding(.top, 28)
 
+                if account.codeSentTo == nil && !reauthenticate { footprintSignInContext }
+                if showsSocialSignIn { socialSignIn }
+
                 VStack(alignment: .leading, spacing: 12) {
                     emailFields
                     noticeLine
@@ -113,16 +125,7 @@ struct AccountSetupView: View {
                     if account.codeSentTo != nil { codeActions }
                 }
 
-                if account.codeSentTo == nil {
-                    if !reauthenticate && FootprintRecorder.shared.hasUnownedPendingFootprints {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Divider()
-                            Label(accountText("account.footprintDisclosure"), systemImage: "icloud.and.arrow.up")
-                                .font(.footnote)
-                                .foregroundStyle(CompanionHomeStyle.secondaryInk)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
+                if account.codeSentTo == nil && !Secrets.usesFirstPartyAccountAuth {
                     Button(accountText(usesPassword ? "account.useCode" : "account.usePassword")) {
                         account.resetCode(); usesPassword.toggle(); notice = nil; password = ""; code = ""
                         focus = usesPassword && !email.isEmpty ? .password : .email
@@ -144,17 +147,102 @@ struct AccountSetupView: View {
             .frame(maxWidth: 480, alignment: .leading).frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
+        .task { nativeAppleAvailable = await account.firstPartyAppleAvailable() }
         .task {
             if !reauthenticate { await FootprintRecorder.shared.preloadLocalSyncDisclosure() }
             syncDisclosureReady = true
         }
     }
 
+    private var footprintSignInContext: some View {
+        Group {
+            if ProcessInfo.processInfo.isMac {
+                Label(accountText("account.footprints.mac"), systemImage: "map")
+                    .font(.subheadline)
+            } else {
+                Toggle(isOn: $enableFootprintSync) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(accountText("account.footprints.sync")).font(.subheadline.weight(.semibold))
+                        Text(accountText("account.footprints.upload")).font(.footnote)
+                            .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    }
+                }
+                .disabled(working || account.isWorking)
+                .accessibilityIdentifier("account.footprints.sync")
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 16))
+    }
+
+    private var showsSocialSignIn: Bool {
+        account.codeSentTo == nil && (!Secrets.usesFirstPartyAccountAuth || nativeAppleAvailable)
+    }
+
+    private var socialSignIn: some View {
+        VStack(spacing: 10) {
+            if !Secrets.usesFirstPartyAccountAuth {
+                socialSignInButton(.google) {
+                    HStack(spacing: 12) {
+                        Image("GoogleSignInMark").resizable().scaledToFit().frame(width: 18, height: 18)
+                        Text(accountText("account.social.google")).font(.subheadline.weight(.medium))
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .foregroundStyle(Color(white: 0.12))
+                    .background(.white, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color(white: 0.46), lineWidth: 1))
+                }
+            }
+
+            socialSignInButton(.apple) {
+                AppleSignInArtwork().frame(maxWidth: .infinity).frame(height: 44)
+            }
+
+            HStack(spacing: 12) {
+                Rectangle().fill(CompanionHomeStyle.secondaryInk.opacity(0.24)).frame(height: 1)
+                Text(accountText("account.social.orEmail")).font(.footnote).fixedSize()
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                Rectangle().fill(CompanionHomeStyle.secondaryInk.opacity(0.24)).frame(height: 1)
+            }
+            .padding(.top, 8)
+            .accessibilityHidden(true)
+        }
+    }
+
+    private func socialSignInButton<Artwork: View>(
+        _ provider: EmailAccountService.Provider, @ViewBuilder artwork: () -> Artwork
+    ) -> some View {
+        Button {
+            focus = nil
+            run(cancellationNotice: "account.social.cancelled") {
+                if Secrets.usesFirstPartyAccountAuth && provider == .apple {
+                    try await account.signInWithNativeApple(reauthenticate: reauthenticate,
+                        prepareNewAccount: prepareNewFootprintAccount, authorize: nativeAppleAuthorization.authenticate)
+                } else {
+                    try await account.signIn(provider: provider, reauthenticate: reauthenticate,
+                        prepareNewAccount: prepareNewFootprintAccount, authenticate: authorization.authenticate)
+                }
+                finishSignIn()
+            }
+        } label: {
+            artwork().accessibilityHidden(true)
+                .contentShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .disabled(primaryActionUnavailable)
+        .opacity(primaryActionUnavailable ? 0.62 : 1)
+        .accessibilityLabel(accountText("account.social.\(provider.rawValue)"))
+        .accessibilityIdentifier("account.social.\(provider.rawValue)")
+    }
+
     private var signInSubtitle: String {
         if let recipient = account.codeSentTo {
             return String(format: accountText("account.codeRecipient"), recipient)
         }
-        return accountText(usesPassword ? "account.passwordSubtitle" : "account.signInSubtitle")
+        if Secrets.usesFirstPartyAccountAuth { return accountText("account.firstParty.subtitle") }
+        return accountText(reauthenticate ? "account.social.reauthenticate" : "account.social.subtitle")
     }
 
     private var profileContent: some View {
@@ -296,6 +384,17 @@ struct AccountSetupView: View {
                 .font(.subheadline).accessibilityIdentifier("account.ai.consent")
             Text(accountText("account.ai.disclosure")).font(.footnote).foregroundStyle(.secondary).lineSpacing(5)
             if isSettings {
+                if let owner = account.identity, let profile, owner.userID == profile.user_id,
+                   chatRunsGeneration == account.identityGeneration {
+                    NavigationLink {
+                        AccountSourceChatView(owner: owner, generation: account.identityGeneration,
+                            allowsContext: profile.ai_context_consent, account: account, client: client)
+                    } label: {
+                        Label(accountText("account.chatRuns.title"), systemImage: "text.bubble")
+                    }
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("account.chatRuns.open")
+                }
                 Button(accountText("account.sources.manage")) { stage = .connections; notice = nil }
                     .accessibilityIdentifier("account.sources.manage")
                 if profile?.google.connected == true {
@@ -310,6 +409,7 @@ struct AccountSetupView: View {
                 }
                 Button(accountText("account.signOut"), role: .destructive) {
                     run {
+                        if let owner = account.identity { AccountSourceChatSession.clearPending(for: owner) }
                         await account.signOut()
                         profile = nil; displayName = ""; homeCity = ""; interests = ""; aiConsent = false
                         email = ""; password = ""; stage = .email
@@ -398,7 +498,7 @@ struct AccountSetupView: View {
         }
     }
 
-    private func run(_ operation: @escaping @MainActor () async throws -> Void) {
+    private func run(cancellationNotice: String = "account.google.cancelled", _ operation: @escaping @MainActor () async throws -> Void) {
         guard !working else { return }
         notice = nil; isError = false; working = true
         task = Task { @MainActor in
@@ -409,7 +509,7 @@ struct AccountSetupView: View {
             do { try await operation() }
             catch is CancellationError { }
             catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
-                notice = accountText("account.google.cancelled")
+                notice = accountText(cancellationNotice)
             } catch {
                 isError = true
                 notice = (error as? LocalizedError)?.errorDescription ?? accountText("harness.error.unavailable")
@@ -419,29 +519,51 @@ struct AccountSetupView: View {
 
     private func authenticate() async throws {
         if usesPassword {
-            try await account.signIn(email: email, password: password)
-            password = ""
+            try await account.signIn(email: email, password: password, reauthenticate: reauthenticate,
+                                     prepareNewAccount: prepareNewFootprintAccount)
         } else if account.codeSentTo != nil {
-            try await account.verifyCode(code)
-            code = ""
+            try await account.verifyCode(code, reauthenticate: reauthenticate, prepareNewAccount: prepareNewFootprintAccount)
         } else {
             try await account.requestCode(email: email)
             focus = .code
             return
         }
+        finishSignIn()
+    }
+
+    private var prepareNewFootprintAccount: EmailAccountService.PrepareNewAccount? {
+        guard !reauthenticate, !ProcessInfo.processInfo.isMac else { return nil }
+        let enabled = enableFootprintSync
+        return { owner in
+            try FootprintRecorder.saveSignInCloudPreference(enabled, owner: owner)
+        }
+    }
+
+    private func finishSignIn() {
+        password = ""
+        code = ""
         focus = nil
         if isSettings { dismiss() } else { stage = .welcome }
     }
 
     private func loadProfile() async {
+        let owner = account.identity
+        let generation = account.identityGeneration
         do {
             let value = try await client.profile()
+            guard !Task.isCancelled, account.identity == owner, account.identityGeneration == generation else { return }
             profile = value; displayName = value.display_name; homeCity = value.home_city
             interests = value.interests.joined(separator: ", "); aiConsent = value.ai_context_consent
         } catch {
+            guard !Task.isCancelled, account.identity == owner, account.identityGeneration == generation else { return }
             isError = true
             notice = (error as? LocalizedError)?.errorDescription ?? accountText("harness.error.unavailable")
+            return
         }
+        guard isSettings, !reauthenticate, chatRunsGeneration != generation else { return }
+        let available = (try? await client.chatRunsAvailable()) == true
+        guard !Task.isCancelled, account.identity == owner, account.identityGeneration == generation else { return }
+        chatRunsGeneration = available ? generation : nil
     }
 
     private func saveProfile() async throws {
@@ -460,6 +582,17 @@ struct AccountSetupView: View {
         guard profile?.google.connected == true else { throw TravelerHarnessClient.Failure.unavailable }
         notice = accountText("account.google.connected")
     }
+}
+
+private struct AppleSignInArtwork: UIViewRepresentable {
+    func makeUIView(context: Context) -> ASAuthorizationAppleIDButton {
+        let button = ASAuthorizationAppleIDButton(type: .signIn, style: .black)
+        button.cornerRadius = 8
+        button.isUserInteractionEnabled = false
+        return button
+    }
+
+    func updateUIView(_ button: ASAuthorizationAppleIDButton, context: Context) {}
 }
 
 private extension View {

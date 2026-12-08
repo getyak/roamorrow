@@ -6,22 +6,25 @@ import OSLog
 /// One persistent conversation and one map, with four independently reachable surfaces.
 @MainActor
 struct CompanionHomeView: View {
-    var navigationReady = true
+    let navigationReady: Bool
 
     @Environment(AIService.self) private var aiService
     @Environment(ExperienceService.self) private var experiences
     @Environment(UserPreferences.self) private var preferences
     @Environment(LiveActivityService.self) private var liveActivities
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var scenePhase
-    @State private var store = CompanionHomeStore()
-    @State private var surface: CompanionPrimaryTab = .now
+    @State private var store: CompanionHomeStore
+    @State private var workspace: CompanionWorkspace
+    @Binding private var surface: CompanionPrimaryTab
     @State private var visitedTabs: Set<CompanionPrimaryTab> = [.now]
     @State private var sheet: CompanionHomePresentation?
     @State private var didConfigure = false
     @State private var toolRouter: VoiceAgentToolRouter?
     @State private var mapModel: MapViewModel?
     @State private var mapRevealToken = 0
+    @State private var footprintsRevealToken = 0
     @State private var composerID = UUID()
     @State private var focusComposer = false
     @State private var keyboardVisible = false
@@ -36,52 +39,44 @@ struct CompanionHomeView: View {
     @State private var linkedRouteError: String?
     @State private var navigationRevision = 0
 
+    init(surface: Binding<CompanionPrimaryTab>, navigationReady: Bool = true) {
+        _surface = surface
+        self.navigationReady = navigationReady
+        let account = EmailAccountService.shared
+        _workspace = State(initialValue: CompanionWorkspace.current())
+        let generation = account.identityGeneration
+        let scope = AgentTranscriptScope(owner: account.identity.flatMap { UUID(uuidString: $0.userID) })
+        let legacyOwnerReference = account.identity.map { TravelIdentity.hash($0.userID) }
+        _store = State(initialValue: CompanionHomeStore(transcriptScope: scope, legacyOwnerReference: legacyOwnerReference,
+            isCurrentAccount: { account.identityGeneration == generation }))
+    }
+
+    private var desktop: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-devDesktopWorkspace") { return true }
+        #endif
+        return ProcessInfo.processInfo.isMac
+    }
+
     private var isEditingConversation: Bool {
         surface == .now && (keyboardVisible || composerFocused)
     }
 
     var body: some View {
-        // Hidden tabs keep their state, but must not determine the host's
-        // ideal height through a long lazy conversation during tab changes.
-        GeometryReader { viewport in
-            ZStack {
-                CompanionHomeStyle.paper.ignoresSafeArea()
-                // The same view/model stay mounted through every tab switch.
-                CompanionNearbyView(sheet: $sheet, store: store, routeSession: routeSession,
-                    isActive: surface == .nearby, onModelReady: configureTools,
-                    onConversation: { selectTab(.now) }, onReturnToSource: returnToSource,
-                    onAskPlace: askAboutPlace, onAskArea: askAboutArea, messageRevealToken: mapRevealToken)
-                    .opacity(surface == .nearby ? 1 : 0)
-                    .allowsHitTesting(surface == .nearby)
-                    .accessibilityHidden(surface != .nearby)
-                conversationSurface
-                    .opacity(surface == .now ? 1 : 0)
-                    .allowsHitTesting(surface == .now)
-                    .accessibilityHidden(surface != .now)
-                if visitedTabs.contains(.itinerary) {
-                    ItineraryListView(sourceCityCode: mapModel?.selectedCity)
-                        .toolbar {
-                            ToolbarItem(placement: .topBarLeading) {
-                                Button(companionText("companion.journey.open", "行程与约定")) { sheet = .journey }
-                            }
-                        }
-                        .opacity(surface == .itinerary ? 1 : 0)
-                        .allowsHitTesting(surface == .itinerary)
-                        .accessibilityHidden(surface != .itinerary)
-                }
-                if visitedTabs.contains(.me) {
-                    MeSheet(embedded: true, onOpenSettings: { sheet = .settings },
-                            onExplore: { selectTab(.nearby) }, onOpenStudio: { sheet = .archivedStudio },
-                            onOpenSavedChats: { sheet = .savedChats }, socialRequest: socialDestination)
-                        .opacity(surface == .me ? 1 : 0)
-                        .allowsHitTesting(surface == .me)
-                        .accessibilityHidden(surface != .me)
-                }
+        if store.isTranscriptAccountCurrent { companion }
+        else { CompanionHomeStyle.paper.ignoresSafeArea() }
+    }
+
+    private var companion: some View {
+        VStack(spacing: 0) {
+            if desktop {
+                desktopNavigation
+                    .disabled(sheet != nil)
             }
-            .frame(width: viewport.size.width, height: viewport.size.height)
+            workspaceViewport
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !keyboardVisible && !isEditingConversation {
+            if !desktop && !keyboardVisible && !isEditingConversation {
                 CompanionNavigationBar(selection: surface, onSelect: selectTab)
                     .background(surface == .me || surface == .itinerary ? CompanionHomeStyle.paper : Color.clear)
             }
@@ -93,6 +88,10 @@ struct CompanionHomeView: View {
             if presented { store.cancelVoiceTranscription(); messageTranscriber.cancel() }
         }
         .sheet(item: $sheet, onDismiss: {
+            let account = EmailAccountService.shared
+            if store.notice?.requiresSignIn == true, account.identity != nil, !account.needsFirstPartyReauthentication {
+                store.clearError()
+            }
             let shouldRecord = recordAfterDismiss
             recordAfterDismiss = false
             if shouldRecord && store.canStartRecording { Task { await mediaAudio.startRecording() } }
@@ -101,16 +100,20 @@ struct CompanionHomeView: View {
             case .identity: CompanionIdentitySheet()
             case .savedChats:
                 ChatHistoryListView(store: ChatHistoryStore(), onDismiss: { sheet = nil })
-            case .archivedStudio:
-                StudioHomeView(onOpenMap: {
-                    sheet = nil
-                    selectTab(.nearby)
-                }, isArchived: true)
+            case .signIn: NavigationStack { AccountSetupView(isSettings: true) }
+            #if targetEnvironment(macCatalyst)
+            case .localAgents: LocalACPView()
+            #endif
             case .addMedia:
                 CompanionAttachmentPicker(store: store, onRecord: { recordAfterDismiss = true })
             case .media(let attachment): CompanionMediaPreview(attachment: attachment)
             case .people: CompanionPeopleSheet(store: store)
             case .journey: CompanionJourneySheet(store: store)
+            case .calendarCoordination(let presentation):
+                CalendarCoordinationSheet(presentation) {
+                    guard case .draft(let sourceText, _) = presentation, store.composerDraft == sourceText else { return }
+                    store.composerDraft = ""
+                }
             case .settings:
                 SettingsView(onClose: { sheet = nil },
                     onClearAdditionalData: {
@@ -126,7 +129,7 @@ struct CompanionHomeView: View {
                         let data = try store.exportedSnapshotData()
                         return [.init(filename: "roamorrow-companion.json", contents: String(decoding: data, as: UTF8.self))]
                     })
-            case .sources(let entry): CompanionSourcesSheet(entry: entry)
+            case .sources(let entry): CompanionSourcesSheet(entry: entry, store: store)
             case .place(let experience, let origin, let usesGPS):
                 CompanionPlaceSheet(experience: experience, store: store,
                     onInviteSaved: { selectTab(.now) }, distanceOrigin: origin, distanceUsesGPS: usesGPS)
@@ -159,15 +162,19 @@ struct CompanionHomeView: View {
             }
         }
         .task {
+            guard store.isTranscriptAccountCurrent else { return }
             TravelResearchService.shared.setForeground(true)
+            let shouldConfigure = !didConfigure
+            if shouldConfigure { configureStore() }
             await routeSession.refresh(experiences: experiences.allExperiences)
-            guard !didConfigure else { return }
-            didConfigure = true
-            store.configure(aiService: aiService, experienceService: experiences)
-            let transcriber = messageTranscriber
-            store.configureAudioTranscription { try await transcriber.transcribe($0) }
-            configureResearchService()
-            await refreshResearchIdentity()
+            if shouldConfigure { await refreshResearchIdentity() }
+        }
+        .task(id: workspaceRefreshMode) {
+            guard workspaceRefreshMode != .off else { return }
+            while !Task.isCancelled {
+                await refreshWorkspace()
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: TravelResearchService.continueInChat)) { notification in
             guard let reference = notification.object as? TravelResearchReference,
@@ -191,20 +198,28 @@ struct CompanionHomeView: View {
         .onDisappear {
             store.invalidateForegroundNearbySearch()
             store.cancelVoiceTranscription(); messageTranscriber.cancel()
-            _ = store.savePresentation()
-            TravelResearchService.shared.setForeground(false)
+            if store.isTranscriptAccountCurrent {
+                _ = store.savePresentation()
+                TravelResearchService.shared.setForeground(false)
+            } else {
+                store.retireScopeIfNeeded {
+                    EmailAccountService.shared.identity.flatMap { UUID(uuidString: $0.userID) }
+                }
+            }
             recordAfterDismiss = false
             mediaAudio.cancelPendingPermission()
             mediaAudio.stopPlayback()
-            if mediaAudio.isRecording, let recording = mediaAudio.finishRecording() { _ = store.stageAttachment(recording) }
+            if mediaAudio.isRecording, let recording = mediaAudio.finishRecording(), store.isTranscriptAccountCurrent { _ = store.stageAttachment(recording) }
         }
         .onChange(of: EmailAccountService.shared.generation) { _, _ in
+            guard store.isTranscriptAccountCurrent else { return }
             TravelResearchService.shared.invalidate()
             store.invalidateForegroundNearbySearch()
             _ = store.setNextTurnResearch(nil)
             Task { await refreshResearchIdentity() }
         }
         .onChange(of: scenePhase) { _, phase in
+            guard store.isTranscriptAccountCurrent else { return }
             TravelResearchService.shared.setForeground(phase == .active)
             // A Speech authorization alert temporarily makes the scene inactive.
             // Revoke only on actual backgrounding, so consent can finish.
@@ -216,8 +231,17 @@ struct CompanionHomeView: View {
             if phase == .background { _ = store.savePresentation(); mediaAudio.stopPlayback() }
             if phase == .active { Task { await routeSession.refresh(experiences: experiences.allExperiences) } }
         }
-        .onChange(of: liveActivities.current?.id) { _, _ in
+        .onChange(of: liveActivities.currentActivityID) { _, _ in
             Task { await routeSession.refresh(experiences: experiences.allExperiences) }
+        }
+        .onChange(of: navigationReady ? NotificationService.shared.pendingCalendarCoordinationID : nil, initial: true) { _, id in
+            guard let id else { return }
+            selectTab(.now)
+            sheet = .calendarCoordination(.request(id))
+            // Retain an incoming invitation through the first sign-in.
+            if EmailAccountService.shared.identity != nil {
+                NotificationService.shared.pendingCalendarCoordinationID = nil
+            }
         }
         .onChange(of: navigationReady ? NotificationService.shared.pendingDeepLink : nil, initial: true) { _, link in
             guard link != nil, let request = NotificationService.shared.takeDeepLink(whenReady: navigationReady) else { return }
@@ -300,12 +324,84 @@ struct CompanionHomeView: View {
         }
     }
 
-    private var conversationSurface: some View {
+    private var desktopNavigation: some View {
+        #if targetEnvironment(macCatalyst)
+        CompanionDesktopNavigation(selection: surface, onSelect: selectTab,
+            onOpenLocalAgents: { sheet = .localAgents })
+        #else
+        CompanionDesktopNavigation(selection: surface, onSelect: selectTab)
+        #endif
+    }
+
+    private var workspaceViewport: some View {
+        // Hidden tabs keep their state, but must not determine the host's
+        // ideal height through a long lazy conversation during tab changes.
+        GeometryReader { viewport in
+            let layout = CompanionHomeLayout(width: viewport.size.width, desktop: desktop,
+                largeText: typeSize.isAccessibilitySize, tab: surface)
+            ZStack {
+                CompanionHomeStyle.paper.ignoresSafeArea()
+                // Keep the map and composer stable during window and tab changes.
+                CompanionNearbyView(sheet: $sheet, store: store, routeSession: routeSession,
+                    placement: layout.mapPlacement, desktop: desktop,
+                    onModelReady: configureTools, onConversation: { selectTab(.now) }, onReturnToSource: returnToSource,
+                    onAskPlace: askAboutPlace, onAskArea: askAboutArea, messageRevealToken: mapRevealToken,
+                    footprintsRevealToken: footprintsRevealToken)
+                    .frame(width: layout.mapWidth, height: viewport.size.height)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .opacity(layout.showsMap ? 1 : 0)
+                    .allowsHitTesting(layout.showsMap)
+                    .accessibilityHidden(!layout.showsMap)
+                conversationSurface(showsInlineMap: layout.isSplit)
+                    .frame(width: layout.conversationWidth, height: viewport.size.height)
+                    .overlay(alignment: .trailing) {
+                        if layout.isSplit {
+                            Rectangle().fill(CompanionHomeStyle.line)
+                                .frame(width: 1)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .opacity(surface == .now ? 1 : 0)
+                    .allowsHitTesting(surface == .now)
+                    .accessibilityHidden(surface != .now)
+                if surface == .itinerary || visitedTabs.contains(.itinerary) {
+                    ItineraryListView(sourceCityCode: mapModel?.selectedCity)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button(companionText("companion.journey.open", "行程与约定")) { sheet = .journey }
+                            }
+                        }
+                        .opacity(surface == .itinerary ? 1 : 0)
+                        .allowsHitTesting(surface == .itinerary)
+                        .accessibilityHidden(surface != .itinerary)
+                }
+                if surface == .me || visitedTabs.contains(.me) {
+                    MeSheet(embedded: true, desktop: desktop, onOpenSettings: { sheet = .settings },
+                        onExplore: { selectTab(.nearby) }, onConversation: { selectTab(.now) },
+                        onFootprintsMap: { selectTab(.nearby); footprintsRevealToken &+= 1 },
+                        latestConversationAt: surface == .me ? store.entries.last(where: { $0.status == .delivered })?.createdAt : nil,
+                        workspace: workspace, refreshWorkspace: refreshWorkspace,
+                        onOpenSavedChats: { sheet = .savedChats }, socialRequest: socialDestination)
+                        .opacity(surface == .me ? 1 : 0)
+                        .allowsHitTesting(surface == .me)
+                        .accessibilityHidden(surface != .me)
+                }
+            }
+            .frame(width: viewport.size.width, height: viewport.size.height)
+        }
+    }
+
+    private func conversationSurface(showsInlineMap: Bool) -> some View {
         @Bindable var store = store
         return VStack(spacing: 0) {
-            header
-                .contentShape(Rectangle())
-                .simultaneousGesture(dismissKeyboardOnConversationTap)
+            if desktop { desktopHeader }
+            else {
+                header
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(dismissKeyboardOnConversationTap)
+            }
             if let returnNotice {
                 HStack {
                     Text(returnNotice).font(.footnote)
@@ -313,17 +409,23 @@ struct CompanionHomeView: View {
                     CompanionIconButton(symbol: "xmark", label: companionText("companion.dismiss_notice", "关闭提示")) { self.returnNotice = nil }
                 }.padding(.leading, 16).background(CompanionHomeStyle.incoming)
             }
-            // Keep long-history layout inside the space left by the header and composer.
+            // Recreate the mobile timeline from its saved reading position when chat returns.
+            // The hidden pane keeps the composer lifecycle while the timeline is offscreen.
             GeometryReader { viewport in
-                CompanionConversation(store: store, isActive: surface == .now && sheet == nil && scenePhase != .background, onSources: { sheet = .sources($0) },
-                    onPlace: showMessageOnMap, onCommitments: { sheet = .journey }, onMedia: openMedia,
-                    onQuote: { quote in
-                        store.setDraftQuote(quote)
-                        focusComposer = true
-                    })
-                    .frame(width: viewport.size.width, height: viewport.size.height)
+                if desktop || surface == .now {
+                    CompanionConversation(store: store, desktop: desktop, isActive: surface == .now && sheet == nil && scenePhase != .background, onSources: { sheet = .sources($0) },
+                        onPlace: { showMessageOnMap($0, $1, inline: showsInlineMap) },
+                        onCommitments: { sheet = .journey }, onMedia: openMedia,
+                        onQuote: { quote in
+                            store.setDraftQuote(quote)
+                            focusComposer = true
+                        })
+                        .frame(width: viewport.size.width, height: viewport.size.height)
+                        // Remove the outgoing lazy timeline immediately during tab fades.
+                        .transition(.identity)
+                }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
             .simultaneousGesture(dismissKeyboardOnConversationTap)
             if store.nextTurnResearchReference != nil {
@@ -334,10 +436,23 @@ struct CompanionHomeView: View {
                         .accessibilityLabel(travelText("travel.clearScope", "取消研究上下文"))
                 }.padding(.leading, 16)
             }
+            if let notice = store.notice, notice.requiresSignIn {
+                let message = EmailAccountService.shared.identity == nil
+                    ? companionText("companion.reply.guestSignIn", "登录后可以提问。这条消息保留在访客记录里。")
+                    : notice.message
+                Button { sheet = .signIn } label: {
+                    Label(message, systemImage: "person.crop.circle.badge.exclamationmark")
+                        .font(.subheadline).padding(.vertical, 8)
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(CompanionHomeStyle.accent)
+                .accessibilityIdentifier("companion.signInForReply")
+            }
             CompanionComposer(text: $store.composerDraft, isWorking: store.isWorking, isActive: surface == .now && sheet == nil,
-                onSend: { Task {
+                desktop: desktop, onSend: { Task {
                     guard surface == .now, sheet == nil, scenePhase == .active else { return }
-                    if openDailyBriefPreviewForDraft() { return }
+                    if openCalendarCoordinationForDraft() || openDailyBriefPreviewForDraft() { return }
                     await store.send()
                 } }, onCancel: { store.cancel() }, store: store, companionName: preferences.agentIdentity.displayName,
                 onAddMedia: { sheet = .addMedia }, onOpenMedia: openMedia,
@@ -346,15 +461,40 @@ struct CompanionHomeView: View {
                     if focused { focusComposer = false }
                 })
                 .id(composerID)
+                .padding(.bottom, desktop ? 16 : 0)
         }
-        .background(CompanionHomeStyle.paper.ignoresSafeArea(edges: .top))
+        .frame(maxWidth: desktop ? 700 : .infinity)
+        .frame(maxWidth: .infinity)
+        .background((desktop ? CompanionHomeStyle.desktopCanvas : CompanionHomeStyle.paper).ignoresSafeArea(edges: .top))
     }
 
     private var dismissKeyboardOnConversationTap: some Gesture {
         TapGesture().onEnded {
-            guard keyboardVisible || composerFocused else { return }
+            guard !desktop, keyboardVisible || composerFocused else { return }
             dismissKeyboard(reason: "conversation-tap")
         }
+    }
+
+    private var desktopHeader: some View {
+        let writeMessage = companionText("companion.desktop.write", "写消息")
+        return HStack(spacing: 8) {
+            identityButton
+            Spacer(minLength: 0)
+            CompanionIconButton(symbol: "square.and.pencil", label: writeMessage) { focusComposer = true }
+                .keyboardShortcut("k", modifiers: .command)
+                .help(writeMessage + " (⌘K)")
+                .accessibilityIdentifier("companion.desktop.write")
+            headerActions
+        }
+        .foregroundStyle(CompanionHomeStyle.ink)
+        .padding(.horizontal, CompanionHomeStyle.inset)
+        .padding(.vertical, 6)
+        .overlay(alignment: .bottom) {
+            Divider().padding(.horizontal, CompanionHomeStyle.inset).accessibilityHidden(true)
+        }
+        .disabled(surface != .now || sheet != nil)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("companion.header")
     }
 
     private var header: some View {
@@ -362,55 +502,84 @@ struct CompanionHomeView: View {
             HStack {
                 headerActions
                 Spacer(minLength: 0)
-                if isEditingConversation {
-                    Button { dismissKeyboard(reason: "header-keyboard") } label: {
-                        Image(systemName: "keyboard.chevron.compact.down")
-                            .frame(width: 44, height: 44).contentShape(Circle())
+                ZStack {
+                    TestFlightUpdateButton()
+                        .opacity(isEditingConversation ? 0 : 1)
+                        .allowsHitTesting(!isEditingConversation)
+                        .accessibilityHidden(isEditingConversation)
+                    if isEditingConversation {
+                        Button { dismissKeyboard(reason: "header-keyboard") } label: {
+                            Image(systemName: "keyboard.chevron.compact.down")
+                                .frame(width: 44, height: 44).contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(companionText("companion.keyboard.hide", "收起键盘"))
+                        .accessibilityIdentifier("companion.keyboard.dismiss")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(companionText("companion.keyboard.hide", "收起键盘"))
-                    .accessibilityIdentifier("companion.keyboard.dismiss")
-                } else {
-                    Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
                 }
+                .frame(width: 44, height: 44)
             }
-            Button(action: openIdentity) {
-                HStack(spacing: 8) {
-                    CompanionPortrait(style: preferences.agentIdentity.portrait, size: 30)
-                        .frame(width: 36, height: 36)
-                        .background(CompanionHomeStyle.ink.opacity(0.06), in: Circle())
-                    Text(preferences.agentIdentity.displayName)
-                        .font(.subheadline.weight(.semibold)).lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                .padding(.leading, 5).padding(.trailing, 14)
-                .frame(minHeight: 44)
-                .companionGlass(in: Capsule())
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .frame(maxWidth: 210)
-            .padding(.horizontal, 52)
-            .accessibilityLabel(preferences.agentIdentity.displayName)
-            .accessibilityValue(preferences.agentIdentity.displayName)
-            .accessibilityHint(companionText("companion.identity.edit", "我的旅伴"))
-            .accessibilityIdentifier("companion.identity.open")
+            identityButton
+                .frame(maxWidth: 210)
+                .padding(.horizontal, 52)
         }
         .foregroundStyle(CompanionHomeStyle.ink)
         .padding(.horizontal, 12).padding(.vertical, 6)
         .accessibilityElement(children: .contain).accessibilityIdentifier("companion.header")
     }
 
+    private var identityButton: some View {
+        Button(action: openIdentity) {
+            if desktop {
+                identityLabel
+                    .padding(.trailing, 8)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            } else {
+                identityLabel
+                    .padding(.leading, 5).padding(.trailing, 14)
+                    .frame(minHeight: 44)
+                    .companionGlass(in: Capsule())
+                    .contentShape(Capsule())
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(preferences.agentIdentity.displayName)
+        .accessibilityValue(preferences.agentIdentity.displayName)
+        .accessibilityHint(companionText("companion.identity.edit", "我的旅伴"))
+        .accessibilityIdentifier("companion.identity.open")
+    }
+
+    private var identityLabel: some View {
+        HStack(spacing: 8) {
+            CompanionPortrait(style: preferences.agentIdentity.portrait, size: 30)
+                .frame(width: 36, height: 36)
+                .background(CompanionHomeStyle.ink.opacity(0.06), in: Circle())
+            Text(preferences.agentIdentity.displayName)
+                .font(desktop ? .headline : .subheadline.weight(.semibold))
+                .lineLimit(1).truncationMode(.tail)
+        }
+    }
+
     private var headerActions: some View {
         Menu {
             Button(companionText("companion.identity.edit", "我的旅伴"), systemImage: "pencil") { openIdentity() }
-            Button(companionText("companion.keyboard.hide", "收起键盘"), systemImage: "keyboard.chevron.compact.down") { dismissKeyboard(reason: "menu-hide") }
+            if !desktop {
+                Button(companionText("companion.keyboard.hide", "收起键盘"), systemImage: "keyboard.chevron.compact.down") {
+                    dismissKeyboard(reason: "menu-hide")
+                }
                 .accessibilityIdentifier("companion.keyboard.menuDismiss")
+            }
             Button(companionText("companion.people.open", "选择这次的同行人"), systemImage: "person.2") { sheet = .people }
             if let active = routeSession.active {
                 Button(active.placeName, systemImage: "figure.walk") { selectTab(.nearby); routeSession.reveal() }
             }
             Button(companionText("companion.journey.open", "行程与约定"), systemImage: "calendar") { sheet = .journey }
+            Button(calendarCoordinationText("title"), systemImage: "calendar.badge.clock") {
+                dismissKeyboard(reason: "calendar-coordination")
+                sheet = .calendarCoordination(.overview)
+            }
+            .accessibilityIdentifier("calendarCoordination.open")
             Button(dailyBriefText("title"), systemImage: "sunrise") {
                 dismissKeyboard(reason: "daily-brief")
                 sheet = .dailyBrief(.overview)
@@ -430,6 +599,21 @@ struct CompanionHomeView: View {
         return CompanionPlacePresentation.cityName(code: city.code, fallback: city.name)
     }
 
+    private func openCalendarCoordinationForDraft() -> Bool {
+        guard store.draftAttachments.isEmpty, store.draftQuote == nil, store.nextTurnResearchReference == nil else { return false }
+        let draft = store.composerDraft
+        let value = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let url = CalendarCoordinationLink.requestURL(in: value) {
+            dismissKeyboard(reason: "calendar-coordination-link")
+            NotificationService.shared.handleURL(url)
+            return true
+        }
+        guard CalendarCoordinationIntent.canOpenDraft(for: draft) || CalendarCoordinationLink.isAddress(value) else { return false }
+        dismissKeyboard(reason: "calendar-coordination-draft")
+        sheet = .calendarCoordination(.draft(sourceText: draft, address: CalendarCoordinationLink.address(in: value)))
+        return true
+    }
+
     private func openDailyBriefPreviewForDraft() -> Bool {
         guard store.draftAttachments.isEmpty, store.draftQuote == nil, store.nextTurnResearchReference == nil,
               var draft = DailyBriefChatIntent.schedule(store.composerDraft) else { return false }
@@ -443,6 +627,7 @@ struct CompanionHomeView: View {
         if value != .now { store.cancelVoiceTranscription(); messageTranscriber.cancel() }
         guard value != surface else { return }
         navigationRevision &+= 1
+        if desktop && surface == .nearby && sheet?.isMapTask == true { sheet = nil }
         traceHomeInput("select-tab-begin")
         Task {
             traceHomeInput("presentation-save-begin")
@@ -501,7 +686,7 @@ struct CompanionHomeView: View {
         sheet = .place(experience, distanceOrigin: nil, usesGPS: false)
     }
 
-    private func showMessageOnMap(_ entry: CompanionHomeEntry, _ selectedID: String?) {
+    private func showMessageOnMap(_ entry: CompanionHomeEntry, _ selectedID: String?, inline: Bool) {
         if entry.requestsSearchArea == true && selectedID == nil {
             selectTab(.nearby)
             return
@@ -510,7 +695,7 @@ struct CompanionHomeView: View {
         guard store.captureMapSource(messageID: entry.id, experienceIDs: ids) else { return }
         mapModel?.openMessageResults(ids, selectedID: selectedID)
         mapRevealToken &+= 1
-        selectTab(.nearby)
+        if !inline { selectTab(.nearby) }
     }
 
     private func returnToSource() {
@@ -523,21 +708,51 @@ struct CompanionHomeView: View {
     }
 
     private func askAboutPlace(_ experience: Experience) {
-        if store.mapSource != nil { returnToSource() } else { selectTab(.now) }
         guard store.setNextTurnExperience(experience) else { return }
-        focusComposer = true
+        openConversationForMapQuestion()
     }
 
     private func askAboutArea(_ scope: CompanionHomeAreaScope) {
         guard store.setNextTurnArea(scope.area, query: scope.query, category: scope.category,
             experienceIDs: scope.experienceIDs, latitudeDelta: scope.latitudeDelta,
             longitudeDelta: scope.longitudeDelta) else { return }
-        if store.mapSource != nil { returnToSource() } else { selectTab(.now) }
-        focusComposer = true
+        openConversationForMapQuestion()
+    }
+
+    private func openConversationForMapQuestion() {
+        if store.mapSource != nil {
+            // Let the historical row restore before a user opens the keyboard.
+            returnToSource()
+        } else {
+            selectTab(.now)
+            focusComposer = true
+        }
+    }
+
+    private enum WorkspaceRefreshMode { case off, read, sync }
+
+    private var workspaceRefreshMode: WorkspaceRefreshMode {
+        guard scenePhase == .active, workspace.canUseAccount else { return .off }
+        if workspace.needsBackgroundSync { return .sync }
+        return surface == .me ? .read : .off
+    }
+
+    private func refreshWorkspace() async {
+        guard store.isTranscriptAccountCurrent else { return }
+        await workspace.refresh {
+            guard store.canPublishWorkspace else { return nil }
+            return CompanionWorkspaceTurn.snapshot(store.entries) { id in
+                guard let place = experiences.getExperience(id: id), let location = place.coordinate else { return nil }
+                return CompanionWorkspacePlace(id: id, name: place.title,
+                    latitude: location.latitude, longitude: location.longitude)
+            }
+        }
     }
 
     private func refreshResearchIdentity() async {
+        guard store.isTranscriptAccountCurrent else { return }
         await TravelResearchService.shared.refreshIdentity()
+        guard store.isTranscriptAccountCurrent else { return }
         if let reference = store.nextTurnResearchReference, reference.scopeRef != TravelResearchService.shared.currentScope.reference { _ = store.setNextTurnResearch(nil) }
     }
 
@@ -557,6 +772,7 @@ struct CompanionHomeView: View {
 
     private func configureResearchService() {
         TravelResearchService.shared.configure(aiService: aiService)
+        let ownerRef = TravelResearchService.shared.currentScope.reference
         store.configureResearch(responder: { [weak store] entries, area in
             guard let store, let input = entries.last(where: { $0.role == .user }), let admission = store.researchAdmission(for: input.id) else { throw CancellationError() }
             return try await TravelResearchService.shared.respond(entries: entries, area: area, progress: { _ in }, locationHint: {
@@ -567,18 +783,24 @@ struct CompanionHomeView: View {
                 onAccepted: { [weak store] reference in
                     guard await store?.retainResearchCard(reference, replyTo: input.id, admission: admission) == true else { throw CancellationError() }
                 })
-        }, forget: { try TravelResearchService.shared.forgetAll() })
+        }, forget: { try TravelResearchService.shared.forgetLocalWorkspace(expectedOwnerRef: ownerRef) })
+    }
+
+    private func configureStore() {
+        guard !didConfigure else { return }
+        didConfigure = true
+        store.configure(aiService: aiService, experienceService: experiences)
+        let transcriber = messageTranscriber
+        store.configureAudioTranscription { try await transcriber.transcribe($0) }
+        configureResearchService()
     }
 
     private func configureTools(_ model: MapViewModel) {
+        guard store.isTranscriptAccountCurrent else { return }
         mapModel = model
         if !didConfigure {
-            store.configure(aiService: aiService, experienceService: experiences)
-            let transcriber = messageTranscriber
-            store.configureAudioTranscription { try await transcriber.transcribe($0) }
-            configureResearchService()
+            configureStore()
             Task { await refreshResearchIdentity() }
-            didConfigure = true
         }
         // Ordinary messages receive only an explicitly selected public city
         // center. Precise map/GPS positions enter a model turn only through the
@@ -688,6 +910,7 @@ private struct CompanionJourneySheet: View {
 
 private struct CompanionSourcesSheet: View {
     let entry: CompanionHomeEntry
+    let store: CompanionHomeStore
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
@@ -711,7 +934,16 @@ private struct CompanionSourcesSheet: View {
     @ViewBuilder
     private func sourceRow(_ title: String) -> some View {
         let parts = title.components(separatedBy: "\n")
-        if parts.count > 1, let raw = parts.last, let url = URL(string: raw),
+        if let reference = AgentPrivateRecordReference(label: title) {
+            NavigationLink {
+                privateRecord(reference)
+            } label: {
+                Text(reference.source == .travelerNote
+                     ? companionText("companion.memory.noteSource", "查看原始旅行者笔记")
+                     : companionText("companion.memory.dialogueSource", "查看原始对话记录"))
+                    .frame(minHeight: 44, alignment: .leading)
+            }
+        } else if parts.count > 1, let raw = parts.last, let url = URL(string: raw),
            ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
            let host = url.host, !host.isEmpty {
             Link(destination: url) {
@@ -721,5 +953,34 @@ private struct CompanionSourcesSheet: View {
                 }.frame(minHeight: 44, alignment: .leading)
             }
         } else { Text(title).textSelection(.enabled) }
+    }
+
+    @ViewBuilder
+    private func privateRecord(_ reference: AgentPrivateRecordReference) -> some View {
+        let unavailable = companionText("companion.memory.sourceUnavailable", "这条设备记录已删除或无法读取。")
+        switch reference.source {
+        case .travelerNote:
+            if store.isTranscriptAccountCurrent, let note = TravelerNoteStore().authoredNoteForRecall(id: reference.id) {
+                List {
+                    Text(note.text).textSelection(.enabled)
+                    Text(note.createdAt).companionMetadata()
+                }.navigationTitle(companionText("companion.memory.noteSource", "查看原始旅行者笔记"))
+            } else { Text(unavailable).padding() }
+        case .dialogue:
+            if let id = UUID(uuidString: reference.id),
+               let record = store.savedDialogue(id: id) {
+                let original = store.entries.first { $0.id == id && $0.role == .user }
+                let reply = store.entries.first { $0.replyToID == id && $0.role == .companion }
+                List {
+                    Section(companionText("companion.memory.userStatement", "你写下的内容")) {
+                        Text(original?.text ?? record.userText).textSelection(.enabled)
+                    }
+                    Section(companionText("companion.memory.previousReply", "当时的助手回复，未经核实")) {
+                        Text(reply?.text ?? record.assistantText).textSelection(.enabled)
+                    }
+                    Text(record.occurredAt.formatted()).companionMetadata()
+                }.navigationTitle(companionText("companion.memory.dialogueSource", "查看原始对话记录"))
+            } else { Text(unavailable).padding() }
+        }
     }
 }

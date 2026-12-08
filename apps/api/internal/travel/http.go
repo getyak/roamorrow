@@ -10,12 +10,17 @@ import (
 )
 
 type HTTP struct {
-	service *Service
-	sources *SourceReader
+	service                *Service
+	sources                *SourceReader
+	calendarAgentAvailable bool
 }
 
 func NewHTTP(service *Service, sources *SourceReader) *HTTP {
 	return &HTTP{service: service, sources: sources}
+}
+
+func (h *HTTP) SetCalendarAgentAvailable() {
+	h.calendarAgentAvailable = true
 }
 
 func decodeRequest(w http.ResponseWriter, r *http.Request, destination any) error {
@@ -56,6 +61,12 @@ func travelError(w http.ResponseWriter, err error) {
 		status, code = 409, "idempotency_conflict"
 	case errors.Is(err, ErrProposalExpired):
 		status, code = 409, "proposal_expired"
+	case errors.Is(err, ErrQuoteChanged):
+		status, code = 409, "quote_changed"
+	case errors.Is(err, ErrBookingIntentInUse):
+		status, code = 409, "booking_intent_in_use"
+	case errors.Is(err, ErrBookingNotDispatched):
+		status, code = 409, "booking_not_dispatched"
 	case errors.Is(err, ErrLockedField):
 		status, code = 409, "locked_field"
 	case errors.Is(err, ErrUncertain):
@@ -72,11 +83,22 @@ func (h *HTTP) RegisterOwnerRoutes(register func(method, path string, handler Ow
 	register(http.MethodGet, "/capabilities", h.authorized(false, h.capabilities))
 	register(http.MethodPost, "/tools/call", h.authorized(false, h.callTool))
 	register(http.MethodPost, "/source", h.authorized(false, h.readSource))
+	register(http.MethodPost, "/bookings/preview", h.authorized(true, h.previewBooking))
+	register(http.MethodPost, "/bookings/confirm", h.authorized(true, h.confirmBooking))
+	register(http.MethodGet, "/bookings/operations/:id", h.authorized(true, h.getBookingOperation))
 	register(http.MethodPost, "/calendar/list", h.authorized(true, h.listCalendars))
+	register(http.MethodPost, "/calendar/availability", h.authorized(true, h.calendarAvailability))
+	register(http.MethodGet, "/calendar/availability-revision", h.authorized(true, h.calendarAvailabilityRevision))
 	register(http.MethodPost, "/calendar/bindings/preview-delete", h.authorized(true, h.previewCalendarDelete))
 	register(http.MethodPost, "/calendar/preview", h.authorized(true, h.previewCalendar))
 	register(http.MethodPost, "/calendar/confirm", h.authorized(true, h.confirmCalendar))
 	register(http.MethodGet, "/calendar/bindings", h.authorized(true, h.listBindings))
+	register(http.MethodPost, "/calendar/coordination", h.authorized(true, h.createCalendarCoordination))
+	register(http.MethodGet, "/calendar/coordination/:id", h.authorized(true, coordinationRoute(h.getCalendarCoordination)))
+	register(http.MethodPost, "/calendar/coordination/:id/share", h.authorized(true, coordinationRoute(h.shareCalendarCoordination)))
+	register(http.MethodDelete, "/calendar/coordination/:id", h.authorized(true, coordinationRoute(h.revokeCalendarCoordination)))
+	register(http.MethodPost, "/calendar/coordination/:id/preview-booking", h.authorized(true, coordinationRoute(h.previewCalendarCoordinationBooking)))
+	register(http.MethodPost, "/calendar/coordination/:id/confirm-booking", h.authorized(true, coordinationRoute(h.confirmCalendarCoordinationBooking)))
 	register(http.MethodPost, "/operations/:id/reconcile", h.authorized(true, h.reconcileOperation))
 	register(http.MethodPost, "/plans/preview-user-edit", h.authorized(true, h.previewPlan(true)))
 	register(http.MethodPost, "/plans/preview", h.authorized(true, h.previewPlan(false)))
@@ -108,7 +130,14 @@ func (h *HTTP) capabilities(w http.ResponseWriter, r *http.Request, owner string
 		readCalendar = h.service.calendar.CheckAccess(r.Context(), owner, false) == nil
 		writeCalendar = h.service.calendar.CheckAccess(r.Context(), owner, true) == nil
 	}
-	travelJSON(w, 200, map[string]bool{"source_read": h.sources != nil, "account_plans": h.service != nil, "calendar_read": readCalendar, "calendar_write": writeCalendar})
+	travelJSON(w, http.StatusOK, map[string]bool{
+		"source_read":                 h.sources != nil,
+		"account_plans":               h.service != nil,
+		"calendar_read":               readCalendar,
+		"calendar_write":              writeCalendar,
+		"calendar_coordination_agent": h.calendarAgentAvailable,
+		"activity_booking":            h.service != nil && h.service.booking != nil && h.service.bookingGuard != nil,
+	})
 }
 
 func (h *HTTP) callTool(w http.ResponseWriter, r *http.Request, _ string) {
@@ -175,6 +204,41 @@ func (h *HTTP) listCalendars(w http.ResponseWriter, r *http.Request, owner strin
 		return
 	}
 	travelJSON(w, 200, page)
+}
+
+func (h *HTTP) calendarAvailability(w http.ResponseWriter, r *http.Request, owner string) {
+	var body struct {
+		Range CalendarRange `json:"range"`
+	}
+	if err := decodeRequest(w, r, &body); err != nil {
+		travelError(w, err)
+		return
+	}
+	provider, ok := h.service.calendar.(calendarAvailabilityProvider)
+	if !ok {
+		travelError(w, ErrUnavailable)
+		return
+	}
+	availability, err := provider.Availability(r.Context(), owner, body.Range)
+	if err != nil {
+		travelError(w, err)
+		return
+	}
+	travelJSON(w, http.StatusOK, availability)
+}
+
+func (h *HTTP) calendarAvailabilityRevision(w http.ResponseWriter, r *http.Request, owner string) {
+	provider, ok := h.service.calendar.(calendarAvailabilityProvider)
+	if !ok {
+		travelError(w, ErrUnavailable)
+		return
+	}
+	revision, err := provider.AvailabilityRevision(r.Context(), owner)
+	if err != nil {
+		travelError(w, err)
+		return
+	}
+	travelJSON(w, http.StatusOK, map[string]string{"grantRevision": revision})
 }
 
 func (h *HTTP) previewCalendarDelete(w http.ResponseWriter, r *http.Request, owner string) {

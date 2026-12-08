@@ -207,4 +207,25 @@ final class MemoryDigestServiceTests: XCTestCase {
         let svc = makeService(modelContainer: nil)
         XCTAssertFalse(svc.forgetMe())
     }
+
+    func test_forgetMe_wipesCurrentAccountMemoryAndReportsFailedErasure() {
+        let svc = makeService(modelContainer: container)
+        let url = memoryDirectory.appendingPathComponent("current-account.json")
+        let session = AgentSessionDescriptor(id: "conversation", scope: "current-account")
+        let scoped = DeviceAgentMemoryStore(fileURL: url, accountScope: session.scope)
+        let turn = AgentTurnIdentity(session: session, turnID: UUID())
+        let epoch = scoped.context(for: session).epoch
+        XCTAssertEqual(scoped.apply(.setDiningBudgetCNY(50), turn: turn, admittedAt: Date(), epoch: epoch), .saved)
+
+        let invalidMemoryURL = url.appendingPathComponent("blocked.json")
+        svc.memoryProvider = DeviceAgentMemoryStore(fileURL: invalidMemoryURL, accountScope: session.scope)
+        XCTAssertFalse(svc.forgetMe())
+        XCTAssertEqual(scoped.context(for: session).diningBudgetCNY, 50)
+
+        svc.memoryProvider = scoped
+        XCTAssertTrue(svc.forgetMe())
+        let reopened = DeviceAgentMemoryStore(fileURL: url, accountScope: session.scope)
+        XCTAssertNil(reopened.context(for: session).diningBudgetCNY)
+        XCTAssertFalse(scoped.recordCompletedTurn(.init(identity: turn, userText: "private input", assistantText: "late reply", memoryEpoch: epoch)))
+    }
 }

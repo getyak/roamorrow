@@ -7,6 +7,7 @@ import OSLog
 @MainActor
 struct CompanionConversation: View {
     let store: CompanionHomeStore
+    let desktop: Bool
     let isActive: Bool
     let onSources: (CompanionHomeEntry) -> Void
     let onPlace: (CompanionHomeEntry, String?) -> Void
@@ -14,17 +15,19 @@ struct CompanionConversation: View {
     let onMedia: (CompanionMediaAttachment) -> Void
     let onQuote: (CompanionQuotedMessage) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.locale) private var locale
+    @Environment(\.timeZone) private var timeZone
     // Only the iOS 17 binding publishes this value. Modern visible-ID readback
     // records an ignored checkpoint without invalidating the whole lazy list.
     @State private var legacyAnchorID: String?
     @State private var scrolling: CompanionScrollState
 
-    init(store: CompanionHomeStore, isActive: Bool,
+    init(store: CompanionHomeStore, desktop: Bool, isActive: Bool,
          onSources: @escaping (CompanionHomeEntry) -> Void,
          onPlace: @escaping (CompanionHomeEntry, String?) -> Void,
          onCommitments: @escaping () -> Void, onMedia: @escaping (CompanionMediaAttachment) -> Void,
          onQuote: @escaping (CompanionQuotedMessage) -> Void) {
-        self.store = store; self.isActive = isActive; self.onSources = onSources
+        self.store = store; self.desktop = desktop; self.isActive = isActive; self.onSources = onSources
         self.onPlace = onPlace; self.onCommitments = onCommitments; self.onMedia = onMedia
         self.onQuote = onQuote
         _legacyAnchorID = State(initialValue: store.readingState.anchorID)
@@ -33,7 +36,8 @@ struct CompanionConversation: View {
 
     var body: some View {
         let projection = store.timelineProjection
-        return Group {
+        let inlineNoticeID = replyNoticeID(in: projection)
+        return ZStack(alignment: .bottom) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     if !store.activeCommitments.isEmpty {
@@ -59,12 +63,13 @@ struct CompanionConversation: View {
                                 switch event {
                                 case .message(let entry):
                                     if projection.timestampIDs.contains(entry.id) {
-                                        Text(entry.createdAt, format: .dateTime.month().day().hour().minute())
-                                            .font(.footnote).foregroundStyle(CompanionHomeStyle.secondaryInk)
-                                            .frame(maxWidth: .infinity).padding(.top, 14).padding(.bottom, 6)
+                                        timestamp(entry.createdAt)
                                     }
                                     CompanionMessageRow(entry: entry,
                                         replyContext: projection.replyContexts[entry.id], isActive: isActive,
+                                        desktop: desktop,
+                                        replyNotice: inlineNoticeID == entry.id ? store.errorMessage : nil,
+                                        showsRetry: store.notice?.replyID != entry.id || store.notice?.allowsRetry != false,
                                         onRetry: { Task { await store.retry(id: entry.id) } },
                                         onSources: { onSources(entry) },
                                         onPlace: { id in onPlace(entry, id) },
@@ -75,6 +80,15 @@ struct CompanionConversation: View {
                                         onTranscript: { attachmentID, text in
                                             store.setMessageTranscript(entryID: entry.id, attachmentID: attachmentID, text: text)
                                         })
+                                    if entry.role == .user, entry.status != .working, let request = entry.nearbyRequest,
+                                       request.state != .completed {
+                                        CompanionNearbyLocationRequestCard(request: request, enabled: isActive && !store.isWorking,
+                                            onLocate: { Task { await store.provideNearbyLocation(turnID: entry.id) } },
+                                            onManual: { store.chooseNearbyManualArea(turnID: entry.id) },
+                                            onArea: { name in Task { await store.submitNearbyManualArea(name, turnID: entry.id) } },
+                                            onCancel: { _ = store.cancelNearbyRequest(turnID: entry.id) })
+                                            .padding(.top, 8)
+                                    }
                                     if entry.role == .user, let card = store.nearbyCard(for: entry.id) {
                                         CompanionNearbyRouteCard(card: card, canChoose: isActive && !store.isWorking,
                                             canOpenMap: store.nearbyReply(for: entry.id) != nil,
@@ -97,9 +111,9 @@ struct CompanionConversation: View {
                         .accessibilityIdentifier("companion.activity.working")
                         .id("stream-working")
                     }
-                    if let error = store.errorMessage {
+                    if inlineNoticeID == nil, let notice = store.notice, !notice.requiresSignIn {
                         HStack(alignment: .top, spacing: 10) {
-                            Text(error).companionMetadata()
+                            Text(notice.message).companionMetadata()
                             Spacer(minLength: 0)
                             Button { store.clearError() } label: {
                                 Image(systemName: "xmark").frame(width: 44, height: 44)
@@ -125,8 +139,8 @@ struct CompanionConversation: View {
                     }
                 }
                 .scrollTargetLayout()
-                .padding(.top, 20).padding(.bottom, 16)
-                .frame(maxWidth: 640, alignment: .leading).frame(maxWidth: .infinity)
+                .padding(.top, desktop ? 10 : 20).padding(.bottom, 16)
+                .frame(maxWidth: desktop ? .infinity : 640, alignment: .leading).frame(maxWidth: .infinity)
             }
             .accessibilityIdentifier("companion.stream")
             .background {
@@ -144,7 +158,7 @@ struct CompanionConversation: View {
             }
             .contentMargins(.horizontal, CompanionHomeStyle.inset, for: .scrollContent)
             .scrollDismissesKeyboard(.immediately)
-            .modifier(CompanionScrollAnchors(scrolling: scrolling, isActive: isActive))
+            .modifier(CompanionScrollAnchors(scrolling: scrolling, isActive: isActive, desktop: desktop))
             .modifier(CompanionReadingPositionObserver(legacyID: $legacyAnchorID, isActive: isActive,
                 onVisibleIDs: observeVisibleIDs))
             .modifier(CompanionScrollInteractionObserver(isActive: isActive,
@@ -186,12 +200,12 @@ struct CompanionConversation: View {
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { notification in restoreAfterKeyboardLayout(source: "did-hide", notification: notification) }
             .modifier(CompanionScrollExecution(scrolling: scrolling,
                 isActive: isActive, reduceMotion: reduceMotion, trace: traceScroll))
-            .overlay(alignment: .bottom) {
-                CompanionScrollLatestControl(scrolling: scrolling, isActive: isActive) {
-                    scrolling.revealLatest()
-                    requestLatest(force: true)
-                    saveReading()
-                }
+            // A sibling keeps the control's accessibility frame separate
+            // from the scroll view when returning from the map.
+            CompanionScrollLatestControl(scrolling: scrolling, isActive: isActive) {
+                scrolling.revealLatest()
+                requestLatest(force: true)
+                saveReading()
             }
         }
     }
@@ -278,6 +292,23 @@ struct CompanionConversation: View {
     private static let scrollLog = Logger(subsystem: "com.solocompass.chat-scroll", category: "intent")
     #endif
 
+    private func replyNoticeID(in projection: CompanionTimeline.Projection) -> UUID? {
+        guard desktop, let id = store.notice?.replyID,
+              case .message(let entry) = projection.event(forID: "message:\(id)"),
+              entry.role == .user, entry.status == .failed else { return nil }
+        return id
+    }
+
+    private func timestamp(_ date: Date) -> some View {
+        Text(date, format: Date.FormatStyle(locale: locale, timeZone: timeZone).month().day().hour().minute())
+            .font(desktop ? .caption : .footnote)
+            .monospacedDigit()
+            .foregroundStyle(CompanionHomeStyle.secondaryInk)
+            .frame(maxWidth: .infinity)
+            .padding(.top, desktop ? 8 : 14)
+            .padding(.bottom, 6)
+    }
+
     private var introduction: some View {
         VStack(alignment: .leading, spacing: 24) {
             HStack(spacing: 8) {
@@ -341,8 +372,12 @@ private struct CompanionScrollLatestControl: View {
                     : companionText("companion.scroll.latest", "回到最新"), systemImage: "arrow.down")
                     .font(.subheadline.weight(.medium)).padding(.horizontal, 16).frame(minHeight: 44)
                     .background(.regularMaterial, in: Capsule())
-            }.padding(.bottom, 8)
-                .accessibilityIdentifier("companion.stream.latest")
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .accessibilityIdentifier("companion.stream.latest")
+            .padding(.bottom, 8)
         }
     }
 }
@@ -361,6 +396,7 @@ private struct CompanionWorkingIndicator: View {
     private var progressText: String {
         switch store.workingProgress {
         case .thinking: return companionText("companion.progress.thinking", "正在整理回复…")
+        case .authorizingLocation: return companionText("companion.nearby.authorizing", "正在等待定位授权…")
         case .locating: return companionText("companion.location.progress", "正在获取当前位置…")
         case .nearbyActivity: return ""
         case .tool(let name):

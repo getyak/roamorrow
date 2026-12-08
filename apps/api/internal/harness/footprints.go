@@ -405,6 +405,9 @@ func (s *Server) footprintMCP(c *gin.Context) {
 		failJSON(c, 503, "footprints unavailable")
 		return
 	}
+	if !s.canReadFootprintOwner(c, db, owner) {
+		return
+	}
 	if c.Request.Method != http.MethodPost {
 		s.handleMCPMethodNotAllowed(c)
 		return
@@ -481,7 +484,27 @@ func (s *Server) footprintMCP(c *gin.Context) {
 		s.mcpWrite(c, rpcResponse{JSONRPC: "2.0", ID: req.ID, Error: &rpcErrorBody{Code: rpcMethodNotFound, Message: "method not found"}})
 		return
 	}
+	// A long read may span an account disable. Check again before exposing its result.
+	if req.Method == "tools/call" && !s.canReadFootprintOwner(c, db, owner) {
+		return
+	}
 	s.mcpWrite(c, rpcResponse{JSONRPC: "2.0", ID: req.ID, Result: result})
+}
+
+func (s *Server) canReadFootprintOwner(c *gin.Context, db *sql.DB, owner string) bool {
+	if !s.cfg.FirstPartyAuth {
+		return true
+	}
+	var active bool
+	if err := db.QueryRowContext(c.Request.Context(), `SELECT EXISTS (SELECT 1 FROM harness.accounts
+        WHERE id=$1 AND disabled_at IS NULL)`, owner).Scan(&active); err != nil {
+		failJSON(c, http.StatusServiceUnavailable, "footprints unavailable")
+		return false
+	}
+	if !active {
+		s.footprintOAuthChallenge(c)
+	}
+	return active
 }
 
 func (s *Server) readFootprintChanges(c *gin.Context, db *sql.DB, owner string, digest [32]byte, raw bool, args json.RawMessage) (any, error) {

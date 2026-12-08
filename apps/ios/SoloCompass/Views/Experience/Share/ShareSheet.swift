@@ -87,7 +87,7 @@ struct ShareSheet: View {
             get: { activityItems.map { ActivityPayload(items: $0) } },
             set: { if $0 == nil { activityItems = nil } }
         )) { payload in
-            ActivityViewControllerWrapper(items: payload.items)
+            SystemShareActivityView(items: payload.items)
         }
         .presentationDetents([.large])
     }
@@ -330,7 +330,7 @@ private struct ActivityPayload: Identifiable {
     let items: [Any]
 }
 
-private struct ActivityViewControllerWrapper: UIViewControllerRepresentable {
+struct SystemShareActivityView: UIViewControllerRepresentable {
     let items: [Any]
 
     func makeUIViewController(context: Context) -> UIActivityViewController {

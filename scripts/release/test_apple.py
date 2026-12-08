@@ -4,11 +4,11 @@ import subprocess
 import os
 import sys
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from pathlib import Path
 import publish
 from apple import Apple
-from publish import next_version, prepare_env, matching_archive, check_source
+from publish import next_version, prepare_env, probe_backend, matching_archive, check_source
 
 
 class LocalPublisherTests(unittest.TestCase):
@@ -28,25 +28,44 @@ class LocalPublisherTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_source(root, revision)
     def test_retained_archive_must_match_source_version_and_build(self):
-        release = {'sourceRevision': 'a'*40, 'version': '1.0.1', 'build': '10'}
-        self.assertTrue(matching_archive(release, dict(release, ipaSHA256='fixture')))
-        for key, value in [('sourceRevision', 'b'*40), ('version', '1.0.2'), ('build', '11')]:
-            self.assertFalse(matching_archive(release, dict(release, **{key: value})))
+        release = {'sourceRevision': 'a' * 40, 'version': '1.0.1', 'build': '10',
+                   'origin': 'https://api.example.test'}
+        actual = dict(release, publicBackendOrigin=release['origin'], ipaSHA256='fixture')
+        self.assertTrue(matching_archive(release, actual))
+        for key, value in [('sourceRevision', 'b' * 40), ('version', '1.0.2'), ('build', '11'),
+                           ('publicBackendOrigin', 'https://wrong.example.test')]:
+            self.assertFalse(matching_archive(release, dict(actual, **{key: value})))
     def test_version_uses_numeric_tags_and_ignores_other_names(self):
         self.assertEqual(next_version('v1.0.9\nv1.0.10\nother\nv1.0.2-extra'), '1.0.11')
 
-    def test_distributable_config_excludes_private_provider_keys(self):
-        env = prepare_env({'SUPABASE_URL': 'https://fixture.supabase.co', 'SUPABASE_ANON_KEY': 'public-fixture'},
-                          {'AMAP_API_KEY': 'sdk-fixture', 'DEEPSEEK_API_KEY': 'private-fixture'}, 'https://api.example.test')
+    def test_distribution_requires_first_party_model_access(self):
+        revision = 'a' * 40
+        origin = 'https://api.example.test'
+        probe_record = {'ready': True, 'sourceRevision': revision}
+        backend = SimpleNamespace(validated_origin=Mock(return_value=origin),
+                                  run_probe=Mock(return_value=probe_record))
+        with patch.object(publish, 'module', return_value=backend):
+            self.assertEqual(probe_backend(origin, revision), (origin, probe_record))
+            backend.run_probe.assert_called_once_with(origin, revision, first_party_auth=True)
+            backend.run_probe.side_effect = RuntimeError('First-party model unavailable')
+            with self.assertRaisesRegex(RuntimeError, 'First-party'):
+                probe_backend(origin, revision)
+
+    def test_distributable_config_uses_only_roamorrow_model_access(self):
+        env = prepare_env({'AMAP_API_KEY': 'sdk-fixture', 'DEEPSEEK_API_KEY': 'private-fixture',
+                           'SUPABASE_ANON_KEY': 'legacy-fixture'}, 'https://api.example.test')
+        self.assertIn('SOLO_FIRST_PARTY_AUTH=true\n', env)
+        self.assertIn('SOLO_HARNESS_BASE_URL=https://api.example.test\n', env)
         self.assertIn('DEEPSEEK_API_KEY=\n', env)
         self.assertNotIn('private-fixture', env)
+        self.assertNotIn('legacy-fixture', env)
 
     def test_exact_marketing_version_is_required_even_when_build_number_matches(self):
         api = Apple.__new__(Apple)
         api.app = lambda: '6766460734'
         api.request = lambda *args: {'data': [{'id': 'old-build', 'attributes': {'version': '10'},
             'relationships': {'preReleaseVersion': {'data': {'id': 'old-version'}}}}],
-            'included': [{'id': 'old-version', 'type': 'preReleaseVersions', 'attributes': {'version': '1.0.1'}}]}
+            'included': [{'id': 'old-version', 'type': 'preReleaseVersions', 'attributes': {'version': '1.0.1', 'platform': 'IOS'}}]}
         self.assertIsNone(api.build('1.0.2', '10'))
         self.assertEqual(api.build('1.0.1', '10')['id'], 'old-build')
 
@@ -109,7 +128,7 @@ exit 18
                         patch.object(Path, 'open', tracked_open), \
                         patch.object(publish.shutil, 'disk_usage', return_value=SimpleNamespace(free=free_gib * 1024**3 if free_bytes is None else free_bytes)), \
                         patch.dict(os.environ, fixture), \
-                        patch.object(sys, 'argv', ['publish.py', '--app-env', str(home / 'app.env'), '--go', '/fixture/go']), \
+                        patch.object(sys, 'argv', ['publish.py', '--app-env', str(home / 'app.env'), '--backend-origin', 'https://api.example.test']), \
                         patch.object(publish, 'Apple') as apple:
                     try:
                         publish.main()
@@ -173,3 +192,30 @@ exit 18
         error, reached = self.run_preflight(audit_exit=1)
         self.assertIsInstance(error, RuntimeError)
         self.assertFalse(reached)
+
+
+def build(build_id, prerelease_id):
+    return {'id': build_id, 'relationships': {'preReleaseVersion': {'data': {'id': prerelease_id}}}}
+
+
+def version(version_id, platform):
+    return {'type': 'preReleaseVersions', 'id': version_id,
+            'attributes': {'version': '0.1.355', 'platform': platform}}
+
+
+class AppleBuildTests(unittest.TestCase):
+    def setUp(self):
+        self.apple = Apple.__new__(Apple)
+        self.apple.app = Mock(return_value='6766460734')
+        self.apple.request = Mock(return_value={
+            'data': [build('mac-build', 'mac-version'), build('ios-build', 'ios-version')],
+            'included': [version('mac-version', 'MAC_OS'), version('ios-version', 'IOS')],
+        })
+
+    def test_same_version_and_number_resolve_by_platform(self):
+        self.assertEqual(self.apple.build('0.1.355', '2046')['id'], 'ios-build')
+        self.assertEqual(self.apple.build('0.1.355', '2046', platform='MAC_OS')['id'], 'mac-build')
+
+    def test_mac_build_cannot_be_reported_by_the_ios_update_feed(self):
+        self.apple.request.return_value['data'].pop()
+        self.assertIsNone(self.apple.build('0.1.355', '2046'))

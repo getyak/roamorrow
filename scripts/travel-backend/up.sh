@@ -8,6 +8,9 @@ CURRENT_REVISION="$(git -C "$ROOT" rev-parse HEAD)"
 [[ "$SOURCE_REVISION" == "$CURRENT_REVISION" ]] || { echo 'Revision differs from this checkout' >&2; exit 65; }
 [[ -z "$(git -C "$ROOT" status --porcelain)" ]] || { echo 'Use a clean reviewed checkout' >&2; exit 65; }
 python3 "$ROOT/scripts/travel-backend/config.py" "$TRAVEL_RUNTIME_ENV"
+export TRAVEL_TESTFLIGHT_FEED_DIR="${TRAVEL_TESTFLIGHT_FEED_DIR:-$HOME/.local/share/roamorrow/testflight-feed}"
+[[ "$TRAVEL_TESTFLIGHT_FEED_DIR" == /* ]] || { echo 'TestFlight feed directory must be absolute' >&2; exit 64; }
+mkdir -p -m 0755 "$TRAVEL_TESTFLIGHT_FEED_DIR"
 DC=(docker compose --env-file "$TRAVEL_RUNTIME_ENV" -f "$ROOT/deploy/compose.travel.yml")
 "${DC[@]}" config --quiet
 BUILD_ROOT="$(dev-storage-guard new-artifact travel-backend-build)"

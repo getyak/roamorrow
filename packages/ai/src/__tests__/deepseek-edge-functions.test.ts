@@ -337,7 +337,7 @@ describe("synthesize-experiences handler", () => {
     expect(fake.upserts).toHaveLength(1);
     expect(fake.upserts[0]?.row).toMatchObject({
       model_name: "deepseek-flash",
-      source_cache_key: expect.stringMatching(/^facts-v2:[a-f0-9]{64}$/),
+      source_cache_key: expect.stringMatching(/^facts-v3:[a-f0-9]{64}$/),
     });
     expect(fake.inserts.some((row) => row.table === "sc_function_calls")).toBe(true);
   });
@@ -362,7 +362,7 @@ describe("synthesize-experiences handler", () => {
     expect(synthFilters).toContainEqual({
       table: "synthesized_experiences",
       column: "source_cache_key",
-      value: expect.stringMatching(/^facts-v2:[a-f0-9]{64}$/),
+      value: expect.stringMatching(/^facts-v3:[a-f0-9]{64}$/),
     });
     expect(synthFilters).toContainEqual({
       table: "synthesized_experiences",

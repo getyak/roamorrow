@@ -432,6 +432,217 @@ struct AgentRuntimeHost {
         try Data(#"{"version":999,"records":[]}"#.utf8).write(to: futureURL)
         try check(!FileAgentExecutionJournal(url: futureURL).savePlan(batch, for: turn),
                   "future journal envelope cannot be overwritten")
+        try checkMemorySync(at: root)
+        try await checkAccountExchange(at: root)
         print("Agent runtime host regressions passed (\(assertionCount) assertions)")
+    }
+
+    @MainActor
+    private static func checkAccountExchange(at root: URL) async throws {
+        let phone = AccountAgentMemoryStore(directory: root.appendingPathComponent("phone"))
+        let mac = AccountAgentMemoryStore(directory: root.appendingPathComponent("mac"))
+        let owner = UUID()
+        var generation = UUID()
+        var records: [AgentMemoryCloudRecord] = []
+        var exchanges = 0
+        func exchange(_ requester: UUID, _ request: AgentMemoryCloudRequest) async throws -> AgentMemoryCloudResponse {
+            try check(requester == owner, "each device only exchanges under the selected owner")
+            exchanges += 1
+            if request.generation == generation {
+                if let clear = request.clearTo {
+                    generation = clear
+                    records.removeAll()
+                }
+                records.append(contentsOf: request.records)
+            }
+            return .init(generation: generation, records: request.includeRecords ? records : [])
+        }
+        func waitUntil(_ predicate: @MainActor () -> Bool) async throws {
+            for _ in 0..<100 where !predicate() { try await Task.sleep(for: .milliseconds(10)) }
+            guard predicate() else { throw Failure.assertion("account exchange did not finish") }
+        }
+
+        phone.configure(owner: { owner }, isEnabled: { _ in true }, exchange: exchange)
+        mac.configure(owner: { owner }, isEnabled: { _ in true }, exchange: exchange)
+        phone.refresh()
+        try await waitUntil { exchanges == 1 }
+        let session = AgentSessionDescriptor(id: "new-phone-chat", scope: "global")
+        let turn = AgentCompletedTurn(identity: .init(session: session, turnID: UUID()),
+                                      userText: "I like small museums", assistantText: "Acknowledged",
+                                      memoryEpoch: phone.context(for: session).epoch)
+        try check(phone.recordCompletedTurn(turn), "completing a turn schedules upload")
+        try await waitUntil { records.count == 1 }
+        mac.refresh()
+        try await waitUntil { mac.recall(query: "museums", scope: "global", limit: 3, cityCode: nil).count == 1 }
+        try check(mac.forgetAll(), "a second device can queue global erasure")
+        try await waitUntil { !mac.hasPendingCloudErasure }
+        phone.refresh()
+        try await waitUntil { phone.recall(query: "museums", scope: "global", limit: 3, cityCode: nil).isEmpty }
+    }
+
+    @MainActor
+    private static func checkMemorySync(at root: URL) throws {
+        let accountDirectory = root.appendingPathComponent("accounts")
+        let accounts = AccountAgentMemoryStore(directory: accountDirectory)
+        let firstOwner = UUID()
+        var owner: UUID?
+        var syncEnabled = false
+        accounts.configure(owner: { owner }, isEnabled: { _ in syncEnabled }) { _, _ in throw Failure.expected }
+        let session = AgentSessionDescriptor(id: "first", scope: "global")
+        let localURL = root.appendingPathComponent("local-admission.json")
+        let localAdmission = DeviceAgentMemoryStore(fileURL: localURL).context(for: session).epoch
+        try check(DeviceAgentMemoryStore(fileURL: localURL).permitsRead(for: session, admittedAt: localAdmission),
+                  "a guest checkpoint admitted before the first memory record survives a relaunch")
+        try Data("unreadable memory".utf8).write(to: localURL)
+        let inaccessible = DeviceAgentMemoryStore(fileURL: localURL)
+        let independent = inaccessible.context(for: session)
+        try check(!independent.isAvailable && independent.records.isEmpty, "unreadable memory exposes no private context")
+        try check(inaccessible.permitsTurn(for: session, admittedAt: independent.epoch), "a new independent request can proceed without memory")
+        try check(!inaccessible.permitsRead(for: session, admittedAt: independent.epoch), "independent work grants no memory access")
+        try check(!inaccessible.permitsTurn(for: session, admittedAt: localAdmission), "an older frozen prompt cannot replay while memory is unreadable")
+        func turn(epoch: UUID, text: String) -> AgentCompletedTurn {
+            .init(identity: .init(session: session, turnID: UUID()), userText: text,
+                  assistantText: "A remembered preference", memoryEpoch: epoch)
+        }
+
+        let invalidURL = root.appendingPathComponent("invalid-memory-epoch.json")
+        let seeded = DeviceAgentMemoryStore(fileURL: invalidURL)
+        let priorEpoch = seeded.context(for: session).epoch
+        try check(seeded.recordCompletedTurn(turn(epoch: priorEpoch, text: "private invalid checkpoint")),
+                  "the incompatible-snapshot fixture contains a prior admission")
+        guard var invalidSnapshot = try JSONSerialization.jsonObject(with: Data(contentsOf: invalidURL)) as? [String: Any],
+              var invalidRecords = invalidSnapshot["records"] as? [[String: Any]], !invalidRecords.isEmpty else {
+            throw Failure.assertion("expected a saved snapshot with one record")
+        }
+        invalidRecords[0]["memoryEpoch"] = UUID().uuidString
+        invalidSnapshot["records"] = invalidRecords
+        try JSONSerialization.data(withJSONObject: invalidSnapshot).write(to: invalidURL)
+        let rejected = DeviceAgentMemoryStore(fileURL: invalidURL)
+        let freshAdmission = rejected.context(for: session)
+        try check(!freshAdmission.isAvailable && freshAdmission.records.isEmpty &&
+                    !rejected.permitsTurn(for: session, admittedAt: priorEpoch) &&
+                    rejected.permitsTurn(for: session, admittedAt: freshAdmission.epoch),
+                  "late snapshot validation cannot re-admit an earlier private checkpoint")
+
+        let guestTurn = turn(epoch: accounts.context(for: session).epoch, text: "guest-only coffee")
+        try check(accounts.recordCompletedTurn(guestTurn), "guest memory is still saved locally")
+        owner = firstOwner
+        try check(accounts.context(for: session).records.isEmpty, "unowned old memory is isolated from signed-in accounts")
+        try check(!accounts.recordCompletedTurn(guestTurn), "a guest turn in flight cannot write under the new account")
+        try check(!accounts.permitsRead(for: session, admittedAt: guestTurn.memoryEpoch),
+                  "a guest turn in flight cannot read the new account")
+        try check(!accounts.permitsRead(for: session, admittedAt: nil),
+                  "an historical retry without an admission token cannot read signed-in memory")
+        let firstEpoch = accounts.context(for: session).epoch
+        let resumedAccounts = AccountAgentMemoryStore(directory: accountDirectory)
+        resumedAccounts.configure(owner: { owner }, isEnabled: { _ in false }) { _, _ in throw Failure.expected }
+        try check(resumedAccounts.permitsRead(for: session, admittedAt: firstEpoch),
+                  "the first turn's admission survives relaunch before any memory is written")
+        let accountTurn = turn(epoch: firstEpoch, text: "first account coffee")
+        try check(accounts.recordCompletedTurn(accountTurn), "signed-in memory works without sync")
+        owner = UUID()
+        try check(accounts.recall(query: "coffee", scope: "global", limit: 5, cityCode: nil).isEmpty,
+                  "a different account cannot recall the first account's local memory")
+        owner = firstOwner
+        try check(accounts.context(for: session).records.map(\.identity) == [accountTurn.identity],
+                  "returning to the first account restores only its memory")
+        syncEnabled = true
+        let admittedWhileSyncing = accounts.context(for: session).epoch
+        try check(accounts.setSyncEnabled(false, for: firstOwner, writePreference: { enabled, _ in syncEnabled = enabled }),
+                  "switching sync off succeeds once the admission boundary is written")
+        try check(!accounts.permitsRead(for: session, admittedAt: admittedWhileSyncing),
+                  "switching sync off rejects recalled results admitted before opt-out")
+        let reopenedAfterOptOut = AccountAgentMemoryStore(directory: accountDirectory)
+        reopenedAfterOptOut.configure(owner: { owner }, isEnabled: { _ in syncEnabled }) { _, _ in throw Failure.expected }
+        try check(!reopenedAfterOptOut.permitsRead(for: session, admittedAt: admittedWhileSyncing),
+                  "the pre-opt-out admission is denied after relaunch")
+        try check(accounts.context(for: session).records.map(\.identity) == [accountTurn.identity],
+                  "switching sync off preserves the account's locally recorded memory")
+
+        let deviceAURL = root.appendingPathComponent("device-a.json")
+        let deviceBURL = root.appendingPathComponent("device-b.json")
+        let deviceA = DeviceAgentMemoryStore(fileURL: deviceAURL)
+        let deviceB = DeviceAgentMemoryStore(fileURL: deviceBURL)
+        deviceA.syncEnabled = true
+        deviceB.syncEnabled = true
+        let firstRequest = deviceA.cloudRequest()
+        try check(firstRequest.generation == nil && firstRequest.records.isEmpty, "initial contact only establishes the cloud generation")
+        let generation = UUID()
+        _ = deviceA.acceptCloud(.init(generation: generation, records: []), to: firstRequest)
+        let sharedTurn = turn(epoch: deviceA.context(for: session).epoch, text: "我喜欢小博物馆")
+        try check(deviceA.recordCompletedTurn(sharedTurn), "a completed turn is saved on the first device")
+        let upload = deviceA.cloudRequest()
+        try check(upload.generation == generation && upload.records.map(\.identity) == [sharedTurn.identity],
+                  "sync sends only admitted account memory")
+        let server = AgentMemoryCloudResponse(generation: generation, records: upload.records)
+        _ = deviceA.acceptCloud(server, to: upload)
+        try check(deviceA.cloudRequest().records.isEmpty, "acknowledged records aren't uploaded again")
+        _ = deviceB.acceptCloud(server, to: deviceB.cloudRequest())
+        let sharedHits = deviceB.recall(query: "博物馆", scope: "global", limit: 3)
+        try check(sharedHits.map(\.identity) == [sharedTurn.identity] && sharedHits.first?.assistantText == "",
+                  "another device recalls the user's words without any assistant reply")
+        let reopenedB = DeviceAgentMemoryStore(fileURL: deviceBURL)
+        reopenedB.syncEnabled = true
+        try check(reopenedB.recall(query: "博物馆", scope: "global", limit: 3).count == 1,
+                  "downloaded excerpts without assistant replies survive app relaunch")
+        let address = AgentMemoryCloudRecord(sessionID: session.id, scope: session.scope, turnID: UUID(),
+                                            occurredAt: Date(), userText: "My home address is 1 Synthetic Road.", cityCode: nil)
+        let copiedAddress = AgentMemoryCloudRecord(sessionID: session.id, scope: session.scope, turnID: UUID(),
+            occurredAt: Date().addingTimeInterval(3600), userText: "Start the walk at 1 Synthetic Road.", cityCode: nil)
+        let withAddress = AgentMemoryCloudResponse(generation: generation, records: upload.records + [address, copiedAddress])
+        _ = deviceB.acceptCloud(withAddress, to: deviceB.cloudRequest())
+        try check(deviceB.context(for: session).records.contains { $0.identity == address.identity },
+                  "the opted-in account sees its downloaded address before deletion")
+        let deleteAddress = AgentTurnIdentity(session: session, turnID: UUID())
+        let addressEpoch = deviceB.context(for: session).epoch
+        try check(deviceB.apply(.forgetHomeAddress, turn: deleteAddress, admittedAt: Date(), epoch: addressEpoch) == .saved,
+                  "forgetting a home address invalidates old admissions and retains unrelated excerpts")
+        _ = deviceB.acceptCloud(withAddress, to: deviceB.cloudRequest())
+        try check(deviceB.context(for: session).records.map(\.identity) == [sharedTurn.identity],
+                  "a repeated cloud response cannot rehydrate the locally forgotten address")
+        let legacyAddressURL = root.appendingPathComponent("legacy-address-suppression.json")
+        guard var legacySnapshot = try JSONSerialization.jsonObject(with: Data(contentsOf: deviceBURL)) as? [String: Any],
+              var legacyStandingMemory = legacySnapshot["standingMemory"] as? [String: Any] else {
+            throw Failure.assertion("expected a saved snapshot with standing memory")
+        }
+        legacyStandingMemory["forgottenHomeAddressRecords"] = legacyStandingMemory.removeValue(forKey: "forgottenAddressTurns")
+            ?? legacyStandingMemory["forgottenHomeAddressRecords"]
+        legacySnapshot["standingMemory"] = legacyStandingMemory
+        try JSONSerialization.data(withJSONObject: legacySnapshot).write(to: legacyAddressURL)
+        let legacyAddressStore = DeviceAgentMemoryStore(fileURL: legacyAddressURL)
+        legacyAddressStore.syncEnabled = true
+        _ = legacyAddressStore.acceptCloud(withAddress, to: legacyAddressStore.cloudRequest())
+        try check(legacyAddressStore.context(for: session).records.map(\.identity) == [sharedTurn.identity],
+                  "the old suppression key keeps a copied address deleted even with a later device clock")
+        deviceB.syncEnabled = false
+        try check(deviceB.context(for: session).records.isEmpty, "disabling sync hides the cloud memory on this device")
+        deviceB.syncEnabled = true
+        deviceA.syncEnabled = false
+        try check(deviceA.context(for: session).records.map(\.identity) == [sharedTurn.identity],
+                  "disabling cloud sync preserves the device's own local turn")
+        deviceA.syncEnabled = true
+
+        let inFlight = turn(epoch: deviceA.context(for: session).epoch, text: "old in-flight turn")
+        try check(deviceA.forgetAll(), "forget-me can be queued offline")
+        let reopened = DeviceAgentMemoryStore(fileURL: deviceAURL)
+        reopened.syncEnabled = true
+        let delete = reopened.cloudRequest()
+        try check(delete.generation == generation && delete.clearTo != nil && delete.records.isEmpty,
+                  "offline global erase survives relaunch")
+        try check(!reopened.recordCompletedTurn(inFlight), "a reply admitted before forget-me cannot repopulate memory")
+        guard let newGeneration = delete.clearTo else { throw Failure.assertion("expected a pending erasure generation") }
+        let anotherDeviceCleared = UUID()
+        _ = reopened.acceptCloud(.init(generation: anotherDeviceCleared, records: upload.records), to: delete)
+        try check(reopened.hasPendingCloudErasure && reopened.context(for: session).records.isEmpty,
+                  "an intervening remote clear cannot acknowledge a pending local clear or restore remote memory")
+        let rebased = reopened.cloudRequest()
+        try check(rebased.generation == anotherDeviceCleared && rebased.clearTo == newGeneration,
+                  "an explicit erase is retried against the current generation")
+        _ = reopened.acceptCloud(.init(generation: newGeneration, records: []), to: rebased)
+        try check(!reopened.hasPendingCloudErasure, "only the matching erase generation acknowledges Forget Me")
+        let oldDeviceTurn = turn(epoch: deviceB.context(for: session).epoch, text: "offline before remote erasure")
+        _ = deviceB.acceptCloud(.init(generation: newGeneration, records: []), to: deviceB.cloudRequest())
+        try check(deviceB.context(for: session).records.isEmpty && !deviceB.recordCompletedTurn(oldDeviceTurn),
+                  "a remote erase clears the cache and invalidates the other device's in-flight turns")
     }
 }

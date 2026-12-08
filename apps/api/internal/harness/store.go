@@ -35,14 +35,15 @@ type Profile struct {
 // the connection generation the tokens belong to; commits with a stale
 // generation are refused.
 type StoredTokens struct {
-	AccessEnc   []byte
-	RefreshEnc  []byte
-	TokenType   string
-	Scopes      []string
-	GoogleEmail string
-	ExpiresAt   time.Time
-	Generation  int64
-	UpdatedAt   time.Time
+	AccessEnc     []byte
+	RefreshEnc    []byte
+	TokenType     string
+	Scopes        []string
+	GoogleEmail   string
+	GoogleSubject string
+	ExpiresAt     time.Time
+	Generation    int64
+	UpdatedAt     time.Time
 }
 
 // StateRecord is a one-use, expiring Google OAuth state bound to the user who
@@ -50,14 +51,18 @@ type StoredTokens struct {
 // connection epoch at start time; ReplaceConnection requires it to still be
 // current when the callback lands.
 type StateRecord struct {
-	State             string
-	UserID            string
-	Generation        int64
-	VerifierEnc       []byte
-	WantCalendar      bool
-	WantCalendarWrite bool
-	WantMail          bool
-	ExpiresAt         time.Time
+	State                    string
+	UserID                   string
+	Generation               int64
+	VerifierEnc              []byte
+	WantCalendar             bool
+	WantCalendarWrite        bool
+	RequireDisconnected      bool // admission only, under the connection lock
+	ExpectedGoogleAccount    []byte
+	ExpectedChatConversation string
+	ExpectedChatRun          string
+	WantMail                 bool
+	ExpiresAt                time.Time
 }
 
 // Store is the owner-scoped persistence interface. Every method is keyed by

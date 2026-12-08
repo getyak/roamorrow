@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -28,6 +29,10 @@ func main() {
 	cfg, err := harness.LoadConfig()
 	if err != nil {
 		log.Fatalf("harness config: %v", err)
+	}
+
+	if cfg.FirstPartyAuth && cfg.DatabaseDSN == "" {
+		log.Fatal("first-party accounts require a reachable Harness database")
 	}
 
 	// Harness private database: separate from DATABASE_URL so this service
@@ -77,6 +82,7 @@ func main() {
 		ping = privateDB.PingContext
 	}
 	r.GET("/readyz", readiness(ping))
+	r.GET("/v1/ios/testflight-update", testFlightUpdate(os.Getenv("TESTFLIGHT_UPDATE_FEED"), time.Now))
 
 	// v1 API — requires database.
 	v1 := r.Group("/v1")
@@ -98,8 +104,12 @@ func main() {
 	if port == "" {
 		port = "8080"
 	}
+	bindHost := os.Getenv("ROAMORROW_BIND_HOST")
+	if bindHost != "" && bindHost != "127.0.0.1" && bindHost != "::1" {
+		log.Fatal("Roamorrow bind host must be loopback when explicitly configured")
+	}
 	httpSrv := &http.Server{
-		Addr:              ":" + port,
+		Addr:              net.JoinHostPort(bindHost, port),
 		Handler:           r,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second,
@@ -109,6 +119,11 @@ func main() {
 	lifetime, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go srv.RunDailyBrief(lifetime)
+	chatWorkerDone := make(chan struct{})
+	go func() {
+		defer close(chatWorkerDone)
+		srv.RunAgentChats(lifetime)
+	}()
 	drained := make(chan struct{})
 	go func() {
 		<-lifetime.Done()
@@ -123,4 +138,5 @@ func main() {
 	}
 	stop()
 	<-drained
+	<-chatWorkerDone
 }

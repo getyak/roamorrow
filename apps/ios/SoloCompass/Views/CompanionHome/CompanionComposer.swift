@@ -7,6 +7,7 @@ struct CompanionComposer: View {
     @Binding var text: String
     let isWorking: Bool
     var isActive = true
+    var desktop = false
     let onSend: () -> Void
     let onCancel: () -> Void
     var store: CompanionHomeStore? = nil
@@ -25,11 +26,30 @@ struct CompanionComposer: View {
     @State private var transcribingID: UUID?
     @State private var transcriptionToken = UUID()
     @State private var notice: String?
-    @FocusState private var isFocused: Bool
+    @FocusState private var mobileFocused: Bool
+    @State private var desktopFocused = false
+    @State private var isComposing = false
+
+    private var isFocused: Bool {
+        get { desktop ? desktopFocused : mobileFocused }
+        nonmutating set {
+            if desktop { desktopFocused = newValue }
+            else { mobileFocused = newValue }
+        }
+    }
 
     private var hasContent: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !(store?.draftAttachments.isEmpty ?? true)
     }
+    private var canSendText: Bool {
+        isActive && (!isWorking || store?.acceptsNearbyFollowUp(text) == true) && !isComposing && recordTask == nil
+            && !audio.isRecording && transcribingID == nil && hasContent
+    }
+
+    private var keyboardHint: String {
+        companionText("companion.desktop.composerKeys", "↩ 发送 · ⇧↩ 换行")
+    }
+
     var body: some View {
         VStack(spacing: 8) {
             if let store, store.nextTurnUsesCurrentLocation {
@@ -87,7 +107,9 @@ struct CompanionComposer: View {
                                             ? companionText("companion.media.cancelTranscribe", "取消转写")
                                             : companionText("companion.media.transcribe", "转写文字"), systemImage: "text.bubble")
                                             .font(.footnote).frame(minHeight: 44).contentShape(Rectangle())
-                                    }.buttonStyle(.plain)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(isComposing)
                                     if let transcript = attachment.extractedText {
                                         TextField(companionText("companion.media.editTranscript", "转写文字，可修改"), text: Binding(
                                             get: { store?.draftAttachments.first(where: { $0.id == attachment.id })?.extractedText ?? transcript },
@@ -115,7 +137,7 @@ struct CompanionComposer: View {
         .foregroundStyle(CompanionHomeStyle.ink)
         .padding(.horizontal, CompanionHomeStyle.inset).padding(.top, 5).padding(.bottom, isFocused ? 5 : 3)
         .onAppear {
-            if focusOnAppear && isActive { isFocused = true }
+            focusIfRequested()
             traceComposer("appeared")
         }
         #if DEBUG
@@ -132,14 +154,15 @@ struct CompanionComposer: View {
             traceNativeEditing("native-view-end", notification: $0)
         }
         #endif
-        .onChange(of: focusOnAppear) { _, requested in if requested && isActive { isFocused = true } }
+        .onChange(of: focusOnAppear) { _, _ in focusIfRequested() }
         .onChange(of: isFocused) { _, focused in
+            if !focused { isComposing = false }
             onFocusChange?(focused)
             traceComposer("focus-changed")
         }
         .onChange(of: isActive) { _, active in
             if !active { stopCapture(reason: "inactive") }
-            else if focusOnAppear { isFocused = true }
+            else { focusIfRequested() }
             traceComposer("activity-changed")
         }
         .onChange(of: scenePhase) { _, phase in
@@ -153,9 +176,34 @@ struct CompanionComposer: View {
         .disabled(!isActive)
     }
 
+    private func focusIfRequested() {
+        guard focusOnAppear && isActive else { return }
+        if isFocused { onFocusChange?(true) }
+        else { isFocused = true }
+    }
+
     private var composerSurface: some View {
-        let shape = RoundedRectangle(cornerRadius: store?.draftQuote == nil ? 24 : 21, style: .continuous)
-        return VStack(spacing: 0) {
+        let shape = RoundedRectangle(cornerRadius: desktop ? 18 : (store?.draftQuote == nil ? 24 : 21), style: .continuous)
+        return Group {
+            if desktop {
+                composerContents.background {
+                    shape.fill(CompanionHomeStyle.desktopComposerSurface)
+                        .shadow(color: .black.opacity(0.05), radius: 10, y: 3)
+                }
+            } else {
+                composerContents.companionGlass(in: shape, interactive: false)
+            }
+        }
+        .overlay {
+            shape.strokeBorder(isFocused ? CompanionHomeStyle.accent.opacity(desktop ? 0.62 : 0.24) : CompanionHomeStyle.line,
+                               lineWidth: desktop || isFocused ? 1 : 0.5)
+                .allowsHitTesting(false)
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: audio.isRecording)
+    }
+
+    private var composerContents: some View {
+        VStack(spacing: 0) {
             if let quote = store?.draftQuote {
                 quotePreview(quote)
                 Rectangle().fill(CompanionHomeStyle.line)
@@ -171,16 +219,14 @@ struct CompanionComposer: View {
                 } else if transcribingID != nil {
                     pendingInput(companionText("companion.media.transcribing", "正在转成文字…"),
                         cancelLabel: companionText("companion.media.cancelTranscribe", "取消转写"), action: cancelTranscription)
+                } else if desktop {
+                    desktopInput
                 } else {
                     textInput
                 }
             }
-            .padding(.horizontal, 3).padding(.vertical, 2)
+            .padding(.horizontal, desktop ? 0 : 3).padding(.vertical, desktop ? 0 : 2)
         }
-        .companionGlass(in: shape, interactive: false)
-        .overlay(shape.strokeBorder(isFocused ? CompanionHomeStyle.accent.opacity(0.24) : CompanionHomeStyle.line,
-                                    lineWidth: isFocused ? 1 : 0.5).allowsHitTesting(false))
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: audio.isRecording)
     }
 
     private func quotePreview(_ quote: CompanionQuotedMessage) -> some View {
@@ -211,39 +257,111 @@ struct CompanionComposer: View {
         .padding(.leading, 13).padding(.trailing, 3)
     }
 
+    private var desktopInput: some View {
+        let placeholder = companionText("companion.im.placeholder", "写消息…")
+        return VStack(spacing: 2) {
+            CompanionDesktopEditor(text: $text, isFocused: $desktopFocused, isComposing: $isComposing,
+                isActive: isActive, maximumLines: typeSize.isAccessibilitySize ? 3 : 6,
+                label: placeholder, keyboardHint: keyboardHint, onSend: sendText)
+                .overlay(alignment: .topLeading) {
+                    if text.isEmpty && !isComposing {
+                        Text(placeholder).font(.body).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                            .padding(.leading, 15).padding(.top, 11)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+            HStack(spacing: 2) {
+                addMediaButton
+                if let store { locationButton(store) }
+                recordingButton.disabled(isWorking || isComposing)
+                Spacer(minLength: 8)
+                if desktopFocused && !isWorking && !typeSize.isAccessibilitySize {
+                    Text(keyboardHint).font(.caption2).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                        .lineLimit(1).truncationMode(.tail).accessibilityHidden(true)
+                        .padding(.trailing, 6)
+                }
+                if isWorking && store?.acceptsNearbyFollowUp(text) != true {
+                    stopButton
+                } else {
+                    desktopSendButton
+                }
+            }
+            .padding(.horizontal, 8).padding(.bottom, 7)
+        }
+    }
+
+    private var desktopSendButton: some View {
+        let label = companionText("companion.send", "发送")
+        return Button(action: sendText) {
+            Image(systemName: "arrow.up")
+                .font(.system(size: 15, weight: .semibold))
+                .frame(width: 30, height: 30)
+                .foregroundStyle(canSendText ? CompanionHomeStyle.paper : CompanionHomeStyle.secondaryInk)
+                .background(canSendText ? CompanionHomeStyle.accent : CompanionHomeStyle.incoming, in: Circle())
+                .frame(width: 34, height: 34)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .layoutPriority(1)
+        .disabled(!canSendText)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier("companion.send")
+        .help(label + " (" + keyboardHint + ")")
+    }
+
     private var textInput: some View {
         HStack(alignment: .bottom, spacing: 3) {
-            composerButton("plus", label: companionText("companion.media.add", "添加内容"), highlighted: true) {
-                traceComposer("focus-revoke-add-media")
-                isFocused = false; finishRecording(); onAddMedia?()
-            }.disabled(onAddMedia == nil || transcribingID != nil)
-                .accessibilityIdentifier("companion.media.add")
-            if let store {
-                composerButton(store.nextTurnUsesCurrentLocation ? "location.fill" : "location",
-                               label: companionText("companion.location.use", "使用当前位置")) {
-                    store.nextTurnUsesCurrentLocation.toggle()
-                }
-                .accessibilityIdentifier("companion.location.use")
-                .accessibilityAddTraits(store.nextTurnUsesCurrentLocation ? .isSelected : [])
-                .disabled(isWorking)
-            }
+            addMediaButton
+            if let store { locationButton(store) }
             messageField
-            if isWorking {
-                composerButton("stop.fill", label: companionText("companion.cancel_response", "停止回应"), action: onCancel)
+            if isWorking && store?.acceptsNearbyFollowUp(text) != true {
+                stopButton
             } else if hasContent {
-                Button {
-                    finishRecording(); cancelTranscription(); onSend()
-                } label: {
+                Button(action: sendText) {
                     Image(systemName: "arrow.up").font(.system(size: 18, weight: .semibold))
                         .frame(width: 32, height: 32).foregroundStyle(CompanionHomeStyle.paper)
                         .background(CompanionHomeStyle.ink, in: Circle()).frame(width: 44, height: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel(companionText("companion.send", "发送"))
-                    .accessibilityIdentifier("companion.send").disabled(audio.isRecording || transcribingID != nil)
+                    .accessibilityIdentifier("companion.send").disabled(!canSendText)
             } else {
-                composerButton("mic", label: companionText("companion.media.recordVoice", "录制语音消息"), action: startRecording)
-                    .accessibilityIdentifier("companion.audio.record")
+                recordingButton
             }
         }
+    }
+
+    private var addMediaButton: some View {
+        composerButton("plus", label: companionText("companion.media.add", "添加内容"), highlighted: true) {
+            traceComposer("focus-revoke-add-media")
+            isFocused = false; finishRecording(); onAddMedia?()
+        }
+        .disabled(onAddMedia == nil || transcribingID != nil || isComposing)
+        .accessibilityIdentifier("companion.media.add")
+    }
+
+    private func locationButton(_ store: CompanionHomeStore) -> some View {
+        composerButton(store.nextTurnUsesCurrentLocation ? "location.fill" : "location",
+                       label: companionText("companion.location.use", "使用当前位置")) {
+            store.nextTurnUsesCurrentLocation.toggle()
+        }
+        .accessibilityIdentifier("companion.location.use")
+        .accessibilityAddTraits(store.nextTurnUsesCurrentLocation ? .isSelected : [])
+        .disabled(isWorking)
+    }
+
+    private var recordingButton: some View {
+        composerButton("mic", label: companionText("companion.media.recordVoice", "录制语音消息"), action: startRecording)
+            .accessibilityIdentifier("companion.audio.record")
+    }
+
+    private var stopButton: some View {
+        composerButton("stop.fill", label: companionText("companion.cancel_response", "停止回应"), action: onCancel)
+    }
+
+    private func sendText() {
+        guard canSendText else { return }
+        finishRecording()
+        cancelTranscription()
+        onSend()
     }
 
     private var messageField: some View {
@@ -253,7 +371,7 @@ struct CompanionComposer: View {
                 .font(.body)
                 .lineLimit(1...(typeSize.isAccessibilitySize ? 1 : 5))
                 .fixedSize(horizontal: false, vertical: true)
-                .focused($isFocused)
+                .focused($mobileFocused)
                 .submitLabel(.return)
                 .accessibilityLabel(placeholder)
                 .accessibilityIdentifier("companion.composer")
@@ -277,12 +395,12 @@ struct CompanionComposer: View {
     private func composerButton(_ symbol: String, label: String, highlighted: Bool = false,
                                 action: @escaping () -> Void) -> some View {
         Button(action: action) {
-                Image(systemName: symbol)
-                .font(.system(size: 17, weight: .medium))
+            Image(systemName: symbol)
+                .font(.system(size: desktop ? 15 : 17, weight: .medium))
                 .foregroundStyle(highlighted ? CompanionHomeStyle.ink : CompanionHomeStyle.secondaryInk)
-                .frame(width: 32, height: 32)
+                .frame(width: desktop ? 28 : 32, height: desktop ? 28 : 32)
                 .background(highlighted ? CompanionHomeStyle.accent.opacity(0.12) : Color.clear, in: Circle())
-                .frame(width: 44, height: 44)
+                .frame(width: desktop ? 34 : 44, height: desktop ? 34 : 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

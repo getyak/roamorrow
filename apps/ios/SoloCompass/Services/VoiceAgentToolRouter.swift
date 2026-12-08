@@ -1023,7 +1023,8 @@ public final class VoiceAgentToolRouter {
     func execute(
         _ call: VoiceAgentSession.ToolCall,
         isCurrent: @escaping @MainActor () -> Bool,
-        origin: AgentToolOriginSnapshot?
+        origin: AgentToolOriginSnapshot?,
+        allowsMemoryRecall: Bool = true
     ) async -> String {
         guard !Task.isCancelled, isCurrent() else {
             return Self.cancelledJSON
@@ -1077,7 +1078,7 @@ public final class VoiceAgentToolRouter {
             case "recall_local_scene":
                 return try executeRecallLocalScene(args: call.argumentsJSON)
             case "recall_memory":
-                return try executeRecallMemory(args: call.argumentsJSON)
+                return try executeRecallMemory(args: call.argumentsJSON, allowed: allowsMemoryRecall)
 
             // City OS v2 kit / events.
             case "get_city_kit":
@@ -1296,9 +1297,10 @@ public final class VoiceAgentToolRouter {
 
     func executeCompanionPlaceSearch(_ call: VoiceAgentSession.ToolCall,
                                      isCurrent: @escaping @MainActor () -> Bool,
-                                     origin: AgentToolOriginSnapshot?) async -> CompanionPlaceSearchResult {
+                                     origin: AgentToolOriginSnapshot?, candidateLimit: Int? = nil) async -> CompanionPlaceSearchResult {
         do {
-            return try await executeSearchPlaces(args: call.argumentsJSON, isCurrent: isCurrent, origin: origin)
+            return try await executeSearchPlaces(args: call.argumentsJSON, isCurrent: isCurrent,
+                                                 origin: origin, candidateLimit: candidateLimit)
         } catch is CancellationError {
             return .init(raw: Self.cancelledJSON)
         } catch {
@@ -1307,7 +1309,8 @@ public final class VoiceAgentToolRouter {
     }
 
     private func executeSearchPlaces(args: String, isCurrent: @escaping @MainActor () -> Bool,
-                                      origin trustedOrigin: AgentToolOriginSnapshot? = nil) async throws -> CompanionPlaceSearchResult {
+                                      origin trustedOrigin: AgentToolOriginSnapshot? = nil,
+                                      candidateLimit: Int? = nil) async throws -> CompanionPlaceSearchResult {
         let parsed: SearchPlacesArgs = try Self.decode(args, tool: "search_places")
         let vm = try requireMapVM(tool: "search_places")
         let query = parsed.query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1384,7 +1387,10 @@ public final class VoiceAgentToolRouter {
             // A provider hit that fails the requested category/quality does
             // not satisfy the search. Keep the same query in the next ring.
             guard !matches.isEmpty || stage == radii.count - 1 else { continue }
-            let cards = Array(matches.prefix(Self.maxCardExperiences))
+            // The companion may assess more than the display window before
+            // applying evidence-based eligibility and selecting three results.
+            let limit = min(15, max(Self.maxCardExperiences, candidateLimit ?? Self.maxCardExperiences))
+            let cards = Array(matches.prefix(limit))
             try Self.checkCurrent(dispatchIsCurrent)
             let cardIDs = Set(cards.map(\.id))
             var evidence: [String: CompanionNearbySearch.VenueEvidence] = [:]
@@ -2231,7 +2237,7 @@ public final class VoiceAgentToolRouter {
     /// user's query. Returns a `retryable` outcome with a widen-scope hint
     /// on an empty hit set — that's the whole reason to use structured
     /// outcomes: the model gets a concrete next move instead of "no data".
-    private func executeRecallMemory(args: String) throws -> String {
+    private func executeRecallMemory(args: String, allowed: Bool) throws -> String {
         let parsed: RecallMemoryArgs = try Self.decode(args, tool: "recall_memory")
 
         let trimmed = parsed.query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2243,8 +2249,7 @@ public final class VoiceAgentToolRouter {
         }
         let limit = max(1, min(5, parsed.limit ?? 3))
 
-        let memoryStatus = memoryProvider.context(for: .init(id: "router-memory-status", scope: memoryScope))
-        guard memoryStatus.isAvailable else {
+        guard allowed, memoryProvider.context(for: .init(id: "router-memory-status", scope: memoryScope)).isAvailable else {
             let outcome: ToolOutcome<RecallMemoryPayload> = .fatal(
                 reason: .dependencyUnavailable,
                 hint: "Device conversation memory is unavailable. This is not an empty search and does not mean prior conversations never happened. Do not claim history was checked."

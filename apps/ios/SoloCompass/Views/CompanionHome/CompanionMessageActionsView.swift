@@ -12,6 +12,7 @@ struct CompanionMessageActionsView<Content: View>: View {
     let attachmentNames: [String]
     let isOutgoing: Bool
     let isActive: Bool
+    var desktop = false
     let reactions: [String]
     let hasSources: Bool
     let onQuote: () -> Void
@@ -101,12 +102,12 @@ struct CompanionMessageActionsView<Content: View>: View {
     }
 
     private var surface: some View {
-        content()
-            .padding(.horizontal, 14).padding(.vertical, 11)
-            .frame(minHeight: 44)
-            .background(isOutgoing ? CompanionHomeStyle.outgoing : CompanionHomeStyle.incoming,
-                        in: RoundedRectangle(cornerRadius: 21, style: .continuous))
-            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 21, style: .continuous))
+        let shape = RoundedRectangle(cornerRadius: desktop ? 16 : 21, style: .continuous)
+        return content()
+            .padding(.horizontal, 14).padding(.vertical, desktop ? 8 : 11)
+            .frame(minHeight: desktop ? 36 : 44)
+            .background(isOutgoing ? CompanionHomeStyle.outgoing : CompanionHomeStyle.incoming, in: shape)
+            .contentShape(.contextMenuPreview, shape)
             .overlayPreferenceValue(CompanionMessageControlBounds.self) { anchors in
                 GeometryReader { proxy in
                     CompanionQuoteSwipeSurface(isActive: isActive, exclusions: anchors.map { proxy[$0] },

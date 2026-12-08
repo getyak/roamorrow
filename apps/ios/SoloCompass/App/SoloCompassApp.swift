@@ -66,6 +66,7 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
 struct SoloCompassApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var scenePhase
+    @State private var memoryAccount = EmailAccountService.shared
 
     init() {
         // #68: ExperienceCardView uses bare `AsyncImage(url:)`, which talks to
@@ -107,6 +108,7 @@ struct SoloCompassApp: App {
     // both — which masks why Explore never escapes skeleton mode.
     @State private var aiService = AIService(useSharedCache: true)
     @State private var preferences = UserPreferences()
+    @State private var companionSurface: CompanionPrimaryTab = .now
     @State private var notificationService = NotificationService.shared
     // US-026: Live Activities / Dynamic Island controller. Started/ended from
     // the route, companion-countdown, recording, and AI-compile flows.
@@ -157,12 +159,13 @@ struct SoloCompassApp: App {
         WindowGroup {
             Group {
                 if TermsConsentSheet.hasAccepted {
-                    CompanionHomeView(navigationReady: firstLaunchCover == nil &&
+                    CompanionHomeView(surface: $companionSurface, navigationReady: firstLaunchCover == nil &&
                         preferences.hasCompletedOnboarding && didPrepareRoutes)
                 } else {
                     CompanionHomeStyle.paper.ignoresSafeArea()
                 }
             }
+                .id(memoryAccount.identityGeneration)
                 .modifier(FootprintSession(ready: firstLaunchCover == nil && TermsConsentSheet.hasAccepted && preferences.hasCompletedOnboarding))
                 .environment(locationService)
                 .environment(experienceService)
@@ -257,6 +260,17 @@ struct SoloCompassApp: App {
                     // runBootstrapIfConsented re-entry-safe.
                     if cover == nil { runBootstrapIfConsented() }
                 }
+                .onChange(of: memoryAccount.identityGeneration) { _, _ in
+                    DeviceAgentMemoryStore.shared.accountStateChanged()
+                }
+                .task(id: scenePhase) {
+                    guard scenePhase == .active else { return }
+                    while !Task.isCancelled {
+                        DeviceAgentMemoryStore.shared.refresh()
+                        do { try await Task.sleep(for: .seconds(30)) }
+                        catch { return }
+                    }
+                }
                 .onChange(of: scenePhase) { _, phase in
                     guard phase == .active, firstLaunchCover == nil,
                           TermsConsentSheet.hasAccepted, preferences.hasCompletedOnboarding else { return }
@@ -283,6 +297,9 @@ struct SoloCompassApp: App {
         // / non-throwing; tips just no-op on failure.
         SoloCompassTips.bootstrap()
 
+        locationService.preferences = preferences
+        locationService.notificationService = notificationService
+
         // P1.1 #110: passive visit recorder. Chains onto LocationService's
         // region enter/exit callbacks; the model container injection lets it
         // write VisitRecord rows from a foreground geofence dwell.
@@ -294,6 +311,13 @@ struct SoloCompassApp: App {
         // fresh system prompt, and update it after each completed turn.
         // Same setModelContainer pattern as VisitTrackingService.
         MemoryDigestService.shared.setModelContainer(SoloCompassModelContainer.shared)
+        let memory = DeviceAgentMemoryStore.shared
+        let account = memoryAccount
+        let client = TravelerHarnessClient(account: account)
+        memory.configure(owner: { account.identity.flatMap { UUID(uuidString: $0.userID) } },
+                         isEnabled: AgentMemorySyncPreference.isEnabled,
+                         exchange: client.syncAgentMemory)
+        memory.refresh()
 
         // P2.4 #243: capsule persistence wrapper. Same setModelContainer
         // pattern; consumed by CapsuleComposeView (#241), CapsuleOpenView

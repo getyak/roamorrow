@@ -8,11 +8,32 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 )
 
-type CalendarTokenProvider func(context.Context, string, bool) (string, error)
+type CalendarCredential struct {
+	AccessToken   string
+	GrantRevision string
+	CheckScope    func(context.Context) error
+}
+
+// calendarGrantKey pins coordination provider traffic to the confirming
+// account's original credential generation throughout dispatch and readback.
+type calendarGrantKey struct{}
+type calendarTransportFenceKey struct{}
+
+// PinnedCalendarGrant lets the credential resolver reject a relink before
+// decrypting or refreshing a replacement account's credentials.
+func PinnedCalendarGrant(ctx context.Context) string {
+	revision, _ := ctx.Value(calendarGrantKey{}).(string)
+	return revision
+}
+
+type CalendarTokenProvider func(context.Context, string, bool) (CalendarCredential, error)
+
+const googleAvailabilityPath = "/freeBusy"
 
 // GoogleCalendarProvider is a provider adapter, not an authorization source.
 // Tokens come only from the existing verified-owner OAuth/scope/consent gate.
@@ -22,22 +43,47 @@ type GoogleCalendarProvider struct {
 	token   CalendarTokenProvider
 }
 
-func NewGoogleCalendarProvider(tokens CalendarTokenProvider) *GoogleCalendarProvider {
-	return &GoogleCalendarProvider{baseURL: "https://www.googleapis.com/calendar/v3", token: tokens, client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+func NewGoogleCalendarProvider(tokens CalendarTokenProvider, transport http.RoundTripper) *GoogleCalendarProvider {
+	return &GoogleCalendarProvider{baseURL: "https://www.googleapis.com/calendar/v3", token: tokens, client: &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
 func (p *GoogleCalendarProvider) CheckAccess(ctx context.Context, owner string, write bool) error {
+	_, err := p.credential(ctx, owner, write)
+	return err
+}
+
+func (p *GoogleCalendarProvider) credential(ctx context.Context, owner string, write bool) (CalendarCredential, error) {
 	if p.token == nil || owner == "" {
-		return ErrPermissionRequired
+		return CalendarCredential{}, ErrPermissionRequired
 	}
-	token, err := p.token(ctx, owner, write)
+	credential, err := p.token(ctx, owner, write)
 	if err != nil {
-		return err
+		return CalendarCredential{}, err
 	}
-	if token == "" {
-		return ErrPermissionRequired
+	if credential.AccessToken == "" {
+		return CalendarCredential{}, ErrPermissionRequired
 	}
-	return nil
+	if expected := PinnedCalendarGrant(ctx); expected != "" &&
+		(expected != credential.GrantRevision || credential.CheckScope == nil || credential.CheckScope(ctx) != nil) {
+		return CalendarCredential{}, ErrPermissionRequired
+	}
+	return credential, nil
+}
+
+func (p *GoogleCalendarProvider) availabilityCredential(ctx context.Context, owner string) (CalendarCredential, error) {
+	credential, err := p.credential(ctx, owner, false)
+	if err != nil {
+		return CalendarCredential{}, err
+	}
+	if credential.GrantRevision == "" || credential.CheckScope == nil || credential.CheckScope(ctx) != nil {
+		return CalendarCredential{}, ErrPermissionRequired
+	}
+	return credential, nil
+}
+
+func (p *GoogleCalendarProvider) AvailabilityRevision(ctx context.Context, owner string) (string, error) {
+	credential, err := p.availabilityCredential(ctx, owner)
+	return credential.GrantRevision, err
 }
 
 type googleDate struct {
@@ -69,19 +115,34 @@ type googleEvent struct {
 	} `json:"reminders"`
 }
 
-func (p *GoogleCalendarProvider) request(ctx context.Context, owner, method, path string, value any, etag string) ([]byte, error) {
-	write := method != http.MethodGet
-	if p.token == nil {
-		return nil, ErrPermissionRequired
+func checkCalendarTransportFence(ctx context.Context) error {
+	authorize, _ := ctx.Value(calendarTransportFenceKey{}).(func(context.Context) error)
+	if authorize != nil {
+		return authorize(ctx)
 	}
-	token, err := p.token(ctx, owner, write)
+	return nil
+}
+
+func (p *GoogleCalendarProvider) request(ctx context.Context, owner, method, path string, value any, etag string) ([]byte, error) {
+	if err := checkCalendarTransportFence(ctx); err != nil {
+		return nil, err
+	}
+	write := method != http.MethodGet
+	credential, err := p.credential(ctx, owner, write)
 	if err != nil {
 		return nil, err
 	}
-	if token == "" {
-		return nil, ErrPermissionRequired
+	if err := checkCalendarTransportFence(ctx); err != nil {
+		return nil, err
 	}
-	var body []byte
+	return p.requestWithCredential(ctx, method, path, value, etag, credential.AccessToken, write)
+}
+
+func (p *GoogleCalendarProvider) requestWithCredential(ctx context.Context, method, path string, value any, etag, token string, write bool) ([]byte, error) {
+	var (
+		body []byte
+		err  error
+	)
 	if value != nil {
 		body, err = json.Marshal(value)
 		if err != nil || len(body) > 128<<10 {
@@ -137,6 +198,91 @@ func (p *GoogleCalendarProvider) request(ctx context.Context, owner, method, pat
 	}
 }
 
+// Availability requests only the owner's primary calendar and returns no
+// calendar identifiers or event fields.
+func (p *GoogleCalendarProvider) Availability(ctx context.Context, owner string, window CalendarRange) (CalendarAvailability, error) {
+	if err := ValidateCalendarRange(window); err != nil {
+		return CalendarAvailability{}, err
+	}
+	if err := checkCalendarTransportFence(ctx); err != nil {
+		return CalendarAvailability{}, err
+	}
+	credential, err := p.availabilityCredential(ctx, owner)
+	if err != nil {
+		return CalendarAvailability{}, err
+	}
+	if err := checkCalendarTransportFence(ctx); err != nil {
+		return CalendarAvailability{}, err
+	}
+	data, err := p.requestWithCredential(ctx, http.MethodPost, googleAvailabilityPath, map[string]any{
+		"timeMin": window.Start, "timeMax": window.End, "timeZone": window.Timezone,
+		"items": []map[string]string{{"id": "primary"}}, "calendarExpansionMax": 1,
+	}, "", credential.AccessToken, false)
+	if err != nil {
+		return CalendarAvailability{}, err
+	}
+	type interval struct {
+		Start time.Time `json:"start"`
+		End   time.Time `json:"end"`
+	}
+	var response struct {
+		TimeMin   time.Time `json:"timeMin"`
+		TimeMax   time.Time `json:"timeMax"`
+		Calendars map[string]struct {
+			Busy   []interval        `json:"busy"`
+			Errors []json.RawMessage `json:"errors"`
+		} `json:"calendars"`
+		Groups map[string]json.RawMessage `json:"groups"`
+	}
+	start, _ := time.Parse(time.RFC3339, window.Start)
+	end, _ := time.Parse(time.RFC3339, window.End)
+	if json.Unmarshal(data, &response) != nil || len(response.Calendars) != 1 || len(response.Groups) != 0 ||
+		!response.TimeMin.Equal(start) || !response.TimeMax.Equal(end) {
+		return CalendarAvailability{}, ErrUnavailable
+	}
+	merged := []interval{}
+	for _, calendar := range response.Calendars {
+		if len(calendar.Errors) > 0 || calendar.Busy == nil {
+			return CalendarAvailability{}, ErrUnavailable
+		}
+		for _, busy := range calendar.Busy {
+			if busy.Start.IsZero() || busy.End.IsZero() || !busy.End.After(busy.Start) {
+				return CalendarAvailability{}, ErrUnavailable
+			}
+		}
+		sort.Slice(calendar.Busy, func(i, j int) bool { return calendar.Busy[i].Start.Before(calendar.Busy[j].Start) })
+		for _, busy := range calendar.Busy {
+			from, to := busy.Start, busy.End
+			if from.Before(start) {
+				from = start
+			}
+			if to.After(end) {
+				to = end
+			}
+			if !to.After(from) {
+				continue
+			}
+			if last := len(merged) - 1; last >= 0 && !from.After(merged[last].End) {
+				if to.After(merged[last].End) {
+					merged[last].End = to
+				}
+				continue
+			}
+			merged = append(merged, interval{Start: from, End: to})
+		}
+	}
+	result := CalendarAvailability{Busy: make([]BusyWindow, 0, len(merged)), QueriedRange: window, GrantRevision: credential.GrantRevision}
+	for _, busy := range merged {
+		result.Busy = append(result.Busy, BusyWindow{
+			Start: busy.Start.UTC().Format(time.RFC3339Nano), End: busy.End.UTC().Format(time.RFC3339Nano),
+		})
+	}
+	if ctx.Err() != nil || credential.CheckScope(ctx) != nil {
+		return CalendarAvailability{}, ErrPermissionRequired
+	}
+	return result, nil
+}
+
 func googlePath(calendarRef, eventID string) string {
 	path := "/calendars/" + url.PathEscape(calendarRef) + "/events"
 	if eventID != "" {
@@ -169,6 +315,30 @@ func fromGoogle(value googleEvent, fallbackZone string) (CalendarEvent, error) {
 		}
 	}
 	return CalendarEvent{ID: value.ID, Title: value.Summary, Start: start, End: end, Timezone: zone, AllDay: allDay, Location: value.Location, Version: value.ETag, HasAttendees: len(value.Attendees) > 0, Recurring: value.RecurringEventID != "" || len(value.Recurrence) > 0, Private: value.ExtendedProperties.Private, ReminderMinutes: reminders, UseDefaultReminders: value.Reminders.UseDefault}, nil
+}
+
+// Read only the calendar fields needed to verify the earlier booking. This
+// adapter deliberately never requests event titles or participant metadata.
+func (p *GoogleCalendarProvider) checkCoordinationEvent(ctx context.Context, owner, eventID, operationID string, window CalendarRange) error {
+	if eventID == "" || operationID == "" {
+		return ErrInvalidArguments
+	}
+	query := url.Values{"fields": {"id,status,start,end,extendedProperties(private)"}}
+	data, err := p.request(ctx, owner, http.MethodGet, googlePath("primary", eventID)+"?"+query.Encode(), nil, "")
+	if err != nil {
+		return err
+	}
+	var event googleEvent
+	if json.Unmarshal(data, &event) != nil || event.ID != eventID || event.Status == "cancelled" ||
+		event.ExtendedProperties.Private["roamorrow_operation"] != operationID {
+		return ErrVersionConflict
+	}
+	start, end, valid := parseWindow(event.Start.DateTime, event.End.DateTime)
+	expectedStart, expectedEnd, _ := parseWindow(window.Start, window.End)
+	if !valid || !start.Equal(expectedStart) || !end.Equal(expectedEnd) {
+		return ErrVersionConflict
+	}
+	return nil
 }
 
 func (p *GoogleCalendarProvider) List(ctx context.Context, owner, calendarRef string, rangeValue CalendarRange) (CalendarPage, error) {

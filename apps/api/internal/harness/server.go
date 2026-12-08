@@ -22,8 +22,11 @@ type Server struct {
 	store                 Store
 	domainDB              *sql.DB
 	verifier              Verifier
+	accountAuth           *firstPartyAuth
+	webSearchClient       *http.Client
 	google                GoogleReader
 	deepseek              DeepSeekClient
+	itineraryProvider     itineraryImportProvider
 	crypto                *Cipher
 	limiter               *Limiter
 	authLimiter           *Limiter
@@ -32,6 +35,7 @@ type Server struct {
 	footprintLoginClient  *http.Client
 	now                   func() time.Time
 	dailyBrief            *dailyBriefService
+	agentRuns             *agentRunStore
 	dailyBriefCafes       dailyBriefCafeProvider
 	dailyBriefRanker      dailyBriefSuggestionRanker
 }
@@ -49,9 +53,15 @@ func NewServer(cfg Config, store Store, domainDB *sql.DB) *Server {
 		footprintOAuthLimiter: NewLimiter(90, 5, 18),
 		footprintLoginLimiter: NewLimiter(12, 2, 8),
 		footprintLoginClient:  noRedirectClient(8 * time.Second),
+		webSearchClient:       noRedirectClient(12 * time.Second),
 		now:                   time.Now,
 	}
-	if v := NewSupabaseVerifier(cfg.SupabaseURL, cfg.SupabaseAnonKey); v != nil {
+	if cfg.FirstPartyAuth {
+		if postgres, ok := store.(*PostgresStore); ok && postgres != nil {
+			s.accountAuth = newFirstPartyAuth(postgres.db, cfg.AppleClientID)
+			s.verifier = s.accountAuth
+		}
+	} else if v := NewSupabaseVerifier(cfg.SupabaseURL, cfg.SupabaseAnonKey); v != nil {
 		s.verifier = v
 	}
 	if g := newGoogleAPI(cfg); g != nil {
@@ -59,6 +69,7 @@ func NewServer(cfg Config, store Store, domainDB *sql.DB) *Server {
 	}
 	if d := newDeepSeekClient(cfg); d != nil {
 		s.deepseek = d
+		s.itineraryProvider = d
 	}
 	if len(cfg.TokenKey) == 32 {
 		if c, err := NewCipher(cfg.TokenKey); err == nil {
@@ -66,12 +77,16 @@ func NewServer(cfg Config, store Store, domainDB *sql.DB) *Server {
 		}
 	}
 	s.initDailyBrief()
+	s.initAgentRuns()
 	return s
 }
 
 // Register mounts the frozen wire contract: all routes below /v1/harness plus
 // /mcp. Protected routes require the project's Supabase bearer token.
 func (s *Server) Register(r *gin.Engine) {
+	if s.accountAuth != nil {
+		s.registerAccountAuth(r)
+	}
 	h := r.Group("/v1/harness")
 	h.GET("/capabilities", s.handleCapabilities)
 	// OAuth redirect target: authorized by the one-use server-issued state,
@@ -82,11 +97,17 @@ func (s *Server) Register(r *gin.Engine) {
 	auth.GET("/profile", s.handleGetProfile)
 	auth.PUT("/profile", s.handlePutProfile)
 	auth.POST("/account/deletion", s.handleRequestAccountDeletion)
+	auth.POST("/agent-memory/sync", s.handleAgentMemorySync)
+	auth.POST("/companion-workspace/sync", s.handleCompanionWorkspace)
 	auth.POST("/google/start", s.handleGoogleStart)
 	auth.DELETE("/google", s.handleGoogleDisconnect)
 	auth.GET("/context", s.handleContext)
 	auth.POST("/tools/call", s.handleToolsCall)
 	auth.POST("/chat", s.handleChat)
+	if s.accountAuth != nil {
+		auth.POST("/model/completions", s.handleClientModel)
+		auth.POST("/web-search", s.handleWebSearch)
+	}
 
 	r.POST("/mcp", s.checkOrigin, s.AuthMiddleware, s.handleMCP)
 	// Origin is validated on every method, including GET/DELETE, before the
@@ -96,10 +117,12 @@ func (s *Server) Register(r *gin.Engine) {
 
 	// Travel research has its own versioned wire contract and trusted UI
 	// commands. The frozen read-only onboarding MCP catalog is unchanged.
-	s.registerTravel(r)
+	s.registerTravel(r, nil)
 	s.registerFootprints(r)
 	s.registerFootprintOAuth(r)
+	s.registerLibrarySync(r)
 	s.registerDailyBrief(r)
+	s.registerAgentRuns(r)
 }
 
 // checkOrigin validates browser Origin headers on /mcp against the configured
@@ -428,5 +451,6 @@ func (s *Server) decryptTokens(userID string, st StoredTokens) (TokenSet, error)
 		Scopes:       st.Scopes,
 		GoogleEmail:  st.GoogleEmail,
 		Expiry:       st.ExpiresAt,
+		generation:   st.Generation,
 	}, nil
 }

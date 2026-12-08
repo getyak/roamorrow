@@ -54,10 +54,11 @@ type DeepSeekClient interface {
 // model and thinking disabled. Redirects are disabled; request/response text
 // never reaches logs.
 type deepseekClient struct {
-	apiKey string
-	url    string
-	client *http.Client
-	model  string
+	apiKey        string
+	url           string
+	client        *http.Client
+	itineraryHTTP *http.Client
+	model         string
 }
 
 func newDeepSeekClient(cfg Config) *deepseekClient {
@@ -65,10 +66,11 @@ func newDeepSeekClient(cfg Config) *deepseekClient {
 		return nil
 	}
 	return &deepseekClient{
-		apiKey: cfg.DeepSeekAPIKey,
-		url:    strings.TrimRight(cfg.DeepSeekBaseURL, "/") + "/chat/completions",
-		client: noRedirectClient(90 * time.Second),
-		model:  ChatModel,
+		apiKey:        cfg.DeepSeekAPIKey,
+		url:           strings.TrimRight(cfg.DeepSeekBaseURL, "/") + "/chat/completions",
+		client:        noRedirectClient(90 * time.Second),
+		itineraryHTTP: noRedirectClient(145 * time.Second),
+		model:         ChatModel,
 	}
 }
 
@@ -82,10 +84,11 @@ func (d *deepseekClient) Chat(ctx context.Context, req ChatRequest) (ChatRespons
 		"max_tokens": 1024,
 		// Server-owned: thinking stays disabled for the bounded harness loop.
 		"thinking":    map[string]string{"type": "disabled"},
-		"tool_choice": "auto",
+		"tool_choice": "none",
 		"messages":    req.Messages,
 	}
 	if len(req.Tools) > 0 {
+		payload["tool_choice"] = "auto"
 		payload["tools"] = req.Tools
 	}
 	body, err := json.Marshal(payload)

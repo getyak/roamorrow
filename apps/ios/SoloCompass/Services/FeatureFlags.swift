@@ -21,7 +21,7 @@ public enum FeatureFlags {
     /// to also be true. Off in beta.1 so QA can still hit DeepSeek via
     /// the local key for prompt-tuning.
     public static var routeAIThroughEdge: Bool {
-        readBool("FF_ROUTE_AI_THROUGH_EDGE", default: false)
+        !Secrets.usesFirstPartyAccountAuth && readBool("FF_ROUTE_AI_THROUGH_EDGE", default: false)
     }
 
     /// DEBUG-only. When true, SKStoreReviewController.requestReview() fires

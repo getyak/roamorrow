@@ -39,9 +39,7 @@ public final class UserPreferences {
         var preferredCategories: [ExperienceCategory] = []
         var dislikedCategories: [ExperienceCategory] = []
         var soloTravelStyle: SoloTravelStyle = .explorer
-        // Nomad OS B1-e: city-change frequency band. Raw string so adding a
-        // future band never breaks an older client's decode. `.unset` until
-        // the onboarding cohort step captures it.
+        // Keep the travel-frequency band saved by previous releases.
         var nomadCohortRaw: String = NomadCohort.unset.rawValue
         // First-launch default raised 5 → 8 km so a cold start in a seeded city
         // (e.g. Chiang Mai, where Doi Suthep sits at ~7.8 km from the centroid)

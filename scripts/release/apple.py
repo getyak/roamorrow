@@ -44,16 +44,20 @@ class Apple:
             raise ValueError('Unexpected application ownership')
         return apps[0]['id']
 
-    def build(self, version, number):
+    def build(self, version, number, *, platform='IOS'):
         result = self.request('/v1/builds', {'filter[app]': self.app(), 'filter[version]': number,
-            'include': 'preReleaseVersion', 'limit': 100})
+            'include': 'preReleaseVersion', 'fields[preReleaseVersions]': 'platform,version', 'limit': 100})
         versions = {entry['id']: entry['attributes']['version'] for entry in result.get('included', [])
-                    if entry['type'] == 'preReleaseVersions'}
+                    if entry['type'] == 'preReleaseVersions' and entry['attributes'].get('platform') == platform}
         matches = [build for build in result['data']
                    if versions.get(build['relationships']['preReleaseVersion']['data']['id']) == version]
         if len(matches) > 1:
             raise ValueError('Ambiguous build identity')
         return matches[0] if matches else None
+
+    def beta_detail(self, build_id):
+        build_id = urllib.parse.quote(build_id, safe='')
+        return self.request(f'/v1/builds/{build_id}/buildBetaDetail')['data']['attributes']
 
 
 def main():
@@ -61,16 +65,17 @@ def main():
     parser.add_argument('--credentials', required=True)
     parser.add_argument('--version', required=True)
     parser.add_argument('--build', required=True)
+    parser.add_argument('--platform', choices=['IOS', 'MAC_OS'], default='IOS')
     parser.add_argument('--output', required=True)
     parser.add_argument('--wait', action='store_true')
     args = parser.parse_args()
     apple = Apple(args.credentials)
     deadline = time.monotonic() + (1800 if args.wait else 0)
     while True:
-        build = apple.build(args.version, args.build)
+        build = apple.build(args.version, args.build, platform=args.platform)
         state = build['attributes']['processingState'] if build else 'NOT_VISIBLE'
         receipt = {'appId': '6766460734', 'bundleId': 'com.solocompass.app',
-            'version': args.version, 'build': args.build, 'processingState': state,
+            'version': args.version, 'build': args.build, 'platform': args.platform, 'processingState': state,
             'appleBuildId': build['id'] if build else None}
         Path(args.output).write_text(json.dumps(receipt, indent=2) + '\n')
         print(json.dumps(receipt), flush=True)

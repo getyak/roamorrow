@@ -3,10 +3,13 @@ package harness
 import (
 	"encoding/base64"
 	"fmt"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/getyak/solo-compass/api/internal/travel"
 )
 
 const (
@@ -39,6 +42,10 @@ const (
 // disabled (visible via GET /v1/harness/capabilities) instead of failing
 // startup when their environment variables are missing.
 type Config struct {
+	FirstPartyAuth       bool
+	AuthProxyIP          netip.Addr
+	AppleClientID        string
+	TavilyAPIKey         string
 	SupabaseURL          string
 	SupabaseAnonKey      string
 	GoogleClientID       string
@@ -51,9 +58,12 @@ type Config struct {
 	MigrationsDir        string
 	AllowedOrigins       []string
 	FootprintOAuthOrigin string
+	CalendarAgentOrigin  string
 	RatePerMin           int
 	MaxConcurrentUser    int
 	MaxConcurrentTotal   int
+	// Activity booking stays disabled unless the host installs an account-scoped provider.
+	BookingProvider travel.BookingProvider
 
 	DailyBriefEnabled     bool
 	DailyBriefOverpassURL string
@@ -78,7 +88,14 @@ type Config struct {
 // HARNESS_TOKEN_KEY must be a base64-encoded 32-byte AES key when present;
 // malformed values are a hard startup error (never silently ignored).
 func LoadConfig() (Config, error) {
+	authMode := strings.TrimSpace(os.Getenv("HARNESS_FIRST_PARTY_AUTH"))
+	if authMode != "" && authMode != "true" && authMode != "false" {
+		return Config{}, fmt.Errorf("harness: HARNESS_FIRST_PARTY_AUTH must be true or false")
+	}
 	cfg := Config{
+		FirstPartyAuth:       authMode == "true",
+		AppleClientID:        strings.TrimSpace(os.Getenv("HARNESS_APPLE_CLIENT_ID")),
+		TavilyAPIKey:         strings.TrimSpace(os.Getenv("TAVILY_API_KEY")),
 		SupabaseURL:          strings.TrimSpace(os.Getenv("SUPABASE_URL")),
 		SupabaseAnonKey:      strings.TrimSpace(os.Getenv("SUPABASE_ANON_KEY")),
 		GoogleClientID:       strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")),
@@ -89,6 +106,7 @@ func LoadConfig() (Config, error) {
 		DatabaseDSN:          strings.TrimSpace(os.Getenv("HARNESS_DATABASE_URL")),
 		MigrationsDir:        getenvDefault("HARNESS_MIGRATIONS_DIR", "migrations/harness"),
 		FootprintOAuthOrigin: strings.TrimSpace(os.Getenv("HARNESS_FOOTPRINT_OAUTH_ORIGIN")),
+		CalendarAgentOrigin:  strings.TrimSpace(os.Getenv("HARNESS_CALENDAR_AGENT_ORIGIN")),
 		RatePerMin:           getenvInt("HARNESS_RATE_LIMIT_PER_MIN", 6),
 		MaxConcurrentUser:    getenvInt("HARNESS_MAX_CONCURRENT_PER_USER", 2),
 		MaxConcurrentTotal:   getenvInt("HARNESS_MAX_CONCURRENT_TOTAL", 8),
@@ -110,8 +128,21 @@ func LoadConfig() (Config, error) {
 		GoogleGmailList:   googleGmailListURL,
 		GoogleGmailGet:    googleGmailGetURL,
 	}
+	if cfg.FirstPartyAuth && (cfg.SupabaseURL != "" || cfg.SupabaseAnonKey != "") {
+		return Config{}, fmt.Errorf("harness: first-party account auth cannot be combined with hosted auth configuration")
+	}
+	if raw := strings.TrimSpace(os.Getenv("HARNESS_AUTH_PROXY_IP")); raw != "" {
+		peer, err := netip.ParseAddr(raw)
+		if err != nil || peer.Zone() != "" || peer.Unmap().IsUnspecified() {
+			return Config{}, fmt.Errorf("harness: HARNESS_AUTH_PROXY_IP must be one exact proxy IP address")
+		}
+		cfg.AuthProxyIP = peer.Unmap()
+	}
 	if cfg.FootprintOAuthOrigin != "" && footprintOAuthOrigin(cfg.FootprintOAuthOrigin) == "" {
 		return Config{}, fmt.Errorf("harness: HARNESS_FOOTPRINT_OAUTH_ORIGIN must be an HTTPS origin")
+	}
+	if cfg.CalendarAgentOrigin != "" && footprintOAuthOrigin(cfg.CalendarAgentOrigin) == "" {
+		return Config{}, fmt.Errorf("harness: HARNESS_CALENDAR_AGENT_ORIGIN must be an HTTPS origin")
 	}
 	if cfg.DeepSeekBaseURL == "" {
 		cfg.DeepSeekBaseURL = defaultDeepSeekBaseURL
@@ -148,7 +179,7 @@ type Capabilities struct {
 // credentials or partial configuration details.
 func (c Config) Capabilities(dbReady bool) Capabilities {
 	return Capabilities{
-		EmailAuth: c.SupabaseURL != "" && c.SupabaseAnonKey != "",
+		EmailAuth: c.FirstPartyAuth && dbReady || !c.FirstPartyAuth && c.SupabaseURL != "" && c.SupabaseAnonKey != "",
 		Google:    c.googleConfigured(),
 		DeepSeek:  c.DeepSeekAPIKey != "",
 		Database:  dbReady,
