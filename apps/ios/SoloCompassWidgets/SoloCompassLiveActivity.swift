@@ -18,30 +18,37 @@ import AppIntents
 struct SoloCompassLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: SoloCompassActivityAttributes.self) { context in
-            // Lock Screen / banner presentation.
-            LockScreenLiveActivityView(kind: context.attributes.kind, state: context.state)
-                .activityBackgroundTint(context.attributes.kind == .route && context.state.isCompanionWalk
-                    ? IP.routeBackground : Color.black.opacity(0.92))
-                .activitySystemActionForegroundColor(context.attributes.kind == .route && context.state.isCompanionWalk
-                    ? IP.routeMint : IP.sunGoldSoft)
-                .widgetURL(context.state.isCompanionWalk
-                    ? URL(string: "solocompass://companion/route") : nil)
+            let kind = context.attributes.kind
+            let state = context.state
+            let walk = WalkActivityPresentation(progress: state.footprintWalk, isStale: context.isStale)
+            let isRoute = kind == .route && state.isCompanionWalk
+            LockScreenLiveActivityView(kind: kind, state: state, walk: walk)
+                .activityBackgroundTint(kind == .footprintWalk ? WalkActivityPalette.jade
+                    : isRoute ? IP.routeBackground : Color.black.opacity(0.92))
+                .activitySystemActionForegroundColor(kind == .footprintWalk ? WalkActivityPalette.cream
+                    : isRoute ? IP.routeMint : IP.sunGoldSoft)
+                .widgetURL(returnURL(for: state))
         } dynamicIsland: { context in
             let kind = context.attributes.kind
             let state = context.state
+            let walk = WalkActivityPresentation(progress: state.footprintWalk, isStale: context.isStale)
             return DynamicIsland {
-                expandedRegions(kind: kind, state: state, activityID: context.activityID, isStale: context.isStale)
+                expandedRegions(kind: kind, state: state, walk: walk, activityID: context.activityID, isStale: context.isStale)
             } compactLeading: {
-                CompactLeading(kind: kind, state: state)
+                CompactLeading(kind: kind, state: state, walk: walk)
             } compactTrailing: {
-                CompactTrailing(kind: kind, state: state)
+                CompactTrailing(kind: kind, state: state, walk: walk)
             } minimal: {
-                MinimalGlyph(kind: kind, state: state)
+                MinimalGlyph(kind: kind, state: state, walk: walk)
             }
-            .keylineTint(kind == .route && state.isCompanionWalk ? IP.routeMint : IP.sunGold)
-            .widgetURL(state.isCompanionWalk
-                ? URL(string: "solocompass://companion/route") : nil)
+            .keylineTint(kind == .footprintWalk ? WalkActivityPalette.ochre
+                : kind == .route && state.isCompanionWalk ? IP.routeMint : IP.sunGold)
+            .widgetURL(returnURL(for: state))
         }
+    }
+
+    private func returnURL(for state: SoloCompassActivityState) -> URL? {
+        state.footprintWalk?.returnURL ?? (state.isCompanionWalk ? URL(string: "solocompass://companion/route") : nil)
     }
 
     // MARK: - Expanded regions
@@ -55,6 +62,7 @@ struct SoloCompassLiveActivity: Widget {
     private func expandedRegions(
         kind: SoloCompassActivityAttributes.Kind,
         state: SoloCompassActivityState,
+        walk: WalkActivityPresentation,
         activityID: String,
         isStale: Bool
     ) -> DynamicIslandExpandedContent<some View> {
@@ -62,10 +70,10 @@ struct SoloCompassLiveActivity: Widget {
             ExpandedLeading(kind: kind, state: state)
         }
         DynamicIslandExpandedRegion(.trailing) {
-            ExpandedTrailing(kind: kind, state: state)
+            ExpandedTrailing(kind: kind, state: state, walk: walk)
         }
         DynamicIslandExpandedRegion(.center) {
-            ExpandedCenter(kind: kind, state: state)
+            ExpandedCenter(kind: kind, state: state, walk: walk)
         }
         DynamicIslandExpandedRegion(.bottom) {
             ExpandedBottom(kind: kind, state: state, activityID: activityID, isStale: isStale)
@@ -80,6 +88,8 @@ private struct ExpandedLeading: View {
     let state: SoloCompassActivityState
     var body: some View {
         switch kind {
+        case .footprintWalk:
+            WalkCompanionMark(size: 36)
         case .route:
             if state.isCompanionWalk {
                 RouteWalkingMascot(stop: state.mascotPose, size: 38, showsTile: true)
@@ -100,8 +110,11 @@ private struct ExpandedLeading: View {
 private struct ExpandedTrailing: View {
     let kind: SoloCompassActivityAttributes.Kind
     let state: SoloCompassActivityState
+    let walk: WalkActivityPresentation
     var body: some View {
         switch kind {
+        case .footprintWalk:
+            WalkActivityMetrics(walk: walk)
         case .route:
             if state.isCompanionWalk {
                 RouteActivityMetric(state: state, presentation: .expanded)
@@ -122,8 +135,11 @@ private struct ExpandedTrailing: View {
 private struct ExpandedCenter: View {
     let kind: SoloCompassActivityAttributes.Kind
     let state: SoloCompassActivityState
+    let walk: WalkActivityPresentation
     var body: some View {
         switch kind {
+        case .footprintWalk:
+            WalkActivityTitle(walk: walk)
         case .route:
             if state.isCompanionWalk {
                 RouteActivityTitle(state: state)
@@ -159,6 +175,8 @@ private struct ExpandedBottom: View {
     let isStale: Bool
     var body: some View {
         switch kind {
+        case .footprintWalk:
+            EmptyView()
         case .route:
             if state.isCompanionWalk {
                 CompanionWalkBottom(state: state, activityID: activityID, isStale: isStale)
@@ -235,9 +253,12 @@ private struct RecordingTitle: View {
 private struct CompactLeading: View {
     let kind: SoloCompassActivityAttributes.Kind
     let state: SoloCompassActivityState
+    let walk: WalkActivityPresentation
 
     var body: some View {
         switch kind {
+        case .footprintWalk:
+            WalkIslandMark(walk: walk, size: 22)
         case .route:
             if state.isCompanionWalk {
                 RouteWalkingMascot(stop: state.mascotPose, size: 19)
@@ -279,9 +300,12 @@ private struct CompactLeading: View {
 private struct CompactTrailing: View {
     let kind: SoloCompassActivityAttributes.Kind
     let state: SoloCompassActivityState
+    let walk: WalkActivityPresentation
 
     var body: some View {
         switch kind {
+        case .footprintWalk:
+            WalkActivityMetrics(walk: walk, compact: true)
         case .route:
             if state.isCompanionWalk && state.etaText.isEmpty && state.totalStops <= 1 {
                 Image(systemName: "shoeprints.fill")
@@ -320,9 +344,12 @@ private struct CompactTrailing: View {
 private struct MinimalGlyph: View {
     let kind: SoloCompassActivityAttributes.Kind
     let state: SoloCompassActivityState
+    let walk: WalkActivityPresentation
 
     var body: some View {
         switch kind {
+        case .footprintWalk:
+            WalkIslandMark(walk: walk, size: 21)
         case .route:
             if state.isCompanionWalk {
                 RouteWalkingMascot(stop: state.mascotPose, size: 15)

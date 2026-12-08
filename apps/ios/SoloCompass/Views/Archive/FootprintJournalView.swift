@@ -390,16 +390,16 @@ struct FootprintMapContent: MapContent {
     var body: some MapContent {
         ForEach(drawing.trails) { trail in
             MapPolyline(coordinates: trail.coordinates)
-                .stroke(Color(uiColor: .systemBackground).opacity(0.9),
-                        style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
+                .stroke(CompanionHomeStyle.desktopComposerSurface.opacity(0.90),
+                        style: StrokeStyle(lineWidth: trail.isLatest ? 7 : 4.5, lineCap: .round, lineJoin: .round))
             MapPolyline(coordinates: trail.coordinates)
-                .stroke(FootprintStyle.accent.opacity(trail.isLatest ? 1 : 0.58),
+                .stroke(trail.isLatest ? FootprintStyle.accent : CompanionHomeStyle.accent.opacity(0.75),
                         style: StrokeStyle(lineWidth: trail.isLatest ? 4 : 2.5, lineCap: .round, lineJoin: .round))
         }
         ForEach(Array(drawing.isolatedPoints.enumerated()), id: \.offset) { _, coordinate in
             Annotation("", coordinate: coordinate, anchor: .center) {
-                Circle().fill(FootprintStyle.accent.opacity(0.58))
-                    .overlay(Circle().strokeBorder(Color(uiColor: .systemBackground).opacity(0.9), lineWidth: 1))
+                Circle().fill(CompanionHomeStyle.accent.opacity(0.72))
+                    .overlay(Circle().strokeBorder(CompanionHomeStyle.desktopComposerSurface.opacity(0.90), lineWidth: 1))
                     .frame(width: 6, height: 6)
                     .accessibilityHidden(true)
             }
@@ -407,21 +407,23 @@ struct FootprintMapContent: MapContent {
         if let routeEndpoint = drawing.endpoint {
             Annotation("", coordinate: routeEndpoint, anchor: .center) {
                 Circle().fill(FootprintStyle.accent)
-                    .overlay(Circle().strokeBorder(Color(uiColor: .systemBackground).opacity(0.9), lineWidth: 1.5))
+                    .overlay(Circle().strokeBorder(CompanionHomeStyle.desktopComposerSurface.opacity(0.90), lineWidth: 1.5))
                     .frame(width: 9, height: 9)
                     .accessibilityHidden(true)
             }
         }
         ForEach(drawing.markers) { marker in
             let entry = marker.entry
+            let selected = selectedID == entry.id
+            let markerInk = entry.kind == .photo ? CompanionHomeStyle.reactionHeart : CompanionHomeStyle.accent
             Annotation("", coordinate: marker.coordinate, anchor: .center) {
                 Button { select(entry.id) } label: {
                     Image(systemName: entry.kind == .photo ? "heart.fill" : "mappin")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(selectedID == entry.id ? Color(uiColor: .systemBackground) : FootprintStyle.entryTint(entry))
-                        .frame(width: 24, height: 24)
-                        .background(selectedID == entry.id ? FootprintStyle.entryTint(entry) : FootprintStyle.entryTint(entry), in: Circle())
-                        .overlay(Circle().strokeBorder(Color(uiColor: .systemBackground).opacity(0.38), lineWidth: 1))
+                        .foregroundStyle(selected ? CompanionHomeStyle.paper : markerInk)
+                        .frame(width: 27, height: 27)
+                        .background(selected ? markerInk : CompanionHomeStyle.desktopComposerSurface, in: Circle())
+                        .overlay(Circle().strokeBorder(markerInk.opacity(0.54), lineWidth: 1))
                         .shadow(color: .black.opacity(0.12), radius: 2, x: 1)
                         .frame(width: 44, height: 44)
                         .contentShape(Circle())
@@ -474,6 +476,7 @@ struct FootprintCalendar: View {
 struct FootprintSession: ViewModifier {
     var ready: Bool
     @Environment(\.scenePhase) private var phase
+    @Environment(ExperienceService.self) private var experiences
     @State private var recorder = FootprintRecorder.shared
     @State private var account = EmailAccountService.shared
     @State private var network = NetworkMonitor.shared
@@ -483,6 +486,7 @@ struct FootprintSession: ViewModifier {
         content
             .onChange(of: ready, initial: true) { _, _ in update() }
             .onChange(of: phase) { _, _ in update() }
+            .onChange(of: experiences.allExperiences) { _, items in recorder.useJourneyCatalog(items) }
             .onChange(of: account.identityGeneration) { _, _ in
                 guard ready else { return }
                 recorder.refresh(foreground: phase == .active)
@@ -497,6 +501,7 @@ struct FootprintSession: ViewModifier {
 
     private func update() {
         guard ready else { return }
+        recorder.useJourneyCatalog(experiences.allExperiences)
         recorder.refresh(foreground: phase == .active)
         if phase == .active && recorder.scopeNeedsSetup && !ProcessInfo.processInfo.isMac { showSetup = true }
     }
@@ -529,6 +534,8 @@ struct FootprintJournalView: View {
     @State private var namingStop: FootprintEntry?
     @State private var postcard: FootprintPostcardSheet.Draft?
     @State private var replay: FootprintReplayView.Draft?
+    @State private var walkStartFailed = false
+    @State private var pendingJourneyPermission = false
     private let fixedDay: Bool
     private let allowedEntryIDs: Set<UUID>?
     private let inHistory: Bool
@@ -549,7 +556,15 @@ struct FootprintJournalView: View {
 
     var body: some View {
         presentation
-        .tint(FootprintStyle.accent)
+        .tint(CompanionHomeStyle.accent)
+        .onChange(of: recorder.canStartWalk) { _, authorized in
+            guard authorized, pendingJourneyPermission else { return }
+            pendingJourneyPermission = false
+            walkStartFailed = !recorder.startWalk()
+        }
+        .onChange(of: recorder.authorization) { _, authorization in
+            if authorization == .denied || authorization == .restricted { pendingJourneyPermission = false }
+        }
         .onChange(of: coordinateSpace.revision) { _, _ in
             guard let anchor = camera.coordinateCenter else { return }
             _ = cameraPresentation.recover(camera, fallback: anchor, space: coordinateSpace)
@@ -571,6 +586,7 @@ struct FootprintJournalView: View {
             requestCamera(.automatic)
         }
         .onChange(of: recorder.journalSnapshot) { _, snapshot in
+            pendingJourneyPermission = false
             guard loadedQuery?.snapshot != snapshot || snapshot == nil else { return }
             loadedQuery = nil
             showDay(FootprintMapDay())
@@ -612,7 +628,7 @@ struct FootprintJournalView: View {
             }
             .scrollIndicators(.hidden)
         }
-        .background(Color(uiColor: .systemGroupedBackground))
+        .background(CompanionHomeStyle.paper)
         .navigationTitle(t("title"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -666,13 +682,17 @@ struct FootprintJournalView: View {
     @ViewBuilder private func journal(scroll: ScrollViewProxy) -> some View {
         let dayRows = day.rows
         dayHeader
+        if isToday, !inHistory, recorder.canStartWalk || recorder.walkSession != nil ||
+            (!ProcessInfo.processInfo.isMac && recorder.authorization == .notDetermined) {
+            walkControl
+        }
         if !inHistory {
             VStack(alignment: .leading, spacing: 0) {
                 FootprintReviewLinks(inList: false)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 4)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 18))
+            .background(CompanionHomeStyle.desktopComposerSurface, in: .rect(cornerRadius: 18))
         }
         if day.hasMap {
             routeMap { id in
@@ -712,7 +732,7 @@ struct FootprintJournalView: View {
                     if entry.id != dayRows.last?.id { Divider().padding(.leading, 54) }
                 }
             }
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 21))
+            .background(CompanionHomeStyle.desktopComposerSurface, in: .rect(cornerRadius: 21))
         }
     }
 
@@ -724,23 +744,94 @@ struct FootprintJournalView: View {
             HStack(spacing: 12) {
                 Image(systemName: "play.fill")
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(FootprintPaperMap.mint)
-                    .frame(width: 45, height: 42)
-                    .background(FootprintPaperMap.sea, in: .rect(cornerRadius: 8))
+                    .foregroundStyle(FootprintPaperMap.sea)
+                    .frame(width: 42, height: 42)
+                    .background(FootprintPaperMap.mint, in: Circle())
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(t("replay.title")).font(.headline).foregroundStyle(.primary)
-                    Text(t("replay.openDetail")).font(.footnote).foregroundStyle(.secondary)
+                    Text(t("replay.title")).font(.system(.headline, design: .serif, weight: .semibold))
+                    Text(t("replay.openDetail")).font(.footnote).foregroundStyle(FootprintPaperMap.paper.opacity(0.82))
                 }
                 Spacer(minLength: 4)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                Image(systemName: "arrow.right").font(.footnote.weight(.semibold)).accessibilityHidden(true)
             }
-            .padding(12)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 15))
+            .foregroundStyle(FootprintPaperMap.paper)
+            .padding(14)
+            .background(FootprintPaperMap.sea, in: .rect(cornerRadius: 20))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(loadedQuery?.snapshot == nil || loadedQuery != journalQuery)
         .accessibilityIdentifier("footprints.replay.open")
+    }
+
+    private var walkControl: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Image(systemName: recorder.walkSession.map { FootprintActivity($0.stage).symbol } ?? "figure.walk")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(FootprintPaperMap.gold)
+                    .frame(width: 44, height: 44)
+                    .background(.white.opacity(0.08), in: .rect(cornerRadius: 10))
+                    .accessibilityHidden(true)
+                if let walk = recorder.walkSession {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(walk.stage == .unknown ? t("activity.recordingJourney") : FootprintActivity(walk.stage).title)
+                            .font(.headline)
+                        HStack(spacing: 6) {
+                            Text(walk.stageStartedAt, style: .timer).monospacedDigit()
+                            Text("·").accessibilityHidden(true)
+                            Text(Measurement(value: walk.distance, unit: UnitLength.meters)
+                                .formatted(.measurement(width: .abbreviated, usage: .asProvided)))
+                        }
+                        .font(.footnote)
+                        .foregroundStyle(FootprintPostcard.paper.opacity(0.85))
+                    }
+                    .accessibilityIdentifier("footprints.walk.status")
+                    Spacer(minLength: 4)
+                    Button(t("activity.endJourney")) {
+                        recorder.endWalk()
+                        walkStartFailed = false
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 9)
+                    .frame(minHeight: 44)
+                    .background(.white.opacity(0.1), in: .rect(cornerRadius: 9))
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("footprints.walk.end")
+                } else {
+                    Button {
+                        if recorder.authorization == .notDetermined {
+                            pendingJourneyPermission = true
+                            recorder.requestWalkLocationPermission()
+                        } else {
+                            walkStartFailed = !recorder.startWalk()
+                        }
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(t("activity.startJourney")).font(.headline)
+                                Text(t("activity.startJourneyDetail"))
+                                    .font(.footnote)
+                                    .foregroundStyle(FootprintPostcard.paper.opacity(0.85))
+                            }
+                            Spacer(minLength: 4)
+                            Image(systemName: "arrow.right").font(.subheadline.weight(.semibold))
+                                .accessibilityHidden(true)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("footprints.walk.start")
+                }
+            }
+            if walkStartFailed {
+                Text(t("storageError")).font(.footnote)
+            }
+        }
+        .padding(12)
+        .foregroundStyle(FootprintPostcard.paper)
+        .background(FootprintPaperMap.sea, in: .rect(cornerRadius: 15))
     }
 
     private var postcardButton: some View {
@@ -762,7 +853,7 @@ struct FootprintJournalView: View {
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
             }
             .padding(12)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 15))
+            .background(CompanionHomeStyle.desktopComposerSurface, in: .rect(cornerRadius: 15))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -797,7 +888,7 @@ struct FootprintJournalView: View {
                         Divider().frame(height: 16)
                         dayArrow(1, icon: "chevron.right", label: "next").disabled(isToday)
                     }
-                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+                    .background(CompanionHomeStyle.desktopComposerSurface, in: Capsule())
                 }
             }
             if recorder.storageFailed {
@@ -820,8 +911,8 @@ struct FootprintJournalView: View {
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.secondary)
             Text(date.formatted(.dateTime.year().month(.abbreviated).day()))
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(.primary)
+                .font(.system(.title, design: .serif, weight: .semibold))
+                .foregroundStyle(CompanionHomeStyle.ink)
         }
     }
 
@@ -887,7 +978,7 @@ struct FootprintJournalView: View {
             FootprintMapContent(drawing: renderedDrawing, selectedID: selectedID, title: title,
                                 selectionHint: "showInJournal", select: select)
         }
-        .mapStyle(MapStyleChoice.standard.mapStyle)
+        .mapStyle(.standard(elevation: .flat, emphasis: .muted))
         .accessibilityIdentifier("footprints.journal.basemap")
         #if DEBUG
         .accessibilityValue(Text(verbatim: String(renderedDrawing.trails.count)))
@@ -1025,6 +1116,9 @@ struct FootprintJournalView: View {
 
     private var setup: some View {
         VStack(alignment: .leading, spacing: 21) {
+            if !ProcessInfo.processInfo.isMac, recorder.canStartWalk || recorder.authorization == .notDetermined {
+                walkControl
+            }
             VStack(alignment: .leading, spacing: 11) {
                 Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
                     .font(.system(size: 29, weight: .medium))
@@ -1059,7 +1153,7 @@ struct FootprintJournalView: View {
                     .accessibilityIdentifier("footprints.signIn")
                 }
             }
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 20))
+            .background(CompanionHomeStyle.desktopComposerSurface, in: .rect(cornerRadius: 20))
 
             VStack(spacing: 9) {
                 Button {

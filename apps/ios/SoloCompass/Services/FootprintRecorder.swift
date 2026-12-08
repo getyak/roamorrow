@@ -1,5 +1,6 @@
 import CoreFoundation
 import CoreLocation
+import CoreMotion
 import CryptoKit
 import Observation
 import Photos
@@ -82,6 +83,12 @@ struct FootprintEntry: Codable, Identifiable, Equatable, Sendable {
     var version: Int64 = FootprintEntry.timestamp(Date())
     var city: String?
     var district: String?
+    /// Device-only evidence from an explicitly started journey.
+    var journeyActivity: FootprintActivity? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, at, end, latitude, longitude, accuracy, label, segment, preview, deleted, version, city, district
+    }
 
     enum Kind: String, Codable { case point, visit, photo }
 
@@ -99,7 +106,10 @@ struct FootprintEntry: Codable, Identifiable, Equatable, Sendable {
 
     func breaksRoute(from previous: FootprintEntry) -> Bool {
         guard segment == previous.segment, let distance = distance(to: previous) else { return true }
-        return Self.startsNewSegment(elapsed: date.timeIntervalSince(previous.date), distance: distance)
+        let elapsed = date.timeIntervalSince(previous.date)
+        if journeyActivity == .flight, previous.journeyActivity == .flight,
+           (1...180).contains(elapsed), distance / elapsed <= 350 { return false }
+        return Self.startsNewSegment(elapsed: elapsed, distance: distance)
     }
 
     var date: Date { Date(timeIntervalSince1970: Double(at) / 1000) }
@@ -255,6 +265,11 @@ final class FootprintDisk {
         CREATE INDEX IF NOT EXISTS entries_pending ON entries(pending, at);
         CREATE INDEX IF NOT EXISTS entries_kind ON entries(kind, deleted);
         CREATE INDEX IF NOT EXISTS entries_upload_order ON entries((kind='photo'), at, id) WHERE pending=1;
+        CREATE TRIGGER IF NOT EXISTS journey_cleanup_after_delete AFTER DELETE ON entries
+            BEGIN
+                DELETE FROM journey_observations WHERE point_id=OLD.id;
+                DELETE FROM activity_corrections WHERE anchor_id=OLD.id AND sealed=0;
+            END;
         """
 
     private static let uploadRejected = """
@@ -295,6 +310,10 @@ final class FootprintDisk {
                 CREATE TABLE IF NOT EXISTS postcard_private_stops(
                     id TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL,
                     sealed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(id,sealed));
+                CREATE TABLE IF NOT EXISTS activity_corrections(
+                    event_id TEXT NOT NULL, anchor_id TEXT NOT NULL, activity TEXT NOT NULL,
+                    sealed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(event_id,sealed));
+                CREATE TABLE IF NOT EXISTS journey_observations(point_id TEXT PRIMARY KEY, activity TEXT NOT NULL);
                 \(Self.entriesSchema)
                 """, nil, nil, nil) == SQLITE_OK else { throw CocoaError(.fileWriteUnknown) }
         } catch {
@@ -396,6 +415,70 @@ final class FootprintDisk {
         guard sqlite3_step(query) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
     }
 
+    func activityCorrections() throws -> [String: FootprintActivity] {
+        let query = try prepare("SELECT event_id, activity FROM activity_corrections WHERE sealed=0")
+        defer { sqlite3_finalize(query) }
+        var corrections: [String: FootprintActivity] = [:]
+        while true {
+            switch sqlite3_step(query) {
+            case SQLITE_DONE: return corrections
+            case SQLITE_ROW:
+                guard let id = sqlite3_column_text(query, 0), let value = sqlite3_column_text(query, 1) else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                if let activity = FootprintActivity(rawValue: String(cString: value)) {
+                    corrections[String(cString: id)] = activity
+                }
+            default: throw CocoaError(.fileReadUnknown)
+            }
+        }
+    }
+
+    func setActivityCorrection(_ activity: FootprintActivity?, eventID: String) throws {
+        let anchor = eventID.hasPrefix("stop-") ? String(eventID.dropFirst(5).prefix(36)) : eventID
+        guard let id = UUID(uuidString: anchor), eventID.utf8.count <= 64 else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        let query: OpaquePointer
+        if let activity {
+            query = try prepare("""
+                INSERT INTO activity_corrections(event_id,anchor_id,activity)
+                VALUES(?,?,?) ON CONFLICT(event_id,sealed) DO UPDATE SET activity=excluded.activity
+                """)
+            sqlite3_bind_text(query, 2, id.uuidString, -1, transient)
+            sqlite3_bind_text(query, 3, activity.rawValue, -1, transient)
+        } else {
+            query = try prepare("DELETE FROM activity_corrections WHERE event_id=? AND sealed=0")
+        }
+        defer { sqlite3_finalize(query) }
+        sqlite3_bind_text(query, 1, eventID, -1, transient)
+        guard sqlite3_step(query) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
+    }
+
+    func saveJourneyEvidence(_ activity: FootprintActivity, from start: Date, through end: Date) throws {
+        let query = try prepare("""
+            INSERT INTO journey_observations(point_id,activity)
+            SELECT id,?1 FROM entries WHERE kind='point' AND deleted=0 AND at BETWEEN ?2 AND ?3
+            AND NOT EXISTS (SELECT 1 FROM remote_entries WHERE remote_entries.id=entries.id)
+            ON CONFLICT(point_id) DO UPDATE SET activity=excluded.activity
+            """)
+        defer { sqlite3_finalize(query) }
+        sqlite3_bind_text(query, 1, activity.rawValue, -1, transient)
+        sqlite3_bind_int64(query, 2, FootprintEntry.timestamp(start))
+        sqlite3_bind_int64(query, 3, FootprintEntry.timestamp(end))
+        guard sqlite3_step(query) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
+    }
+
+    func activeWalk() throws -> FootprintWalkSession? {
+        guard let raw = try metadata("active_walk"), !raw.isEmpty else { return nil }
+        return try JSONDecoder().decode(FootprintWalkSession.self, from: Data(raw.utf8))
+    }
+
+    func setActiveWalk(_ walk: FootprintWalkSession?) throws {
+        let value = try walk.map { try String(decoding: JSONEncoder().encode($0), as: UTF8.self) } ?? ""
+        try setMetadata("active_walk", value: value)
+    }
+
     // Privacy settings live alongside the device journal, outside entries and its upload queue.
     func setPostcardProtection(_ protected: Bool, for id: UUID) throws {
         try transaction {
@@ -488,8 +571,10 @@ final class FootprintDisk {
             try setMetadata("guest_owner", value: mayClaim ? scope : "")
             guard mayClaim else { return }
             try exec("""
+                DROP TRIGGER IF EXISTS journey_cleanup_after_delete;
                 ALTER TABLE entries RENAME TO guest_archive;
                 UPDATE postcard_private_stops SET sealed=1;
+                UPDATE activity_corrections SET sealed=1;
                 DROP INDEX entries_date;
                 DROP INDEX entries_pending;
                 DROP INDEX entries_kind;
@@ -520,6 +605,15 @@ final class FootprintDisk {
                         WHERE entries.kind=excluded.kind AND excluded.version>entries.version;
                         INSERT OR IGNORE INTO postcard_private_stops(id,latitude,longitude)
                         SELECT id,latitude,longitude FROM guest_journal.postcard_private_stops WHERE sealed=1;
+                        INSERT OR IGNORE INTO journey_observations(point_id,activity)
+                        SELECT observation.point_id,observation.activity
+                        FROM guest_journal.journey_observations AS observation
+                        JOIN guest_journal.guest_archive AS archived ON archived.id=observation.point_id
+                        JOIN entries ON entries.id=archived.id WHERE entries.deleted=0;
+                        INSERT OR IGNORE INTO activity_corrections(event_id,anchor_id,activity)
+                        SELECT edits.event_id,edits.anchor_id,edits.activity
+                        FROM guest_journal.activity_corrections AS edits
+                        JOIN entries ON entries.id=edits.anchor_id WHERE edits.sealed=1;
                         """)
                     try setMetadata("guest_imported", value: "1")
                 }
@@ -532,7 +626,9 @@ final class FootprintDisk {
         try guest.transaction {
             try guest.exec("""
                 DROP TABLE IF EXISTS guest_archive;
+                DELETE FROM journey_observations WHERE point_id NOT IN (SELECT id FROM entries);
                 DELETE FROM postcard_private_stops WHERE sealed=1;
+                DELETE FROM activity_corrections WHERE sealed=1;
                 """)
         }
     }
@@ -659,13 +755,17 @@ final class FootprintDisk {
             ? "CASE WHEN kind = 'photo' THEN json_remove(CAST(body AS TEXT), '$.preview') ELSE body END"
             : "body"
         let kinds = includePhotos ? "" : " AND kind IN ('point', 'visit')"
-        let entries = "SELECT \(projection), at, id FROM entries WHERE deleted=0\(kinds)"
+        let entries = """
+            SELECT \(projection), at, id,
+                (SELECT activity FROM journey_observations WHERE point_id=entries.id)
+            FROM entries WHERE deleted=0\(kinds)
+            """
         let query: String
         if range != nil {
             query = """
                 \(entries) AND at >= ?1 AND at < ?2
                 UNION ALL
-                SELECT body, at, id FROM entries
+                SELECT body, at, id, NULL FROM entries
                 WHERE deleted=0 AND kind='visit' AND at < ?1
                     AND json_extract(CAST(body AS TEXT), '$.end') > ?1
                 ORDER BY at, id
@@ -716,6 +816,7 @@ final class FootprintDisk {
             }
         }
     }
+
 
     nonisolated static func photos(at url: URL) throws -> [FootprintEntry] {
         try reading(at: url) { handle in
@@ -914,7 +1015,11 @@ final class FootprintDisk {
             case SQLITE_ROW:
                 guard let bytes = sqlite3_column_blob(q, 0) else { throw CocoaError(.fileReadCorruptFile) }
                 let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(q, 0)))
-                values.append(try decoder.decode(FootprintEntry.self, from: data))
+                var entry = try decoder.decode(FootprintEntry.self, from: data)
+                if sqlite3_column_count(q) == 4, let activity = sqlite3_column_text(q, 3) {
+                    entry.journeyActivity = FootprintActivity(rawValue: String(cString: activity))
+                }
+                values.append(entry)
             default: throw CocoaError(.fileReadUnknown)
             }
         }
@@ -933,6 +1038,22 @@ struct FootprintJournalIdentity: Equatable, Sendable {
 struct FootprintJournalSnapshot: Equatable {
     let journal: FootprintJournalIdentity
     let accessRevision: UInt64
+}
+
+struct FootprintWalkSession: Codable, Equatable {
+    let id: UUID
+    let startedAt: Date
+    var distance: Double = 0
+    var activity: FootprintJourneyClassifier.State?
+    var lastObservedAt: Date?
+    var islandStartedAt: Date?
+
+    var stage: FootprintWalkActivityStage { activity?.stage ?? .unknown }
+    var stageStartedAt: Date { activity?.startedAt ?? startedAt }
+
+    func isCurrent(at now: Date) -> Bool {
+        startedAt <= now
+    }
 }
 
 struct CompanionVisitEvidenceScope: Equatable, Sendable {
@@ -1018,6 +1139,15 @@ final class FootprintRecorder: NSObject {
     private var companionVisitAccessRevision: UInt64 = 0
     private(set) var reviewAccessRevision: UInt64 = 0
     private(set) var photoAccessRevision: UInt64 = 0
+    private(set) var walkSession: FootprintWalkSession?
+    private var walkPoint: CLLocation?
+    private var lastWalkUpdate: Date?
+    private var lastJourneySample: Date?
+    private var journeyClassifier = FootprintJourneyClassifier()
+    private var journeyMotion: CMMotionActivityManager?
+    private var recentMotion: (mode: FootprintJourneyClassifier.Motion, at: Date)?
+    private var journeyCatalog: [Experience] = []
+    private var waterEvidence: (location: CLLocation, isOffshore: Bool)?
     private var isRunning = false
     private var monitoringBackground = false
     private var retryAfter: Date?
@@ -1170,6 +1300,7 @@ final class FootprintRecorder: NSObject {
             revision += 1
         }
         if scopeChanged || boundGeneration != account.identityGeneration {
+            if !scopeChanged { endWalk() }
             cancelSync()
             boundGeneration = account.identityGeneration
             loadCloudPreference()
@@ -1183,6 +1314,9 @@ final class FootprintRecorder: NSObject {
         photosAuthorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         openDiskIfNeeded()
         reconcileLocation()
+        if becameActive || (scopeChanged && (foreground || authorization == .authorizedAlways)) {
+            reconcileWalk()
+        }
         if foreground {
             if becameActive {
                 resumeStandardUpdatesIfPaused(at: Date())
@@ -1311,6 +1445,230 @@ final class FootprintRecorder: NSObject {
         return postcardPrivacySnapshot
     }
 
+    func activityCorrections(for snapshot: FootprintJournalSnapshot) -> [String: FootprintActivity] {
+        guard journalSnapshot == snapshot, let disk else { return [:] }
+        return (try? disk.activityCorrections()) ?? [:]
+    }
+
+    func setActivityCorrection(_ activity: FootprintActivity?, eventID: String,
+                               snapshot: FootprintJournalSnapshot) -> Bool {
+        guard journalSnapshot == snapshot, let disk else { return false }
+        return (try? disk.setActivityCorrection(activity, eventID: eventID)) != nil
+    }
+
+    var canStartWalk: Bool {
+        !ProcessInfo.processInfo.isMac && foreground && journalSnapshot != nil
+            && (authorization == .authorizedWhenInUse || authorization == .authorizedAlways)
+    }
+
+    func useJourneyCatalog(_ experiences: [Experience]) {
+        journeyCatalog = experiences
+    }
+
+    func requestWalkLocationPermission() {
+        guard foreground, authorization == .notDetermined else { return }
+        manager.requestWhenInUseAuthorization()
+    }
+
+    @discardableResult
+    func startWalk(now: Date = .now) -> Bool {
+        guard canStartWalk, walkSession == nil, let disk else { return false }
+        let walk = FootprintWalkSession(id: UUID(), startedAt: now)
+        guard (try? disk.setActiveWalk(walk)) != nil else { return false }
+        if !hasStarted {
+            deferSetup()
+            hasStarted = true
+            UserDefaults.standard.set(true, forKey: pref + ".started")
+        }
+        walkSession = walk
+        lastWalkUpdate = now
+        lastJourneySample = nil
+        journeyClassifier = FootprintJourneyClassifier()
+        waterEvidence = nil
+        beginJourneyMotion(requestPermission: true)
+        walkPoint = nil
+        if isRunning, authorization == .authorizedWhenInUse {
+            // Core Location must begin this user-initiated background session
+            // while the app is in use. Reuse the recorder's existing manager.
+            manager.stopUpdatingLocation()
+            manager.allowsBackgroundLocationUpdates = true
+            manager.startUpdatingLocation()
+        }
+        reconcileLocation()
+        if LiveActivityService.shared.startFootprintWalk(id: walk.id, startedAt: now,
+                                                          stage: walk.stage) {
+            walkSession?.islandStartedAt = now
+            try? disk.setActiveWalk(walkSession)
+        }
+        return true
+    }
+
+    func endWalk() {
+        finishWalk()
+        reconcileLocation()
+    }
+
+    private func finishWalk() {
+        guard let walk = walkSession else { return }
+        walkSession = nil
+        walkPoint = nil
+        lastWalkUpdate = nil
+        lastJourneySample = nil
+        journeyMotion?.stopActivityUpdates()
+        journeyMotion = nil
+        recentMotion = nil
+        waterEvidence = nil
+        try? disk?.setActiveWalk(nil)
+        Task { await LiveActivityService.shared.endFootprintWalk(id: walk.id) }
+    }
+
+    private func reconcileWalk() {
+        if let walk = walkSession, !walk.isCurrent(at: .now) { endWalk() }
+        // A recorder restored after suspension may retain its activity. Old
+        // sessions from another journal or an interrupted launch are closed.
+        if walkSession == nil, journalSnapshot != nil, let disk, let saved = try? disk.activeWalk() {
+            if saved.isCurrent(at: .now), !ProcessInfo.processInfo.isMac, hasJourneyLocationPermission {
+                walkSession = saved
+                // Sensors restart after a cold launch. A prior estimate is displayed
+                // by ActivityKit until it goes stale, never reused as fresh evidence.
+                journeyClassifier = FootprintJourneyClassifier()
+                lastJourneySample = saved.lastObservedAt
+                if authorization == .authorizedAlways || canStartWalk { beginJourneyMotion(requestPermission: false) }
+                reconcileLocation()
+            } else {
+                try? disk.setActiveWalk(nil)
+            }
+        }
+        // ActivityKit limits each projection to eight hours. On foreground
+        // reentry renew a time-expired projection for the still active journey.
+        // Before that limit a user's dismissal is respected.
+        if var walk = walkSession, canStartWalk,
+           let presented = walk.islandStartedAt, Date.now.timeIntervalSince(presented) >= 8 * 60 * 60,
+           !LiveActivityService.shared.hasFootprintWalk(id: walk.id),
+           LiveActivityService.shared.startFootprintWalk(id: walk.id, startedAt: walk.startedAt, stage: .unknown) {
+            walk.islandStartedAt = .now
+            walkSession = walk
+            try? disk?.setActiveWalk(walk)
+        }
+        guard journalSnapshot != nil else { return }
+        Task { @MainActor in
+            await LiveActivityService.shared.removeOrphanedFootprintWalks(keeping: walkSession?.id)
+        }
+    }
+
+    private func beginJourneyMotion(requestPermission: Bool) {
+        guard CMMotionActivityManager.isActivityAvailable(),
+              CMMotionActivityManager.authorizationStatus() == .authorized ||
+                (requestPermission && CMMotionActivityManager.authorizationStatus() == .notDetermined),
+              let sessionID = walkSession?.id else { return }
+        let motion = CMMotionActivityManager()
+        journeyMotion = motion
+        motion.startActivityUpdates(to: .main) { [weak self] activity in
+            guard let activity, activity.confidence != .low else { return }
+            let mode: FootprintJourneyClassifier.Motion?
+            if activity.automotive { mode = .automotive }
+            else if activity.running { mode = .running }
+            else if activity.cycling { mode = .cycling }
+            else if activity.walking { mode = .walking }
+            else if activity.stationary { mode = .stationary }
+            else { mode = nil }
+            let at = activity.startDate
+            Task { @MainActor in
+                guard let self, self.walkSession?.id == sessionID else { return }
+                self.recentMotion = mode.map { ($0, at) }
+            }
+        }
+    }
+
+    private func journeyPlace(near point: CLLocation) -> FootprintJourneyClassifier.Place? {
+        let accuracy = point.horizontalAccuracy
+        // Single clearly closer café; no venue claims from approximate location.
+        if (1...20).contains(accuracy), point.speed < 2.5 {
+            let nearby = journeyCatalog.compactMap { experience -> (distance: Double, category: ExperienceCategory)? in
+                guard let coordinate = experience.coordinate else { return nil }
+                let distance = point.distance(from: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude))
+                return distance <= 80 ? (distance, experience.category) : nil
+            }.sorted { $0.distance < $1.distance }
+            if let closest = nearby.first, closest.category == .coffee, closest.distance + accuracy <= 36,
+               (nearby.dropFirst().first.map { $0.distance - closest.distance > 2 * accuracy } ?? true) {
+                return .cafe
+            }
+        }
+
+        // A conservative interior radius of Nong Buak Haad Park, used by the
+        // bundled Chiang Mai walk. A city name or a nearby park pin is insufficient.
+        let park = CLLocation(latitude: 18.78262, longitude: 98.98043)
+        if point.distance(from: park) + accuracy <= 50 { return .park }
+
+        if (1.5...30).contains(point.speed) {
+            if let evidence = waterEvidence, point.distance(from: evidence.location) < 700 {
+                return evidence.isOffshore ? .water : nil
+            }
+            let offshore = FootprintJourneyOcean.contains(point.coordinate)
+            waterEvidence = (point, offshore)
+            if offshore { return .water }
+        }
+        return nil
+    }
+
+    private func updateWalk(with point: CLLocation, now: Date) {
+        guard var walk = walkSession, point.timestamp >= walk.startedAt,
+              (1...35).contains(point.horizontalAccuracy),
+              (0...45).contains(now.timeIntervalSince(point.timestamp)),
+              lastJourneySample.map({ point.timestamp.timeIntervalSince($0) >= 10 }) ?? true
+        else { return }
+        guard walk.isCurrent(at: now) else { endWalk(); return }
+        lastJourneySample = point.timestamp
+
+        let motion = recentMotion.flatMap { signal in
+            (0...120).contains(point.timestamp.timeIntervalSince(signal.at)) ? signal.mode : nil
+        }
+        let speed = point.speedAccuracy >= 0 && point.speedAccuracy <= 4 ? point.speed : nil
+        let sample = FootprintJourneyClassifier.Sample(
+            at: point.timestamp, latitude: point.coordinate.latitude, longitude: point.coordinate.longitude,
+            accuracy: point.horizontalAccuracy, speed: speed, altitude: point.altitude,
+            verticalAccuracy: point.verticalAccuracy, motion: motion, place: journeyPlace(near: point)
+        )
+        guard let state = journeyClassifier.observe(sample), journeyClassifier.lastObservationSupportsState
+        else { return }
+        let previousState = walk.activity
+        let previousObservation = walk.lastObservedAt
+        if let last = walkPoint {
+            let elapsed = point.timestamp.timeIntervalSince(last.timestamp)
+            let distance = point.distance(from: last)
+            if (10...90).contains(elapsed), (0.55...2.8).contains(distance / elapsed),
+               state.stage == .walking || state.stage == .stroll || state.stage == .park {
+                walk.distance += distance
+            }
+        }
+        walkPoint = point
+        walk.activity = state
+        walk.lastObservedAt = point.timestamp
+        walkSession = walk
+
+        guard let disk else { return }
+        let changed = state != previousState
+        if state.stage != .unknown {
+            let continuous = previousObservation.flatMap { previous in
+                point.timestamp.timeIntervalSince(previous) <= 20 ? previous : nil
+            }
+            let evidenceStart = max(walk.startedAt, changed ? state.startedAt : (continuous ?? point.timestamp))
+            try? disk.saveJourneyEvidence(FootprintActivity(state.stage), from: evidenceStart, through: point.timestamp)
+        }
+        let shouldPublish = changed || (lastWalkUpdate.map { now.timeIntervalSince($0) >= 45 } ?? true)
+        guard shouldPublish else { return }
+        try? disk.setActiveWalk(walk)
+        lastWalkUpdate = now
+        let updated = walk
+        Task {
+            guard walkSession?.id == updated.id else { return }
+            await LiveActivityService.shared.updateFootprintWalk(
+                id: updated.id, stage: state.stage, distanceMeters: updated.distance,
+                stageStartedAt: state.startedAt, observedAt: point.timestamp
+            )
+        }
+    }
+
     func setPostcardProtection(_ protected: Bool, for entry: FootprintEntry,
                                journal: FootprintJournalIdentity) -> Bool {
         guard journalIdentity == journal, !isClearingRoutes, let disk, entry.kind == .visit else { return false }
@@ -1338,6 +1696,7 @@ final class FootprintRecorder: NSObject {
         let signedIn = hasAccount
         companionVisitAccessRevision &+= 1
         isClearingRoutes = true
+        endWalk()
         cancelSync()
         defer {
             isClearingRoutes = false
@@ -1373,6 +1732,7 @@ final class FootprintRecorder: NSObject {
     }
 
     private func routesDidClear() {
+        endWalk()
         companionVisitAccessRevision &+= 1
         reviewAccessRevision &+= 1
         segment = UUID()
@@ -1550,11 +1910,28 @@ final class FootprintRecorder: NSObject {
         }
     }
 
+    private var hasJourneyLocationPermission: Bool {
+        authorization == .authorizedAlways || authorization == .authorizedWhenInUse
+    }
+
     private func reconcileLocation() {
-        guard isEnabled, disk != nil, authorization == .authorizedAlways ||
-                (foreground && authorization == .authorizedWhenInUse) else { stop(); return }
-        let background = authorization == .authorizedAlways
-        if manager.allowsBackgroundLocationUpdates != background { manager.allowsBackgroundLocationUpdates = background }
+        if let walk = walkSession, !walk.isCurrent(at: .now) || !hasJourneyLocationPermission {
+            finishWalk()
+        }
+        let activeWalk = walkSession != nil
+        guard isEnabled || activeWalk, disk != nil, authorization == .authorizedAlways ||
+                ((foreground || activeWalk) && authorization == .authorizedWhenInUse)
+        else { stop(); return }
+        if activeWalk, journeyMotion == nil { beginJourneyMotion(requestPermission: false) }
+        manager.pausesLocationUpdatesAutomatically = !activeWalk
+        // Reuse the existing location subscription; short fixes are accepted only
+        // during an explicit journey, including stationary evidence.
+        manager.distanceFilter = activeWalk ? kCLDistanceFilterNone : 18
+        let background = isEnabled && authorization == .authorizedAlways
+        let allowsBackground = background || activeWalk
+        if manager.allowsBackgroundLocationUpdates != allowsBackground {
+            manager.allowsBackgroundLocationUpdates = allowsBackground
+        }
         if !isRunning || background != monitoringBackground {
             let defaults = UserDefaults.standard
             let previous = defaults.object(forKey: backgroundTrackSinceKey) as? Date
@@ -1595,6 +1972,7 @@ final class FootprintRecorder: NSObject {
     }
 
     private func stop() {
+        finishWalk()
         if isRunning {
             manager.stopUpdatingLocation()
             manager.allowsBackgroundLocationUpdates = false
@@ -1628,9 +2006,12 @@ final class FootprintRecorder: NSObject {
     }
 
     private func record(samples: [CLLocation], from captureID: UUID) {
+        if let walk = walkSession, !walk.isCurrent(at: .now) { endWalk() }
         let permission = manager.authorizationStatus
-        guard captureScope.id == captureID, isEnabled, isRunning, let disk, account.identity?.userID == boundOwner,
-              permission == .authorizedAlways || (foreground && permission == .authorizedWhenInUse) else { return }
+        guard captureScope.id == captureID, isEnabled || walkSession != nil, isRunning, let disk,
+              account.identity?.userID == boundOwner,
+              permission == .authorizedAlways ||
+                ((foreground || walkSession != nil) && permission == .authorizedWhenInUse) else { return }
         let now = Date()
         var precedingIsolated: FootprintEntry?
         for point in samples.sorted(by: { $0.timestamp < $1.timestamp }) {
@@ -1645,11 +2026,20 @@ final class FootprintRecorder: NSObject {
             if let lastPoint, let elapsed, elapsed > 0 {
                 let distance = point.distance(from: lastPoint)
                 // Disk timestamps are milliseconds. Two callbacks in that same tick are one observation.
-                guard entry.at > FootprintEntry.timestamp(lastPoint.timestamp), elapsed >= 60 || distance >= 18 else { continue }
-                if FootprintEntry.startsNewSegment(elapsed: elapsed, distance: distance) { entry.segment = UUID() }
+                guard entry.at > FootprintEntry.timestamp(lastPoint.timestamp) else { continue }
+                guard elapsed >= 60 || distance >= 18 else {
+                    updateWalk(with: point, now: now)
+                    continue
+                }
+                let verifiedFlightLeg = walkSession?.stage == .flight && (1...180).contains(elapsed)
+                    && distance / elapsed <= 350
+                if !verifiedFlightLeg && FootprintEntry.startsNewSegment(elapsed: elapsed, distance: distance) {
+                    entry.segment = UUID()
+                }
                 if save(entry) {
                     segment = entry.segment ?? segment
                     self.lastPoint = point
+                    updateWalk(with: point, now: now)
                 }
             } else {
                 do {
@@ -1657,6 +2047,7 @@ final class FootprintRecorder: NSObject {
                           save(prepared.entry) else { continue }
                     precedingIsolated = prepared.isIsolated ? prepared.entry : nil
                     if !prepared.hasNewer && lastPoint == nil { lastPoint = point }
+                    if !prepared.hasNewer { updateWalk(with: point, now: now) }
                 } catch { storageFailed = true }
             }
         }

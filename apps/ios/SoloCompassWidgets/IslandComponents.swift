@@ -1,5 +1,212 @@
 import SwiftUI
 
+enum WalkActivityPalette {
+    static let jade = IP.hex(0x1C352B)
+    static let cream = IP.hex(0xFFF1D9)
+    static let ochre = IP.hex(0xF1BC65)
+}
+
+private extension FootprintWalkActivityStage {
+    var statusSymbol: String? {
+        switch self {
+        case .walking: nil
+        case .stroll: "figure.walk"
+        case .cafe: "cup.and.saucer.fill"
+        case .park: "tree.fill"
+        case .transit: "car.side.fill"
+        case .boat: "ferry.fill"
+        case .flight: "airplane"
+        case .stop: "pause.circle"
+        case .unknown: "location.circle"
+        }
+    }
+
+    var islandTitle: LocalizedStringKey {
+        switch self {
+        case .walking: "walk.activity.walking"
+        case .stroll: "walk.activity.stroll"
+        case .cafe: "walk.activity.cafe"
+        case .park: "walk.activity.park"
+        case .transit: "walk.activity.transit"
+        case .boat: "walk.activity.boat"
+        case .flight: "walk.activity.flight"
+        case .stop: "walk.activity.stop"
+        case .unknown: "walk.activity.unknown"
+        }
+    }
+
+    var stageTimerLabel: LocalizedStringKey? {
+        switch self {
+        case .cafe, .stop: "walk.activity.stop_elapsed"
+        case .transit, .boat, .flight: "walk.activity.leg_elapsed"
+        case .walking, .stroll, .park, .unknown: nil
+        }
+    }
+}
+
+struct WalkActivityPresentation {
+    let progress: FootprintWalkActivityProgress?
+    let isStale: Bool
+
+    var stage: FootprintWalkActivityStage? { isStale ? nil : progress?.stage }
+    var title: LocalizedStringKey {
+        if isStale { return "walk.activity.stale" }
+        return stage?.islandTitle ?? "walk.activity.title"
+    }
+
+    var symbol: String? { isStale ? "location.slash" : stage?.statusSymbol }
+    var neighborhood: String? { isStale ? nil : progress?.neighborhoodName }
+
+    var timer: (start: Date, label: LocalizedStringKey)? {
+        guard let progress else { return nil }
+        if let label = stage?.stageTimerLabel, let startedAt = progress.stageStartedAt {
+            return (max(startedAt, progress.startedAt), label)
+        }
+        return (progress.startedAt, "walk.activity.elapsed")
+    }
+}
+
+struct WalkIslandMark: View {
+    let walk: WalkActivityPresentation
+    let size: CGFloat
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            Group {
+                if let symbol = walk.symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: size * 0.72, weight: .semibold))
+                        .foregroundStyle(walk.isStale ? WalkActivityPalette.cream : WalkActivityPalette.ochre)
+                } else {
+                    WalkCompanionMark(size: size)
+                }
+            }
+            .id(walk.symbol)
+            .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.86)))
+        }
+        .frame(width: size, height: size)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: walk.symbol)
+        .accessibilityRepresentation { Text(walk.title) }
+    }
+}
+
+struct WalkActivityTitle: View {
+    let walk: WalkActivityPresentation
+    var size: CGFloat = 15
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ZStack(alignment: .leading) {
+                HStack(spacing: 5) {
+                    if let symbol = walk.symbol {
+                        Image(systemName: symbol)
+                            .font(.system(size: size * 0.68, weight: .semibold))
+                            .foregroundStyle(WalkActivityPalette.ochre)
+                            .accessibilityHidden(true)
+                    }
+                    Text(walk.title)
+                        .font(.islandDisplay(size))
+                        .foregroundStyle(WalkActivityPalette.cream)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
+                }
+                .id(walk.symbol)
+                .transition(reduceMotion ? .identity : .opacity)
+            }
+            if let neighborhood = walk.neighborhood {
+                Text(neighborhood)
+                    .font(.islandDisplay(size * 0.76, .medium))
+                    .foregroundStyle(WalkActivityPalette.cream.opacity(0.82))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.84)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: walk.symbol)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct WalkActivityMetrics: View {
+    let walk: WalkActivityPresentation
+    var compact = false
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if let timer = walk.timer {
+            VStack(alignment: .trailing, spacing: 2) {
+                let elapsed = Text(timerInterval: timer.start...Date.distantFuture, countsDown: false)
+                elapsed
+                    .font(.islandMono(compact ? 13 : 18, .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(WalkActivityPalette.cream)
+                    .multilineTextAlignment(.trailing)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+                    .frame(maxWidth: compact ? 50 : 82, alignment: .trailing)
+                    .accessibilityLabel(Text(timer.label))
+                    .accessibilityValue(elapsed)
+                if !compact {
+                    Text(timer.label)
+                        .font(.islandDisplay(10, .medium))
+                        .foregroundStyle(WalkActivityPalette.cream.opacity(0.82))
+                        .lineLimit(1)
+                        .accessibilityHidden(true)
+                    if let distance = walk.progress?.distanceMeters {
+                        Text(Measurement(value: distance, unit: UnitLength.meters),
+                             format: .measurement(width: .abbreviated, usage: .road,
+                                                  numberFormatStyle: .number.precision(.fractionLength(0...2))))
+                            .font(.islandMono(11))
+                            .foregroundStyle(WalkActivityPalette.ochre)
+                            .lineLimit(1)
+                            .contentTransition(reduceMotion ? .identity : .numericText())
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A small trail ornament for the lock screen. The measurement above carries the recorded distance.
+struct WalkTrailMotif: View {
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(WalkActivityPalette.ochre)
+                .frame(width: 5, height: 5)
+                .offset(y: 3)
+            WalkTrailLine()
+                .stroke(WalkActivityPalette.ochre.opacity(0.84),
+                        style: StrokeStyle(lineWidth: 1.45, lineCap: .round, dash: [4, 3.5]))
+            Circle()
+                .strokeBorder(WalkActivityPalette.ochre, lineWidth: 1.25)
+                .frame(width: 6, height: 6)
+                .offset(y: -2)
+        }
+        .frame(width: 126, height: 13)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct WalkTrailLine: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            path.move(to: CGPoint(x: rect.minX, y: rect.midY + 3))
+            path.addCurve(to: CGPoint(x: rect.width * 0.43, y: rect.midY - 3),
+                          control1: CGPoint(x: rect.width * 0.15, y: rect.midY + 7),
+                          control2: CGPoint(x: rect.width * 0.29, y: rect.midY - 6))
+            path.addCurve(to: CGPoint(x: rect.maxX, y: rect.midY - 2),
+                          control1: CGPoint(x: rect.width * 0.66, y: rect.midY + 1),
+                          control2: CGPoint(x: rect.width * 0.69, y: rect.midY + 9))
+        }
+    }
+}
+
 /// Small reusable pieces shared across the Live Activity layouts. Direct ports
 /// of the corresponding bits in `island_notif.css` (.wave / .av-stack /
 /// .exp-stops / .exp-pill / .compile-dots).

@@ -41,21 +41,36 @@ struct FootprintPostcardPrivacy: Equatable {
     }
 }
 
-/// Geometry comes from deliberately selected stops and the surviving parts of the selected walk.
+/// Geometry comes from deliberately selected stops and the surviving parts of the selected route.
 struct FootprintPostcardContent {
     let stops: [FootprintEntry]
-    let routes: [[CLLocationCoordinate2D]]
+    private let routeRuns: [[FootprintEntry]]
+
+    var routes: [[CLLocationCoordinate2D]] { routeRuns.map { $0.compactMap(\.coordinate) } }
+
+    var illustratedLegs: [FootprintReplay.Trail] {
+        // Classify only after clipping, so hidden samples cannot affect a
+        // shared leg's visual treatment or reveal a private activity correction.
+        routeRuns.flatMap { run in
+            let visibleSamples = run.map { sample in
+                var sample = sample
+                sample.journeyActivity = nil
+                return sample
+            }
+            return FootprintReplay.Trail.activityTrails(visibleSamples, corrections: [:])
+        }
+    }
 
     init(day: FootprintMapDay, stopIDs: Set<UUID>, includesRoute: Bool, privacy: FootprintPostcardPrivacy?) {
         guard let privacy else {
             stops = []
-            routes = []
+            routeRuns = []
             return
         }
         stops = Array(privacy.shareableEntries(day.stops)
             .filter { stopIDs.contains($0.id) }.sorted { $0.at < $1.at }.prefix(3))
         guard includesRoute, let first = stops.first, let last = stops.last, first.at < last.at else {
-            routes = []
+            routeRuns = []
             return
         }
 
@@ -63,15 +78,15 @@ struct FootprintPostcardContent {
         let selectedIDs = Set(stops.map(\.id))
         let omittedStops = day.stops.filter { !selectedIDs.contains($0.id) }.compactMap(\.coordinate)
         let exclusions = privacy.exclusions + (day.postcardRedactions + omittedStops).map(FootprintPostcardExclusion.init)
-        routes = day.routeSamples.flatMap { route in
-            var runs: [[CLLocationCoordinate2D]] = []
-            var run: [CLLocationCoordinate2D] = []
+        routeRuns = day.routeSamples.flatMap { route in
+            var runs: [[FootprintEntry]] = []
+            var run: [FootprintEntry] = []
             for (previous, next) in zip(route, route.dropFirst()) {
                 if window.contains(previous.at), window.contains(next.at),
                    let start = previous.coordinate, let end = next.coordinate,
                    !exclusions.contains(where: { $0.touches(MKMapPoint(start), MKMapPoint(end)) }) {
-                    if run.isEmpty { run.append(start) }
-                    run.append(end)
+                    if run.isEmpty { run.append(previous) }
+                    run.append(next)
                 } else if !run.isEmpty {
                     runs.append(run)
                     run = []

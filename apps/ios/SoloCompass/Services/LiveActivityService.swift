@@ -192,6 +192,106 @@ public final class LiveActivityService {
         await update(state)
     }
 
+    // MARK: - Footprint Walk
+
+    @discardableResult
+    public func startFootprintWalk(
+        id: UUID,
+        startedAt: Date,
+        stage: FootprintWalkActivityStage = .walking,
+        distanceMeters: Double? = nil,
+        neighborhoodName: String? = nil
+    ) -> Bool {
+        let contextID = Self.footprintWalkContext(id)
+        let activities = Activity<SoloCompassActivityAttributes>.activities.filter(Self.isOngoing)
+        let journeys = activities.filter { $0.attributes.kind == .footprintWalk }
+        if journeys.contains(where: { $0.content.state.contextID == contextID }) { return true }
+        let now = Date.now
+        guard isEnabled, journeys.isEmpty else { return false }
+
+        var state = SoloCompassActivityState(footprintWalk: .init(
+            startedAt: min(startedAt, now), stage: stage, distanceMeters: distanceMeters,
+            neighborhoodName: neighborhoodName, returnURL: Self.footprintWalkReturnURL(id: id)
+        ))
+        state.contextID = contextID
+        do {
+            _ = try Activity<SoloCompassActivityAttributes>.request(
+                attributes: SoloCompassActivityAttributes(kind: .footprintWalk),
+                content: .init(state: state, staleDate: now.addingTimeInterval(Self.journeyFreshness),
+                               relevanceScore: 1),
+                pushType: nil
+            )
+            return true
+        } catch {
+            os_log("Journey Live Activity failed: %{public}@", log: Self.log, type: .error,
+                   String(describing: error))
+            return false
+        }
+    }
+
+    private static let journeyFreshness: TimeInterval = 180
+
+    public func updateFootprintWalk(
+        id: UUID,
+        stage: FootprintWalkActivityStage,
+        distanceMeters: Double? = nil,
+        stageStartedAt: Date? = nil,
+        observedAt: Date = .now
+    ) async {
+        let contextID = Self.footprintWalkContext(id)
+        guard let activity = activeFootprintWalk, activity.content.state.contextID == contextID else { return }
+        var state = activity.content.state
+        guard var progress = state.footprintWalk else { return }
+        progress.update(stage: stage, distanceMeters: distanceMeters, stageStartedAt: stageStartedAt)
+        let staleDate = observedAt.addingTimeInterval(Self.journeyFreshness)
+        guard staleDate >= (activity.content.staleDate ?? .distantPast) else { return }
+        state.footprintWalk = progress
+        await activity.update(.init(state: state, staleDate: staleDate, relevanceScore: 1))
+    }
+
+    public func endFootprintWalk(id: UUID) async {
+        let contextID = Self.footprintWalkContext(id)
+        for activity in Activity<SoloCompassActivityAttributes>.activities
+        where activity.attributes.kind == .footprintWalk && activity.content.state.contextID == contextID {
+            await activity.end(nil, dismissalPolicy: .immediate)
+        }
+    }
+
+    func removeOrphanedFootprintWalks(keeping id: UUID?) async {
+        let contextID = id.map(Self.footprintWalkContext)
+        for activity in Activity<SoloCompassActivityAttributes>.activities
+        where activity.attributes.kind == .footprintWalk && activity.content.state.contextID != contextID {
+            await activity.end(nil, dismissalPolicy: .immediate)
+        }
+    }
+
+    private var activeFootprintWalk: Activity<SoloCompassActivityAttributes>? {
+        return Activity<SoloCompassActivityAttributes>.activities.first {
+            $0.attributes.kind == .footprintWalk && Self.isOngoing($0)
+        }
+    }
+
+    func hasFootprintWalk(id: UUID) -> Bool {
+        activeFootprintWalk?.content.state.contextID == Self.footprintWalkContext(id)
+    }
+
+    private static func footprintWalkReturnURL(id: UUID) -> URL? {
+        var link = URLComponents()
+        link.scheme = footprintWalkURLScheme
+        link.host = "companion"
+        link.path = "/walk"
+        link.queryItems = [URLQueryItem(name: "session", value: id.uuidString)]
+        return link.url
+    }
+
+    private nonisolated static func footprintWalkContext(_ id: UUID) -> String {
+        "footprint-walk:" + id.uuidString
+    }
+
+    private static func isOngoing(_ activity: Activity<SoloCompassActivityAttributes>) -> Bool {
+        activity.activityState == .active || activity.activityState == .stale
+    }
+
     // MARK: - Solo Agent Hint — 主动一句话建议 (Phase 2 P2.2 #222)
 
     /// Begin a proactive Solo Agent hint activity. Rate-limited to `maxPerDay`
@@ -502,6 +602,15 @@ public final class LiveActivityService {
     @discardableResult
     public func startDailyOmen(line: String, microTask: String = "", maxPerDay: Int = 1) -> Bool { false }
 
+    @discardableResult
+    public func startFootprintWalk(id: UUID, startedAt: Date, stage: FootprintWalkActivityStage = .walking,
+                                   distanceMeters: Double? = nil, neighborhoodName: String? = nil) -> Bool { false }
+    public func updateFootprintWalk(id: UUID, stage: FootprintWalkActivityStage, distanceMeters: Double? = nil,
+                                    stageStartedAt: Date? = nil, observedAt: Date = .now) async {}
+    public func endFootprintWalk(id: UUID) async {}
+    func removeOrphanedFootprintWalks(keeping id: UUID?) async {}
+    func hasFootprintWalk(id: UUID) -> Bool { false }
+
     func synchronizeCompanionRoute(_ value: CompanionRouteProgress) async -> Bool { false }
     func endCompanionRoute(contextID: String) async {}
     func removeOrphanedCompanionRoutes(keeping contextID: String?) async {}
@@ -510,3 +619,11 @@ public final class LiveActivityService {
     public func end() async {}
 }
 #endif
+
+extension LiveActivityService {
+    static var footprintWalkURLScheme: String {
+        let registrations = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]]
+        let registration = registrations?.first { $0["CFBundleURLName"] as? String == "com.daypage.solocompass" }
+        return (registration?["CFBundleURLSchemes"] as? [String])?.first ?? "solocompass"
+    }
+}

@@ -27,6 +27,7 @@ public final class NotificationService {
         /// `solocompass://route/<id>`.
         case routePreview(routeId: String)
         case activeCompanionRoute
+        case activeFootprintJourney(sessionID: UUID)
         case dailyBrief(reportID: UUID)
     }
 
@@ -69,12 +70,21 @@ public final class NotificationService {
     ///   - `route/<id>`      → `.routePreview`
     ///   - `chat/<id>`       → `.chatConversation`
     ///   - `friends`         → `.friendRequestInbox(nil)`
+    ///   - companion/walk?session=<id> → active footprint journey
     /// Unknown paths are ignored. Returns true when a link was routed,
     /// false otherwise — handy for tests / telemetry.
     @discardableResult
     public func handleURL(_ url: URL) -> Bool {
         if let id = CalendarCoordinationLink.requestID(url) {
             pendingCalendarCoordinationID = id
+            return true
+        }
+        if url.host?.lowercased() == "companion", url.path == "/walk" {
+            guard url.scheme?.lowercased() == LiveActivityService.footprintWalkURLScheme.lowercased(),
+                  let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+                  items.count == 1, let session = items.first, session.name == "session",
+                  let value = session.value, let id = UUID(uuidString: value) else { return false }
+            pendingDeepLink = .activeFootprintJourney(sessionID: id)
             return true
         }
         guard url.scheme?.lowercased() == "solocompass" else { return false }
