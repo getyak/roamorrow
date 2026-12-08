@@ -2,6 +2,18 @@ import XCTest
 @testable import SoloCompass
 
 final class CompanionTimelineTests: XCTestCase {
+    func testMobileDateSeparatorsIgnoreSameDayGapsAndRespectMidnight() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 8 * 3600))
+        let evening = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 6, hour: 22)))
+        let first = CompanionHomeEntry(role: .user, text: "First", createdAt: evening)
+        let later = CompanionHomeEntry(role: .user, text: "Later", createdAt: evening.addingTimeInterval(90 * 60))
+        let tomorrow = CompanionHomeEntry(role: .user, text: "Tomorrow", createdAt: evening.addingTimeInterval(130 * 60))
+        let projection = CompanionTimeline.Projection(entries: [later, tomorrow, first], calendar: calendar)
+        XCTAssertEqual(projection.dayStartIDs, [first.id, tomorrow.id])
+        XCTAssertEqual(projection.timestampIDs, [first.id, later.id, tomorrow.id])
+    }
+
     func testLightweightRowIdentityResolvesOnlyItsFrozenProjection() {
         let date = Date(timeIntervalSince1970: 10)
         let message = CompanionHomeEntry(role: .companion, text: "original", createdAt: date)

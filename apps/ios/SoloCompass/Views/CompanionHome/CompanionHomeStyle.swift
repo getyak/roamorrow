@@ -35,6 +35,16 @@ enum CompanionHomeStyle {
         traits.userInterfaceStyle == .dark ? UIColor(red: 0.13, green: 0.18, blue: 0.15, alpha: 1)
             : UIColor(red: 0.939, green: 0.945, blue: 0.902, alpha: 1)
     })
+    static let composerSurface = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.12, green: 0.15, blue: 0.13, alpha: 1)
+            : UIColor(red: 1.0, green: 0.995, blue: 0.978, alpha: 1)
+    })
+    static let issue = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.98, green: 0.72, blue: 0.53, alpha: 1)
+            : UIColor(red: 0.52, green: 0.29, blue: 0.14, alpha: 1)
+    })
     static let reactionHeart = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
             ? UIColor(red: 0.94, green: 0.57, blue: 0.52, alpha: 1)
@@ -45,6 +55,16 @@ enum CompanionHomeStyle {
             ? UIColor(red: 0.12, green: 0.15, blue: 0.13, alpha: 1)
             : UIColor(red: 0.997, green: 0.997, blue: 0.982, alpha: 1)
     })
+    static func messageShape(outgoing: Bool, desktop: Bool = false) -> UnevenRoundedRectangle {
+        let radius: CGFloat = desktop ? 16 : 19
+        return UnevenRoundedRectangle(
+            topLeadingRadius: radius,
+            bottomLeadingRadius: desktop || outgoing ? radius : 6,
+            bottomTrailingRadius: desktop || !outgoing ? radius : 6,
+            topTrailingRadius: radius
+        )
+    }
+
     static let line = Color.primary.opacity(0.09)
     static let inset: CGFloat = 16
 }

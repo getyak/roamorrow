@@ -44,7 +44,7 @@ struct AttachmentInputBar: View {
 
     let placeholder: String
 
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Synchronous pending guard: `submitDraft` flips this before awaiting so a
     /// double tap / double return can never start a second send.
@@ -86,11 +86,12 @@ struct AttachmentInputBar: View {
     var body: some View {
         VStack(spacing: 8) {
             if let sendStatusMessage {
-                Text(sendStatusMessage)
-                    .font(.caption)
-                    .foregroundStyle(CT.bannerError)
+                Label(sendStatusMessage, systemImage: "exclamationmark.circle")
+                    .font(.footnote)
+                    .foregroundStyle(CompanionHomeStyle.issue)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityAddTraits(.isStaticText)
+                    .padding(.horizontal, 8)
+                    .transition(.opacity)
             }
 
             if !retryAttachments.isEmpty {
@@ -115,24 +116,22 @@ struct AttachmentInputBar: View {
                     .transition(.opacity)
             }
 
-            HStack(alignment: .bottom, spacing: 8) {
+            HStack(alignment: .bottom, spacing: 4) {
                 plusButton
                 textField
                 sendButton
             }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(alignment: .top) {
-            // Hairline top divider + opaque surface, matching ChatInputBar.
-            ZStack(alignment: .top) {
-                Color(.systemBackground)
-                Rectangle()
-                    .fill(CT.borderDefault)
-                    .frame(height: 0.5)
+            .padding(3)
+            .background(CompanionHomeStyle.composerSurface, in: .rect(cornerRadius: 23))
+            .overlay {
+                RoundedRectangle(cornerRadius: 23).strokeBorder(CompanionHomeStyle.line, lineWidth: 0.5)
+                    .allowsHitTesting(false)
             }
         }
-        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: attachments)
+        .padding(.horizontal, CompanionHomeStyle.inset)
+        .padding(.vertical, 6)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: attachments)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: sendStatusMessage)
         .confirmationDialog(
             NSLocalizedString("chat.attachment.add.title", comment: "Add attachment"),
             isPresented: $showAttachmentDialog,
@@ -177,51 +176,21 @@ struct AttachmentInputBar: View {
 
     // MARK: - Subviews
 
-    private var inputFieldFill: Color {
-        colorScheme == .dark ? Color(.secondarySystemBackground) : CT.chatInputBg
-    }
-
-    private var inputBorder: Color {
-        colorScheme == .dark ? Color(.separator) : CT.borderSubtle
-    }
-
-    /// Instagram-style "+" entry that surfaces the photo/camera/files menu.
     private var plusButton: some View {
-        Button {
+        CompanionIconButton(symbol: "plus",
+            label: NSLocalizedString("chat.attachment.add.a11y", comment: "Add attachment")) {
             showAttachmentDialog = true
-        } label: {
-            Image(systemName: "plus")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(CT.accent)
-                .frame(width: 44, height: 44)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color(.tertiarySystemBackground))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(CT.borderSubtle, lineWidth: 0.5)
-                )
         }
-        .buttonStyle(PressableButtonStyle())
+        .foregroundStyle(CompanionHomeStyle.accent)
         .disabled(isSending || isSubmitInFlight)
-        .accessibilityLabel(Text(NSLocalizedString("chat.attachment.add.a11y", comment: "Add attachment")))
     }
 
     private var textField: some View {
         TextField(placeholder, text: $draftText, axis: .vertical)
             .lineLimit(1...4)  // matches ChatInputBar (Voice Agent) growth
             .textFieldStyle(.plain)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(inputFieldFill)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(inputBorder, lineWidth: 0.5)
-            )
+            .padding(.vertical, 10)
+            .frame(minHeight: 44)
             .submitLabel(.send)
             .onSubmit(submitDraft)
             .disabled(isSending || isSubmitInFlight)
@@ -235,11 +204,12 @@ struct AttachmentInputBar: View {
         return Button(action: submitDraft) {
             Group {
                 if isSending || isSubmitInFlight {
-                    ProgressView().tint(CT.accent)
+                    ProgressView().tint(CompanionHomeStyle.accent)
                 } else {
                     Image(systemName: "arrow.up.circle.fill")
                         .font(.title2)
-                        .foregroundStyle(canSend ? CT.accent : Color.secondary.opacity(0.5))
+                        .foregroundStyle(canSend ? CompanionHomeStyle.ink : CompanionHomeStyle.secondaryInk.opacity(0.45))
+                        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                 }
             }
             .frame(minWidth: 44, minHeight: 44)

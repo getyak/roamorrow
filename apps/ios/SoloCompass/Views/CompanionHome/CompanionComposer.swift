@@ -209,15 +209,16 @@ struct CompanionComposer: View {
                         .shadow(color: .black.opacity(0.05), radius: 10, y: 3)
                 }
             } else {
-                composerContents.companionGlass(in: shape, interactive: false)
+                composerContents.background(CompanionHomeStyle.composerSurface, in: shape)
             }
         }
         .overlay {
-            shape.strokeBorder(isFocused ? CompanionHomeStyle.accent.opacity(desktop ? 0.62 : 0.24) : CompanionHomeStyle.line,
+            shape.strokeBorder(isFocused ? CompanionHomeStyle.accent.opacity(desktop ? 0.62 : 0.30) : CompanionHomeStyle.line,
                                lineWidth: desktop || isFocused ? 1 : 0.5)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isFocused)
                 .allowsHitTesting(false)
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: audio.isRecording)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: audio.isRecording)
     }
 
     private var composerContents: some View {
