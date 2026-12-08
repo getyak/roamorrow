@@ -8,6 +8,7 @@ struct CompanionMessageRow: View {
     var isActive = true
     var desktop = false
     var replyNotice: String? = nil
+    var showsRetry = true
     let onRetry: () -> Void
     let onSources: () -> Void
     let onPlace: (String) -> Void
@@ -30,7 +31,7 @@ struct CompanionMessageRow: View {
               replyContext == nil, entry.placeID == nil else { return response.isEmpty ? [] : [response] }
         return CompanionReplyLayout.parts(response)
     }
-    private var offersRetry: Bool { isUser && (entry.status == .failed || entry.status == .queued) }
+    private var offersRetry: Bool { showsRetry && isUser && (entry.status == .failed || entry.status == .queued) }
     private var hasSources: Bool { !entry.sourceTitles.isEmpty || !entry.mapPlaceIDs.isEmpty }
 
     var body: some View {

@@ -31,14 +31,16 @@ identities, audio, transcripts, message text or location.
 
 Latest-layout ownership is a separate observable projection. On iOS 18+, the
 active conversation uses the native `.sizeChanges` bottom anchor only while
-idle and following latest. Real native container-size changes use the existing
-following queue while active, idle and logically at latest. Initial measurements,
-same-size/offset-only updates, hidden pages, gestures and history do not dispatch;
+idle and following latest. A native container-size change queues recovery when
+the tail is outside the viewport and the active, idle timeline follows latest.
+Initial measurements, same-size/offset-only updates, hidden pages, gestures and history do not dispatch;
 an ignored size cache leaves the parent lazy list unsubscribed. Keyboard completion
 reasserts latest only when the tail has not been confirmed visible. The surrounding
 SwiftUI frame remains the legacy sizing source and modern progress cache. History
 restoration and explicit send/latest actions keep their command semantics; iOS 17
-retains the legacy fallback.
+retains the legacy fallback. On iOS, leaving chat removes the timeline from
+layout. Returning reconstructs it from the saved reading position while the
+composer keeps its own lifecycle across tabs.
 Modern near-tail readback also requires a finite, nonempty viewport to overlap
 the reported content, so an entire window beyond EOF cannot resume following.
 Latest semantic requests retain the stable footer ID; saved history retains its
@@ -48,11 +50,12 @@ execution context and adapter into real SwiftUI value/queue tests, including
 initial latest, history, cancellation and hidden-page behavior. This validates
 position semantics, not rendered keyboard/lazy layout. See
 [Apple's ScrollPosition contract](https://developer.apple.com/documentation/swiftui/scrollposition).
-The native position binding also follows the active page's lifetime. Hidden
-conversation layout receives a constant neutral position and cannot write native
+The native position binding also follows the active page's lifetime. When a
+sheet or desktop tab leaves the timeline mounted but inactive, the layout
+receives a constant neutral position and cannot write native
 readback into the stored target. A noncancelled inactive task clears old private
 state; returning to chat restores the saved checkpoint through the existing
-queue. The same modifier/content node remains mounted, and active history keeps
+queue. This preserves the modifier and content identity for mounted timelines. Active history keeps
 its persistent ID across later size changes. Host binding/queue tests also cover
 a cancelled inactive task arriving after a newer active position.
 Host and XCTest checks cover gesture release before control visibility changes,

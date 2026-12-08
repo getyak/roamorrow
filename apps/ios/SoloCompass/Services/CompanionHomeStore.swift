@@ -41,6 +41,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
     struct Notice {
         let message: String
         var replyID: UUID? = nil
+        var requiresSignIn = false
+        var allowsRetry = true
     }
     private var storedPeople: [CompanionHomePerson] = []
     var people: [CompanionHomePerson] {
@@ -181,12 +183,14 @@ final class CompanionHomeStore: AgentExecutionJournal {
         else { self.memory = DeviceAgentMemoryStore.shared }
         self.url = storageURL
         self.originalURL = storageURL
+        let needsFootprintRedaction = admitted ? load() : false
         if admitted {
-            load()
             loadDraft()
             loadOutbox()
         }
         isLoading = false
+        // Commit after recovering sidecars so an upgrade retains drafts and accepted turns.
+        if needsFootprintRedaction { persist() }
         rebuildTimeline()
     }
 
@@ -1314,13 +1318,15 @@ final class CompanionHomeStore: AgentExecutionJournal {
         return nil
     }
 
-    /// Export only this store's full in-memory state, including unsent text and tool receipts.
-    /// No credentials, service configuration, or unrelated local stores are read.
+    /// Export this store's conversation state, including unsent text and tool receipts.
+    /// Private footprint replies use the same placeholder as saved history.
     func exportedSnapshotData() throws -> Data {
         guard isTranscriptAccountCurrent else { throw CancellationError() }
+        var snapshot = currentSnapshot()
+        snapshot.entries = snapshot.entries.map(\.redactingPrivateFootprints)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return try encoder.encode(currentSnapshot())
+        return try encoder.encode(snapshot)
     }
 
     /// Call only after the settings UI receives explicit confirmation to clear local data.
@@ -1570,8 +1576,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
             } else {
                 result = nil
                 if errorMessage == nil {
-                    notice = Notice(message: NSLocalizedString("companion.response_failed",
-                        value: "这次没有完成，原话已保留，可以重试。", comment: "Continuous travel companion"), replyID: id)
+                    notice = replyFailureNotice(error, id: id)
                 }
             }
         }
@@ -1591,6 +1596,23 @@ final class CompanionHomeStore: AgentExecutionJournal {
         let waiting = result?.nearbyRequestState?.isPending == true
         activity = responded && saved ? (waiting ? .idle : .completed(id)) : .failed(id)
         if responded && saved && !waiting { recordCompletedTurn(id: id, memoryEpoch: memoryEpoch) }
+    }
+
+    private func replyFailureNotice(_ error: Error, id: UUID) -> Notice {
+        switch error {
+        case AIService.AIError.authenticationRequired:
+            return Notice(message: NSLocalizedString("companion.reply.signInRequired", value: "登录后就能继续，消息已保存。", comment: "Agent reply failure"),
+                          replyID: id, requiresSignIn: true, allowsRetry: false)
+        case AIService.AIError.inputTooLarge:
+            return Notice(message: NSLocalizedString("ai.error.inputTooLarge", value: "这条消息太长，请缩短后再发送。", comment: "Agent reply failure"),
+                          replyID: id, allowsRetry: false)
+        case AIService.AIError.requestFailed(status: 429, body: _):
+            return Notice(message: NSLocalizedString("companion.reply.rateLimited", value: "请求太频繁，请稍后重试。", comment: "Agent reply failure"), replyID: id)
+        case let network as URLError where network.code == .notConnectedToInternet || network.code == .networkConnectionLost:
+            return Notice(message: NSLocalizedString("companion.reply.offline", value: "网络已断开，连接后可以重试。", comment: "Agent reply failure"), replyID: id)
+        default:
+            return Notice(message: NSLocalizedString("companion.response_failed", value: "这次没有完成，原话已保留，可以重试。", comment: "Agent reply failure"), replyID: id)
+        }
     }
 
     private func applyResponse(_ result: CompanionHomeAgentResult, to id: UUID, inputIndex: Int) {
@@ -1659,8 +1681,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
         return id
     }
 
-    private func load() {
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
+    private func load() -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path) else { return false }
         do {
             let data = try Data(contentsOf: url)
             let snapshot = try JSONDecoder().decode(Snapshot.self, from: data)
@@ -1672,8 +1694,10 @@ final class CompanionHomeStore: AgentExecutionJournal {
                 guard let sessionID = scopedSessionID(savedID) else { throw CocoaError(.fileReadCorruptFile) }
                 agentSession = .init(id: sessionID, scope: "global")
             }
+            var needsFootprintRedaction = false
             entries = snapshot.entries.map { entry in
-                var restored = entry
+                var restored = entry.redactingPrivateFootprints
+                if restored.text != entry.text { needsFootprintRedaction = true }
                 if restored.status == .working { restored.status = .failed }
                 restored.placeScope = restored.placeScope.flatMap { $0.isValid ? $0 : nil }
                 restored.searchArea = restored.placeScope == nil ? restored.searchArea.flatMap { $0.isValid ? $0 : nil } : nil
@@ -1706,16 +1730,19 @@ final class CompanionHomeStore: AgentExecutionJournal {
             people = snapshot.people
             selectedPeopleIDs = snapshot.selectedPeopleIDs.intersection(Set(people.map(\.id)))
             durableAttachmentIDs = snapshot.attachmentIDs
+            return needsFootprintRedaction
         } catch {
             // Preserve the original bytes at the original URL. Save new work to a distinct
             // recovery namespace; never silently replace a damaged or future-version store.
+            var needsFootprintRedaction = false
             if url.lastPathComponent.hasSuffix(".recovery.json") {
                 storageBlocked = true
             } else {
                 url = url.appendingPathExtension("recovery.json")
-                if FileManager.default.fileExists(atPath: url.path) { load() }
+                needsFootprintRedaction = load()
             }
             errorMessage = NSLocalizedString("companion.storage_recovery", value: "旧记录暂时无法读取，原文件已保留。新内容将另行保存。", comment: "Recovery")
+            return needsFootprintRedaction
         }
     }
 

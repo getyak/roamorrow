@@ -306,9 +306,12 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         }
         let footprintIntent = input.flatMap(Self.footprintDayIntent)
         let privateReplyIDs = Set(entries.filter { $0.containsPrivateFootprints == true }.map(\.id))
+        let incompleteTurnIDs = Set(entries.lazy.filter { $0.role == .user && $0.status != .delivered }.map(\.id))
         let entries = entries.compactMap { entry -> CompanionHomeEntry? in
+            let repliesToIncompleteTurn = entry.replyToID.map(incompleteTurnIDs.contains) == true
             guard !privateReplyIDs.contains(entry.id),
-                  entry.id == input?.id || (memoryContext.isAvailable && entry.createdAt > cutoff) else { return nil }
+                  entry.id == input?.id || (entry.status == .delivered && !repliesToIncompleteTurn
+                    && memoryContext.isAvailable && entry.createdAt > cutoff) else { return nil }
             guard let quote = entry.quotedMessage, privateReplyIDs.contains(quote.entryID) else { return entry }
             var filtered = entry
             filtered.quotedMessage?.text = ""
@@ -496,7 +499,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         \(areaDirections)
         """
         // Bound transport context, never mutate or compact persisted history.
-        for entry in entries.suffix(20) where entry.role == .user || entry.status == .delivered {
+        for entry in entries.suffix(20) {
             if entry.id == currentUserID {
                 messages.append(.init(role: .system, content: currentAreaFact))
             }
@@ -1577,8 +1580,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             return completed
         }
         if !didRead, let receipt = receipts.first, receipt.state == .completed || receipt.state == .uncertain {
-            // Re-open this local read under the current access scope. An interrupted
-            // read keeps its uncertainty receipt but can still resolve the frozen day.
+            // The frozen read can be reopened under current access without changing its receipt.
             visits = try await readVisits()
         }
         try Task.checkCancellation()

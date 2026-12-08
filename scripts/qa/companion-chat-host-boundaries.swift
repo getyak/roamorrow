@@ -20,6 +20,11 @@ struct Experience {
     var coordinate: Coordinate?
 }
 @MainActor final class AIService {
+    enum AIError: Error {
+        case authenticationRequired
+        case inputTooLarge
+        case requestFailed(status: Int, body: String)
+    }
     struct AgentTool {
         let name: String
         let description: String

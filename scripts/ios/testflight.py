@@ -252,12 +252,14 @@ def main():
             run(['git', 'push', '--dry-run', 'origin', sha + ':refs/tags/v' + version], env=env)
         build = run(['git', 'rev-list', '--count', sha], capture=True)
         artifact = Path(run(['dev-storage-guard', 'new-artifact', 'roamorrow-testflight'], capture=True))
-        source = Path.home() / '.local/share/roamorrow/worktrees' / artifact.name
-        source.parent.mkdir(parents=True, exist_ok=True)
+        source = artifact / 'Source'
         run(['git', 'worktree', 'add', '--detach', source, sha])
         # Carry the release tooling while its change awaits repository integration.
         # The manifest records both application SHA and exact tooling hashes.
-        tooling = {'testflight.py': hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
+        archive_verifier = ROOT / 'scripts/travel-backend/archive_receipt.py'
+        tooling = {'testflight.py': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                   'archive_receipt.py': hashlib.sha256(archive_verifier.read_bytes()).hexdigest(),
+                   'probe.py': hashlib.sha256(archive_verifier.with_name('probe.py').read_bytes()).hexdigest()}
         for name in ['Fastfile', 'release_config.rb']:
             src = ROOT / 'fastlane' / name
             shutil.copy2(src, source / 'fastlane' / name)
@@ -267,6 +269,7 @@ def main():
         (source / '.env').chmod(0o600)
         env.update({'RELEASE_VERSION': version, 'RELEASE_BUILD_NUMBER': build,
                     'RELEASE_SOURCE_REVISION': sha,
+                    'ROAMORROW_ARCHIVE_VERIFIER': str(archive_verifier),
                     'ROAMORROW_OUTPUT_DIR': str(artifact / 'export'),
                     'ROAMORROW_DERIVED_DATA': str(artifact / 'DerivedData'),
                     'ROAMORROW_ARCHIVE_PATH': str(artifact / 'SoloCompass.xcarchive')})

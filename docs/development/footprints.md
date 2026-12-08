@@ -5,6 +5,21 @@ favorite-photo import, review a day, name a stop, or pause recording. Location
 delivery depends on iOS authorization and runtime. The journal preserves capture
 gaps and displays estimated dwell times of at least ten minutes.
 
+## Replay and postcards
+
+Open **Replay the day** in Footprints to play or scrub the saved points and
+visits. The paper chart draws each recorded segment independently. Walking is
+a pace estimate from accurate samples. A possible stop is a cluster of nearby
+observations. The app displays an iOS visit separately when the system reports
+one.
+
+In the stop editor, **Hide as home or private** protects the place on this
+device. The journal still shows it to the traveler. Postcards start with no
+selected locations. The composer leaves out protected places, nearby photos
+and stops, and any route edge that crosses a protected area. The map is framed
+using the selected, filtered content. The optional street backdrop uses the
+roughMaps Paper cut-outs treatment.
+
 ## Sign in and sync
 
 Email verification uses the same screen for first-time and returning accounts.

@@ -63,7 +63,7 @@ struct CompanionHomeView: View {
     private var companion: some View {
         VStack(spacing: 0) {
             if desktop {
-                CompanionDesktopNavigation(selection: surface, onSelect: selectTab)
+                desktopNavigation
                     .disabled(sheet != nil)
             }
             workspaceViewport
@@ -81,12 +81,20 @@ struct CompanionHomeView: View {
             if presented { store.cancelVoiceTranscription(); messageTranscriber.cancel() }
         }
         .sheet(item: $sheet, onDismiss: {
+            let account = EmailAccountService.shared
+            if store.notice?.requiresSignIn == true, account.identity != nil, !account.needsFirstPartyReauthentication {
+                store.clearError()
+            }
             let shouldRecord = recordAfterDismiss
             recordAfterDismiss = false
             if shouldRecord && store.canStartRecording { Task { await mediaAudio.startRecording() } }
         }) { destination in
             switch destination {
             case .identity: CompanionIdentitySheet()
+            case .signIn: NavigationStack { AccountSetupView(isSettings: true) }
+            #if targetEnvironment(macCatalyst)
+            case .localAgents: LocalACPView()
+            #endif
             case .addMedia:
                 CompanionAttachmentPicker(store: store, onRecord: { recordAfterDismiss = true })
             case .media(let attachment): CompanionMediaPreview(attachment: attachment)
@@ -221,6 +229,15 @@ struct CompanionHomeView: View {
         }
     }
 
+    private var desktopNavigation: some View {
+        #if targetEnvironment(macCatalyst)
+        CompanionDesktopNavigation(selection: surface, onSelect: selectTab,
+            onOpenLocalAgents: { sheet = .localAgents })
+        #else
+        CompanionDesktopNavigation(selection: surface, onSelect: selectTab)
+        #endif
+    }
+
     private var workspaceViewport: some View {
         // Hidden tabs keep their state, but must not determine the host's
         // ideal height through a long lazy conversation during tab changes.
@@ -229,7 +246,7 @@ struct CompanionHomeView: View {
                 largeText: typeSize.isAccessibilitySize, tab: surface)
             ZStack {
                 CompanionHomeStyle.paper.ignoresSafeArea()
-                // Both panes retain their identity during window and tab changes.
+                // Keep the map and composer stable during window and tab changes.
                 CompanionNearbyView(sheet: $sheet, store: store, routeSession: routeSession,
                     placement: layout.mapPlacement, desktop: desktop,
                     onModelReady: configureTools, onConversation: { selectTab(.now) }, onReturnToSource: returnToSource,
@@ -296,16 +313,21 @@ struct CompanionHomeView: View {
                     CompanionIconButton(symbol: "xmark", label: companionText("companion.dismiss_notice", "关闭提示")) { self.returnNotice = nil }
                 }.padding(.leading, 16).background(CompanionHomeStyle.incoming)
             }
-            // Keep long-history layout inside the space left by the header and composer.
+            // Recreate the mobile timeline from its saved reading position when chat returns.
+            // The hidden pane keeps the composer lifecycle while the timeline is offscreen.
             GeometryReader { viewport in
-                CompanionConversation(store: store, desktop: desktop, isActive: surface == .now && sheet == nil && scenePhase != .background, onSources: { sheet = .sources($0) },
-                    onPlace: { showMessageOnMap($0, $1, inline: showsInlineMap) },
-                    onCommitments: { sheet = .journey }, onMedia: openMedia,
-                    onQuote: { quote in
-                        store.setDraftQuote(quote)
-                        focusComposer = true
-                    })
-                    .frame(width: viewport.size.width, height: viewport.size.height)
+                if desktop || surface == .now {
+                    CompanionConversation(store: store, desktop: desktop, isActive: surface == .now && sheet == nil && scenePhase != .background, onSources: { sheet = .sources($0) },
+                        onPlace: { showMessageOnMap($0, $1, inline: showsInlineMap) },
+                        onCommitments: { sheet = .journey }, onMedia: openMedia,
+                        onQuote: { quote in
+                            store.setDraftQuote(quote)
+                            focusComposer = true
+                        })
+                        .frame(width: viewport.size.width, height: viewport.size.height)
+                        // Remove the outgoing lazy timeline immediately during tab fades.
+                        .transition(.identity)
+                }
             }
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
@@ -317,6 +339,19 @@ struct CompanionHomeView: View {
                     Button { _ = store.setNextTurnResearch(nil) } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
                         .accessibilityLabel(travelText("travel.clearScope", "取消研究上下文"))
                 }.padding(.leading, 16)
+            }
+            if let notice = store.notice, notice.requiresSignIn {
+                let message = EmailAccountService.shared.identity == nil
+                    ? companionText("companion.reply.guestSignIn", "登录后可以提问。这条消息保留在访客记录里。")
+                    : notice.message
+                Button { sheet = .signIn } label: {
+                    Label(message, systemImage: "person.crop.circle.badge.exclamationmark")
+                        .font(.subheadline).padding(.vertical, 8)
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(CompanionHomeStyle.accent)
+                .accessibilityIdentifier("companion.signInForReply")
             }
             CompanionComposer(text: $store.composerDraft, isWorking: store.isWorking, isActive: surface == .now && sheet == nil,
                 desktop: desktop, onSend: { Task {
@@ -576,17 +611,25 @@ struct CompanionHomeView: View {
     }
 
     private func askAboutPlace(_ experience: Experience) {
-        if store.mapSource != nil { returnToSource() } else { selectTab(.now) }
         guard store.setNextTurnExperience(experience) else { return }
-        focusComposer = true
+        openConversationForMapQuestion()
     }
 
     private func askAboutArea(_ scope: CompanionHomeAreaScope) {
         guard store.setNextTurnArea(scope.area, query: scope.query, category: scope.category,
             experienceIDs: scope.experienceIDs, latitudeDelta: scope.latitudeDelta,
             longitudeDelta: scope.longitudeDelta) else { return }
-        if store.mapSource != nil { returnToSource() } else { selectTab(.now) }
-        focusComposer = true
+        openConversationForMapQuestion()
+    }
+
+    private func openConversationForMapQuestion() {
+        if store.mapSource != nil {
+            // Let the historical row restore before a user opens the keyboard.
+            returnToSource()
+        } else {
+            selectTab(.now)
+            focusComposer = true
+        }
     }
 
     private enum WorkspaceRefreshMode { case off, read, sync }
