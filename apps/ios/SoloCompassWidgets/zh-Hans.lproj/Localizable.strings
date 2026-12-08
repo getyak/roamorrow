@@ -1,3 +1,12 @@
+"activity.route.inProgress" = "路线进行中";
+"activity.route.nextStop" = "下一站";
+"activity.route.arrival" = "预计到达";
+"activity.route.stopProgress %lld %lld" = "第 %lld 站，共 %lld 站";
+"activity.route.completedProgress %lld %lld" = "已完成 %lld 站，共 %lld 站";
+"activity.route.view" = "查看路线";
+"activity.route.markArrived" = "确认到达";
+"companion.route.arrived" = "标记已到达";
+
 "walk.activity.title" = "我的旅程";
 "walk.activity.walking" = "步行中";
 "walk.activity.stroll" = "散步中";

@@ -82,6 +82,10 @@ public struct SoloCompassActivityState: Codable, Hashable, Sendable {
     public var contextID: String? = nil
     public var footprintWalk: FootprintWalkActivityProgress?
 
+    /// The first pose precedes a single stride. Older activities render the current stop's pose.
+    public var routeWalkingStarted: Bool? = nil
+    var isCompanionWalk: Bool { contextID?.hasPrefix("companion-route:") == true }
+
     // MARK: route — 路线进行中
 
     /// Route title, e.g. "湄公河日落散步". Shown as the expanded header.

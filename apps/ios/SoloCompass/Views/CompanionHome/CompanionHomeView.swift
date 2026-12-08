@@ -229,7 +229,7 @@ struct CompanionHomeView: View {
         }
         .onOpenURL { url in
             guard url.host == "companion" else { return }
-            if url.path == "/walk", url.scheme == LiveActivityService.featuredWalkURLScheme,
+            if url.path == "/walk", url.scheme == LiveActivityService.footprintWalkURLScheme,
                let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                    .queryItems?.first(where: { $0.name == "session" })?.value {
                 pendingJourneyReturn = UUID(uuidString: value)

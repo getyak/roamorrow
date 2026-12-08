@@ -13,6 +13,18 @@ struct LockScreenLiveActivityView: View {
     var body: some View {
         if kind == .footprintWalk {
             WalkLockScreenActivity(walk: walk)
+        } else if kind == .route, state.isCompanionWalk {
+            HStack(alignment: .top, spacing: 12) {
+                RouteWalkingMascot(stop: state.mascotPose, size: 38, showsTile: true)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 7) {
+                    RouteActivityTitle(state: state)
+                    RouteActivityContext(state: state)
+                    RouteActivityProgress(state: state)
+                }
+                RouteActivityMetric(state: state, presentation: .lockScreen)
+            }
+            .padding(14)
         } else {
             HStack(alignment: .top, spacing: 12) {
                 leadingTile

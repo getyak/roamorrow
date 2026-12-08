@@ -26,12 +26,12 @@ final class LiveActivityServiceTests: XCTestCase {
 
     // MARK: - Kind enum coverage (widget switch exhaustiveness contract)
 
-    func testKindEnumHasAllEightCases() {
+    func testKindEnumHasAllSevenCases() {
         let allKinds: Set<SoloCompassActivityAttributes.Kind> = [
             .route, .countdown, .recording, .compile,
-            .soloAgentHint, .timeCapsule, .dailyOmen, .footprintWalk
+            .soloAgentHint, .timeCapsule, .dailyOmen
         ]
-        XCTAssertEqual(allKinds.count, 8)
+        XCTAssertEqual(allKinds.count, 7)
         // Raw values must be unique and stable — activity payloads round-trip
         // through the widget extension via Codable, so any accidental rename
         // would break in-flight activities on upgrade.
@@ -158,5 +158,13 @@ final class LiveActivityServiceTests: XCTestCase {
         progress.update(stage: .cafe, distanceMeters: nil)
         XCTAssertEqual(progress.stage, .cafe)
         XCTAssertEqual(progress.distanceMeters, 250)
+    }
+
+    func testLegacyRouteStateDecodesWithoutWalkingPose() throws {
+        let state = SoloCompassActivityState(routeTitle: "Walk", currentStopIndex: 2, totalStops: 3)
+        let data = try JSONEncoder().encode(state)
+        let legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertNil(legacy["routeWalkingStarted"])
+        XCTAssertEqual(try JSONDecoder().decode(SoloCompassActivityState.self, from: data), state)
     }
 }
