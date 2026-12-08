@@ -14,7 +14,7 @@ enum CompanionDesktopReturnAction: Equatable {
     }
 }
 
-/// Shares native Return handling so UIKit can finish IME composition before a send.
+/// Owns physical key handling so UIKit can finish IME composition before a send.
 struct CompanionDesktopEditor: UIViewRepresentable {
     @Binding var text: String
     @Binding var isFocused: Bool
@@ -23,7 +23,6 @@ struct CompanionDesktopEditor: UIViewRepresentable {
     let maximumLines: Int
     let label: String
     let keyboardHint: String
-    var sendsOnSoftwareReturn = false
     let onSend: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -35,10 +34,7 @@ struct CompanionDesktopEditor: UIViewRepresentable {
         view.tintColor = UIColor(CompanionHomeStyle.accent)
         view.font = .preferredFont(forTextStyle: .body)
         view.adjustsFontForContentSizeCategory = true
-        view.textContainerInset = sendsOnSoftwareReturn
-            ? UIEdgeInsets(top: 9, left: 0, bottom: 9, right: 0)
-            : UIEdgeInsets(top: 11, left: 15, bottom: 7, right: 15)
-        if sendsOnSoftwareReturn { view.returnKeyType = .send }
+        view.textContainerInset = UIEdgeInsets(top: 11, left: 15, bottom: 7, right: 15)
         view.textContainer.lineFragmentPadding = 0
         view.isScrollEnabled = true
         view.alwaysBounceVertical = false
@@ -60,7 +56,7 @@ struct CompanionDesktopEditor: UIViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: EditorView, context: Context) -> CGSize? {
         guard let width = proposal.width, width.isFinite, width > 0, let font = uiView.font else { return nil }
         let inset = uiView.textContainerInset.top + uiView.textContainerInset.bottom
-        let minimumHeight = max(sendsOnSoftwareReturn ? 44 : 40, ceil(font.lineHeight + inset))
+        let minimumHeight = max(40, ceil(font.lineHeight + inset))
         let maximumHeight = ceil(font.lineHeight * CGFloat(maximumLines) + inset)
         let contentHeight = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
         return CGSize(width: width, height: max(minimumHeight, min(maximumHeight, ceil(contentHeight))))
@@ -144,13 +140,6 @@ struct CompanionDesktopEditor: UIViewRepresentable {
             if let view = textView as? EditorView { publishText(from: view) }
         }
 
-        func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
-            guard editor.sendsOnSoftwareReturn, let view = textView as? EditorView,
-                  view.shouldSendOnSoftwareReturn(text) else { return true }
-            view.onSend?(view)
-            return false
-        }
-
         func textViewDidBeginEditing(_ textView: UITextView) { editor.isFocused = true }
 
         func textViewDidEndEditing(_ textView: UITextView) {
@@ -166,8 +155,6 @@ struct CompanionDesktopEditor: UIViewRepresentable {
         var onWillEdit: ((EditorView) -> Void)?
         var onSend: ((EditorView) -> Void)?
         private(set) var isUpdatingMarkedText = false
-        private var isInsertingNewline = false
-        private var isPasting = false
         private var handledPresses: Set<UIPress> = []
         private lazy var returnCommands: [UIKeyCommand] = {
             let modifiers: [UIKeyModifierFlags] = [[], .shift, .command]
@@ -192,10 +179,6 @@ struct CompanionDesktopEditor: UIViewRepresentable {
             isFirstResponder && isUserInteractionEnabled && markedTextRange == nil && !isUpdatingMarkedText
         }
 
-        func shouldSendOnSoftwareReturn(_ text: String) -> Bool {
-            text == "\n" && canHandleReturn && !isInsertingNewline && !isPasting
-        }
-
         // Catalyst may deliver Enter as a command instead of a hardware press.
         @objc private func handleReturnCommand(_ command: UIKeyCommand) {
             guard canHandleReturn else { return }
@@ -208,10 +191,7 @@ struct CompanionDesktopEditor: UIViewRepresentable {
         private func performReturnAction(_ action: CompanionDesktopReturnAction) {
             switch action {
             case .send: onSend?(self)
-            case .newline:
-                isInsertingNewline = true
-                defer { isInsertingNewline = false }
-                insertText("\n")
+            case .newline: insertText("\n")
             case .system: break
             }
         }
@@ -235,8 +215,6 @@ struct CompanionDesktopEditor: UIViewRepresentable {
 
         override func paste(_ sender: Any?) {
             onWillEdit?(self)
-            isPasting = true
-            defer { isPasting = false }
             super.paste(sender)
         }
 

@@ -393,7 +393,7 @@ struct FootprintMapContent: MapContent {
                 .stroke(CompanionHomeStyle.desktopComposerSurface.opacity(0.90),
                         style: StrokeStyle(lineWidth: trail.isLatest ? 7 : 4.5, lineCap: .round, lineJoin: .round))
             MapPolyline(coordinates: trail.coordinates)
-                .stroke(trail.isLatest ? CompanionHomeStyle.trail : CompanionHomeStyle.accent.opacity(0.75),
+                .stroke(trail.isLatest ? FootprintStyle.accent : CompanionHomeStyle.accent.opacity(0.75),
                         style: StrokeStyle(lineWidth: trail.isLatest ? 4 : 2.5, lineCap: .round, lineJoin: .round))
         }
         ForEach(Array(drawing.isolatedPoints.enumerated()), id: \.offset) { _, coordinate in
@@ -406,7 +406,7 @@ struct FootprintMapContent: MapContent {
         }
         if let routeEndpoint = drawing.endpoint {
             Annotation("", coordinate: routeEndpoint, anchor: .center) {
-                Circle().fill(CompanionHomeStyle.trail)
+                Circle().fill(FootprintStyle.accent)
                     .overlay(Circle().strokeBorder(CompanionHomeStyle.desktopComposerSurface.opacity(0.90), lineWidth: 1.5))
                     .frame(width: 9, height: 9)
                     .accessibilityHidden(true)
@@ -415,7 +415,7 @@ struct FootprintMapContent: MapContent {
         ForEach(drawing.markers) { marker in
             let entry = marker.entry
             let selected = selectedID == entry.id
-            let markerInk = entry.kind == .photo ? CompanionHomeStyle.seal : CompanionHomeStyle.accent
+            let markerInk = entry.kind == .photo ? CompanionHomeStyle.reactionHeart : CompanionHomeStyle.accent
             Annotation("", coordinate: marker.coordinate, anchor: .center) {
                 Button { select(entry.id) } label: {
                     Image(systemName: entry.kind == .photo ? "heart.fill" : "mappin")
@@ -586,6 +586,7 @@ struct FootprintJournalView: View {
             requestCamera(.automatic)
         }
         .onChange(of: recorder.journalSnapshot) { _, snapshot in
+            pendingJourneyPermission = false
             guard loadedQuery?.snapshot != snapshot || snapshot == nil else { return }
             loadedQuery = nil
             showDay(FootprintMapDay())
@@ -681,7 +682,8 @@ struct FootprintJournalView: View {
     @ViewBuilder private func journal(scroll: ScrollViewProxy) -> some View {
         let dayRows = day.rows
         dayHeader
-        if isToday, !inHistory, recorder.canStartWalk || recorder.walkSession != nil {
+        if isToday, !inHistory, recorder.canStartWalk || recorder.walkSession != nil ||
+            (!ProcessInfo.processInfo.isMac && recorder.authorization == .notDetermined) {
             walkControl
         }
         if !inHistory {

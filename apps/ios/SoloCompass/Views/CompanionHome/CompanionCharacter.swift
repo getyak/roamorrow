@@ -11,7 +11,8 @@ struct CompanionCharacter: View {
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
 
     private var image: some View {
-        WalkCompanionMark(size: size)
+        Image("CompanionCharacter").resizable().scaledToFit()
+            .frame(width: size, height: size)
     }
     private var animates: Bool {
         activity.isWorking && visible && scenePhase == .active && !reduceMotion && !lowPower

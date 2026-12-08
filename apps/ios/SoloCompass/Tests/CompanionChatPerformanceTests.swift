@@ -492,7 +492,12 @@ final class CompanionChatPerformanceTests: XCTestCase {
         state.restore(reading: .init(anchorID: "message:history", followsLatest: false))
         state.setNearLatest(true)
         XCTAssertFalse(state.pinsLatestDuringLayout, "A saved history anchor never becomes latest from visibility alone")
+        state.setNearLatest(false)
         state.revealLatest()
+        state.enqueue(kind: .explicit)
+        XCTAssertFalse(state.pinsLatestDuringLayout, "A distant tail must not pin before the explicit jump")
+        XCTAssertTrue(state.intent.permitsScroll(.explicit))
+        state.setNearLatest(true)
         XCTAssertTrue(state.pinsLatestDuringLayout)
         state.setInteraction(true)
         XCTAssertTrue(state.contentArrived(isUserAction: true))
@@ -522,7 +527,10 @@ final class CompanionChatPerformanceTests: XCTestCase {
         let state = CompanionScrollState(reading: .init())
         state.updateNativeViewport(CGSize(width: 390, height: 607))
         XCTAssertEqual(state.request.revision, 0)
+        state.updateNativeViewport(CGSize(width: 390, height: 550))
+        XCTAssertEqual(state.request.revision, 0, "A visible tail does not need another scroll command after resizing")
         state.enqueue(kind: .explicit)
+        state.setNearLatest(false)
         state.updateNativeViewport(CGSize(width: 390, height: 361))
         XCTAssertEqual(state.request.kind, .explicit)
         state.consume(revision: state.request.revision)
@@ -542,57 +550,6 @@ final class CompanionChatPerformanceTests: XCTestCase {
         XCTAssertNil(state.request.target)
     }
 
-    func testMobileHistoryResizeKeepsTheVisibleBottomInsideTheSameMessage() {
-        let state = CompanionScrollState(reading: .init(anchorID: "message:history", followsLatest: false))
-        let before = CompanionScrollWindow(size: CGSize(width: 390, height: 600),
-            visibleRect: CGRect(x: 0, y: 480, width: 390, height: 600), contentHeight: 2_400)
-        let keyboard = CompanionScrollWindow(size: CGSize(width: 390, height: 320),
-            visibleRect: CGRect(x: 0, y: 480, width: 390, height: 320), contentHeight: 2_400)
-
-        state.preserveHistoryBottom(from: before, to: keyboard)
-        XCTAssertEqual(state.request.verticalOffset, 760)
-        XCTAssertFalse(state.intent.followsLatest)
-
-        state.setInteraction(true)
-        XCTAssertFalse(state.request.hasDestination)
-        state.preserveHistoryBottom(from: before, to: keyboard)
-        XCTAssertFalse(state.request.hasDestination)
-    }
-
-    func testKeyboardKeepsOneHistoryAnchorAcrossTheRecommendationAndViewportResizes() {
-        let state = CompanionScrollState(reading: .init(anchorID: "message:history", followsLatest: false))
-        let original = CompanionScrollWindow(size: CGSize(width: 393, height: 247),
-            visibleRect: CGRect(x: 0, y: 74, width: 393, height: 247), contentHeight: 2_000)
-        let expanded = CompanionScrollWindow(size: CGSize(width: 393, height: 529),
-            visibleRect: CGRect(x: 0, y: 28, width: 393, height: 529), contentHeight: 2_000)
-        let keyboard = CompanionScrollWindow(size: CGSize(width: 393, height: 269),
-            visibleRect: CGRect(x: 0, y: 260, width: 393, height: 269), contentHeight: 2_200)
-
-        state.observeNativeWindow(from: original, to: original)
-        state.beginKeyboardResize()
-        state.observeNativeWindow(from: original, to: expanded)
-        state.scheduleKeyboardResizeCompletion()
-        XCTAssertNil(state.request.verticalOffset)
-        state.setNearLatest(true)
-        XCTAssertTrue(state.presentation.showsLatest, "An intermediate viewport must not remove the history control")
-        state.observeNativeWindow(from: expanded, to: keyboard)
-        state.finishKeyboardResize()
-
-        XCTAssertEqual(state.request.verticalOffset, 52)
-        XCTAssertFalse(state.intent.followsLatest)
-    }
-
-    func testHistoryResizeLeavesNativeAdjustmentAloneAndToleratesLazyHeightChanges() {
-        let before = CompanionScrollWindow(size: CGSize(width: 390, height: 600),
-            visibleRect: CGRect(x: 0, y: 480, width: 390, height: 600), contentHeight: 2_400)
-        let alreadyAdjusted = CompanionScrollWindow(size: CGSize(width: 390, height: 320),
-            visibleRect: CGRect(x: 0, y: 760, width: 390, height: 320), contentHeight: 2_400)
-        let changedContent = CompanionScrollWindow(size: CGSize(width: 390, height: 320),
-            visibleRect: CGRect(x: 0, y: 480, width: 390, height: 320), contentHeight: 2_500)
-        XCTAssertNil(alreadyAdjusted.offsetKeepingBottom(from: before))
-        XCTAssertEqual(changedContent.offsetKeepingBottom(from: before), 760)
-    }
-
     func testKeyboardCompletionRecoversOnlyUnconfirmedLatest() {
         var latest = CompanionScrollIntent(reading: .init())
         XCTAssertNil(latest.keyboardRestorationTarget(reading: .init(), nativeSizing: true))
@@ -603,17 +560,6 @@ final class CompanionChatPerformanceTests: XCTestCase {
         latest.interactionChanged(active: false)
         XCTAssertFalse(latest.followsLatest)
         XCTAssertNil(latest.keyboardRestorationTarget(reading: .init(), nativeSizing: true))
-    }
-
-    func testRetryCanBringAnEarlierActionIntoViewWithoutFollowingLatest() {
-        let state = CompanionScrollState(reading: .init())
-        state.revealEarlierEntry("message:retry")
-        XCTAssertEqual(state.request.target, "message:retry")
-        XCTAssertEqual(state.request.kind, .explicit)
-        XCTAssertFalse(state.intent.followsLatest)
-        XCTAssertTrue(state.presentation.showsLatest)
-        XCTAssertFalse(state.contentArrived(isUserAction: false))
-        XCTAssertEqual(state.request.target, "message:retry")
     }
 
     func testNativeTailVisibilityRequiresFiniteContentIntersection() {

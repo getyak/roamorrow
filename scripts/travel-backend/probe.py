@@ -23,7 +23,7 @@ def validated_origin(raw, loopback=False):
     return raw.rstrip('/')
 
 
-def run_probe(origin, revision, opener=None):
+def run_probe(origin, revision, opener=None, first_party_auth=False):
     opener=opener or urllib.request.build_opener(NoRedirect())
     def request(path, body=None, expected=200):
         raw=None if body is None else json.dumps(body).encode()
@@ -40,6 +40,11 @@ def run_probe(origin, revision, opener=None):
     ready=request('/readyz')
     if ready.get('status')!='ready' or ready.get('revision')!=revision:raise RuntimeError('Backend readiness/revision does not match this release')
     request('/v1/travel/plans',expected=401)
+    if first_party_auth:
+        settings = request('/auth/v1/settings')
+        capabilities = request('/v1/harness/capabilities')
+        if settings.get('account_provider') != 'roamorrow' or not all(capabilities.get(key) for key in ('database', 'email_auth', 'deepseek')):
+            raise RuntimeError('First-party auth or the Companion model is unavailable')
     result=request('/v1/travel/public-source',{'url':'https://www.japan.travel/en/destinations/kansai/kyoto/','maxSourceReads':1,'maxCharacters':1000})
     if result.get('contractVersion')!=1 or result.get('status') not in ['ok','partial'] or not result.get('data',{}).get('contentBlocks'):
         raise RuntimeError('Public source contract not usable')
@@ -50,11 +55,12 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--origin',required=True)
     parser.add_argument('--revision',required=True)
+    parser.add_argument('--first-party-auth',action='store_true')
     parser.add_argument('--loopback',action='store_true')
     args=parser.parse_args()
     try:
         origin=validated_origin(args.origin,args.loopback)
-        result=run_probe(origin,args.revision)
+        result=run_probe(origin,args.revision,first_party_auth=args.first_party_auth)
     except Exception as e:
         # Never print raw network/JSON/provider exceptions or signed URLs.
         raise SystemExit('Backend probe did not pass: '+type(e).__name__)

@@ -1,45 +1,26 @@
 import SwiftUI
 
-/// Floating utility buttons use system glass where available.
+/// Native system glass only for controls; opaque fallback honors accessibility settings.
 struct CompanionGlassSurface<S: Shape>: ViewModifier {
     var shape: S
     var interactive = true
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 26, *), !reduceTransparency, contrast != .increased {
-            content
-                .foregroundStyle(CompanionHomeStyle.ink)
-                .glassEffect(.regular.tint(CompanionHomeStyle.paper.opacity(0.72)).interactive(interactive), in: shape)
+        if reduceTransparency || contrast == .increased {
+            content.background(Color(uiColor: .secondarySystemGroupedBackground), in: shape)
+                .overlay(shape.stroke(CompanionHomeStyle.ink.opacity(contrast == .increased ? 0.5 : 0.12), lineWidth: 1))
+        } else if #available(iOS 26, *) {
+            content.glassEffect(.regular.interactive(interactive), in: shape)
         } else {
-            content.companionMapPaper(in: shape)
+            content.background(.regularMaterial, in: shape)
+                .overlay(shape.stroke(.white.opacity(0.35), lineWidth: 0.5))
         }
     }
 }
-
-private struct CompanionMapPaperSurface<S: Shape>: ViewModifier {
-    let shape: S
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    func body(content: Content) -> some View {
-        content
-            .foregroundStyle(CompanionHomeStyle.ink)
-            .background(CompanionHomeStyle.paper, in: shape)
-            .overlay {
-                shape.stroke(CompanionHomeStyle.ink.opacity(contrast == .increased ? 0.55 : 0.16), lineWidth: 1)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            }
-    }
-}
-
 extension View {
     func companionGlass<S: Shape>(in shape: S, interactive: Bool = true) -> some View {
         modifier(CompanionGlassSurface(shape: shape, interactive: interactive))
-    }
-
-    func companionMapPaper<S: Shape>(in shape: S) -> some View {
-        modifier(CompanionMapPaperSurface(shape: shape))
     }
 }
 
@@ -62,7 +43,7 @@ struct CompanionMapFilters: View {
             category(.nature, title: companionText("companion.nearby.walk", "走走"), symbol: "leaf")
         }
         .padding(.horizontal, 5)
-        .companionMapPaper(in: Capsule())
+        .companionGlass(in: Capsule())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("companion.nearby.filters")
     }
@@ -73,8 +54,8 @@ struct CompanionMapFilters: View {
                 .font(.subheadline.weight(active ? .semibold : .medium))
                 .labelStyle(.titleAndIcon)
                 .padding(.horizontal, 10).padding(.vertical, 6)
-                .foregroundStyle(active ? CompanionHomeStyle.paper : CompanionHomeStyle.ink)
-                .background(active ? CompanionHomeStyle.accent : .clear, in: Capsule())
+                .foregroundStyle(CompanionHomeStyle.ink)
+                .background(active ? CompanionHomeStyle.accent.opacity(0.15) : .clear, in: Capsule())
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }

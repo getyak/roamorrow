@@ -9,7 +9,7 @@ struct CompanionPortrait: View {
         Group {
             switch style {
             case .moss:
-                WalkCompanionMark(size: size)
+                Image("CompanionCharacter").resizable().scaledToFit()
             case .pixel:
                 Canvas { context, canvas in
                     let rows = ["  xxxx  ", " xxxxxx ", "xx xx xx", "xxxxxxxx", "xx xx xx", "xxx  xxx", " xxxxxx ", "  xxxx  "]

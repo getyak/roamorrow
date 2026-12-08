@@ -1,3 +1,5 @@
+import UIKit
+import UniformTypeIdentifiers
 import XCTest
 
 /// Shipping views with an externally seeded, explicitly owned CI fixture.
@@ -17,19 +19,35 @@ final class ChatAndMeUITests: XCTestCase {
         app.terminate()
     }
 
-    private func launch(large: Bool = false, dark: Bool = false) {
+    private func launch(large: Bool = false, dark: Bool = false, restoreLatest: Bool = false) {
         app.launchArguments = ["-devSkipOnboarding", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
                                "-AppleInterfaceStyle", dark ? "Dark" : "Light"]
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launchEnvironment["FF_CONTINUOUS_COMPANION"] = "1"
         app.launch()
-        XCTAssertTrue(tab("now").waitForExistence(timeout: 30))
-        let latest = app.buttons["companion.stream.latest"].firstMatch
-        if latest.waitForExistence(timeout: 1) { latest.tap() }
+        if !restoreLatest {
+            XCTAssertTrue(tab("now").waitForExistence(timeout: 30))
+            return
+        }
+        XCTAssertTrue(stream.waitForExistence(timeout: 30))
+        // A cold launch at the tail has no "latest" button. Only query the
+        // optional control while waiting for an offscreen tail to restore.
+        if !lastMessage.isHittable {
+            let latest = app.buttons["companion.stream.latest"].firstMatch
+            let restored = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                self.lastMessage.isHittable || latest.isHittable
+            }, object: latest)
+            XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 20), .completed,
+                           "The timeline must show either its tail or the return control")
+            if !lastMessage.isHittable { latest.tap() }
+        }
     }
 
     private func tab(_ id: String) -> XCUIElement { app.buttons["companion.surface.\(id)"].firstMatch }
     private var stream: XCUIElement { app.scrollViews["companion.stream"].firstMatch }
+    private var lastMessage: XCUIElement {
+        stream.descendants(matching: .any).matching(identifier: "companion.message.\(lastID)").firstMatch
+    }
     private var composer: XCUIElement { app.descendants(matching: .any).matching(identifier: "companion.composer").firstMatch }
     private func element(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
 
@@ -41,18 +59,45 @@ final class ChatAndMeUITests: XCTestCase {
         add(image)
     }
 
+    private func assertTailVisibleWithKeyboard(_ tail: XCUIElement, _ message: String,
+                                               file: StaticString = #filePath, line: UInt = #line) {
+        let keyboard = app.keyboards.firstMatch
+        let ready = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in keyboard.exists && tail.isHittable && keyboard.exists },
+            object: tail
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed, message, file: file, line: line)
+    }
+
     func testLongHistoryScrollAndSendRetainTheNewDraftAndKeyboard() throws {
-        launch()
-        let last = element("companion.message.\(lastID)")
+        launch(restoreLatest: true)
+        let last = lastMessage
         XCTAssertTrue(last.waitForExistence(timeout: 20))
         XCTAssertTrue(last.isHittable)
         let marker = "[native send] keep scrolling with 5000 messages"
         composer.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        XCTAssertTrue(last.isHittable, "Opening the keyboard at latest keeps the tail visible")
+        assertTailVisibleWithKeyboard(last, "Opening the keyboard at latest keeps the tail visible")
+        // Paste through the system edit menu to exercise a wrapping draft
+        // without a burst of XCTest key events through the simulated keyboard.
+        UIPasteboard.general.setItems(
+            [[UTType.utf8PlainText.identifier: marker]],
+            options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)]
+        )
+        composer.press(forDuration: 0.7)
+        let paste = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label IN %@", ["粘贴", "Paste"])).firstMatch
+        XCTAssertTrue(paste.waitForExistence(timeout: 5))
+        XCTAssertTrue(paste.isHittable)
+        paste.tap()
+        let pasted = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in self.composer.value as? String == marker },
+            object: composer
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [pasted], timeout: 5), .completed,
+                       "The system Paste action must insert the complete draft")
+        assertTailVisibleWithKeyboard(last, "Composer line wrapping keeps the latest tail and keyboard visible")
         capture("latest-with-keyboard")
-        composer.typeText(marker)
-        XCTAssertTrue(last.isHittable, "Composer line wrapping keeps the latest tail visible")
         for _ in 0..<3 { stream.swipeDown(velocity: .fast) }
         XCTAssertEqual(composer.value as? String, marker)
         XCTAssertFalse(last.isHittable)
@@ -70,9 +115,11 @@ final class ChatAndMeUITests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.exists)
         XCTAssertNotEqual(composer.value as? String, marker)
         print("GET338 bridge-inclusive send-to-visible seconds: \(Date().timeIntervalSince(started))")
-        composer.tap()
-        composer.typeText("[native draft] next message")
-        app.buttons["companion.keyboard.dismiss"].tap()
+        app.typeText("[native draft] next message")
+        XCTAssertEqual(composer.value as? String, "[native draft] next message")
+        let dismissKeyboard = app.buttons["companion.keyboard.dismiss"].firstMatch
+        if dismissKeyboard.isHittable { dismissKeyboard.tap() }
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         tab("me").tap()
         tab("now").tap()
         XCTAssertEqual(composer.value as? String, "[native draft] next message")
@@ -80,9 +127,9 @@ final class ChatAndMeUITests: XCTestCase {
     }
 
     func testColdLongHistoryScrollWithoutKeyboard() {
-        launch()
+        launch(restoreLatest: true)
         XCTAssertFalse(app.keyboards.firstMatch.exists)
-        let last = element("companion.message.\(lastID)")
+        let last = lastMessage
         XCTAssertTrue(last.waitForExistence(timeout: 20))
         XCTAssertTrue(last.isHittable)
         stream.swipeDown(velocity: .fast)
@@ -102,8 +149,8 @@ final class ChatAndMeUITests: XCTestCase {
     }
 
     func testLongHistoryNativeScrollingMetrics() {
-        launch()
-        XCTAssertTrue(element("companion.message.\(lastID)").waitForExistence(timeout: 20))
+        launch(restoreLatest: true)
+        XCTAssertTrue(lastMessage.waitForExistence(timeout: 20))
         let options = XCTMeasureOptions()
         options.iterationCount = 3
         options.invocationOptions = [.manuallyStop]
@@ -117,7 +164,7 @@ final class ChatAndMeUITests: XCTestCase {
             // same rows. No warm-up gesture is added before the first swipe.
             let latest = app.buttons["companion.stream.latest"].firstMatch
             if latest.exists { latest.tap() }
-            XCTAssertTrue(element("companion.message.\(lastID)").isHittable)
+            XCTAssertTrue(lastMessage.isHittable)
         }
         capture("scroll-metrics")
     }

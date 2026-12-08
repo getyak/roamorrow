@@ -28,33 +28,8 @@ struct DefaultAPIKeyResolver: APIKeyResolver {
            !override.isEmpty {
             return override
         }
-        #if DEBUG
-        if Secrets.deepSeekApiKey.isEmpty, Bundle.main.bundleIdentifier == "com.solocompass.app.footprintqa",
-           let endpoint = URL(string: Secrets.resolvedDeepSeekBaseURL), endpoint.scheme == "https",
-           endpoint.host == "api.deepseek.com", let qaKey = Self.qaCredential {
-            return qaKey
-        }
-        #endif
         return Secrets.deepSeekApiKey
     }
-
-    #if DEBUG
-    // Supply a development credential once through the isolated app's launch environment.
-    // Keychain keeps later Home Screen launches working without baking the key into the app.
-    private static let qaCredential: String? = {
-        let account = "qa-deepseek-provider"
-        if let value = ProcessInfo.processInfo.environment["ROAMORROW_QA_DEEPSEEK_KEY"] {
-            let key = Secrets.sanitizeKey(value)
-            if !key.isEmpty {
-                if KeychainStore.read(account: account) != key {
-                    KeychainStore.write(account: account, value: key)
-                }
-                return key
-            }
-        }
-        return KeychainStore.read(account: account)
-    }()
-    #endif
 }
 
 /// Test resolver: always returns an empty key so the unconfigured branch fires.
@@ -206,7 +181,23 @@ extension Secrets {
     /// `plistRealtimeValue` / `secretsPlistValue` that used to live in
     /// SupabaseClient, ChatService, ChatAttachmentService, FriendService,
     /// and CompanionService.
+    static var usesFirstPartyAccountAuth: Bool {
+        let signedMode = Bundle.main.object(forInfoDictionaryKey: "RoamorrowFirstPartyAuth") as? String
+        if signedMode == "true" { return true }
+        let configured = ProcessInfo.processInfo.environment["SOLO_FIRST_PARTY_AUTH"]
+            ?? secretsPlistString("SOLO_FIRST_PARTY_AUTH")
+        return configured.map { $0 == "true" } ?? firstPartyAccountAuth
+    }
+
+    static func resolvedAccountAuthConfig() -> (url: URL, anonKey: String)? {
+        if usesFirstPartyAccountAuth {
+            return resolvedHarnessBaseURL().map { ($0, "") }
+        }
+        return resolvedSupabaseConfig()
+    }
+
     static func resolvedSupabaseConfig() -> (url: URL, anonKey: String)? {
+        guard !usesFirstPartyAccountAuth else { return nil }
         let envURL = ProcessInfo.processInfo.environment["SUPABASE_URL"]
         let envKey = ProcessInfo.processInfo.environment["SUPABASE_ANON_KEY"]
             ?? ProcessInfo.processInfo.environment["SUPABASE_KEY"]

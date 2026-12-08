@@ -6,49 +6,27 @@ import SwiftData
 
 @MainActor
 final class CompanionHomeAgentSourceTests: XCTestCase {
-    func testReplyLanguageIgnoresLatinPlaceNamesAndRespectsChineseScript() {
-        let mixed = CompanionHomeAgent.replyLanguageInstruction(for: "今天去 Apple Store 方便吗？",
-                                                                 preferredLanguage: "en")
-        XCTAssertTrue(mixed.contains("Simplified Chinese"))
-        let traditional = CompanionHomeAgent.replyLanguageInstruction(for: "從這裡去公園方便嗎？",
-                                                                        preferredLanguage: "en")
-        XCTAssertTrue(traditional.contains("Traditional Chinese"))
-        let japanese = CompanionHomeAgent.replyLanguageInstruction(for: "東京駅までどうやって行きますか？",
-                                                                      preferredLanguage: "zh-Hans")
-        XCTAssertTrue(japanese.contains("Japanese"))
-    }
-
-    func testLatestChineseInputControlsLanguageAfterAnEnglishReply() async throws {
+    func testModelHistorySkipsIncompleteOlderTurnsButKeepsTheRetriedEntry() async throws {
         let fixture = EvaluationFixture()
         defer { fixture.cleanUp() }
-        fixture.agent.messageSender = { _, _ in .init(content: "Here is your answer.", toolCalls: []) }
-        await fixture.store.send(text: "What time is it?")
+        let memory = DeviceAgentMemoryStore(url: fixture.url.deletingLastPathComponent().appendingPathComponent("memory.json"))
+        fixture.agent.memory = memory
+        let epoch = memory.context(for: fixture.store.agentSession).epoch
+        let completed = CompanionHomeEntry(role: .user, text: "Earlier completed question", status: .delivered, memoryEpoch: epoch)
+        let failed = CompanionHomeEntry(role: .user, text: "Earlier failed question", status: .failed, memoryEpoch: epoch)
+        let pending = CompanionHomeEntry(role: .user, text: "Earlier queued question", status: .queued, memoryEpoch: epoch)
+        let retry = CompanionHomeEntry(role: .user, text: "Please continue this discussion", status: .failed, memoryEpoch: epoch)
+        var captured: [UUID] = []
         fixture.agent.messageSender = { messages, _ in
-            XCTAssertTrue(messages.contains { $0.role == .assistant && $0.content == "Here is your answer." })
-            XCTAssertEqual(messages.last?.role, .user)
-            XCTAssertEqual(messages.dropLast().last?.role, .system)
-            let instruction = try XCTUnwrap(messages.dropLast().last?.content)
-            XCTAssertTrue(instruction.contains("Simplified Chinese"))
-            XCTAssertTrue(instruction.contains("explicitly requests a reply in another language"))
-            return .init(content: "雨天散步，带把伞，再穿一双防滑的鞋。", toolCalls: [])
+            captured = messages.filter { $0.role != .system }.map(\.id)
+            return .init(content: "Continuing our conversation.", toolCalls: [])
         }
-        await fixture.store.send(text: "下雨天散步前要准备什么？")
-        XCTAssertEqual(fixture.store.entries.last?.text, "雨天散步，带把伞，再穿一双防滑的鞋。")
-    }
+        let completedReply = CompanionHomeEntry(role: .companion, text: "Earlier answer", status: .delivered, replyToID: completed.id)
+        let failedReply = CompanionHomeEntry(role: .companion, text: "Incomplete answer", status: .delivered, replyToID: failed.id)
 
-    func testProactiveChoiceMustSelectOneSuppliedOption() {
-        func selection(_ argument: String) -> VoiceAgentSession.ToolCall {
-            .init(id: "proactive", name: "choose_companion_suggestion", argumentsJSON: argument)
-        }
-        let valid = selection(#"{"option":2}"#)
-        XCTAssertEqual(CompanionHomeAgent.proactiveOptionIndex([valid], count: 2), 1)
-        XCTAssertNil(CompanionHomeAgent.proactiveOptionIndex([valid, valid], count: 2))
-        XCTAssertNil(CompanionHomeAgent.proactiveOptionIndex([valid], count: 1))
-        XCTAssertNil(CompanionHomeAgent.proactiveOptionIndex([selection(#"{"option":0}"#)], count: 2))
-        XCTAssertNil(CompanionHomeAgent.proactiveOptionIndex([selection(#"{"option":1,"name":"Other venue"}"#)], count: 2))
-        XCTAssertNil(CompanionHomeAgent.proactiveOptionIndex([
-            .init(id: "proactive", name: "search_places", argumentsJSON: #"{"option":1}"#)
-        ], count: 2))
+        _ = try await fixture.agent.respond(to: [completed, completedReply, failed, failedReply, pending, retry])
+
+        XCTAssertEqual(captured, [completed.id, completedReply.id, retry.id])
     }
 
     func testNearbyCardShowsCandidatesBeforeRoutingAndRecalculatesInPlace() async throws {
@@ -304,7 +282,7 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
             return [Self.venue(1510, "Canal Cafe", amenity: "cafe")]
         }
         fixture.installModel(query: "cafes")
-        await fixture.store.send(text: "足迹把今天早些时候的一段活动估计为「移动」。帮我在现在的位置附近找个能坐下歇一会儿的地方，可以是公园或咖啡馆。")
+        await fixture.store.send(text: "附近有什么咖啡馆？")
         let turnID = try XCTUnwrap(fixture.store.entries.first?.id)
         XCTAssertEqual(fixture.store.nearbyRequest(for: turnID)?.state, .consent)
         XCTAssertEqual(fixReads, 0)
@@ -322,48 +300,6 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
         XCTAssertEqual(fixture.store.entries.last?.nearbyRequest?.state, .consent)
         XCTAssertEqual(fixReads, readsBeforeNewTask)
         XCTAssertEqual(searches, 2)
-    }
-
-    func testNearbyWordingKeepsExplicitLocationRefusal() {
-        XCTAssertTrue(CompanionNearbySearch.requestsCurrentLocation("帮我在现在的位置附近找个咖啡馆"))
-        XCTAssertFalse(CompanionNearbySearch.requestsCurrentLocation("不要在我现在的位置附近找，推荐个其他区的咖啡馆"))
-        XCTAssertFalse(CompanionNearbySearch.requestsCurrentLocation("帮我在东京站附近找个咖啡馆"))
-    }
-
-    func testNearbySearchCanCheckParkAndCafeInTheSameAuthorizedBatch() async throws {
-        let fixture = EvaluationFixture()
-        defer { fixture.cleanUp() }
-        fixture.agent.invalidateForegroundNearbySearch()
-        var searches: [String] = []
-        fixture.router.searchNearbyPlaces = { query, origin, _ in
-            XCTAssertEqual(origin.latitude, EvaluationFixture.current.latitude)
-            searches.append(query)
-            if query == "cafes" { return [Self.venue(1512, "Canal Cafe", amenity: "cafe")] }
-            return [.init(osmId: 1513, name: "Canal Park", nameEn: nil,
-                          lat: EvaluationFixture.current.latitude + 0.0003,
-                          lon: EvaluationFixture.current.longitude + 0.0003, tags: ["source": "mapkit", "leisure": "park"])]
-        }
-        fixture.agent.messageSender = { messages, tools in
-            let receipts = messages.filter { $0.role == .tool }
-            if !receipts.isEmpty {
-                XCTAssertEqual(receipts.count, 2)
-                XCTAssertTrue(tools.isEmpty)
-                return .init(content: "Here are two places to rest.", toolCalls: [])
-            }
-            XCTAssertEqual(tools.map(\.name), ["search_places"])
-            return .init(content: nil, toolCalls: [
-                .init(id: "cafe", name: "search_places", argumentsJSON: #"{"query":"cafes"}"#),
-                .init(id: "park", name: "search_places", argumentsJSON: #"{"query":"parks"}"#)
-            ])
-        }
-        await fixture.store.send(text: "帮我在现在的位置附近找个能休息的地方，公园或咖啡馆都可以。")
-        let turnID = try XCTUnwrap(fixture.store.entries.first?.id)
-        XCTAssertEqual(fixture.store.nearbyRequest(for: turnID)?.state, .consent)
-        XCTAssertTrue(searches.isEmpty)
-        await fixture.store.provideNearbyLocation(turnID: turnID)
-        XCTAssertEqual(searches, ["cafes", "parks"])
-        let reply = try XCTUnwrap(fixture.store.entries.first { $0.replyToID == turnID })
-        XCTAssertEqual(reply.mapPlaceIDs, ["exp_osm_1512", "exp_osm_1513"])
     }
 
     func testDeniedNearbySearchAcceptsNamedAreaWithoutReadingDeviceLocation() async throws {
@@ -916,6 +852,136 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
         await fixture.store.send(text: "昨天没去过且步行十五分钟内的咖啡馆")
         XCTAssertTrue(fixture.store.entries.last?.mapPlaceIDs.isEmpty == true)
         XCTAssertTrue(fixture.store.entries.last?.text.contains(NSLocalizedString("companion.nearby.footprintPartial", comment: "")) == true)
+    }
+
+    func testFootprintDayUsesLocalHarnessAndKeepsVisitNamesOutOfTransport() async throws {
+        let fixture = EvaluationFixture()
+        defer { fixture.cleanUp() }
+        fixture.agent.savedVisitScope = { EvaluationFixture.footprintLease }
+        fixture.agent.currentNearbyFix = { XCTFail("A saved-footprint query must not acquire GPS"); return nil }
+        fixture.agent.nearbyLocationAuthorized = { XCTFail("Saved records do not use current location permission"); return false }
+        fixture.agent.messageSender = { _, _ in
+            XCTFail("A direct footprint read and reply stay on device")
+            return .init(content: "", toolCalls: [])
+        }
+        fixture.agent.savedVisits = { day in
+            let input = try XCTUnwrap(fixture.store.entries.last)
+            XCTAssertEqual(day, Calendar.current.dateInterval(of: .day, for: input.createdAt))
+            XCTAssertEqual(try fixture.checkpoints().map(\.state), [.started])
+            let at = FootprintEntry.timestamp(day.start.addingTimeInterval(3_600))
+            return [
+                .init(kind: .visit, at: at, end: at + 1_800_000,
+                      latitude: 38.7212345, longitude: -9.1398765, label: "Garden library"),
+                .init(kind: .visit, at: at + 3_600_000, district: "Garden district"),
+                .init(kind: .visit, at: at + 7_200_000, latitude: 38.7223, longitude: -9.1393, accuracy: 30),
+                .init(kind: .visit, at: at + 8_400_000, latitude: 38.7223, longitude: -9.1393, accuracy: 800),
+                .init(kind: .point, at: at, label: "Passing point"),
+                .init(kind: .visit, at: at - 7_200_000, end: at - 3_600_001, label: "Yesterday only")
+            ]
+        }
+
+        await fixture.store.send(text: "我今天去了哪里？")
+        let answer = try XCTUnwrap(fixture.store.entries.last)
+        XCTAssertEqual(answer.status, .delivered)
+        XCTAssertEqual(answer.containsPrivateFootprints, true)
+        XCTAssertTrue(answer.text.contains("Garden library"))
+        XCTAssertTrue(answer.text.contains("Garden district"))
+        XCTAssertEqual(answer.text.components(separatedBy: "Lisbon一带").count, 2)
+        XCTAssertTrue(answer.text.contains("未命名停留点"))
+        XCTAssertTrue(answer.text.contains("离开时间未记录"))
+        XCTAssertFalse(answer.text.contains("Yesterday only"))
+        XCTAssertFalse(answer.text.contains("Passing point"))
+        XCTAssertFalse(answer.text.contains("38.7212345"))
+        XCTAssertTrue(CompanionWorkspaceTurn.snapshot(fixture.store.entries, placeForID: { _ in nil }).isEmpty)
+        let checkpoints = try fixture.checkpoints()
+        XCTAssertEqual(checkpoints.map(\.name), ["get_footprint_day"])
+        XCTAssertEqual(checkpoints.map(\.state), [.completed])
+        XCTAssertFalse(try fixture.resultJSON().contains("Garden library"))
+        XCTAssertFalse(try fixture.resultJSON().contains("Lisbon"))
+
+        fixture.agent.messageSender = { messages, tools in
+            XCTAssertFalse(messages.contains { $0.content?.contains("Garden library") == true })
+            XCTAssertFalse(messages.contains { $0.content?.contains("Lisbon") == true })
+            XCTAssertFalse(tools.contains { $0.name == "get_footprint_day" })
+            return .init(content: "你好！", toolCalls: [])
+        }
+        await fixture.store.send(text: "你好")
+        XCTAssertEqual(fixture.store.entries.last?.text, "你好！")
+    }
+
+    func testFootprintDayIntentUsesNaturalLanguageAndTheDeviceCalendar() throws {
+        let zone = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        let sent = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T17:20:00Z"))
+        let expected = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T16:00:00Z"))
+        for question in ["我今天去了哪里？", "今天我都去了哪些地方？", "查一下我今天的足迹", "我今天在哪儿待过？",
+                         "Show me my footprints today.", "What places have I visited today?"] {
+            let intent = try XCTUnwrap(CompanionFootprintDay.intent(for: question), question)
+            XCTAssertEqual(intent.query(at: sent, timeZone: zone)?.window.start, expected)
+        }
+        for question in ["你好", "我现在在哪里？", "我今天想去哪里？", "查一下我的记录",
+                         "他说：我今天去了哪里？", "我今天去了哪里？把足迹发给同伴。"] {
+            XCTAssertNil(CompanionFootprintDay.intent(for: question), question)
+        }
+    }
+
+    func testFootprintDayDiscardsResultsWhenSavedVisitScopeChanges() async throws {
+        let fixture = EvaluationFixture()
+        defer { fixture.cleanUp() }
+        let started = expectation(description: "Saved visit read owns the original scope")
+        var resume: CheckedContinuation<[FootprintEntry], Never>?
+        var scope: CompanionVisitEvidenceScope? = EvaluationFixture.footprintLease
+        fixture.agent.savedVisitScope = { scope }
+        fixture.agent.savedVisits = { _ in
+            await withCheckedContinuation {
+                resume = $0
+                started.fulfill()
+            }
+        }
+        let request = Task { await fixture.store.send(text: "我今天去了哪里？") }
+        await fulfillment(of: [started], timeout: 5)
+        scope = nil
+        let read = try XCTUnwrap(resume)
+        read.resume(returning: [.init(kind: .visit, at: 1, end: 2, label: "Earlier scope")])
+        await request.value
+
+        XCTAssertEqual(fixture.store.entries.last?.status, .failed)
+        XCTAssertFalse(fixture.store.entries.contains { $0.role == .companion })
+        XCTAssertNil(try fixture.checkpoints().first?.resultJSON)
+
+        let original = try XCTUnwrap(fixture.store.entries.last)
+        scope = EvaluationFixture.footprintLease
+        fixture.agent.savedVisits = { day in
+            XCTAssertEqual(day, Calendar.current.dateInterval(of: .day, for: original.createdAt))
+            return [.init(kind: .visit, at: FootprintEntry.timestamp(day.start), label: "Restored library")]
+        }
+        await fixture.store.retry(id: original.id)
+
+        XCTAssertEqual(fixture.store.entries.last?.status, .delivered)
+        XCTAssertTrue(fixture.store.entries.last?.text.contains("Restored library") == true)
+        XCTAssertFalse(fixture.store.entries.last?.text.contains("Earlier scope") == true)
+        XCTAssertFalse(try fixture.resultJSON().contains("Restored library"))
+    }
+
+    func testFootprintDayDistinguishesEmptyAndUnavailable() async throws {
+        let fixture = EvaluationFixture()
+        defer { fixture.cleanUp() }
+        fixture.agent.savedVisitScope = { EvaluationFixture.footprintLease }
+        fixture.agent.savedVisits = { day in
+            let input = try XCTUnwrap(fixture.store.entries.last)
+            let yesterday = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -1, to: input.createdAt))
+            XCTAssertEqual(day, Calendar.current.dateInterval(of: .day, for: yesterday))
+            return []
+        }
+        await fixture.store.send(text: "Where did I go yesterday?")
+        XCTAssertTrue(fixture.store.entries.last?.text.contains("no saved stops") == true)
+        fixture.agent.savedVisitScope = { nil }
+        fixture.agent.savedVisits = { _ in
+            XCTFail("No footprint source is available")
+            return []
+        }
+        await fixture.store.send(text: "Where did I go today?")
+        XCTAssertTrue(fixture.store.entries.last?.text.contains("couldn’t read") == true)
+        XCTAssertFalse(fixture.store.entries.last?.text.contains("permission") == true)
     }
 
     func testEvalX01RevokedFootprintLeaseDiscardsLatePlaceResults() async throws {

@@ -317,7 +317,7 @@ enum CompanionNearbySearch {
 
     static func declinesLocation(_ text: String) -> Bool {
         let query = text.lowercased()
-        let chinese = #"(?:不要|不用|别|不使用|不想|不能|不是|为什么(?:要|会|需要)?)\s*(?:使用|用|读取|获取|在)?\s*(?:我(?:的)?)?(?:当前位置|实时位置|现在的位置|定位|gps)|(?:不要|别|不(?:是)?)\s*从(?:我(?:这里|这儿|这边|这|的位置|的当前位置)|这里|当前位置)"#
+        let chinese = #"(?:不要|不用|别|不使用|不想|不能|为什么(?:要|会|需要)?)\s*(?:使用|用|读取|获取)?\s*(?:我(?:的)?)?(?:当前位置|实时位置|现在的位置|定位|gps)|(?:不要|别|不(?:是)?)\s*从(?:我(?:这里|这儿|这边|这|的位置|的当前位置)|这里|当前位置)"#
         let english = #"\b(?:(?:do not|don't|never|without)\s+(?:(?:use|using|read|share)\s+)?(?:my (?:current )?location|gps)|not\s+from (?:here|where i am|my (?:current )?location))\b"#
         return query.range(of: chinese, options: .regularExpression) != nil
             || query.range(of: english, options: .regularExpression) != nil
@@ -367,8 +367,6 @@ enum CompanionNearbySearch {
         if ["附近", "周边", "我附近", "我周边", "我现在附近", "我现在周边", "我所在位置附近", "离我最近"].contains(where: query.hasPrefix) {
             return true
         }
-        let currentArea = #"在\s*(?:我(?:的)?)?(?:当前位置|现在的位置|所在位置)(?:的)?(?:附近|周边)"#
-        if query.range(of: currentArea, options: .regularExpression) != nil { return true }
         return query.range(of: #"\b(?:near me|around me|around here|nearby)\b"#, options: .regularExpression) != nil
     }
 

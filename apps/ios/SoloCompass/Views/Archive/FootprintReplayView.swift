@@ -32,8 +32,6 @@ struct FootprintReplayView: View {
     @State private var showsDayMap = false
     @State private var selectedID: String?
     @State private var sheet: Sheet?
-    @State private var recommendationDraft: FootprintActivityRecommendationDraft?
-    @State private var routeUnavailable = false
 
     let draft: Draft
 
@@ -70,7 +68,6 @@ struct FootprintReplayView: View {
                 .frame(maxWidth: 540)
                 .frame(maxWidth: .infinity)
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { recommendation }
             .background(CompanionHomeStyle.paper.ignoresSafeArea())
             .toolbarBackground(CompanionHomeStyle.paper, for: .navigationBar)
             .navigationTitle(FootprintReplayText.text("title"))
@@ -102,17 +99,6 @@ struct FootprintReplayView: View {
                         return true
                     }
                 }
-            }
-            .navigationDestination(isPresented: Binding(
-                get: { recommendationDraft != nil },
-                set: { if !$0 { recommendationDraft = nil } }
-            )) {
-                if let recommendationDraft {
-                    FootprintActivityRecommendationView(draft: recommendationDraft)
-                }
-            }
-            .alert(FootprintReplayText.text("routeUnavailable"), isPresented: $routeUnavailable) {
-                Button(FootprintText.text("done"), role: .cancel) {}
             }
         }
         .tint(CompanionHomeStyle.accent)
@@ -314,45 +300,6 @@ struct FootprintReplayView: View {
         .padding(.trailing, 7)
         .frame(minHeight: 50)
         .contentShape(Rectangle())
-    }
-
-    private var recommendation: some View {
-        Button {
-            playing = false
-            if let recommendation = FootprintActivityRecommendationDraft.make(
-                snapshot: draft.snapshot, date: draft.date, day: draft.day, replay: replay
-            ) {
-                recommendationDraft = recommendation
-            } else {
-                routeUnavailable = true
-            }
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "sparkles")
-                    .accessibilityHidden(true)
-                Text(FootprintReplayText.text("useForRoute"))
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 4)
-                Image(systemName: "arrow.right").accessibilityHidden(true)
-            }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(CompanionHomeStyle.accent)
-            .padding(.horizontal, 15)
-            .padding(.vertical, 11)
-            .frame(minHeight: 44)
-            .background(CompanionHomeStyle.outgoing, in: .capsule)
-            .contentShape(.capsule)
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("footprints.replay.recommendation")
-        .padding(.horizontal, 20)
-        .padding(.vertical, 8)
-        .frame(maxWidth: 540)
-        .frame(maxWidth: .infinity)
-        .background(CompanionHomeStyle.paper)
-        .overlay(alignment: .top) {
-            Rectangle().fill(CompanionHomeStyle.line).frame(height: 1)
-        }
     }
 
     private func select(_ event: FootprintReplay.Event) {

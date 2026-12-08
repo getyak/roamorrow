@@ -177,7 +177,7 @@ struct TripDetailView: View {
             }
         }
         .foregroundStyle(CompanionHomeStyle.ink)
-        .background { CompanionPaperSurface().ignoresSafeArea() }
+        .background(CompanionHomeStyle.paper.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if let record, workspace != nil || record.id == "example-japan" {
@@ -249,19 +249,12 @@ struct TripDetailView: View {
 
     private func sectionButton(_ title: String, guide: Bool) -> some View {
         Button {
-            withAnimation(reduceMotion ? nil : Motion.appear) { handbook = guide }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { handbook = guide }
         } label: {
             Text(title).font(.subheadline.weight(handbook == guide ? .bold : .medium))
                 .padding(.horizontal, 13)
                 .frame(minHeight: 44)
-                .foregroundStyle(handbook == guide ? CompanionHomeStyle.seal : CompanionHomeStyle.secondaryInk)
-                .overlay(alignment: .bottom) {
-                    if handbook == guide {
-                        Capsule().fill(CompanionHomeStyle.seal)
-                            .frame(width: 20, height: 2)
-                            .accessibilityHidden(true)
-                    }
-                }
+                .background(handbook == guide ? CompanionHomeStyle.outgoing : .clear, in: Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(handbook == guide ? .isSelected : [])
@@ -303,7 +296,7 @@ struct TripDetailView: View {
     private func schedule(_ record: TripRecord, day: TripDay) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
-                Text(day.city.name).font(.system(.title2, design: .serif, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                Text(day.city.name).font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Text(tripDateLabel(day, "EEEE")).font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
             }
@@ -354,7 +347,7 @@ struct TripDetailView: View {
     private func guide(_ record: TripRecord, day: TripDay) -> some View {
         let places = record.plan.handbook.filter { $0.cityCode == day.city.code }
         return VStack(alignment: .leading, spacing: 0) {
-            Text(day.city.name).font(.system(.title2, design: .serif, weight: .semibold)).accessibilityAddTraits(.isHeader).padding(.bottom, 5)
+            Text(day.city.name).font(.title2.bold()).accessibilityAddTraits(.isHeader).padding(.bottom, 5)
             if places.isEmpty {
                 Text(tripText("guide.empty", "No saved places for this city yet."))
                     .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk).padding(.vertical, 18)
@@ -376,16 +369,11 @@ struct TripDetailView: View {
 
     private func item(symbol: String, title: String, subtitle: String, time: String?) -> some View {
         HStack(spacing: 12) {
-            if let time {
-                Text(time).font(.footnote.monospacedDigit())
-                    .foregroundStyle(CompanionHomeStyle.seal)
-                    .frame(minWidth: 42, alignment: .leading)
-            }
+            if let time { Text(time).font(.footnote.monospacedDigit()).frame(minWidth: 42, alignment: .leading) }
             Image(systemName: symbol)
                 .font(.subheadline.weight(.medium))
                 .frame(width: 32, height: 32)
-                .foregroundStyle(CompanionHomeStyle.accent)
-                .background(CompanionHomeStyle.incoming, in: Radius.shape(Radius.sm))
+                .background(CompanionHomeStyle.incoming, in: Circle())
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.subheadline.weight(.semibold))

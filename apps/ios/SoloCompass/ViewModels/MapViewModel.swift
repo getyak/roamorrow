@@ -924,7 +924,7 @@ public final class MapViewModel {
     /// Static seed-city names. Discovered-city names come from
     /// `DiscoveredCityRecord` via `availableCities`.
     /// City code → display name. `static` so surfaces outside the map (e.g.
-    /// `TodayStatusHeader`) resolve a city's name from the same single source
+    /// city widgets) resolve a city's name from the same single source
     /// of truth without holding a `MapViewModel`, keeping the name shown on
     /// Today and on the map pill in lockstep. Pure data, no instance state.
     static let cityNameMap: [String: String] = [

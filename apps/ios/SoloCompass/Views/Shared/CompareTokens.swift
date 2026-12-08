@@ -180,20 +180,35 @@ public enum CT {
     // `Color(UIColor { ... })` resolves per-trait at render time (iOS 13+), so it
     // adapts to light/dark for backgrounds, fills, and foreground styles alike.
 
-    /// Raised panels, fields and rows.
-    public static let cardAdaptive = CompanionHomeStyle.desktopComposerSurface
-    /// The ground of an app sheet.
-    public static let sheetAdaptive = CompanionHomeStyle.paper
-    /// Ink for primary text on adaptive surfaces.
-    public static let textPrimaryAdaptive = CompanionHomeStyle.ink
-    /// Jade foreground for tappable content.
-    public static let actionTintAdaptive = CompanionHomeStyle.accent
-    /// Muted ink for metadata on adaptive surfaces.
-    public static let textMutedAdaptive = CompanionHomeStyle.secondaryInk
-    /// Fine rules and surface boundaries.
-    public static let borderAdaptive = CompanionHomeStyle.line
-    /// The full-page paper ground.
-    public static let pageAdaptive = CompanionHomeStyle.paper
+    /// Raised card fill — surfaceWhite (light) / warmCardDark (dark).
+    public static let cardAdaptive        = adaptive(light: 0xFF, 0xFF, 0xFF, dark: 0x23, 0x1F, 0x19)
+    /// Sheet / sunken base — surfaceSunken (light) / warmSheetDark (dark).
+    public static let sheetAdaptive       = adaptive(light: 0xF3, 0xEE, 0xE6, dark: 0x17, 0x14, 0x10)
+    /// Primary text — fgPrimary (light) / fgPrimaryDark (dark).
+    public static let textPrimaryAdaptive = adaptive(light: 0x1F, 0x1A, 0x14, dark: 0xF4, 0xEF, 0xE7)
+    /// Action foreground on adaptive cards. Keep `accent` for filled buttons
+    /// with white labels; its fixed brown is unreadable on warm dark cards.
+    public static let actionTintAdaptive = adaptive(light: 0x5D, 0x30, 0x00, dark: 0xE5, 0xC2, 0x8F)
+    /// Secondary text — fgMuted (light) / fgMutedDark (dark).
+    public static let textMutedAdaptive   = adaptive(light: 0x6D, 0x63, 0x58, dark: 0xB0, 0xA6, 0x97)
+    /// Hairline border — borderSubtle (light) / warmBorderDark (dark).
+    public static let borderAdaptive      = adaptive(light: 0xED, 0xE8, 0xDF, dark: 0x3A, 0x33, 0x29)
+    /// Full-page warm ground — bgWarm (light) / warmSheetDark (dark). For the
+    /// page-level `.background(CT.bgWarm)` on full-screen surfaces that must go
+    /// dark instead of staying a light-locked white page (audit color-01).
+    public static let pageAdaptive        = adaptive(light: 0xFA, 0xF8, 0xF6, dark: 0x17, 0x14, 0x10)
+
+    /// Builds a light/dark-adaptive `Color` from two RGB triples. Mirrors the
+    /// `rgb()` factory below but resolves per `userInterfaceStyle` at render time.
+    private static func adaptive(
+        light lr: Int, _ lg: Int, _ lb: Int,
+        dark dr: Int, _ dg: Int, _ db: Int
+    ) -> Color {
+        Color(UIColor { traits in
+            let (r, g, b) = traits.userInterfaceStyle == .dark ? (dr, dg, db) : (lr, lg, lb)
+            return UIColor(red: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: 1)
+        })
+    }
 
     // MARK: - Fixed-size export / decorative typography
     // Fixed-size factories kept for surfaces that must NOT scale with Dynamic

@@ -20,6 +20,11 @@ struct Experience {
     var coordinate: Coordinate?
 }
 @MainActor final class AIService {
+    enum AIError: Error {
+        case authenticationRequired
+        case inputTooLarge
+        case requestFailed(status: Int, body: String)
+    }
     struct AgentTool {
         let name: String
         let description: String
@@ -45,6 +50,8 @@ struct CompanionHomeAgentResult: Sendable {
     var researchReference: TravelResearchReference? = nil
     var text: String
     var sourceTitles: [String] = []
+    var containsPrivateFootprints: Bool? = nil
+    var privateFootprintAccessIsCurrent: (@MainActor @Sendable () -> Bool)? = nil
     var placeID: String?
     var placeIDs: [String] = []
     var requestsSearchArea = false

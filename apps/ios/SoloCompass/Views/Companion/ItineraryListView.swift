@@ -59,11 +59,15 @@ public struct ItineraryListView: View {
                                 NavigationLink {
                                     ImportedTripDetail(workspace: workspace, id: trip.id)
                                 } label: {
-                                    ItineraryNotebookRow(symbol: "doc.text", title: trip.title) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Label(trip.title, systemImage: "doc.text")
+                                            .font(.headline)
                                         Text(tripText("import.label", "Imported itinerary"))
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
                                     }
+                                    .padding(.vertical, 6)
                                 }
-                                .listRowBackground(CompanionHomeStyle.paper)
                                 .accessibilityIdentifier("trip.import.saved.\(trip.id.uuidString)")
                             }
                             ForEach(trips) { trip in
@@ -72,7 +76,6 @@ public struct ItineraryListView: View {
                                 } label: {
                                     TripListRow(record: trip)
                                 }
-                                .listRowBackground(CompanionHomeStyle.paper)
                                 .accessibilityIdentifier("trip.list.\(trip.id)")
                                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                     Button {
@@ -90,7 +93,6 @@ public struct ItineraryListView: View {
                             } label: {
                                 ItineraryRow(itinerary: itinerary)
                             }
-                            .listRowBackground(CompanionHomeStyle.paper)
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                 Button(role: .destructive) {
                                     delete(itinerary)
@@ -103,37 +105,21 @@ public struct ItineraryListView: View {
                                 .disabled(lastDeleted != nil)
                             }
                         }
-                        Section {
-                            NavigationLink { TravelResearchLibrary() } label: { researchLibraryLabel }
-                                .listRowBackground(CompanionHomeStyle.paper)
-                            NavigationLink { TripDetailView(preview: TripExamples.preview) } label: {
-                                Label(tripText("example.open", "Explore a sample itinerary"), systemImage: "map")
-                            }
-                            .listRowBackground(CompanionHomeStyle.paper)
-                            .accessibilityIdentifier("trip.example.open")
+                        NavigationLink { TravelResearchLibrary() } label: { researchLibraryLabel }
+                        NavigationLink { TripDetailView(preview: TripExamples.preview) } label: {
+                            Label(tripText("example.open", "Explore a sample itinerary"), systemImage: "map")
                         }
-                        .foregroundStyle(CompanionHomeStyle.accent)
+                        .accessibilityIdentifier("trip.example.open")
                     }
                     .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
-                    .listRowSeparatorTint(CompanionHomeStyle.line)
                     .animation(.easeInOut, value: itineraries.count)
                     .refreshable { await MainActor.run { loadItineraries() } }
                 }
             }
-            .background(CompanionHomeStyle.paper.ignoresSafeArea())
-            .tint(CompanionHomeStyle.accent)
             .animation(.easeInOut, value: itineraries.isEmpty)
             .navigationTitle(NSLocalizedString("itinerary.list.title", comment: "My Itineraries nav title"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(CompanionHomeStyle.paper, for: .navigationBar)
+            .navigationBarTitleDisplayMode(.large)
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    Text(NSLocalizedString("itinerary.list.title", comment: "My Itineraries nav title"))
-                        .font(.system(.headline, design: .serif, weight: .semibold))
-                        .foregroundStyle(CompanionHomeStyle.ink)
-                        .accessibilityAddTraits(.isHeader)
-                }
                 if let onClose {
                     ToolbarItem(placement: .cancellationAction) {
                         Button(NSLocalizedString("common.done", comment: "Done"), action: onClose)
@@ -351,11 +337,11 @@ public struct ItineraryListView: View {
     }
 
     private var countdownLineColor: Color {
-        guard !reduceMotion else { return CompanionHomeStyle.accent }
+        guard !reduceMotion else { return CT.accent }
         if #available(iOS 18, *) {
-            return CompanionHomeStyle.accent.mix(with: CompanionHomeStyle.trail, by: 1 - undoProgress)
+            return CT.accent.mix(with: .orange, by: 1 - undoProgress)
         } else {
-            return CompanionHomeStyle.accent
+            return CT.accent
         }
     }
 
@@ -370,13 +356,13 @@ public struct ItineraryListView: View {
                         lastDeleted?.title ?? ""
                     ))
                     .font(.subheadline)
-                    .foregroundStyle(CompanionHomeStyle.ink)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     Spacer()
                     Text(NSLocalizedString("action.undo", comment: "Undo action"))
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(CompanionHomeStyle.accent)
+                        .foregroundStyle(CT.accent)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
@@ -482,9 +468,9 @@ private enum TripStatus {
 
     var color: Color {
         switch self {
-        case .active, .today: return CompanionHomeStyle.accent
-        case .soon: return CompanionHomeStyle.seal
-        case .upcoming, .past: return CompanionHomeStyle.secondaryInk
+        case .active, .today: return .green
+        case .soon: return CT.accent
+        case .upcoming, .past: return Color(.tertiaryLabel)
         }
     }
 }
@@ -523,54 +509,57 @@ private struct ItineraryRow: View {
     }
 
     var body: some View {
-        ItineraryNotebookRow(symbol: "map", title: itinerary.title) {
-            Text(cityName)
-            Text(dateRangeText)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) { statusDetails }
-                VStack(alignment: .leading, spacing: 4) { statusDetails }
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(CT.accent.opacity(0.12))
+                    .frame(width: 44, height: 44)
+                Image(systemName: "map")
+                    .font(.body)
+                    .foregroundStyle(CT.accent)
             }
-        }
-    }
 
-    @ViewBuilder
-    private var statusDetails: some View {
-        Text(tripStatus.label)
-            .fontWeight(.semibold)
-            .foregroundStyle(tripStatus.color)
-        Text(String.localizedStringWithFormat(
-            NSLocalizedString("itinerary.experienceCount", comment: "N experiences"),
-            itinerary.experienceIds.count
-        ))
-    }
-}
+            VStack(alignment: .leading, spacing: 3) {
+                Text(itinerary.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
 
-private struct ItineraryNotebookRow<Metadata: View>: View {
-    let symbol: String
-    let title: String
-    @ViewBuilder let metadata: () -> Metadata
+                Text(cityName)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
 
-    var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            Image(systemName: symbol)
-                .font(.body)
-                .foregroundStyle(CompanionHomeStyle.seal)
-                .frame(width: 42, height: 47)
-                .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 10))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(title)
-                    .font(.system(.title3, design: .serif, weight: .semibold))
-                    .foregroundStyle(CompanionHomeStyle.ink)
-                metadata()
-                    .font(.footnote)
-                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                HStack(spacing: 6) {
+                    Text(dateRangeText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    let status = tripStatus
+                    Text(status.label)
+                        .font(.caption2.weight(.medium))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(status.color.opacity(0.15), in: Capsule())
+                        .foregroundStyle(status.color)
+                        .accessibilityHidden(true)
+                }
+
+                Text(String(
+                    format: NSLocalizedString("itinerary.experienceCount", comment: "N experiences"),
+                    itinerary.experienceIds.count
+                ))
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .padding(.top, 1)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Spacer()
         }
-        .padding(.vertical, 12)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text(
+            "\(itinerary.title), \(cityName), \(dateRangeText), \(tripStatus.label)"
+        ))
     }
 }
 
@@ -588,32 +577,27 @@ private struct EmptyItineraryView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: 22) {
                 Button {
                     onPlan(.nearby)
                 } label: {
-                    VStack(alignment: .leading, spacing: 13) {
-                        Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
-                            .font(.title2.weight(.light))
-                            .foregroundStyle(CompanionHomeStyle.seal)
-                            .accessibilityHidden(true)
-                        HStack(alignment: .center, spacing: 14) {
-                            Text(tripText("agent.open", "Plan with Roamorrow"))
-                                .font(.system(.title, design: .serif))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            Image(systemName: "arrow.right")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(CompanionHomeStyle.paper)
-                                .frame(width: 42, height: 42)
-                                .background(CompanionHomeStyle.ink, in: Circle())
-                                .accessibilityHidden(true)
+                    HStack(spacing: 16) {
+                        VStack(alignment: .leading, spacing: 7) {
+                            Label(tripText("agent.open", "Plan with Roamorrow"), systemImage: "sparkles")
+                                .font(.system(.title3, design: .serif, weight: .semibold))
+                            Text(tripText("agent.emptyHint", "Sketch a day out with places from our catalog."))
+                                .font(.subheadline)
+                                .foregroundStyle(CompanionHomeStyle.secondaryInk)
                         }
+                        Spacer(minLength: 0)
+                        Image(systemName: "arrow.right")
+                            .font(.subheadline.weight(.semibold))
+                            .accessibilityHidden(true)
                     }
-                    .padding(21)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(CompanionHomeStyle.outgoing, in: .rect(cornerRadius: 20))
-                    .contentShape(.rect(cornerRadius: 20))
-                    .accessibilityElement(children: .combine)
+                    .padding(16)
+                    .frame(maxWidth: .infinity, minHeight: 96, alignment: .leading)
+                    .background(CompanionHomeStyle.outgoing, in: .rect(cornerRadius: 19))
+                    .contentShape(.rect(cornerRadius: 19))
                 }
                 .buttonStyle(.plain)
                 .disabled(!canPlan)
@@ -621,16 +605,19 @@ private struct EmptyItineraryView: View {
 
                 Button(action: onImport) {
                     Label(tripText("import.action", "Import itinerary"), systemImage: "doc.text")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(CompanionHomeStyle.accent)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                        .padding(.horizontal, 14)
+                        .background(CompanionHomeStyle.incoming, in: RoundedRectangle(cornerRadius: 13))
                 }
                 .buttonStyle(.plain)
                 .disabled(!canPlan)
                 .accessibilityIdentifier("trip.import.empty")
 
-                VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(tripText("agent.scenarios", "Ideas to start with"))
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
                     ForEach(TripAgentScenario.allCases) { scenario in
                         Button {
                             onPlan(scenario)
@@ -651,25 +638,24 @@ private struct EmptyItineraryView: View {
                             Image(uiImage: image)
                                 .resizable()
                                 .scaledToFill()
-                                .frame(width: 72, height: 76)
+                                .frame(width: 54, height: 57)
                                 .clipped()
                                 .clipShape(.rect(cornerRadius: 9))
                                 .accessibilityHidden(true)
                         }
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(tripText("example.open", "Explore a sample itinerary"))
-                                .font(.system(.headline, design: .serif, weight: .semibold))
+                            Text(tripText("example.open", "Explore a sample itinerary")).font(.subheadline.weight(.semibold))
                             Text(tripText("example.route", "Osaka, Kyoto and Kobe"))
-                                .font(.footnote)
+                                .font(.caption)
                                 .foregroundStyle(CompanionHomeStyle.secondaryInk)
                         }
                         Spacer(minLength: 0)
                         Image(systemName: "chevron.right").font(.caption.weight(.semibold)).accessibilityHidden(true)
                     }
-                    .padding(12)
-                    .frame(minHeight: 76)
-                    .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 16))
-                    .contentShape(.rect(cornerRadius: 16))
+                    .padding(10)
+                    .frame(minHeight: 63)
+                    .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 15))
+                    .contentShape(.rect(cornerRadius: 15))
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("trip.example.open")
@@ -682,9 +668,9 @@ private struct EmptyItineraryView: View {
                 .foregroundStyle(CompanionHomeStyle.accent)
             }
             .frame(maxWidth: 580, alignment: .leading)
-            .padding(.horizontal, 22)
-            .padding(.top, 18)
-            .padding(.bottom, 32)
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
             .frame(maxWidth: .infinity)
         }
         .foregroundStyle(CompanionHomeStyle.ink)
@@ -700,7 +686,7 @@ private struct EmptyItineraryView: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(scenario.title).font(.subheadline.weight(.semibold))
-                Text(scenario.subtitle).font(.footnote).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                Text(scenario.subtitle).font(.caption).foregroundStyle(CompanionHomeStyle.secondaryInk)
             }
             Spacer(minLength: 0)
             Image(systemName: "chevron.right")
@@ -708,12 +694,11 @@ private struct EmptyItineraryView: View {
                 .foregroundStyle(CompanionHomeStyle.secondaryInk)
                 .accessibilityHidden(true)
         }
-        .padding(.vertical, 9)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
         .frame(minHeight: 55)
-        .overlay(alignment: .top) {
-            Rectangle().fill(CompanionHomeStyle.line).frame(height: 1)
-        }
-        .contentShape(Rectangle())
+        .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 12))
+        .contentShape(.rect(cornerRadius: 12))
         .accessibilityElement(children: .combine)
     }
 

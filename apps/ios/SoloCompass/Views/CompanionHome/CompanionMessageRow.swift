@@ -8,8 +8,7 @@ struct CompanionMessageRow: View {
     var isActive = true
     var desktop = false
     var replyNotice: String? = nil
-    var canRetry = true
-    var isRetrying = false
+    var showsRetry = true
     let onRetry: () -> Void
     let onSources: () -> Void
     let onPlace: (String) -> Void
@@ -20,7 +19,6 @@ struct CompanionMessageRow: View {
     let onReaction: (Int, String) -> Void
     let onTranscript: (UUID, String?) -> Bool
     @Environment(ExperienceService.self) private var experiences
-    @Environment(UserPreferences.self) private var preferences
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.openURL) private var openURL
     private var isUser: Bool { entry.role == .user }
@@ -33,36 +31,25 @@ struct CompanionMessageRow: View {
               replyContext == nil, entry.placeID == nil else { return response.isEmpty ? [] : [response] }
         return CompanionReplyLayout.parts(response)
     }
-    private var offersRetry: Bool { isUser && (entry.status == .failed || entry.status == .queued) }
-    private var showsMobileRetry: Bool {
-        !desktop && (isRetrying || offersRetry && (entry.status == .failed || canRetry))
-    }
+    private var offersRetry: Bool { showsRetry && isUser && (entry.status == .failed || entry.status == .queued) }
     private var hasSources: Bool { !entry.sourceTitles.isEmpty || !entry.mapPlaceIDs.isEmpty }
 
     var body: some View {
         let parts = self.parts.isEmpty ? [""] : self.parts
         return HStack(alignment: .top, spacing: 8) {
-            if isUser { Spacer(minLength: showsMobileRetry ? 0 : (typeSize.isAccessibilitySize ? 8 : 30)) }
-            if !isUser && !typeSize.isAccessibilitySize {
-                CompanionPortrait(style: preferences.agentIdentity.portrait, size: 24)
-                    .padding(.top, 6)
-            }
-            VStack(alignment: isUser ? .trailing : .leading, spacing: desktop ? 3 : 6) {
+            if isUser { Spacer(minLength: typeSize.isAccessibilitySize ? 8 : 30) }
+            VStack(alignment: desktop && isUser ? .trailing : .leading, spacing: desktop ? 3 : 6) {
                 ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
                     let isLast = index == parts.count - 1
                     let selectedText = actionText(part, isLast: isLast)
-                    HStack(alignment: .center, spacing: 2) {
-                        if isLast && showsMobileRetry { mobileRetry }
-                        CompanionMessageActionsView(entryID: entry.id, partIndex: index, text: selectedText,
-                            previewQuote: isLast ? (entry.quotedMessage?.text ?? replyContext) : nil,
-                            attachmentNames: isLast ? (entry.attachments ?? []).map(\.name) : [],
-                            isOutgoing: isUser, isActive: isActive, desktop: desktop,
-                            showsFailureOutline: isLast && showsMobileRetry && !isRetrying,
-                            reactions: entry.reactions(forPart: index), hasSources: hasSources,
-                            onQuote: { onQuote(quotation(partIndex: index, text: selectedText)) },
-                            onReaction: { onReaction(index, $0) }, onSources: onSources) {
-                            bubbleContent(part: part, index: index, isLast: isLast)
-                        }
+                    CompanionMessageActionsView(entryID: entry.id, partIndex: index, text: selectedText,
+                        previewQuote: isLast ? (entry.quotedMessage?.text ?? replyContext) : nil,
+                        attachmentNames: isLast ? (entry.attachments ?? []).map(\.name) : [],
+                        isOutgoing: isUser, isActive: isActive, desktop: desktop,
+                        reactions: entry.reactions(forPart: index), hasSources: hasSources,
+                        onQuote: { onQuote(quotation(partIndex: index, text: selectedText)) },
+                        onReaction: { onReaction(index, $0) }, onSources: onSources) {
+                        bubbleContent(part: part, index: index, isLast: isLast)
                     }
                 }
                 if desktop && offersRetry { desktopRetry }
@@ -149,9 +136,7 @@ struct CompanionMessageRow: View {
             if let experience = experiences.getExperience(id: id) {
                 Button { onPlace(id) } label: {
                     HStack(spacing: 10) {
-                        Image(systemName: "mappin.and.ellipse")
-                            .foregroundStyle(CompanionHomeStyle.seal)
-                            .accessibilityHidden(true)
+                        Image(systemName: "mappin.and.ellipse").accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(experience.shortName).font(.body.weight(.medium))
                             Text(companionText("companion.map.showResult", "在地图上看"))
@@ -173,36 +158,18 @@ struct CompanionMessageRow: View {
                 Label(companionText("companion.sources.open", "查看依据"), systemImage: "text.quote")
                     .font(.footnote).frame(minHeight: 44).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(CompanionHomeStyle.accent)
+            .buttonStyle(.plain).foregroundStyle(CompanionHomeStyle.secondaryInk)
             .accessibilityIdentifier("companion.sources.\(entry.id)")
             .companionMessageControl()
         }
-    }
-
-    private var mobileRetry: some View {
-        let tint = isRetrying ? CompanionHomeStyle.secondaryInk : CompanionHomeStyle.messageFailure
-        return Button(action: onRetry) {
-            Group {
-                if isRetrying {
-                    ProgressView().controlSize(.mini).tint(tint)
-                } else {
-                    Image(systemName: "arrow.clockwise").font(.system(size: 14, weight: .semibold))
-                }
+        if !desktop && offersRetry {
+            Button(action: onRetry) {
+                Label(companionText("companion.im.retry", "尚未完成 · 重试"), systemImage: "arrow.clockwise")
+                    .font(.subheadline.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle())
             }
-            .foregroundStyle(tint)
-            .frame(width: 28, height: 28)
-            .background(tint.opacity(0.08), in: Circle())
-            .overlay { Circle().strokeBorder(tint.opacity(0.26)) }
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain).accessibilityIdentifier("companion.retry.\(entry.id)")
+            .companionMessageControl()
         }
-        .buttonStyle(CompanionRetryPressStyle())
-        .disabled(!isActive || !canRetry)
-        .opacity(canRetry || isRetrying ? 1 : 0.5)
-        .accessibilityLabel(isRetrying ? companionText("companion.im.retryingMessage", "正在重试")
-                            : companionText("companion.im.retryMessage", "重试这条消息"))
-        .accessibilityIdentifier("companion.retry.\(entry.id)")
     }
 
     private var desktopRetry: some View {
@@ -217,7 +184,7 @@ struct CompanionMessageRow: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(!isActive || !canRetry)
+        .disabled(!isActive)
         .help(replyNotice ?? status)
         .accessibilityLabel(status)
         .accessibilityValue(replyNotice ?? "")
@@ -237,7 +204,7 @@ struct CompanionMessageRow: View {
     private func quoteBlock(_ text: String) -> some View {
         Text(text).font(.subheadline).lineLimit(3).foregroundStyle(CompanionHomeStyle.secondaryInk)
             .padding(.leading, 10).padding(.vertical, 4)
-            .overlay(alignment: .leading) { CompanionHomeStyle.seal.frame(width: 2) }
+            .overlay(alignment: .leading) { CompanionHomeStyle.accent.opacity(0.5).frame(width: 2) }
             .accessibilityLabel(companionText("companion.im.quoted", "引用") + "：" + text)
     }
     private var bodyIdentifier: String {
@@ -245,16 +212,6 @@ struct CompanionMessageRow: View {
     }
     private func formatted(_ response: String) -> some View {
         CompanionFormattedMessageText(response: response, isUser: isUser).equatable()
-    }
-}
-
-private struct CompanionRetryPressStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.94 : 1)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
     }
 }
 

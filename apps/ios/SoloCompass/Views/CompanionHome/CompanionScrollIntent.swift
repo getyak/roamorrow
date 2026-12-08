@@ -3,26 +3,6 @@ import Foundation
 import Observation
 
 /// Native visibility is a bounded geometric observation, not a reading intent.
-struct CompanionScrollWindow: Equatable {
-    let size: CGSize
-    let visibleRect: CGRect
-    let contentHeight: CGFloat
-
-    func offsetKeepingBottom(from previous: Self, allowClampingToTop: Bool = true) -> CGFloat? {
-        guard size.width == previous.size.width,
-              size.width > 0, size.height > 0, previous.size.height > 0,
-              !visibleRect.isEmpty, !previous.visibleRect.isEmpty else { return nil }
-        let proposedY = previous.visibleRect.maxY - visibleRect.height
-        // A transient expansion can extend above the start of the transcript.
-        // Wait for a usable viewport before positioning the lazy rows.
-        guard allowClampingToTop || proposedY >= 0 else { return nil }
-        let bottom = max(0, contentHeight - visibleRect.height)
-        let y = min(max(0, proposedY), bottom)
-        guard y.isFinite, abs(y - visibleRect.minY) >= 1 else { return nil }
-        return y
-    }
-}
-
 enum CompanionScrollVisibility {
     static func isNearLatest(contentHeight: CGFloat, visibleRect: CGRect) -> Bool {
         guard contentHeight.isFinite, contentHeight > 0,
@@ -44,8 +24,6 @@ struct CompanionScrollIntent: Equatable {
         var target: String? = "stream-bottom"
         var animated = false
         var kind: ScrollRequestKind = .following
-        var verticalOffset: CGFloat?
-        var hasDestination: Bool { target != nil || verticalOffset != nil }
 
         static func initial(reading: CompanionConversationReadingState) -> Self {
             guard !reading.followsLatest else { return Self() }
@@ -62,16 +40,14 @@ struct CompanionScrollIntent: Equatable {
         mutating func consume(revision: Int) {
             guard self.revision == revision else { return }
             target = nil
-            verticalOffset = nil
         }
 
         mutating func cancelForInteraction() {
             // A deferred automatic request must not revive after the gesture
             // finishes and following becomes eligible again.
-            guard kind != .explicit, hasDestination else { return }
+            guard kind != .explicit, target != nil else { return }
             revision += 1
             target = nil
-            verticalOffset = nil
         }
     }
     private(set) var followsLatest: Bool
@@ -111,11 +87,6 @@ struct CompanionScrollIntent: Equatable {
         hasUnread = false
     }
 
-    mutating func revealHistory() {
-        followsLatest = false
-        nearLatest = false
-    }
-
     /// Keyboard/layout-driven binding updates are observations, not a new
     /// reading intention. Only native user scrolling may move a history anchor.
     func anchorForSaving(visible: String?, saved: String?) -> String? {
@@ -132,7 +103,7 @@ struct CompanionScrollIntent: Equatable {
     }
 
     func permitsScroll(_ request: ScrollRequest, current: ScrollRequest) -> Bool {
-        current.hasDestination && request.revision == current.revision && request.hasDestination && permitsScroll(request.kind)
+        current.target != nil && request.revision == current.revision && request.target != nil && permitsScroll(request.kind)
     }
 
     func keyboardRestorationTarget(reading: CompanionConversationReadingState, nativeSizing: Bool = false) -> String? {
@@ -171,9 +142,6 @@ final class CompanionScrollState {
     private(set) var pinsLatestDuringLayout: Bool
     private(set) var viewport = CGRect.zero
     @ObservationIgnored private var nativeViewportSize = CGSize.zero
-    @ObservationIgnored private var nativeWindow: CompanionScrollWindow?
-    @ObservationIgnored private var keyboardReadingWindow: CompanionScrollWindow?
-    @ObservationIgnored private var keyboardResizeCompletion: Task<Void, Never>?
 
     init(reading: CompanionConversationReadingState) {
         let intent = CompanionScrollIntent(reading: reading)
@@ -185,7 +153,6 @@ final class CompanionScrollState {
 
     func restore(reading: CompanionConversationReadingState) {
         intent = CompanionScrollIntent(reading: reading)
-        cancelKeyboardResize()
         if let target = reading.anchorID { request.enqueue(target: target, kind: .restoration) }
         publishPresentation()
     }
@@ -193,40 +160,23 @@ final class CompanionScrollState {
     func setInteraction(_ active: Bool) {
         guard intent.isInteracting != active else { return }
         intent.interactionChanged(active: active)
-        if active {
-            cancelKeyboardResize()
-            request.cancelForInteraction()
-        }
+        if active { request.cancelForInteraction() }
         publishPresentation()
     }
 
     func setNearLatest(_ near: Bool) {
-        // A briefly enlarged viewport can expose the latest row during keyboard layout.
-        // Keep the history control in place while restoring the original reading edge.
-        guard keyboardReadingWindow == nil, near != intent.nearLatest else { return }
+        guard near != intent.nearLatest else { return }
         intent.visibilityChanged(nearLatest: near)
         publishPresentation()
     }
 
     func contentArrived(isUserAction: Bool) -> Bool {
-        if isUserAction { cancelKeyboardResize() }
         let follow = intent.contentArrived(isUserAction: isUserAction)
         publishPresentation()
         return follow
     }
 
-    func revealLatest() {
-        cancelKeyboardResize()
-        intent.revealLatest()
-        publishPresentation()
-    }
-
-    func revealEarlierEntry(_ id: String) {
-        cancelKeyboardResize()
-        intent.revealHistory()
-        request.enqueue(target: id, animated: true, kind: .explicit)
-        publishPresentation()
-    }
+    func revealLatest() { intent.revealLatest(); publishPresentation() }
 
     func enqueue(target: String? = "stream-bottom", animated: Bool = false,
                  kind: CompanionScrollIntent.ScrollRequestKind) {
@@ -234,7 +184,7 @@ final class CompanionScrollState {
     }
 
     func consume(revision: Int) {
-        guard request.revision == revision, request.hasDestination else { return }
+        guard request.revision == revision, request.target != nil else { return }
         request.consume(revision: revision)
     }
 
@@ -251,7 +201,7 @@ final class CompanionScrollState {
     }
 
     /// Native scroll bounds can shrink while the surrounding SwiftUI frame
-    /// stays unchanged. Size changes are layout events, never reading intent.
+    /// stays unchanged. Repair the position only if native layout lost the tail.
     func updateNativeViewport(_ size: CGSize, isActive: Bool = true) {
         guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else {
             nativeViewportSize = .zero
@@ -260,56 +210,15 @@ final class CompanionScrollState {
         let previous = nativeViewportSize
         nativeViewportSize = size
         guard previous.width > 0, previous.height > 0, previous != size, isActive,
-              intent.followsLatest, !intent.isInteracting else { return }
+              intent.followsLatest, !intent.isInteracting, !intent.nearLatest else { return }
         request.enqueue(kind: .following)
     }
 
-    func beginKeyboardResize() {
-        guard !intent.followsLatest, !intent.isInteracting, keyboardReadingWindow == nil else { return }
-        keyboardReadingWindow = nativeWindow
-    }
-
-    func observeNativeWindow(from previous: CompanionScrollWindow, to current: CompanionScrollWindow) {
-        nativeWindow = current
-        guard previous.size != current.size, let baseline = keyboardReadingWindow else { return }
-        if keyboardResizeCompletion != nil { scheduleKeyboardResizeCompletion() }
-        preserveHistoryBottom(from: baseline, to: current, allowClampingToTop: false)
-    }
-
-    func scheduleKeyboardResizeCompletion() {
-        guard keyboardReadingWindow != nil else { return }
-        keyboardResizeCompletion?.cancel()
-        // Keyboard notifications can precede the final SwiftUI layout.
-        // Retain the original reading edge until the viewport settles.
-        keyboardResizeCompletion = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(220)) } catch { return }
-            self?.finishKeyboardResize()
-        }
-    }
-
-    func finishKeyboardResize() {
-        guard let baseline = keyboardReadingWindow, let nativeWindow else { return }
-        cancelKeyboardResize()
-        preserveHistoryBottom(from: baseline, to: nativeWindow)
-    }
-
-    func cancelKeyboardResize() {
-        keyboardResizeCompletion?.cancel()
-        keyboardResizeCompletion = nil
-        keyboardReadingWindow = nil
-    }
-
-    func preserveHistoryBottom(from previous: CompanionScrollWindow, to current: CompanionScrollWindow,
-                               allowClampingToTop: Bool = true) {
-        guard !intent.followsLatest, !intent.isInteracting,
-              !(request.hasDestination && request.kind == .explicit),
-              let y = current.offsetKeepingBottom(from: previous, allowClampingToTop: allowClampingToTop) else { return }
-        if request.verticalOffset == y { return }
-        request = .init(revision: request.revision + 1, target: nil, kind: .restoration, verticalOffset: y)
-    }
-
     private func publishPresentation() {
+        // Let the explicit jump position history before the size-change anchor
+        // can move a distant lazy layout. Once pinned, keep it through resizing.
         let pinsLatest = intent.followsLatest && !intent.isInteracting
+            && (pinsLatestDuringLayout || intent.nearLatest)
         if pinsLatest != pinsLatestDuringLayout { pinsLatestDuringLayout = pinsLatest }
         let updated = Presentation(intent)
         if updated != presentation { presentation = updated }

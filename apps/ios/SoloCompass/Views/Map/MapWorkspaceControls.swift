@@ -18,8 +18,8 @@ struct MapWorkspaceControls<Context: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 6) {
-                    context.companionMapPaper(in: Capsule())
-                    modeSelector.padding(2).companionMapPaper(in: Capsule())
+                    context.companionGlass(in: Capsule())
+                    modeSelector.padding(2).companionGlass(in: Capsule())
                 }
             } else {
                 HStack(spacing: 2) {
@@ -29,10 +29,10 @@ struct MapWorkspaceControls<Context: View>: View {
                         .layoutPriority(1)
                 }
                 .padding(2)
-                .companionMapPaper(in: Capsule())
+                .companionGlass(in: Capsule())
             }
 
-            savedControls
+            HStack(spacing: 8) { savedControls }
 
             if let sourceLabel, let onReturnToConversation {
                 Button(action: onReturnToConversation) {
@@ -48,7 +48,7 @@ struct MapWorkspaceControls<Context: View>: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .companionMapPaper(in: Capsule())
+                .companionGlass(in: Capsule())
                 .accessibilityLabel(sourceLabel + ", " + localized("map.workspace.source.return"))
                 .accessibilityIdentifier("map.workspace.source.return")
             }
@@ -77,19 +77,17 @@ struct MapWorkspaceControls<Context: View>: View {
 
     @ViewBuilder private var savedControls: some View {
         if viewModel.mapBrowseMode == .saved {
-            HStack(spacing: 8) {
-                savedScopeMenu
-                if let onOpenSavedList {
-                    Button(action: onOpenSavedList) {
-                        Image(systemName: "list.bullet")
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .companionGlass(in: Circle())
-                    .accessibilityLabel(localized("map.workspace.saved.list"))
-                    .accessibilityIdentifier("map.workspace.saved.list")
+            savedScopeMenu
+            if let onOpenSavedList {
+                Button(action: onOpenSavedList) {
+                    Image(systemName: "list.bullet")
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .companionGlass(in: Circle())
+                .accessibilityLabel(localized("map.workspace.saved.list"))
+                .accessibilityIdentifier("map.workspace.saved.list")
             }
         }
     }
@@ -104,7 +102,7 @@ struct MapWorkspaceControls<Context: View>: View {
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .companionMapPaper(in: Capsule())
+            .companionGlass(in: Capsule())
             .accessibilityIdentifier("map.workspace.askSelected")
         }
     }
@@ -131,8 +129,7 @@ struct MapWorkspaceControls<Context: View>: View {
             .font(.subheadline.weight(selected ? .semibold : .regular))
             .padding(.horizontal, typeSize.isAccessibilitySize ? 9 : 8)
             .frame(minWidth: 44, minHeight: 36)
-            .foregroundStyle(selected ? CompanionHomeStyle.paper : CompanionHomeStyle.ink)
-            .background(selected ? CompanionHomeStyle.accent : .clear, in: Capsule())
+            .background(selected ? CompanionHomeStyle.accent.opacity(0.14) : .clear, in: Capsule())
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
@@ -162,7 +159,7 @@ struct MapWorkspaceControls<Context: View>: View {
                 .frame(minHeight: 44)
                 .contentShape(Capsule())
         }
-        .companionMapPaper(in: Capsule())
+        .companionGlass(in: Capsule())
         .accessibilityIdentifier("map.workspace.saved.scope")
     }
 

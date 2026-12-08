@@ -13,7 +13,6 @@ struct CompanionMessageActionsView<Content: View>: View {
     let isOutgoing: Bool
     let isActive: Bool
     var desktop = false
-    var showsFailureOutline = false
     let reactions: [String]
     let hasSources: Bool
     let onQuote: () -> Void
@@ -102,32 +101,13 @@ struct CompanionMessageActionsView<Content: View>: View {
         .contentShape(Rectangle())
     }
 
-    private var messageShape: UnevenRoundedRectangle {
-        UnevenRoundedRectangle(
-            topLeadingRadius: isOutgoing ? 16 : 6,
-            bottomLeadingRadius: 16,
-            bottomTrailingRadius: 16,
-            topTrailingRadius: isOutgoing ? 6 : 16
-        )
-    }
-
-    private var messagePaper: Color {
-        isOutgoing ? CompanionHomeStyle.outgoing : CompanionHomeStyle.desktopComposerSurface
-    }
-
-    private var messageBorder: some View {
-        messageShape.strokeBorder(showsFailureOutline ? CompanionHomeStyle.messageFailure : CompanionHomeStyle.line,
-                                  lineWidth: showsFailureOutline ? 1.25 : 1)
-            .allowsHitTesting(false)
-    }
-
     private var surface: some View {
-        content()
+        let shape = RoundedRectangle(cornerRadius: desktop ? 16 : 21, style: .continuous)
+        return content()
             .padding(.horizontal, 14).padding(.vertical, desktop ? 8 : 11)
             .frame(minHeight: desktop ? 36 : 44)
-            .background(messagePaper, in: messageShape)
-            .overlay { messageBorder }
-            .contentShape(.contextMenuPreview, messageShape)
+            .background(isOutgoing ? CompanionHomeStyle.outgoing : CompanionHomeStyle.incoming, in: shape)
+            .contentShape(.contextMenuPreview, shape)
             .overlayPreferenceValue(CompanionMessageControlBounds.self) { anchors in
                 GeometryReader { proxy in
                     CompanionQuoteSwipeSurface(isActive: isActive, exclusions: anchors.map { proxy[$0] },
@@ -177,7 +157,7 @@ struct CompanionMessageActionsView<Content: View>: View {
                 Text(previewQuote).font(.subheadline).lineLimit(3)
                     .foregroundStyle(CompanionHomeStyle.secondaryInk)
                     .padding(.leading, 10)
-                    .overlay(alignment: .leading) { CompanionHomeStyle.seal.frame(width: 2) }
+                    .overlay(alignment: .leading) { CompanionHomeStyle.accent.opacity(0.5).frame(width: 2) }
             }
             ForEach(Array(attachmentNames.enumerated()), id: \.offset) { _, name in
                 Label(name, systemImage: "paperclip").font(.subheadline)
@@ -187,8 +167,8 @@ struct CompanionMessageActionsView<Content: View>: View {
         .padding(.horizontal, 14).padding(.vertical, 11)
         .frame(maxWidth: 320, alignment: .leading)
         .foregroundStyle(CompanionHomeStyle.ink)
-        .background(messagePaper, in: messageShape)
-        .overlay { messageBorder }
+        .background(isOutgoing ? CompanionHomeStyle.outgoing : CompanionHomeStyle.incoming,
+                    in: RoundedRectangle(cornerRadius: 21, style: .continuous))
         .accessibilityIdentifier("companion.preview.\(identity)")
     }
 

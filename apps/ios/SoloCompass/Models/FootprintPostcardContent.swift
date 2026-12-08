@@ -27,24 +27,6 @@ struct FootprintPostcardPrivacy: Equatable {
         places.map { FootprintPostcardExclusion($0.coordinate) }
     }
 
-    /// An episode with an unknown or protected geometry is excluded from
-    /// recommendation evidence. Check each complete edge as well as point visits.
-    func allowsActivityEvidence(id: UUID?, coordinates: [CLLocationCoordinate2D]) -> Bool {
-        guard !coordinates.isEmpty,
-              coordinates.allSatisfy({ CLLocationCoordinate2DIsValid($0) }),
-              id.map({ !protects($0) }) ?? true else { return false }
-        let protectedAreas = exclusions
-        guard !protectedAreas.isEmpty else { return true }
-        let points = coordinates.map(MKMapPoint.init)
-        if points.count == 1 {
-            let point = points[0]
-            return !protectedAreas.contains { $0.touches(point, point) }
-        }
-        return !zip(points, points.dropFirst()).contains { previous, next in
-            protectedAreas.contains { $0.touches(previous, next) }
-        }
-    }
-
     func shareableEntries(_ entries: [FootprintEntry]) -> [FootprintEntry] {
         let protectedIDs = Set(places.map(\.id))
         let exclusions = self.exclusions + entries.compactMap { entry in
@@ -69,7 +51,14 @@ struct FootprintPostcardContent {
     var illustratedLegs: [FootprintReplay.Trail] {
         // Classify only after clipping, so hidden samples cannot affect a
         // shared leg's visual treatment or reveal a private activity correction.
-        routeRuns.flatMap { FootprintReplay.Trail.activityTrails($0, corrections: [:]) }
+        routeRuns.flatMap { run in
+            let visibleSamples = run.map { sample in
+                var sample = sample
+                sample.journeyActivity = nil
+                return sample
+            }
+            return FootprintReplay.Trail.activityTrails(visibleSamples, corrections: [:])
+        }
     }
 
     init(day: FootprintMapDay, stopIDs: Set<UUID>, includesRoute: Bool, privacy: FootprintPostcardPrivacy?) {

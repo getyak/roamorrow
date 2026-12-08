@@ -12,39 +12,27 @@ struct MeProfileHeader: View {
 
     var body: some View {
         let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: 18))
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 18))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 20))
         layout {
-            Group {
-                if preferences.companionAvatarEmoji == "🧭" {
-                    Image(systemName: "safari")
-                        .foregroundStyle(CompanionHomeStyle.ink)
-                } else {
-                    Text(preferences.companionAvatarEmoji)
-                }
-            }
-                .font(.system(size: 34))
-                .frame(width: 70, height: 70)
-                .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 20))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 20)
-                        .strokeBorder(CompanionHomeStyle.seal.opacity(0.25), lineWidth: 1)
-                }
+            Text(preferences.companionAvatarEmoji)
+                .font(.system(size: 42))
+                .frame(width: 80, height: 80)
+                .background(CompanionHomeStyle.outgoing, in: RoundedRectangle(cornerRadius: 27, style: .continuous))
                 .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text(name)
-                    .font(.system(.largeTitle, design: .serif))
+                    .font(.title2.weight(.semibold)).tracking(-0.4)
                     .foregroundStyle(CompanionHomeStyle.ink)
-                    .accessibilityAddTraits(.isHeader)
-                Label(NSLocalizedString("me.profile.edit", comment: "Edit profile"), systemImage: "pencil")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(CompanionHomeStyle.accent)
-            }
-            .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 3).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 6) {
+                    Text(NSLocalizedString("me.profile.edit", comment: "Edit profile"))
+                    Image(systemName: "arrow.up.right").font(.caption.weight(.medium))
+                }
+                .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
+            }.frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: 88, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
