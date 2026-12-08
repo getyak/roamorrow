@@ -245,7 +245,7 @@ func testCoordinationJourney(t *testing.T, store *PostgresStore, scenario string
 		}
 		req := httptest.NewRequestWithContext(requestContext, method, path, strings.NewReader(string(input)))
 		rec := httptest.NewRecorder()
-		handler.ServeOwner(rec, req, owner)
+		serveOwner(handler, rec, req, owner)
 		if rec.Code != code {
 			t.Fatalf("%s %s: got %d, want %d, %s", method, path, rec.Code, code, rec.Body.String())
 		}
@@ -324,7 +324,7 @@ func testCoordinationJourney(t *testing.T, store *PostgresStore, scenario string
 			// Projecting a revoked request reads persisted statuses only.
 			req := httptest.NewRequest("DELETE", path, nil)
 			response := httptest.NewRecorder()
-			handler.ServeOwner(response, req, b)
+			serveOwner(handler, response, req, b)
 			if response.Code != 200 {
 				t.Errorf("revoke during first calendar read returned %d", response.Code)
 			}

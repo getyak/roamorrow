@@ -338,8 +338,8 @@ final class FootprintDisk {
     private var transient: sqlite3_destructor_type { unsafeBitCast(-1, to: sqlite3_destructor_type.self) }
 
     @discardableResult
-    func save(_ entry: FootprintEntry) throws -> Bool {
-        let written = try write(entry, pending: true)
+    func save(_ entry: FootprintEntry, pending: Bool = true) throws -> Bool {
+        let written = try write(entry, pending: pending)
         if written, entry.kind == .photo {
             let query = try prepare("DELETE FROM remote_entries WHERE id=?")
             defer { sqlite3_finalize(query) }
@@ -388,9 +388,9 @@ final class FootprintDisk {
         }
     }
 
-    func savePhotos(_ entries: [FootprintEntry]) throws {
+    func savePhotos(_ entries: [FootprintEntry], pending: Bool = true) throws {
         try transaction {
-            for entry in entries { try save(entry) }
+            for entry in entries { try save(entry, pending: pending) }
         }
     }
 
@@ -1175,6 +1175,7 @@ final class FootprintRecorder: NSObject {
     var lastSyncedAt: Date? { lastSync }
     var syncIndicator: FootprintSyncIndicator? {
         guard hasAccount, accountID == boundOwner else { return nil }
+        if Secrets.usesLocalOnlyRuntime { return .paused }
         if needsLogin { return .needsLogin }
         if !canReadCloud { return .paused }
         if !NetworkMonitor.shared.isConnected { return .waitingForNetwork }
@@ -1366,14 +1367,14 @@ final class FootprintRecorder: NSObject {
     private func loadCloudPreference() {
         let defaults = UserDefaults.standard
         let preference = defaults.object(forKey: pref + ".cloud") as? Bool
-        cloudEnabled = hasAccount && preference == true
+        cloudEnabled = !Secrets.usesLocalOnlyRuntime && hasAccount && preference == true
         let readPreference = defaults.object(forKey: pref + ".cloudRead") as? Bool
-        automaticallyReadsCloud = hasAccount && !cloudEnabled && ProcessInfo.processInfo.isMac
+        automaticallyReadsCloud = !Secrets.usesLocalOnlyRuntime && hasAccount && !cloudEnabled && ProcessInfo.processInfo.isMac
             && (readPreference ?? (preference == nil))
     }
 
     func setCloudReading(_ enabled: Bool) {
-        guard isAccountReady, !cloudEnabled, ProcessInfo.processInfo.isMac else { return }
+        guard !Secrets.usesLocalOnlyRuntime, isAccountReady, !cloudEnabled, ProcessInfo.processInfo.isMac else { return }
         UserDefaults.standard.set(enabled, forKey: pref + ".cloudRead")
         loadCloudPreference()
         if enabled {
@@ -1391,7 +1392,7 @@ final class FootprintRecorder: NSObject {
     }
 
     func setCloud(_ enabled: Bool) {
-        guard accountID == boundOwner, !scope.isEmpty else { return }
+        guard !Secrets.usesLocalOnlyRuntime, accountID == boundOwner, !scope.isEmpty else { return }
         cloudEnabled = enabled && hasAccount
         automaticallyReadsCloud = false
         UserDefaults.standard.set(cloudEnabled, forKey: pref + ".cloud")
@@ -1704,7 +1705,7 @@ final class FootprintRecorder: NSObject {
         }
 
         let cutoff: Int64
-        if signedIn {
+        if signedIn && !Secrets.usesLocalOnlyRuntime {
             struct Receipt: Decodable { let routes_cleared_through_ms: Int64 }
             let body = try JSONEncoder().encode(["through_ms": requested])
             let data = try await request("routes", method: "DELETE", body: body)
@@ -1991,7 +1992,7 @@ final class FootprintRecorder: NSObject {
     private func save(_ entry: FootprintEntry) -> Bool {
         guard let disk else { return false }
         do {
-            guard try disk.save(entry) else { return false }
+            guard try disk.save(entry, pending: !Secrets.usesLocalOnlyRuntime) else { return false }
             if entry.kind == .visit, postcardPrivacySnapshot?.protects(entry.id) == true {
                 postcardPrivacySnapshot = try? disk.postcardPrivacy()
             }
@@ -2203,7 +2204,7 @@ final class FootprintRecorder: NSObject {
         let entries = canRemoveMissing ? batch : batch.filter { $0.deleted != true }
         guard !entries.isEmpty else { return true }
         do {
-            try disk.savePhotos(entries)
+            try disk.savePhotos(entries, pending: !Secrets.usesLocalOnlyRuntime)
             photoAccessRevision &+= 1
             revision += 1
             if !hasAccount, !hasUnownedPendingFootprints, try disk.metadata("guest_owner") == nil {

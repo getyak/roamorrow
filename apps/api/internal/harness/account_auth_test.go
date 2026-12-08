@@ -28,7 +28,7 @@ func testAccountUUID() string {
 }
 
 func TestFirstPartyAuthDoesNotFallBack(t *testing.T) {
-	server := NewServer(Config{FirstPartyAuth: true, SupabaseURL: "https://example.test", SupabaseAnonKey: "example"}, nil)
+	server := NewServer(Config{FirstPartyAuth: true, SupabaseURL: "https://example.test", SupabaseAnonKey: "example"}, nil, nil)
 	if server.verifier != nil || server.cfg.Capabilities(false).EmailAuth {
 		t.Fatal("missing first-party database exposed a hosted account fallback")
 	}
@@ -60,7 +60,7 @@ func TestFirstPartyAuthProxyAdmission(t *testing.T) {
 		{"ambiguous headers fall back to the peer", "127.0.0.1:4437", [2][]string{{"192.0.2.11, 198.51.100.15"}, {"192.0.2.12", "198.51.100.16"}}, http.StatusTooManyRequests},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			server := NewServer(cfg, nil)
+			server := NewServer(cfg, nil, nil)
 			server.footprintLoginLimiter = NewLimiter(1, 2, 8)
 			router := gin.New()
 			router.POST("/auth/v1/token", server.limitAccountAuth, func(c *gin.Context) {
@@ -113,7 +113,7 @@ func TestFirstPartyAuthLive(t *testing.T) {
 		_, _ = db.Exec(`DELETE FROM harness.accounts WHERE id=$1`, accountID)
 	})
 
-	server := NewServer(Config{FirstPartyAuth: true, AppleClientID: "com.example.app", FootprintOAuthOrigin: "https://accounts.example.test"}, NewPostgresStore(db))
+	server := NewServer(Config{FirstPartyAuth: true, AppleClientID: "com.example.app", FootprintOAuthOrigin: "https://accounts.example.test"}, NewPostgresStore(db), db)
 	now := time.Now()
 	server.now = func() time.Time { return now }
 	key, err := rsa.GenerateKey(rand.Reader, 2048)

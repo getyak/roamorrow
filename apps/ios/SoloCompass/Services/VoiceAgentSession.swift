@@ -33,12 +33,12 @@ public final class VoiceAgentSession {
     /// Maximum `tool_calls` we will execute from a single assistant
     /// turn. DeepSeek can return more; we reject the surplus to keep
     /// runtime bounded.
-    public static let toolCallsMaxPerTurn = 5
+    public static let toolCallsMaxPerTurn = AgentTurnToolPolicy.maximumUniqueCalls
 
     /// Maximum `thinking ↔ toolExecuting` recursion within one user
     /// turn. After this many loops the agent must produce plain
     /// content or the turn aborts.
-    public static let recursionDepthMax = 3
+    public static let recursionDepthMax = AgentTurnToolPolicy.maximumModelRounds
 
     /// Wall-clock ceiling per user turn (transcribe + thinks + tools).
     public static let turnTimeoutSeconds: TimeInterval = 30

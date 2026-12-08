@@ -69,19 +69,37 @@ final class CompanionRouteSession {
     @discardableResult
     func start(experience: Experience, cityCode: String) async -> Bool {
         guard !isUpdating else { return false }
-        isUpdating = true
-        defer { isUpdating = false }
-        reload()
-        if let active {
-            if active.placeID == experience.id { reveal(); return true }
-            errorMessage = companionText("companion.route.finishFirst", "先结束当前路线，再开始新的路线。")
-            return false
-        }
         places[experience.id] = experience
         let route = Route(id: RouteId(rawValue: "companion-walk-" + experience.id),
                           title: experience.shortName, summary: experience.oneLiner,
                           experienceIds: [experience.id], cityCode: cityCode, region: "",
                           estimatedDuration: 0, distanceMeters: 0, pace: .relaxed, source: .userCreated)
+        return await start(route: route, resumingPlaceID: experience.id)
+    }
+
+    @discardableResult
+    func start(route: Route) async -> Bool {
+        await start(route: route, resumingPlaceID: nil)
+    }
+
+    private func start(route: Route, resumingPlaceID: String?) async -> Bool {
+        guard !isUpdating else { return false }
+        guard !route.experienceIds.isEmpty else {
+            errorMessage = companionText("companion.route.empty", "这条路线还没有停靠点。")
+            return false
+        }
+        isUpdating = true
+        defer { isUpdating = false }
+        reload()
+        if let active {
+            if active.routeID == route.id.rawValue || active.placeID == resumingPlaceID {
+                errorMessage = nil
+                reveal()
+                return true
+            }
+            errorMessage = companionText("companion.route.finishFirst", "先结束当前路线，再开始新的路线。")
+            return false
+        }
         do {
             try store.persistCompanionProgress(route: route, index: 0, completed: [], commit: commit)
             errorMessage = nil

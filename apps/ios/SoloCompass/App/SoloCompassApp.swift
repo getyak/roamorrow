@@ -31,23 +31,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         Task { @MainActor in PushTokenService.shared.handleRegistrationFailure(error) }
     }
 
-    // US-023: a friend-request push delivered while the app is running (or woken
-    // in the background). Route its payload to a deep link so the UI can present
-    // the inbox. The completion handler is called once routing is dispatched.
-    func application(
-        _ application: UIApplication,
-        didReceiveRemoteNotification userInfo: [AnyHashable: Any],
-        fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
-    ) {
-        Task { @MainActor in
-            if userInfo["type"] as? String == "daily_travel_brief" {
-                completionHandler(.noData)
-                return
-            }
-            NotificationService.shared.handleRemotePayload(userInfo)
-            completionHandler(.newData)
-        }
-    }
+
 }
 
 /// US-023: bridges UNUserNotificationCenter tap/foreground callbacks to the
@@ -56,32 +40,21 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationDelegate()
 
-    @MainActor
-    static func routeDailyBriefTap(action: String, payload: [AnyHashable: Any]) -> Bool {
-        guard payload["type"] as? String == "daily_travel_brief" else { return false }
-        if action == UNNotificationDefaultActionIdentifier {
-            NotificationService.shared.handleRemotePayload(payload)
-        }
-        return true
-    }
-
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let userInfo = response.notification.request.content.userInfo
+        let request = response.notification.request
+        let userInfo = request.content.userInfo
+        let identifier = request.identifier
+        let isCalendarTrigger = request.trigger is UNCalendarNotificationTrigger
         let actionId = response.actionIdentifier
         Task { @MainActor in
-            // US-026: a quick-action tap ("我已出发 / 查看路线 / 接受 / 查看申请")
-            // routes through handleActionResponse; a plain banner tap
-            // (UNNotificationDefaultActionIdentifier) keeps the prior behavior.
-            if !Self.routeDailyBriefTap(action: actionId, payload: userInfo) {
-                if actionId == UNNotificationDefaultActionIdentifier || actionId == UNNotificationDismissActionIdentifier {
-                    NotificationService.shared.handleRemotePayload(userInfo)
-                } else {
-                    NotificationService.shared.handleActionResponse(actionIdentifier: actionId, userInfo: userInfo)
-                }
+            let notifications = NotificationService.shared
+            if !notifications.routeCompanionReminderTap(action: actionId, identifier: identifier,
+                isCalendarTrigger: isCalendarTrigger, identityGeneration: EmailAccountService.shared.identityGeneration) {
+                notifications.handleActionResponse(actionIdentifier: actionId, userInfo: userInfo)
             }
             completionHandler()
         }
@@ -132,6 +105,7 @@ struct SoloCompassApp: App {
     @State private var locationService = LocationService.shared
     @State private var experienceService = ExperienceService()
     @State private var routeStore = RouteStore()
+    @State private var didPrepareRoutes = false
     // Traveler co-build layer (notes + corrections). Shares the global SwiftData
     // container; the detail page reads it via @Environment.
     @State private var travelerNoteStore = TravelerNoteStore()
@@ -170,9 +144,7 @@ struct SoloCompassApp: App {
 
     @State private var firstLaunchCover: FirstLaunchCover? = {
         #if DEBUG
-        // Goal-audit entry point: `-forceOnboarding` pops the onboarding
-        // cover on cold-launch regardless of `hasCompletedOnboarding` so
-        // vibe / city steps can be screenshotted with `-onboardingStep <n>`.
+        // Reopen the account setup for debug launch audits.
         if ProcessInfo.processInfo.arguments.contains("-forceOnboarding") {
             return .onboarding
         }
@@ -193,8 +165,12 @@ struct SoloCompassApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if TermsConsentSheet.hasAccepted { CompanionHomeView(surface: $companionSurface) }
-                else { CompanionHomeStyle.paper.ignoresSafeArea() }
+                if TermsConsentSheet.hasAccepted {
+                    CompanionHomeView(surface: $companionSurface, navigationReady: firstLaunchCover == nil &&
+                        preferences.hasCompletedOnboarding && didPrepareRoutes)
+                } else {
+                    CompanionHomeStyle.paper.ignoresSafeArea()
+                }
             }
                 .id(memoryAccount.identityGeneration)
                 .modifier(FootprintSession(ready: firstLaunchCover == nil && TermsConsentSheet.hasAccepted && preferences.hasCompletedOnboarding))
@@ -213,10 +189,7 @@ struct SoloCompassApp: App {
                 .environment(supabaseClient)
                 .environment(\.themeService, themeService)
                 .onOpenURL { url in
-                    // solocompass:// share-sheet / paste-link entry. Routes
-                    // through the same pendingDeepLink mechanism APNs uses
-                    // so CompassMapView's existing observer handles them.
-                    NotificationService.shared.handleURL(url)
+                    notificationService.handleURL(url)
                 }
                 .fullScreenCover(item: $firstLaunchCover) { cover in
                     // Terms + data-use disclosure — App Store 5.1.1 / PIPL /
@@ -349,7 +322,7 @@ struct SoloCompassApp: App {
         let account = memoryAccount
         let client = TravelerHarnessClient(account: account)
         memory.configure(owner: { account.identity.flatMap { UUID(uuidString: $0.userID) } },
-                         isEnabled: AgentMemorySyncPreference.isEnabled,
+                         isEnabled: { !Secrets.usesLocalOnlyRuntime && AgentMemorySyncPreference.isEnabled($0) },
                          exchange: client.syncAgentMemory)
         memory.refresh()
 
@@ -399,6 +372,7 @@ struct SoloCompassApp: App {
         Task { @MainActor in
             let knownExperienceIds = Set(experienceService.allExperiences.map(\.id))
             routeStore.importSeedIfNeeded(knownExperienceIds: knownExperienceIds)
+            didPrepareRoutes = true
         }
     }
 }

@@ -47,17 +47,16 @@ type dailyBriefService struct {
 }
 
 func (s *Server) initDailyBrief() {
-	postgres, ok := s.store.(*PostgresStore)
-	if !s.cfg.DailyBriefEnabled || !ok || postgres == nil || postgres.db == nil {
+	if !s.cfg.DailyBriefEnabled || s.domainDB == nil {
 		return
 	}
 	s.dailyBriefCafes = newDailyBriefCafeProvider(s.cfg.DailyBriefOverpassURL)
 	s.dailyBriefRanker = newDailyBriefWorker(s.cfg.DailyBriefWorkerURL, s.cfg.DailyBriefWorkerToken)
 	service := &dailyBriefService{
-		store: dailybrief.Store{DB: postgres.db},
+		store: dailybrief.Store{DB: s.domainDB},
 		now:   func() time.Time { return s.now().UTC() },
 		build: func(ctx context.Context, owner, date, zone, destination string, include bool) (json.RawMessage, error) {
-			return s.buildDailyBrief(ctx, postgres.db, owner, date, zone, destination, include)
+			return s.buildDailyBrief(ctx, s.domainDB, owner, date, zone, destination, include)
 		},
 	}
 	if sender := newBriefAPNs(s.cfg); sender != nil {

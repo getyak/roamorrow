@@ -85,6 +85,7 @@ func TestPostgresCalendarAddressHandoffUsesIndependentVerifiedAccounts(t *testin
 	}
 	h := newTestHarness(t)
 	h.srv.store = NewPostgresStore(db)
+	h.srv.domainDB = db
 	h.engine = newEngine(h.srv)
 	a, err := randomToken(16)
 	if err != nil {

@@ -88,7 +88,8 @@ enum HostPanelLevel: Equatable { case collapsed, expanded }
     var isActive = false
     var desktop = false
     var keyboardDismissals: [String] = []
-    var footprintsActive = true
+    struct FootprintLayer { var isActive = true }
+    var footprintLayer = FootprintLayer()
     var pendingLocationCenter: Bool? = true
     var messageRevealToken = 0
     var consumedMessageRevealToken = 0

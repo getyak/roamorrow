@@ -16,8 +16,11 @@ DC=(docker compose --env-file "$TRAVEL_RUNTIME_ENV" -f "$ROOT/deploy/compose.tra
 BUILD_ROOT="$(dev-storage-guard new-artifact travel-backend-build)"
 cleanup_build() { dev-storage-guard remove-artifact "$BUILD_ROOT"; }
 trap cleanup_build EXIT
-git -C "$ROOT" archive --output "$BUILD_ROOT/api-source.tar" "$SOURCE_REVISION" apps/api
-tar -xf "$BUILD_ROOT/api-source.tar" -C "$BUILD_ROOT"
+# BSD tar can stop reading at the archive terminator before Git finishes writing.
+SOURCE_ARCHIVE="$BUILD_ROOT/source.tar"
+git -C "$ROOT" archive --format=tar --output="$SOURCE_ARCHIVE" "$SOURCE_REVISION" apps/api
+tar -xf "$SOURCE_ARCHIVE" -C "$BUILD_ROOT"
+rm "$SOURCE_ARCHIVE"
 if [[ -n "${TRAVEL_GO_BIN:-}" ]]; then
   # Reuse the verified host toolchain and cached pinned runtime image without
   # changing dependencies or the shared Docker daemon's network settings.

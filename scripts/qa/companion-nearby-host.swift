@@ -8,6 +8,16 @@ import Foundation
         for text in current { precondition(CompanionNearbySearch.requestsCurrentLocation(text), text) }
         for text in other { precondition(!CompanionNearbySearch.requestsCurrentLocation(text), text) }
 
+        let directionsWithNearbyDestination = "How do I get to a nearby park starting downtown?"
+        precondition(!CompanionNearbySearch.requestsCurrentLocation(directionsWithNearbyDestination), directionsWithNearbyDestination)
+        let namedOrigins = [
+            "How do I get to Tokyo Station starting downtown?",
+            "How can I get to Tokyo Station leaving Ueno?",
+        ]
+        for text in namedOrigins { precondition(!CompanionNearbySearch.allowsLocationRequestTool(text), text) }
+        precondition(CompanionNearbySearch.allowsLocationRequestTool("How do I get to Tokyo Station?"))
+        precondition(CompanionNearbySearch.requestsTurnLocation("How do I get to a nearby park from here?"))
+
         let raw = #"{"query":"restaurants","radius_meters":100000,"progressive":true,"categories":["food"]}"#
         let json = try JSONSerialization.jsonObject(with: Data(CompanionNearbySearch.boundedArguments(raw)!.utf8)) as? [String: Any]
         precondition(json?["radius_meters"] as? Int == 5_000)

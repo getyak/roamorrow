@@ -396,5 +396,5 @@ struct CalendarCoordinationSheet: View {
 }
 
 func calendarCoordinationText(_ key: String) -> String {
-    NSLocalizedString("calendarCoordination." + key, comment: "Calendar coordination")
+    NSLocalizedString("calendarCoordination.\(key)", comment: "Calendar coordination")
 }

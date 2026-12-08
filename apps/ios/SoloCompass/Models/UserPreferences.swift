@@ -20,14 +20,9 @@ public final class UserPreferences {
         public var id: String { rawValue }
     }
 
-    /// Nomad OS B1-e: how often the traveler changes cities in a year. The
-    /// data floor for the digital-nomad convergence strategy — a higher band
-    /// maps directly to a sharper visa / 90-180-day compliance pain point, and
-    /// so to a higher willingness to pay for the B2 ledger. Captured once in
-    /// onboarding (the cohort step, after style); `.unset` until then so a
-    /// returning user who predates the step is never mis-bucketed.
-    public enum NomadCohort: String, Codable, CaseIterable, Identifiable {
-        /// Not yet asked (returning users pre-B1-e) — treated as "no signal".
+    /// Travel frequency bands retained for preferences saved by earlier versions.
+    public enum NomadCohort: String, Codable, CaseIterable {
+        /// No stored travel frequency.
         case unset
         /// 1-2 cities a year — settled travel, one long base.
         case settled
@@ -37,9 +32,6 @@ public final class UserPreferences {
         case active
         /// 12+ — high-frequency, a city or less per month.
         case frequent
-
-        public var id: String { rawValue }
-
     }
 
     /// Snapshot used for Codable persistence. Mirrors the @Observable surface.

@@ -70,7 +70,7 @@ func TestGoogleStartRequiresScopeSelection(t *testing.T) {
 func TestGoogleStartMissingConfigIs503(t *testing.T) {
 	h := newTestHarness(t)
 	h.auth("tok-a", "user-a", "a@example.test")
-	srv := NewServer(Config{TokenKey: testKey}, h.store)
+	srv := NewServer(Config{TokenKey: testKey}, h.store, nil)
 	srv.verifier = h.verify
 	engine := newEngine(srv)
 	req := httptest.NewRequest(http.MethodPost, "/v1/harness/google/start", strings.NewReader(`{"calendar":true,"mail":false}`))
@@ -222,7 +222,7 @@ func TestGoogleCallbackExpiredState(t *testing.T) {
 
 func TestGoogleCallbackNoConfigIsErrorRedirect(t *testing.T) {
 	h := newTestHarness(t)
-	srv := NewServer(Config{}, h.store)
+	srv := NewServer(Config{}, h.store, nil)
 	engine := newEngine(srv)
 	req := httptest.NewRequest(http.MethodGet, "/v1/harness/google/callback?code=x&state=abcdefghijabcdefghij", nil)
 	rec := httptest.NewRecorder()

@@ -38,6 +38,14 @@ struct EmptyAPIKeyResolver: APIKeyResolver {
 }
 
 extension Secrets {
+    static let usesLocalOnlyRuntime: Bool = {
+        #if targetEnvironment(macCatalyst)
+        Bundle.main.object(forInfoDictionaryKey: "RoamorrowLocalOnly") as? Bool == true
+        #else
+        false
+        #endif
+    }()
+
     enum RuntimeKeys {
         static let deepSeekApiKey = "runtimeDeepSeekKey"
         /// US-013: per-process UserDefaults override for the Foursquare key.
@@ -197,7 +205,7 @@ extension Secrets {
     }
 
     static func resolvedSupabaseConfig() -> (url: URL, anonKey: String)? {
-        guard !usesFirstPartyAccountAuth else { return nil }
+        guard !usesLocalOnlyRuntime, !usesFirstPartyAccountAuth else { return nil }
         let envURL = ProcessInfo.processInfo.environment["SUPABASE_URL"]
         let envKey = ProcessInfo.processInfo.environment["SUPABASE_ANON_KEY"]
             ?? ProcessInfo.processInfo.environment["SUPABASE_KEY"]
@@ -224,6 +232,7 @@ extension Secrets {
     /// process env → bundled Secrets.plist → build-time generated value.
     /// There is intentionally no localhost or public-service fallback.
     static func resolvedAPIBaseURL() -> URL? {
+        guard !usesLocalOnlyRuntime else { return nil }
         let raw = ProcessInfo.processInfo.environment["SOLO_API_BASE_URL"]
             ?? secretsPlistString("SOLO_API_BASE_URL")
             ?? (apiBaseURL.isEmpty ? nil : apiBaseURL)
@@ -235,6 +244,7 @@ extension Secrets {
 
     /// Separate HTTPS origin for account tools; no implicit public or localhost fallback.
     static func resolvedHarnessBaseURL() -> URL? {
+        guard !usesLocalOnlyRuntime else { return nil }
         let raw = ProcessInfo.processInfo.environment["SOLO_HARNESS_BASE_URL"]
             ?? secretsPlistString("SOLO_HARNESS_BASE_URL")
             ?? (harnessBaseURL.isEmpty ? nil : harnessBaseURL)

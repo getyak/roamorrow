@@ -6,6 +6,8 @@ import OSLog
 /// One persistent conversation and one map, with four independently reachable surfaces.
 @MainActor
 struct CompanionHomeView: View {
+    let navigationReady: Bool
+
     @Environment(AIService.self) private var aiService
     @Environment(ExperienceService.self) private var experiences
     @Environment(UserPreferences.self) private var preferences
@@ -18,6 +20,7 @@ struct CompanionHomeView: View {
     @Binding private var surface: CompanionPrimaryTab
     @State private var visitedTabs: Set<CompanionPrimaryTab> = [.now]
     @State private var sheet: CompanionHomePresentation?
+    @State private var sheetIsPresented = false
     @State private var didConfigure = false
     @State private var toolRouter: VoiceAgentToolRouter?
     @State private var mapModel: MapViewModel?
@@ -34,9 +37,14 @@ struct CompanionHomeView: View {
     @State private var footprintRecorder = FootprintRecorder.shared
     @State private var pendingJourneyReturn: UUID?
     @State private var returnNotice: String?
+    @State private var socialDestination: MeSheet.SocialRequest?
+    @State private var navigationError: String?
+    @State private var linkedRouteError: String?
+    @State private var navigationRevision = 0
 
-    init(surface: Binding<CompanionPrimaryTab>) {
+    init(surface: Binding<CompanionPrimaryTab>, navigationReady: Bool = true) {
         _surface = surface
+        self.navigationReady = navigationReady
         let account = EmailAccountService.shared
         _workspace = State(initialValue: CompanionWorkspace.current())
         let generation = account.identityGeneration
@@ -55,6 +63,13 @@ struct CompanionHomeView: View {
 
     private var isEditingConversation: Bool {
         surface == .now && (keyboardVisible || composerFocused)
+    }
+
+    private var presentableCompanionReminder: NotificationService.CompanionReminderTap? {
+        let notifications = NotificationService.shared
+        guard navigationReady, scenePhase == .active, store.canResolveCompanionReminder,
+              sheet == nil, !sheetIsPresented, notifications.pendingDeepLink == nil else { return nil }
+        return notifications.pendingCompanionReminder
     }
 
     var body: some View {
@@ -80,7 +95,11 @@ struct CompanionHomeView: View {
         .tint(CompanionHomeStyle.accent)
         .environment(mediaAudio)
         .onChange(of: sheet != nil) { _, presented in
-            if presented { store.cancelVoiceTranscription(); messageTranscriber.cancel() }
+            if presented {
+                sheetIsPresented = true
+                store.cancelVoiceTranscription()
+                messageTranscriber.cancel()
+            }
         }
         .sheet(item: $sheet, onDismiss: {
             let account = EmailAccountService.shared
@@ -89,20 +108,21 @@ struct CompanionHomeView: View {
             }
             let shouldRecord = recordAfterDismiss
             recordAfterDismiss = false
+            sheetIsPresented = false
             if shouldRecord && store.canStartRecording { Task { await mediaAudio.startRecording() } }
         }) { destination in
             switch destination {
             case .identity: CompanionIdentitySheet()
+            case .savedChats:
+                ChatHistoryListView(store: ChatHistoryStore(), onDismiss: { sheet = nil })
             case .signIn: NavigationStack { AccountSetupView(isSettings: true) }
-            #if targetEnvironment(macCatalyst)
-            case .localAgents: LocalACPView()
-            #endif
             case .addMedia:
                 CompanionAttachmentPicker(store: store, onRecord: { recordAfterDismiss = true })
             case .media(let attachment): CompanionMediaPreview(attachment: attachment)
             case .people: CompanionPeopleSheet(store: store)
             case .journey: CompanionJourneySheet(store: store)
             case .footprintJournal: FootprintJournalView()
+            case .reminder(let id): CompanionJourneySheet(store: store, focusedReminderID: id)
             case .calendarCoordination(let presentation):
                 CalendarCoordinationSheet(presentation) {
                     guard case .draft(let sourceText, _) = presentation, store.composerDraft == sourceText else { return }
@@ -131,6 +151,24 @@ struct CompanionHomeView: View {
                     .presentationDragIndicator(.visible)
             case .cities(let model, let onSelect):
                 CompanionCitySheet(model: model, onSelectCity: onSelect)
+            case .routeDetail(let route):
+                NavigationStack {
+                    RouteDetailView(route: route, onStartRoute: startRoute, dismissOnStart: false)
+                        .safeAreaInset(edge: .top) {
+                            if let linkedRouteError {
+                                Text(linkedRouteError)
+                                    .font(.footnote)
+                                    .frame(maxWidth: .infinity)
+                                    .padding()
+                                    .background(.regularMaterial)
+                            }
+                        }
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("common.done") { sheet = nil }
+                            }
+                        }
+                }
             case .dailyBrief(let presentation):
                 DailyBriefPanel(presentation: presentation, destination: dailyBriefDestination) { sourceDraft in
                     if store.composerDraft == sourceDraft { store.composerDraft = "" }
@@ -145,6 +183,11 @@ struct CompanionHomeView: View {
             await routeSession.refresh(experiences: experiences.allExperiences)
             if shouldConfigure { await refreshResearchIdentity() }
         }
+        #if targetEnvironment(macCatalyst)
+        .task {
+            await store.refreshLocalAgents()
+        }
+        #endif
         .task(id: workspaceRefreshMode) {
             guard workspaceRefreshMode != .off else { return }
             while !Task.isCancelled {
@@ -172,6 +215,9 @@ struct CompanionHomeView: View {
             if id != nil, let recording = mediaAudio.takeCompletedRecording() { _ = store.stageAttachment(recording) }
         }
         .onDisappear {
+            #if targetEnvironment(macCatalyst)
+            store.closeLocalAgents()
+            #endif
             store.invalidateForegroundNearbySearch()
             store.cancelVoiceTranscription(); messageTranscriber.cancel()
             if store.isTranscriptAccountCurrent {
@@ -205,12 +251,18 @@ struct CompanionHomeView: View {
                 messageTranscriber.cancel()
             }
             if phase == .background { _ = store.savePresentation(); mediaAudio.stopPlayback() }
-            if phase == .active { Task { await routeSession.refresh(experiences: experiences.allExperiences) } }
+            if phase == .active {
+                openJourneyIfCurrent()
+                Task { await routeSession.refresh(experiences: experiences.allExperiences) }
+            }
+        }
+        .onChange(of: footprintRecorder.walkSession?.id) { _, _ in
+            openJourneyIfCurrent()
         }
         .onChange(of: liveActivities.currentActivityID) { _, _ in
             Task { await routeSession.refresh(experiences: experiences.allExperiences) }
         }
-        .onChange(of: NotificationService.shared.pendingCalendarCoordinationID, initial: true) { _, id in
+        .onChange(of: navigationReady ? NotificationService.shared.pendingCalendarCoordinationID : nil, initial: true) { _, id in
             guard let id else { return }
             selectTab(.now)
             sheet = .calendarCoordination(.request(id))
@@ -219,44 +271,110 @@ struct CompanionHomeView: View {
                 NotificationService.shared.pendingCalendarCoordinationID = nil
             }
         }
-        .onChange(of: NotificationService.shared.pendingDailyBriefReportID, initial: true) { _, pending in
-            guard pending != nil, let id = NotificationService.shared.takeDailyBriefReportID() else { return }
+        .onChange(of: navigationReady ? NotificationService.shared.pendingDeepLink : nil, initial: true) { _, link in
+            guard link != nil, let request = NotificationService.shared.takeDeepLink(whenReady: navigationReady) else { return }
+            presentNavigation(request)
+        }
+        .onChange(of: presentableCompanionReminder, initial: true) { _, reminder in
+            guard reminder != nil,
+                  let id = NotificationService.shared.takeCompanionReminderID(for: store,
+                      identityGeneration: EmailAccountService.shared.identityGeneration) else { return }
+            dismissKeyboard(reason: "reminder")
             selectTab(.now)
-            sheet = .dailyBrief(.report(id))
+            sheet = .reminder(id)
         }
-        .onChange(of: footprintRecorder.walkSession?.id) { _, _ in
-            openJourneyIfCurrent()
+        .onReceive(NotificationCenter.default.publisher(for: RouteNavigationRequest.didRequestStart)) { note in
+            guard navigationReady, let route = RouteNavigationRequest.route(from: note) else { return }
+            startRoute(route)
         }
-        .onOpenURL { url in
-            guard url.host == "companion" else { return }
-            if url.path == "/walk", url.scheme == LiveActivityService.footprintWalkURLScheme,
-               let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                   .queryItems?.first(where: { $0.name == "session" })?.value {
-                pendingJourneyReturn = UUID(uuidString: value)
-                openJourneyIfCurrent()
+        .onReceive(NotificationCenter.default.publisher(for: RouteNavigationRequest.didRequestCitySelection)) { _ in
+            guard navigationReady, let model = mapModel else { return }
+            selectTab(.nearby)
+            sheet = .cities(model, onSelect: { sheet = nil })
+        }
+        .alert("companion.link.title", isPresented: Binding(
+            get: { navigationError != nil },
+            set: { if !$0 { navigationError = nil } }
+        )) {
+            Button("common.done") { navigationError = nil }
+        } message: {
+            Text(navigationError ?? "")
+        }
+    }
+
+    private func presentNavigation(_ link: NotificationService.DeepLink) {
+        navigationRevision &+= 1
+        pendingJourneyReturn = nil
+        switch link {
+        case .experienceDetail(let id):
+            guard let experience = experiences.getExperience(id: id) else {
+                navigationError = companionText("companion.link.missingPlace", "这个地点当前不在本机资料中。")
                 return
             }
-            guard url.scheme == "solocompass", url.path == "/route" else { return }
-            selectTab(.nearby)
+            dismissKeyboard(reason: "open-link")
+            sheet = .place(experience, distanceOrigin: nil, usesGPS: false)
+        case .routePreview(let id):
+            guard let route = RouteStore().get(RouteId(rawValue: id)) else {
+                navigationError = companionText("companion.link.missingRoute", "这条路线当前不在本机资料中。")
+                return
+            }
+            dismissKeyboard(reason: "open-link")
+            linkedRouteError = nil
+            sheet = .routeDetail(route)
+        case .chatConversation(let id):
             sheet = nil
+            selectTab(.me)
+            socialDestination = .init(destination: .messages(id))
+        case .friendRequestInbox:
+            sheet = nil
+            selectTab(.me)
+            socialDestination = .init(destination: .friends)
+        case .dailyBrief(let id):
+            dismissKeyboard(reason: "open-brief")
+            selectTab(.now)
+            sheet = .dailyBrief(.report(id))
+        case .activeCompanionRoute:
+            guard routeSession.active != nil else {
+                navigationError = companionText("companion.link.noActiveRoute", "当前没有进行中的路线。")
+                return
+            }
+            sheet = nil
+            selectTab(.nearby)
             routeSession.reveal()
+        case .activeFootprintJourney(let id):
+            pendingJourneyReturn = id
+            openJourneyIfCurrent()
         }
     }
 
     private func openJourneyIfCurrent() {
-        guard footprintRecorder.journalSnapshot != nil,
+        guard navigationReady, scenePhase == .active, store.isTranscriptAccountCurrent,
+              footprintRecorder.journalSnapshot != nil,
               let pendingJourneyReturn, footprintRecorder.walkSession?.id == pendingJourneyReturn else { return }
         self.pendingJourneyReturn = nil
+        dismissKeyboard(reason: "open-journey")
         sheet = .footprintJournal
     }
 
+    private func startRoute(_ route: Route) {
+        let revision = navigationRevision
+        let sheetID = sheet?.id
+        Task {
+            let started = await routeSession.start(route: route)
+            guard navigationRevision == revision, sheet?.id == sheetID else { return }
+            if started {
+                sheet = nil
+                selectTab(.nearby)
+            } else if case .routeDetail = sheet {
+                linkedRouteError = routeSession.errorMessage
+            } else {
+                navigationError = routeSession.errorMessage
+            }
+        }
+    }
+
     private var desktopNavigation: some View {
-        #if targetEnvironment(macCatalyst)
-        CompanionDesktopNavigation(selection: surface, onSelect: selectTab,
-            onOpenLocalAgents: { sheet = .localAgents })
-        #else
         CompanionDesktopNavigation(selection: surface, onSelect: selectTab)
-        #endif
     }
 
     private var workspaceViewport: some View {
@@ -308,7 +426,8 @@ struct CompanionHomeView: View {
                         onExplore: { selectTab(.nearby) }, onConversation: { selectTab(.now) },
                         onFootprintsMap: { selectTab(.nearby); footprintsRevealToken &+= 1 },
                         latestConversationAt: surface == .me ? store.entries.last(where: { $0.status == .delivered })?.createdAt : nil,
-                        workspace: workspace, refreshWorkspace: refreshWorkspace)
+                        workspace: workspace, refreshWorkspace: refreshWorkspace,
+                        onOpenSavedChats: { sheet = .savedChats }, socialRequest: socialDestination)
                         .opacity(surface == .me ? 1 : 0)
                         .allowsHitTesting(surface == .me)
                         .accessibilityHidden(surface != .me)
@@ -355,7 +474,7 @@ struct CompanionHomeView: View {
             .simultaneousGesture(dismissKeyboardOnConversationTap)
             if store.nextTurnResearchReference != nil {
                 HStack {
-                    Label(travelText("travel.composerScope", "下一条消息用于这份旅行研究"), systemImage: "text.book.closed").font(.footnote)
+                    Label(researchDraftLabel, systemImage: "text.book.closed").font(.footnote)
                     Spacer()
                     Button { _ = store.setNextTurnResearch(nil) } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
                         .accessibilityLabel(travelText("travel.clearScope", "取消研究上下文"))
@@ -377,6 +496,12 @@ struct CompanionHomeView: View {
             CompanionComposer(text: $store.composerDraft, isWorking: store.isWorking, isActive: surface == .now && sheet == nil,
                 desktop: desktop, onSend: { Task {
                     guard surface == .now, sheet == nil, scenePhase == .active else { return }
+                    #if targetEnvironment(macCatalyst)
+                    if store.selectedLocalAgent != nil {
+                        await store.send()
+                        return
+                    }
+                    #endif
                     if openCalendarCoordinationForDraft() || openDailyBriefPreviewForDraft() { return }
                     await store.send()
                 } }, onCancel: { store.cancel() }, store: store, companionName: preferences.agentIdentity.displayName,
@@ -391,6 +516,15 @@ struct CompanionHomeView: View {
         .frame(maxWidth: desktop ? 700 : .infinity)
         .frame(maxWidth: .infinity)
         .background((desktop ? CompanionHomeStyle.desktopCanvas : CompanionHomeStyle.paper).ignoresSafeArea(edges: .top))
+    }
+
+    private var researchDraftLabel: String {
+        #if targetEnvironment(macCatalyst)
+        if store.selectedLocalAgent != nil {
+            return companionText("acp.composer.research", "请清除旅行研究上下文或切换到 Roamorrow 后发送。")
+        }
+        #endif
+        return travelText("travel.composerScope", "下一条消息用于这份旅行研究")
     }
 
     private var dismissKeyboardOnConversationTap: some Gesture {
@@ -551,6 +685,7 @@ struct CompanionHomeView: View {
     private func selectTab(_ value: CompanionPrimaryTab) {
         if value != .now { store.cancelVoiceTranscription(); messageTranscriber.cancel() }
         guard value != surface else { return }
+        navigationRevision &+= 1
         if desktop && surface == .nearby && sheet?.isMapTask == true { sheet = nil }
         traceHomeInput("select-tab-begin")
         Task {
@@ -747,7 +882,15 @@ struct CompanionHomeView: View {
 @MainActor
 private struct CompanionJourneySheet: View {
     let store: CompanionHomeStore
+    var focusedReminderID: UUID? = nil
     @Environment(\.dismiss) private var dismiss
+
+    private var orderedCommitments: [CompanionHomeCommitment] {
+        let active = store.activeCommitments
+        guard let focused = active.first(where: { $0.id == focusedReminderID }) else { return active }
+        return [focused] + active.filter { $0.id != focused.id }
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -756,7 +899,7 @@ private struct CompanionJourneySheet: View {
                         Text(companionText("companion.commitments.empty", "还没有记下待办。对话会先问清楚，再把需要做的事留在这里。"))
                             .foregroundStyle(CompanionHomeStyle.secondaryInk)
                     }
-                    ForEach(store.activeCommitments) { commitment in
+                    ForEach(orderedCommitments) { commitment in
                         HStack(alignment: .top, spacing: 12) {
                             Button {
                                 _ = store.completeCommitment(id: commitment.id)
@@ -767,6 +910,11 @@ private struct CompanionJourneySheet: View {
                             .accessibilityLabel(companionText("companion.commitments.complete", "标记完成") + "：" + commitment.title)
                             .accessibilityIdentifier("companion.commitment.complete.\(commitment.id)")
                             VStack(alignment: .leading, spacing: 8) {
+                                if commitment.id == focusedReminderID {
+                                    Label(companionText("companion.reminder.due", "待办提醒"), systemImage: "bell")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(CompanionHomeStyle.accent)
+                                }
                                 Text(commitment.title).font(.body)
                                 if !commitment.note.isEmpty {
                                     Text(commitment.note).font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)

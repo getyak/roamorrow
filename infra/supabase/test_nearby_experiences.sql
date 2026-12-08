@@ -4,10 +4,13 @@ begin;
 do $$ begin
   if current_database() <> 'roamorrow_geo_test' then raise exception 'isolated test database required'; end if;
 end $$;
-insert into public.experiences (id,status,city_code,category,location)
-select 'far-'||n, 'active','far','culture',extensions.st_setsrid(extensions.st_makepoint(0,0),4326)::extensions.geography
+insert into public.experiences
+  (id, title, one_liner, why_it_matters, duration_min, duration_max, solo_score, confidence, status, city_code, category, location)
+select 'far-'||n, 'Fixture', 'Fixture', 'Fixture', 1, 1, '{}'::jsonb, '{}'::jsonb,
+       'active', 'far', 'culture', extensions.st_setsrid(extensions.st_makepoint(0,0),4326)::extensions.geography
 from generate_series(1,120) n;
-insert into public.experiences values
+
+with fixture(id, status, city_code, category, location) as (values
  ('near-b','active','cmi','culture','SRID=4326;POINT(98.9853 18.7883)'),
  ('near-a','active','cmi','culture','SRID=4326;POINT(98.9853 18.7883)'),
  ('near-c','active','cmi','culture','SRID=4326;POINT(98.9903 18.7883)'),
@@ -16,11 +19,17 @@ insert into public.experiences values
  ('retired','retired','cmi','culture','SRID=4326;POINT(98.9853 18.7883)'),
  ('outside','active','cmi','culture','SRID=4326;POINT(99.9853 18.7883)'),
  ('date-line','active','dateline','culture','SRID=4326;POINT(-179.999 0)'),
- ('polar','active','polar','culture','SRID=4326;POINT(180 89.999)');
+ ('polar','active','polar','culture','SRID=4326;POINT(180 89.999)')
+)
+insert into public.experiences
+  (id, title, one_liner, why_it_matters, duration_min, duration_max, solo_score, confidence, status, city_code, category, location)
+select id, 'Fixture', 'Fixture', 'Fixture', 1, 1, '{}'::jsonb, '{}'::jsonb,
+       status, city_code, category, location::extensions.geography
+from fixture;
 
 set local role anon;
 do $test$
-declare ids text[]; point jsonb; old_count integer;
+declare ids text[]; point jsonb; old_count integer; modified_count integer;
 begin
   -- Reproduce the previous global cap against real PostGIS rows.
   select count(*) into old_count from (
@@ -57,10 +66,22 @@ begin
   select array_agg(r->>'id') into ids
   from public.find_nearby_experiences(0,89.999,500,10,null,'polar') r;
   if ids is distinct from array['polar'] then raise exception 'polar query failed'; end if;
-  if has_table_privilege(current_user,'public.experiences','INSERT')
-    or has_table_privilege(current_user,'public.experiences','UPDATE') then
-    raise exception 'public lookup acquired write privileges';
-  end if;
+  -- Supabase defaults can vary by project. Verify the effective anonymous
+  -- write boundary with the same fixture on either a fresh or existing schema.
+  begin
+    insert into public.experiences
+      (id, title, one_liner, why_it_matters, duration_min, duration_max, solo_score, confidence, status, city_code, category, location)
+    select 'unauthorized-insert', title, one_liner, why_it_matters, duration_min, duration_max,
+           solo_score, confidence, status, city_code, category, location
+      from public.experiences where id = 'near-a';
+    get diagnostics modified_count = row_count;
+    if modified_count <> 0 then raise exception 'public role inserted an experience'; end if;
+  exception when insufficient_privilege then null; end;
+  begin
+    update public.experiences set title = 'Unauthorized update' where id = 'near-a';
+    get diagnostics modified_count = row_count;
+    if modified_count <> 0 then raise exception 'public role updated an experience'; end if;
+  exception when insufficient_privilege then null; end;
   begin
     perform public.find_nearby_experiences(0,0,10001,1,null,null);
     raise exception 'oversized radius was accepted';

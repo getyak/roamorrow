@@ -563,8 +563,6 @@
 "onboarding.style.cta" = "Start exploring";
 "onboarding.style.skip" = "Decide later";
 
-/* Onboarding cohort step (Nomad OS B1-e) — city-change frequency */
-
 "onboarding.skip" = "Skip";
 
 /* Favorites list */
@@ -721,7 +719,7 @@
 
 /* Settings data */
 "settings.data.header" = "My Data";
-"settings.clearData" = "Clear all data";
+"settings.clearData" = "Clear trip data";
 "settings.clearData.confirm.title" = "Clear all data?";
 "settings.clearData.confirm.action" = "Clear everything";
 "settings.clearData.confirm.message" = "This removes your completed experiences, favorites, and preferences. It cannot be undone.";
@@ -2235,8 +2233,6 @@
 "dev.flag.webSearchEnrichment.subtitle" = "Extra AI call to verify hours, website, and phone.";
 "dev.flag.companion.title" = "Companion mode";
 "dev.flag.companion.subtitle" = "Friends, DMs, and companion discovery.";
-"dev.flag.companionLayer.title" = "Companion map layer";
-"dev.flag.companionLayer.subtitle" = "In-map toggle for nearby presence cells.";
 "dev.flag.cityOS.title" = "City OS";
 "dev.flag.cityOS.subtitle" = "Landing kit, local events, compliance banner, and city modes.";
 
@@ -2852,7 +2848,7 @@
 "companion.storage_failed" = "Unable to save on this device. Keep this screen open and try again.";
 "companion.clear_failed" = "Some local records could not be cleared. Please try again.";
 "companion.clear_partial" = "Some files could not be restored, so clearing is incomplete. Your records remain on screen. Export them before trying again.";
-"companion.clear_confirm" = "This clears local conversations, unsent text, follow-ups, companion selections, invitation drafts, completed experiences, favorites, and preferences. This cannot be undone and does not delete copies you have already shared.";
+"companion.clear_confirm" = "This permanently clears the current travel chat, drafts, follow-ups, companion selections, completed experiences, favorites, and preferences. Manage saved conversations separately in Me. Recipients keep copies you already shared.";
 
 "companion.photo.cancel" = "Cancel image text extraction";
 "companion.photo.draft_changed" = "Your draft changed, so your current words were kept. Choose the image again if needed.";
@@ -2866,6 +2862,7 @@
 
 "companion.commitments.kept" = "Things kept in mind";
 "companion.commitments.active" = "Things to do these days";
+"companion.reminder.due" = "Task reminder";
 "companion.commitments.empty" = "No tasks saved yet. Talk it through, then keep the things to do here.";
 "companion.commitments.complete" = "Mark complete";
 "companion.commitments.discuss" = "Talk about this";
@@ -3836,6 +3833,16 @@
 "dailyBrief.cafeNeedsDestination" = "Choose a recommendation city to get café options.";
 "dailyBrief.cafeDestinationNeedsDetail" = "Specify the city and region to find matching cafés.";
 "dailyBrief.pushReady" = "Your travel brief is ready.";
+
+"companion.link.title" = "Open link";
+"companion.link.missingPlace" = "This place is currently unavailable on this device.";
+"companion.link.missingRoute" = "This route is currently unavailable on this device.";
+"companion.route.empty" = "This route has no stops yet.";
+"me.archive.savedChats" = "Saved conversations";
+"chat.archive.you" = "You";
+"chat.archive.assistant" = "Assistant";
+"companion.link.noActiveRoute" = "There is no route in progress.";
+
 "companion.memory.writeFailed" = "The standing memory on this device couldn't be updated. Send the instruction again to retry.";
 "companion.memory.newerChange" = "There was a later update, so I kept the newer memory setting.";
 "companion.memory.budgetSaved" = "I saved a usual dining budget of %lld CNY per person. You can set a different budget for any request.";
@@ -3851,7 +3858,12 @@
 "companion.memory.contextChanged" = "Local memory changed. Send the question again to use the current context.";
 
 "companion.nearby.requestTitle" = "Nearby search";
-"companion.nearby.requestPurpose" = "I’ll use your location to find nearby places and check walking times. This permission also covers nearby searches for the next five minutes.";
+"companion.nearby.requestLocationTitle" = "Request current location";
+"companion.nearby.positionApproximate" = "Shared approximate location";
+"companion.nearby.positionCurrent" = "Shared location";
+"companion.nearby.positionUsed" = "Location shared for this query.";
+"companion.nearby.publicMapPreview" = "Public map preview";
+"companion.nearby.requestPurpose" = "I’ll use your location to find nearby places or plan a route. Nearby searches in this conversation can reuse this permission for up to %lld hours while Roamorrow is in the foreground.";
 "companion.nearby.provideLocation" = "Share current location";
 "companion.nearby.enterArea" = "Enter a place";
 "companion.nearby.withholdLocation" = "Skip sharing location";
@@ -4060,14 +4072,21 @@
 "footprints.postcard.shareHelp" = "Use Save Image in the share menu, then post it to Moments.";
 
 /* Local Agents */
-"acp.title" = "Local Agents";
-"acp.agent" = "Agent";
-"acp.disconnect" = "Disconnect";
-"acp.close" = "Close Local Agents";
-"acp.code" = "Connection code";
-"acp.connect" = "Connect";
-"acp.setup" = "Start the Roamorrow ACP bridge in Terminal and paste the connection code it gives you.";
-"acp.local_access" = "The chosen Agent runs under your Mac user account and can use its own tools. Use a workspace and adapter you trust.";
+"acp.composer.agent" = "Choose reply assistant";
+"acp.composer.refresh" = "Refresh local assistant status";
+"acp.composer.optionUnavailable" = "%@ (Unavailable)";
+"acp.composer.unavailable" = "%@ is unavailable on this Mac. Check the local assistant setup.";
+"acp.composer.attachments" = "Remove the attachments or switch to Roamorrow to send.";
+"acp.composer.research" = "Clear the travel research context or switch to Roamorrow to send.";
+"acp.chat.bridge_missing" = "Roamorrow couldn't find the local Agent bridge.";
+"acp.chat.timeout" = "The local Agent didn't finish in time.";
+"acp.chat.empty" = "The local Agent returned an empty reply.";
+"acp.chat.text_only" = "Send a text-only message with this Agent, or choose Roamorrow for attachments and research context.";
+"acp.chat.nearby_consent" = "Roamorrow will use your location to search nearby and share the place results with %@ for this request.";
+"acp.chat.nearby_chip" = "Search around my location and share place results with the selected Agent";
+"acp.chat.nearby_no_result" = "This search returned no verified nearby places. Try a different query or choose an area on the map.";
+"acp.chat.deny" = "Deny";
+"acp.chat.allow" = "Allow once";
 "acp.status.disconnected" = "Disconnected";
 "acp.status.connecting" = "Starting ACP session…";
 "acp.status.ready" = "Connected · ACP v1";
@@ -4092,6 +4111,7 @@
 "acp.error.stop" = "The adapter did not acknowledge Stop. The connection was closed.";
 "acp.error.rpc" = "The adapter could not complete the request (ACP %d). Check its login and model configuration.";
 
+"acp.chat.share_private" = "Share this tool result with %@?";
 "footprints.replay.title" = "Replay the day";
 "footprints.replay.openDetail" = "Follow the saved route and its stops";
 "footprints.replay.summary" = "%ld location samples · %ld visits";
@@ -4127,6 +4147,8 @@
 "companion.footprints.areaOnly" = "%@ area";
 "companion.footprints.noDeparture" = "departure not recorded";
 "companion.footprints.resend" = "Send your question again to read the saved footprints from this device.";
+"companion.local.onlineSearchUnavailable" = "Local mode can read saved records on this Mac. Online place search and directions are unavailable.";
+"me.desktop.localMode" = "Local mode · Cloud sync off";
 "companion.footprints.localReply" = "Open Footprints to review the saved stops on this device.";
 
 "footprints.replay.showDayMap" = "Show the whole day";

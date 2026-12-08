@@ -10,9 +10,7 @@ public final class NotificationService {
 
     public private(set) var isAuthorized: Bool = false
 
-    /// US-023 / US-024: a deep link emitted from an incoming APNs payload,
-    /// observed by the UI (CompassMapView) to present the matching surface.
-    /// `nil` once consumed.
+    /// Navigation intent from a notification or the app URL handler.
     public enum DeepLink: Equatable {
         /// Open the friend-request inbox (a `friend_request` push arrived).
         /// `requestId` identifies the specific pending request, when known.
@@ -28,19 +26,27 @@ public final class NotificationService {
         /// Open the route detail / preview for `routeId`. Routed from
         /// `solocompass://route/<id>`.
         case routePreview(routeId: String)
+        case activeCompanionRoute
+        case activeFootprintJourney(sessionID: UUID)
+        case dailyBrief(reportID: UUID)
     }
 
     /// The latest deep link awaiting presentation. The UI sets it back to `nil`
     /// after routing, so a re-observation does not re-navigate.
-    public var pendingDeepLink: DeepLink?
+    public private(set) var pendingDeepLink: DeepLink?
 
-    /// Companion consumes this ID and fetches the report using its current verified account.
-    private(set) var pendingDailyBriefReportID: UUID?
     var pendingCalendarCoordinationID: String?
+    private(set) var pendingCompanionReminder: CompanionReminderTap?
 
-    func takeDailyBriefReportID() -> UUID? {
-        defer { pendingDailyBriefReportID = nil }
-        return pendingDailyBriefReportID
+    struct CompanionReminderTap: Equatable {
+        let id: UUID
+        let identityGeneration: UInt64
+    }
+
+    func takeDeepLink(whenReady ready: Bool) -> DeepLink? {
+        guard ready, let link = pendingDeepLink else { return nil }
+        pendingDeepLink = nil
+        return link
     }
 
     private let center = UNUserNotificationCenter.current()
@@ -64,12 +70,21 @@ public final class NotificationService {
     ///   - `route/<id>`      → `.routePreview`
     ///   - `chat/<id>`       → `.chatConversation`
     ///   - `friends`         → `.friendRequestInbox(nil)`
+    ///   - companion/walk?session=<id> → active footprint journey
     /// Unknown paths are ignored. Returns true when a link was routed,
     /// false otherwise — handy for tests / telemetry.
     @discardableResult
     public func handleURL(_ url: URL) -> Bool {
         if let id = CalendarCoordinationLink.requestID(url) {
             pendingCalendarCoordinationID = id
+            return true
+        }
+        if url.host?.lowercased() == "companion", url.path == "/walk" {
+            guard url.scheme?.lowercased() == LiveActivityService.footprintWalkURLScheme.lowercased(),
+                  let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+                  items.count == 1, let session = items.first, session.name == "session",
+                  let value = session.value, let id = UUID(uuidString: value) else { return false }
+            pendingDeepLink = .activeFootprintJourney(sessionID: id)
             return true
         }
         guard url.scheme?.lowercased() == "solocompass" else { return false }
@@ -91,6 +106,9 @@ public final class NotificationService {
         case "friends":
             pendingDeepLink = .friendRequestInbox(requestId: nil)
             return true
+        case "companion" where id == "route":
+            pendingDeepLink = .activeCompanionRoute
+            return true
         default:
             return false
         }
@@ -98,8 +116,7 @@ public final class NotificationService {
 
     /// Routes a remote-notification payload to the matching deep link.
     public func handleRemotePayload(_ userInfo: [AnyHashable: Any]) {
-        guard let type = userInfo["type"] as? String else { return }
-        switch type {
+        switch userInfo["type"] as? String {
         case "friend_request":
             let requestId = userInfo["requestId"] as? String
             pendingDeepLink = .friendRequestInbox(requestId: requestId)
@@ -111,9 +128,13 @@ public final class NotificationService {
             pendingDeepLink = .chatConversation(conversationId: conversationId)
         case "daily_travel_brief":
             guard let value = userInfo["reportId"] as? String, let id = UUID(uuidString: value) else { return }
-            pendingDailyBriefReportID = id
+            pendingDeepLink = .dailyBrief(reportID: id)
         default:
-            break
+            if let kind = userInfo["kind"] as? String,
+               ["departure", "joinRequest", "groupFormed"].contains(kind),
+               let routeId = userInfo["routeId"] as? String, !routeId.isEmpty {
+                pendingDeepLink = .routePreview(routeId: routeId)
+            }
         }
     }
 
@@ -338,20 +359,20 @@ public final class NotificationService {
     /// existing pendingDeepLink mechanism.
     public func handleActionResponse(actionIdentifier: String, userInfo: [AnyHashable: Any]) {
         switch actionIdentifier {
-        case SCNotificationCategory.actionDeparted:
-            // Acknowledged — no navigation. (A future story can mark the member
-            // as en route in the group thread.)
-            break
+        case UNNotificationDefaultActionIdentifier:
+            handleRemotePayload(userInfo)
         case SCNotificationCategory.actionAccept, SCNotificationCategory.actionViewRequest:
-            let requestId = userInfo["requestId"] as? String
-            pendingDeepLink = .friendRequestInbox(requestId: requestId)
+            if let routeId = userInfo["routeId"] as? String, !routeId.isEmpty {
+                pendingDeepLink = .routePreview(routeId: routeId)
+            } else {
+                pendingDeepLink = .friendRequestInbox(requestId: userInfo["requestId"] as? String)
+            }
         case SCNotificationCategory.actionViewRoute:
-            // The map observes pendingDeepLink; a route deep link reuses the
-            // chat-conversation channel when a group thread exists, else falls
-            // through to a plain tap (handled by handleRemotePayload).
-            handleRemotePayload(userInfo)
+            if let routeId = userInfo["routeId"] as? String, !routeId.isEmpty {
+                pendingDeepLink = .routePreview(routeId: routeId)
+            }
         default:
-            handleRemotePayload(userInfo)
+            break
         }
     }
 
@@ -390,6 +411,31 @@ extension NotificationService {
         companionReminderPrefix + id.uuidString.lowercased()
     }
 
+    private static func companionReminderID(from identifier: String) -> UUID? {
+        guard identifier.hasPrefix(companionReminderPrefix) else { return nil }
+        return UUID(uuidString: String(identifier.dropFirst(companionReminderPrefix.count)))
+    }
+
+    @discardableResult
+    func routeCompanionReminderTap(action: String, identifier: String, isCalendarTrigger: Bool,
+                                   identityGeneration: UInt64) -> Bool {
+        guard action == UNNotificationDefaultActionIdentifier, isCalendarTrigger,
+              let id = Self.companionReminderID(from: identifier) else { return false }
+        pendingCompanionReminder = .init(id: id, identityGeneration: identityGeneration)
+        return true
+    }
+
+    func takeCompanionReminderID(for store: CompanionHomeStore, identityGeneration: UInt64) -> UUID? {
+        guard pendingDeepLink == nil, store.canResolveCompanionReminder,
+              let tap = pendingCompanionReminder else { return nil }
+        pendingCompanionReminder = nil
+        guard tap.identityGeneration == identityGeneration,
+              store.activeCommitments.contains(where: {
+                  $0.id == tap.id && $0.reminderEnabled == true && $0.dueAt != nil
+              }) else { return nil }
+        return tap.id
+    }
+
     /// A single stable OS request replaces the previous time when the user edits it.
     /// UTC components preserve the instant even when the traveler changes time zones.
     static func companionReminderTrigger(at due: Date) -> UNCalendarNotificationTrigger {
@@ -420,10 +466,7 @@ extension NotificationService {
         let delivered = await center.deliveredNotifications()
         guard isCurrent() else { return }
         let identifiers = pending.map(\.identifier) + delivered.map(\.request.identifier)
-        let ids = Set(identifiers.compactMap { value -> UUID? in
-            guard value.hasPrefix(Self.companionReminderPrefix) else { return nil }
-            return UUID(uuidString: String(value.dropFirst(Self.companionReminderPrefix.count)))
-        })
+        let ids = Set(identifiers.compactMap(Self.companionReminderID(from:)))
         let removals = ids.filter { !contains($0) }.map { id in
             removeCompanionReminder(id) { isCurrent() && !contains(id) }
         }

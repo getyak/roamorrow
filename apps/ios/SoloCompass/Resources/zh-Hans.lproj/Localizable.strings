@@ -339,8 +339,6 @@
 "onboarding.style.cta" = "开始探索";
 "onboarding.style.skip" = "稍后决定";
 
-/* Onboarding cohort step (Nomad OS B1-e) — 换城频率 */
-
 "onboarding.skip" = "跳过";
 
 /* Favorites list */
@@ -391,7 +389,7 @@
 
 /* Settings data */
 "settings.data.header" = "我的数据";
-"settings.clearData" = "清除全部数据";
+"settings.clearData" = "清除旅行数据";
 "settings.clearData.confirm.title" = "清除全部数据？";
 "settings.clearData.confirm.action" = "清除一切";
 "settings.clearData.confirm.message" = "这会删除你的已完成体验、收藏与偏好。无法恢复。";
@@ -2246,8 +2244,6 @@
 "dev.flag.webSearchEnrichment.subtitle" = "额外发起一次 AI 调用，核实营业时间、网址与电话。";
 "dev.flag.companion.title" = "同行模式";
 "dev.flag.companion.subtitle" = "好友、私信与同行发现。";
-"dev.flag.companionLayer.title" = "同行地图图层";
-"dev.flag.companionLayer.subtitle" = "地图内的附近在场单元开关。";
 "dev.flag.cityOS.title" = "城市 OS";
 "dev.flag.cityOS.subtitle" = "落地包、在地活动、合规横幅与城市模式。";
 
@@ -2863,7 +2859,7 @@
 "companion.storage_failed" = "暂时无法保存到本机，请保留当前页面后重试。";
 "companion.clear_failed" = "本机记录未能全部清除，请稍后重试。";
 "companion.clear_partial" = "部分文件未能恢复，清空未完成。当前记录仍在页面中，请先导出并稍后重试。";
-"companion.clear_confirm" = "这会清除本机的对话、未发送文字、待办、同行选择、邀约草稿，以及已完成体验、收藏与偏好。无法恢复；不会删除已经分享出去的副本。";
+"companion.clear_confirm" = "这会永久清除当前旅行对话、草稿、待办、同行选择、已完成体验、收藏与偏好。归档对话可从「我的」单独管理。已分享的副本仍在接收方。";
 
 "companion.photo.cancel" = "取消图片文字提取";
 "companion.photo.draft_changed" = "草稿已更改，保留了当前文字；需要时可以重新选择图片。";
@@ -2877,6 +2873,7 @@
 
 "companion.commitments.kept" = "还记着的事";
 "companion.commitments.active" = "这几天的待办";
+"companion.reminder.due" = "待办提醒";
 "companion.commitments.empty" = "还没有记下待办。对话会先问清楚，再把需要做的事留在这里。";
 "companion.commitments.complete" = "标记完成";
 "companion.commitments.discuss" = "接着说这件事";
@@ -3847,6 +3844,16 @@
 "dailyBrief.cafeNeedsDestination" = "选择推荐城市后可查询咖啡馆。";
 "dailyBrief.cafeDestinationNeedsDetail" = "请补充城市和地区，以便核对咖啡馆。";
 "dailyBrief.pushReady" = "你的旅行晨报已就绪。";
+
+"companion.link.title" = "打开链接";
+"companion.link.missingPlace" = "这个地点当前不在本机资料中。";
+"companion.link.missingRoute" = "这条路线当前不在本机资料中。";
+"companion.route.empty" = "这条路线还没有停靠点。";
+"me.archive.savedChats" = "已保存的对话";
+"chat.archive.you" = "你";
+"chat.archive.assistant" = "助手";
+"companion.link.noActiveRoute" = "当前没有进行中的路线。";
+
 "companion.memory.writeFailed" = "未能更新这台设备上的长期记忆。请重新发送这条指令。";
 "companion.memory.newerChange" = "这条指令之后已有更新，我保留了较新的记忆设置。";
 "companion.memory.budgetSaved" = "已将日常用餐预算记为每人 %lld 元。以后以人民币计价的用餐推荐会参考它，你也可以为当次另设预算。";
@@ -3862,7 +3869,12 @@
 "companion.memory.contextChanged" = "本机记忆已更新。请重新发送这条问题，使用现在的上下文。";
 
 "companion.nearby.requestTitle" = "附近查询";
-"companion.nearby.requestPurpose" = "提供位置后，我会用它查找附近地点并核对步行时间。接下来五分钟内，附近查询也可使用这项授权。";
+"companion.nearby.requestLocationTitle" = "请求当前位置";
+"companion.nearby.positionApproximate" = "已提供大致位置";
+"companion.nearby.positionCurrent" = "本次提供的位置";
+"companion.nearby.positionUsed" = "已提供位置用于这次查询。";
+"companion.nearby.publicMapPreview" = "公开地图预览";
+"companion.nearby.requestPurpose" = "提供位置后，我会用它查找附近地点或规划路线。Roamorrow 保持前台时，同一会话内的附近查询最多可复用这项授权 %lld 小时。";
 "companion.nearby.provideLocation" = "提供当前位置";
 "companion.nearby.enterArea" = "手动输入地点";
 "companion.nearby.withholdLocation" = "暂不提供";
@@ -4071,14 +4083,21 @@
 "footprints.postcard.shareHelp" = "在分享菜单里存储图像，再发朋友圈。";
 
 /* Local Agents */
-"acp.title" = "本地 Agent";
-"acp.agent" = "Agent";
-"acp.disconnect" = "断开连接";
-"acp.close" = "关闭本地 Agent";
-"acp.code" = "连接码";
-"acp.connect" = "连接";
-"acp.setup" = "在终端启动 Roamorrow ACP 桥接，然后粘贴它提供的连接码。";
-"acp.local_access" = "所选 Agent 使用当前 Mac 用户权限运行，并可调用自身工具。请使用你信任的工作目录和适配器。";
+"acp.composer.agent" = "选择回复助手";
+"acp.composer.refresh" = "刷新本地助手状态";
+"acp.composer.optionUnavailable" = "%@（暂不可用）";
+"acp.composer.unavailable" = "%@ 在这台 Mac 上暂不可用。请检查本地助手设置。";
+"acp.composer.attachments" = "请移除附件或切换到 Roamorrow 后发送。";
+"acp.composer.research" = "请清除旅行研究上下文或切换到 Roamorrow 后发送。";
+"acp.chat.bridge_missing" = "找不到 Roamorrow 本机 Agent 桥接。";
+"acp.chat.timeout" = "本机 Agent 回复超时。";
+"acp.chat.empty" = "本机 Agent 返回了空回复。";
+"acp.chat.text_only" = "此 Agent 支持文本消息。附件或研究上下文可用 Roamorrow 发送。";
+"acp.chat.nearby_consent" = "Roamorrow 将用当前位置搜索附近地点，并把这次搜到的地点交给 %@。";
+"acp.chat.nearby_chip" = "使用当前位置查询，所选助手会收到地点结果";
+"acp.chat.nearby_no_result" = "这次没有查到可核实的附近地点。可以换一种问法，或在地图上选个范围。";
+"acp.chat.deny" = "拒绝";
+"acp.chat.allow" = "允许一次";
 "acp.status.disconnected" = "未连接";
 "acp.status.connecting" = "正在启动 ACP 会话…";
 "acp.status.ready" = "已连接 · ACP v1";
@@ -4103,6 +4122,7 @@
 "acp.error.stop" = "适配器未确认停止请求，连接已关闭。";
 "acp.error.rpc" = "适配器无法完成请求（ACP %d）。请检查登录状态和模型配置。";
 
+"acp.chat.share_private" = "将此工具结果交给 %@？";
 "footprints.replay.title" = "回放这一天";
 "footprints.replay.openDetail" = "看看走过的路线和停留的地方";
 "footprints.replay.summary" = "%ld 条定位样本 · %ld 次到访";
@@ -4138,6 +4158,8 @@
 "companion.footprints.areaOnly" = "%@一带";
 "companion.footprints.noDeparture" = "离开时间未记录";
 "companion.footprints.resend" = "请重发这条问题，我会读取这台设备保存的足迹。";
+"companion.local.onlineSearchUnavailable" = "本地模式可以读取这台 Mac 保存的记录。联网查找地点和导航暂不可用。";
+"me.desktop.localMode" = "本地模式 · 云同步已关闭";
 "companion.footprints.localReply" = "在足迹中查看这台设备保存的停留记录。";
 
 "footprints.replay.showDayMap" = "查看全天地图";

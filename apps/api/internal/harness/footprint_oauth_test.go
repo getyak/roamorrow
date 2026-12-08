@@ -44,7 +44,7 @@ func TestFootprintOAuthOriginAndRedirects(t *testing.T) {
 }
 
 func TestFootprintOAuthDiscoveryDisabledWithoutCanonicalOrigin(t *testing.T) {
-	s := NewServer(Config{}, nil)
+	s := NewServer(Config{}, nil, nil)
 	r := gin.New()
 	s.Register(r)
 	discovery := httptest.NewRecorder()
@@ -107,7 +107,7 @@ func TestFootprintOAuthLiveChain(t *testing.T) {
 		}
 	}))
 	t.Cleanup(stub.Close)
-	s := NewServer(Config{FootprintOAuthOrigin: issuer, SupabaseURL: stub.URL, SupabaseAnonKey: "example-project-key"}, NewPostgresStore(db))
+	s := NewServer(Config{FootprintOAuthOrigin: issuer, SupabaseURL: stub.URL, SupabaseAnonKey: "example-project-key"}, NewPostgresStore(db), db)
 	now := time.Now().UTC()
 	s.now = func() time.Time { return now }
 	r := gin.New()

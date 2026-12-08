@@ -19,7 +19,7 @@ import (
 func TestAgentMemoryDoesNotAcceptUnauthenticatedRequests(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	server := NewServer(Config{}, nil)
+	server := NewServer(Config{}, nil, nil)
 	server.verifier = &fakeVerifier{}
 	server.Register(router)
 	response := httptest.NewRecorder()
@@ -95,7 +95,7 @@ func TestAgentMemorySyncPostgres(t *testing.T) {
 	if len(sync(other, agentMemoryRequest{}).Records) != 0 {
 		t.Fatal("another account saw the owner's memory")
 	}
-	server := NewServer(Config{}, store)
+	server := NewServer(Config{}, store, db)
 	server.crypto = cipher
 	server.verifier = &fakeVerifier{tokens: map[string]Identity{"owner": owner}}
 	router := gin.New()
