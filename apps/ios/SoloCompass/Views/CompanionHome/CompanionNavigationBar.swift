@@ -94,7 +94,6 @@ struct CompanionHomeLayout {
 struct CompanionDesktopNavigation: View {
     let selection: CompanionPrimaryTab
     let onSelect: (CompanionPrimaryTab) -> Void
-    var onOpenLocalAgents: (() -> Void)? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var hovered: CompanionPrimaryTab?
     @State private var availableWidth: CGFloat = 0
@@ -104,18 +103,6 @@ struct CompanionDesktopNavigation: View {
         return HStack(spacing: 4) {
             ForEach(CompanionPrimaryTab.allCases) { tab in
                 tabButton(tab, showTitle: showTitles)
-            }
-            if let onOpenLocalAgents {
-                Spacer(minLength: 4)
-                Button(action: onOpenLocalAgents) {
-                    Label("acp.title", systemImage: "terminal")
-                        .labelStyle(.iconOnly)
-                        .frame(minWidth: 44, minHeight: 36)
-                }
-                .buttonStyle(.plain)
-                .help(Text("acp.title"))
-                .accessibilityLabel(Text("acp.title"))
-                .accessibilityIdentifier("acp.open")
             }
         }
         .padding(.horizontal, 14)

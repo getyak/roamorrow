@@ -2866,6 +2866,7 @@
 
 "companion.commitments.kept" = "Things kept in mind";
 "companion.commitments.active" = "Things to do these days";
+"companion.reminder.due" = "Task reminder";
 "companion.commitments.empty" = "No tasks saved yet. Talk it through, then keep the things to do here.";
 "companion.commitments.complete" = "Mark complete";
 "companion.commitments.discuss" = "Talk about this";
@@ -4058,14 +4059,21 @@
 "footprints.postcard.shareHelp" = "Use Save Image in the share menu, then post it to Moments.";
 
 /* Local Agents */
-"acp.title" = "Local Agents";
-"acp.agent" = "Agent";
-"acp.disconnect" = "Disconnect";
-"acp.close" = "Close Local Agents";
-"acp.code" = "Connection code";
-"acp.connect" = "Connect";
-"acp.setup" = "Start the Roamorrow ACP bridge in Terminal and paste the connection code it gives you.";
-"acp.local_access" = "The chosen Agent runs under your Mac user account and can use its own tools. Use a workspace and adapter you trust.";
+"acp.composer.agent" = "Choose reply assistant";
+"acp.composer.refresh" = "Refresh local assistant status";
+"acp.composer.optionUnavailable" = "%@ (Unavailable)";
+"acp.composer.unavailable" = "%@ is unavailable on this Mac. Check the local assistant setup.";
+"acp.composer.attachments" = "Remove the attachments or switch to Roamorrow to send.";
+"acp.composer.research" = "Clear the travel research context or switch to Roamorrow to send.";
+"acp.chat.bridge_missing" = "Roamorrow couldn't find the local Agent bridge.";
+"acp.chat.timeout" = "The local Agent didn't finish in time.";
+"acp.chat.empty" = "The local Agent returned an empty reply.";
+"acp.chat.text_only" = "Send a text-only message with this Agent, or choose Roamorrow for attachments and research context.";
+"acp.chat.nearby_consent" = "Roamorrow will use your location to search nearby and share the place results with %@ for this request.";
+"acp.chat.nearby_chip" = "Search around my location and share place results with the selected Agent";
+"acp.chat.nearby_no_result" = "This search returned no verified nearby places. Try a different query or choose an area on the map.";
+"acp.chat.deny" = "Deny";
+"acp.chat.allow" = "Allow once";
 "acp.status.disconnected" = "Disconnected";
 "acp.status.connecting" = "Starting ACP session…";
 "acp.status.ready" = "Connected · ACP v1";
@@ -4090,6 +4098,7 @@
 "acp.error.stop" = "The adapter did not acknowledge Stop. The connection was closed.";
 "acp.error.rpc" = "The adapter could not complete the request (ACP %d). Check its login and model configuration.";
 
+"acp.chat.share_private" = "Share this tool result with %@?";
 "footprints.replay.title" = "Replay the day";
 "footprints.replay.openDetail" = "Follow the saved route and its stops";
 "footprints.replay.summary" = "%ld location samples · %ld visits";
