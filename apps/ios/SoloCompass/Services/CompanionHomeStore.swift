@@ -32,6 +32,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     private(set) var activity: CompanionActivity = .idle
     private(set) var workingProgress: CompanionHomeAgent.Progress = .thinking
     private(set) var liveNearbyCard: CompanionNearbyCardState?
+    private(set) var nearbyLocationPreview: CompanionNearbySearch.LocationPreview?
     private(set) var notice: Notice?
     private(set) var errorMessage: String? {
         get { notice?.message }
@@ -287,6 +288,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     func invalidateForegroundNearbySearch(preservingGrant: Bool = false) {
+        nearbyLocationPreview = nil
         (agent as? CompanionHomeAgent)?.invalidateForegroundNearbySearch(preservingGrant: preservingGrant)
         if nearbyRouteAttempt != nil { cancelNearbyReplan() }
     }
@@ -646,7 +648,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
 
     func provideNearbyLocation(turnID: UUID) async {
         guard !isWorking, let request = nearbyRequest(for: turnID),
-              [.consent, .needsFix, .needsAccuracy].contains(request.state) else { return }
+              [.consent, .denied, .needsFix, .needsAccuracy].contains(request.state) else { return }
         #if targetEnvironment(macCatalyst)
         if entries.first(where: { $0.id == turnID })?.agentLoop != nil,
            !editPendingNearbyRequest(turnID: turnID, { $0.attemptID = UUID() }) { return }
@@ -883,6 +885,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     func cancel() {
+        nearbyLocationPreview = nil
         #if targetEnvironment(macCatalyst)
         localACP.stop()
         #endif
@@ -1533,6 +1536,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     private func run(id: UUID, nearbyLocationConsent: Bool? = nil,
                      interruptedNearby: Task<CompanionHomeAgentResult, Error>? = nil) async {
         guard isTranscriptAccountCurrent, let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        nearbyLocationPreview = nil
         guard let agent else {
             entries[index].status = .failed
             activity = .failed(id)
@@ -1573,9 +1577,14 @@ final class CompanionHomeStore: AgentExecutionJournal {
             // request cannot publish progress into a retry or a different turn.
             production.onProgress = { [weak self] progress in
                 guard let self, self.ownsAttempt(id, attemptID, session) else { return }
-                if case .nearbyActivity(let snapshot) = progress {
+                switch progress {
+                case .nearbyActivity(let snapshot):
                     self.consumeNearbyActivity(snapshot)
-                } else {
+                case .locationPreview(let preview) where preview.turnID == id:
+                    self.nearbyLocationPreview = preview
+                case .locationPreview:
+                    break
+                default:
                     self.workingProgress = progress
                 }
             }

@@ -91,9 +91,11 @@ struct CompanionConversation: View {
                                             .padding(.top, 8)
                                     }
                                     #endif
+                                    let preview = store.nearbyLocationPreview.flatMap { $0.turnID == entry.id ? $0 : nil }
                                     if entry.role == .user, entry.status != .working, let request = entry.nearbyRequest,
-                                       request.state != .completed {
-                                        CompanionNearbyLocationRequestCard(request: request, enabled: isActive && !store.isWorking,
+                                       request.state != .completed || preview != nil {
+                                        CompanionNearbyLocationRequestCard(request: request, preview: preview,
+                                            publicArea: store.selectedSearchArea, enabled: isActive && !store.isWorking,
                                             onLocate: { Task { await store.provideNearbyLocation(turnID: entry.id) } },
                                             onManual: { store.chooseNearbyManualArea(turnID: entry.id) },
                                             onArea: { name in Task { await store.submitNearbyManualArea(name, turnID: entry.id) } },
@@ -439,7 +441,7 @@ private struct CompanionWorkingIndicator: View {
         case .thinking: return companionText("companion.progress.thinking", "正在整理回复…")
         case .authorizingLocation: return companionText("companion.nearby.authorizing", "正在等待定位授权…")
         case .locating: return companionText("companion.location.progress", "正在获取当前位置…")
-        case .nearbyActivity: return ""
+        case .nearbyActivity, .locationPreview: return ""
         case .tool(let name):
             switch name {
             case "search_places": return companionText("companion.progress.search", "正在查找地点…")
