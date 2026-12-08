@@ -14,11 +14,17 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
             reads += 1
             return fixture.fix()
         }
-        let input = CompanionHomeEntry(role: .user, text: "我附近有什么好吃的吗")
+        var input = CompanionHomeEntry(role: .user, text: "我附近有什么好吃的吗")
         XCTAssertTrue(CompanionHomeAgent.isLocalNearbySearch(input))
+        XCTAssertTrue(fixture.agent.grantNearbyLocationForCurrentSession())
         let before = try await fixture.agent.prepareLocalNearbySearch(input, consent: false, isCurrent: { true })
         guard case .waiting(let pending) = before else { return XCTFail("Expected a consent card") }
         XCTAssertEqual(pending.nearbyRequestState, .consent)
+
+        input.nearbyRequest = .init(state: .denied)
+        let noRetry = try await fixture.agent.prepareLocalNearbySearch(input, consent: false, isCurrent: { true })
+        guard case .waiting(let denied) = noRetry else { return XCTFail("Expected explicit reapproval after denial") }
+        XCTAssertEqual(denied.nearbyRequestState, .denied)
         XCTAssertEqual(reads, 0)
 
         let after = try await fixture.agent.prepareLocalNearbySearch(input, consent: true, isCurrent: { true })
@@ -148,14 +154,28 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
     }
 
     func testLocationIntentRecognizesNaturalTripOrigins() {
-        for text in ["从我这里出发，走路去东京站", "用我的当前位置规划路线", "Start from where I am and plan a walk",
+        for text in ["从我这里出发，走路去东京站", "用我的当前位置规划路线", "用我的當前位置找咖啡館", "Start from where I am and plan a walk",
                      "从我这里出发，找家不要排队的店", "从我这里出发，别用高速", "从我这去东京站", "从我这里到东京站"] {
             XCTAssertTrue(CompanionNearbySearch.requestsTurnLocation(text), text)
         }
         for text in ["从东京站出发", "东京站附近的咖啡馆", "Do not use my current location", "Not from here",
                      "不要用我的当前位置，找附近的咖啡馆", "不是从我这里出发，从东京站出发",
-                     "别从我的位置出发", "此功能为什么要用当前位置？"] {
+                     "别从我的位置出发", "不要用我的當前位置", "此功能为什么要用当前位置？"] {
             XCTAssertFalse(CompanionNearbySearch.requestsTurnLocation(text), text)
+        }
+    }
+
+    func testLocationToolIsOnlyAvailableForDirectionsWithoutAnOrigin() {
+        for text in ["怎么去东京站？", "東京站怎麼去？", "How do I get to Tokyo Station?"] {
+            XCTAssertTrue(CompanionNearbySearch.allowsLocationRequestTool(text), text)
+            XCTAssertTrue(CompanionNearbySearch.requestsDirections(text), text)
+        }
+        for text in ["我上次怎么去东京站？", "从上野站怎么去东京站？", "怎麼去東京站？不要用我的當前位置",
+                     "How do I get to Tokyo Station without sharing location?",
+                     "How do I get to Tokyo Station from Ueno?", "How do I get to Tokyo Station without sharing my location?",
+                     "由东京站到池袋怎么去？", "东京站到上野怎么去？", "怎麼去東京站，別讀取我的當前位置？",
+                     "How do I get to Akihabara starting at Ueno?", "「怎麼去東京站」"] {
+            XCTAssertFalse(CompanionNearbySearch.allowsLocationRequestTool(text), text)
         }
     }
 
@@ -213,6 +233,132 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
         XCTAssertEqual(starts, 2)
         XCTAssertEqual(try fixture.checkpoints().map(\.name), ["search_places", "plan_route_from_current_location"])
         XCTAssertTrue(try fixture.checkpoints().allSatisfy { $0.resolvedOrigin == nil })
+    }
+
+    func testChatLocationGrantExpiresAfterTwoHoursWithoutExtendingOnReuse() async throws {
+        let fixture = EvaluationFixture()
+        defer { fixture.cleanUp() }
+        let grantedAt = ContinuousClock.now
+        var now = grantedAt
+        fixture.agent.nearbyGrantNow = { now }
+        fixture.store.invalidateForegroundNearbySearch()
+
+        let cafe = Self.venue(1497, "Canal Cafe", amenity: "cafe")
+        fixture.router.searchNearbyPlaces = { _, _, _ in [cafe] }
+        fixture.installModel(query: "cafes")
+        await fixture.store.send(text: "附近有什么咖啡馆？")
+        let initialID = try XCTUnwrap(fixture.store.entries.first?.id)
+        XCTAssertEqual(fixture.store.nearbyRequest(for: initialID)?.state, .consent)
+        await fixture.store.provideNearbyLocation(turnID: initialID)
+        XCTAssertEqual(fixture.store.entries.last?.mapPlaceIDs, ["exp_osm_1497"])
+
+        now = grantedAt.advanced(by: .seconds(119 * 60))
+        await fixture.store.send(text: "我附近还有咖啡馆吗？")
+        XCTAssertEqual(fixture.store.entries.last?.mapPlaceIDs, ["exp_osm_1497"])
+        XCTAssertEqual(try fixture.checkpoints().map(\.name), ["search_places"])
+
+        now = grantedAt.advanced(by: .seconds(120 * 60))
+        await fixture.store.send(text: "周边有其他咖啡馆吗？")
+        let latestID = try XCTUnwrap(fixture.store.entries.last(where: { $0.role == .user })?.id)
+        XCTAssertEqual(fixture.store.nearbyRequest(for: latestID)?.state, .consent)
+        XCTAssertTrue(try fixture.checkpoints().isEmpty)
+    }
+
+    func testAgentLocationToolWaitsForApprovalAndResumesTheSameRoute() async throws {
+        let fixture = EvaluationFixture()
+        defer { fixture.cleanUp() }
+        fixture.store.invalidateForegroundNearbySearch()
+        var systemAuthorized = false
+        var permissionPrompts = 0
+        var fixReads = 0
+        var routeCalls = 0
+        fixture.agent.nearbyLocationAuthorized = { systemAuthorized }
+        fixture.agent.requestNearbyPermission = {
+            permissionPrompts += 1
+            return .denied
+        }
+        fixture.agent.currentNearbyFix = {
+            fixReads += 1
+            return fixture.fix()
+        }
+        fixture.agent.routeFromCurrentLocation = { fix, request, isCurrent in
+            XCTAssertTrue(isCurrent())
+            XCTAssertEqual(fix.latitude, EvaluationFixture.current.latitude)
+            XCTAssertEqual(request.stops, ["东京站"])
+            routeCalls += 1
+            return .init(status: .ok, legs: [.init(destination: "东京站", meters: 450, seconds: 360)])
+        }
+        fixture.agent.messageSender = { messages, tools in
+            XCTAssertFalse(messages.compactMap(\.content).joined().contains(String(EvaluationFixture.current.latitude)))
+            if tools.contains(where: { $0.name == "request_current_location" }) {
+                return .init(content: nil, toolCalls: [.init(id: "location", name: "request_current_location", argumentsJSON: "{}")])
+            }
+            if messages.contains(where: { $0.name == "plan_route_from_current_location" }) {
+                return .init(content: "步行约 6 分钟。", toolCalls: [])
+            }
+            XCTAssertTrue(tools.contains { $0.name == "plan_route_from_current_location" })
+            return .init(content: nil, toolCalls: [.init(id: "route", name: "plan_route_from_current_location",
+                argumentsJSON: #"{"mode":"walk","stops":["东京站"]}"#)])
+        }
+
+        await fixture.store.send(text: "怎么去东京站？")
+        let turnID = try XCTUnwrap(fixture.store.entries.first?.id)
+        XCTAssertEqual(fixture.store.nearbyRequest(for: turnID)?.state, .consent)
+        XCTAssertEqual(CompanionHomeStore(url: fixture.url).nearbyRequest(for: turnID)?.state, .consent)
+        XCTAssertEqual(permissionPrompts, 0)
+        XCTAssertEqual(fixReads, 0)
+        XCTAssertNil(fixture.store.nearbyLocationPreview)
+        XCTAssertTrue(try fixture.checkpoints().isEmpty)
+
+        await fixture.store.provideNearbyLocation(turnID: turnID)
+        XCTAssertEqual(fixture.store.nearbyRequest(for: turnID)?.state, .denied)
+        XCTAssertEqual(fixReads, 0)
+        XCTAssertNil(fixture.store.nearbyLocationPreview)
+
+        // The user changed their choice in Settings and tapped the card again.
+        systemAuthorized = true
+        await fixture.store.provideNearbyLocation(turnID: turnID)
+        XCTAssertEqual(fixture.store.nearbyRequest(for: turnID)?.state, .completed)
+        XCTAssertEqual(fixture.store.entries.last?.replyToID, turnID)
+        XCTAssertEqual(fixture.store.nearbyLocationPreview?.turnID, turnID)
+        XCTAssertNil(CompanionHomeStore(url: fixture.url).nearbyLocationPreview)
+        XCTAssertEqual(permissionPrompts, 1)
+        XCTAssertEqual(routeCalls, 1)
+
+        await fixture.store.send(text: "東京站怎麼去？")
+        XCTAssertNil(fixture.store.entries.last(where: { $0.role == .user })?.nearbyRequest)
+        XCTAssertEqual(permissionPrompts, 1)
+        XCTAssertEqual(routeCalls, 2)
+        XCTAssertNil(fixture.store.nearbyLocationPreview)
+
+        fixture.store.invalidateForegroundNearbySearch()
+        await fixture.store.send(text: "怎么去东京站？")
+        XCTAssertEqual(fixture.store.entries.last(where: { $0.role == .user })?.nearbyRequest?.state, .consent)
+        XCTAssertEqual(routeCalls, 2)
+    }
+
+    func testLocationToolRejectsUnsupportedTurnsAndMixedToolCalls() async throws {
+        let fixture = EvaluationFixture()
+        defer { fixture.cleanUp() }
+        fixture.agent.currentNearbyFix = { XCTFail("An unsupported tool call cannot read the fix"); return nil }
+        fixture.agent.requestNearbyPermission = { XCTFail("An unsupported tool call cannot ask the OS"); return nil }
+        let location = VoiceAgentSession.ToolCall(id: "location", name: "request_current_location", argumentsJSON: "{}")
+        fixture.agent.messageSender = { _, tools in
+            XCTAssertFalse(tools.contains { $0.name == location.name })
+            return .init(content: nil, toolCalls: [location])
+        }
+        await fixture.store.send(text: "从上野站到浅草怎么去？")
+        XCTAssertNil(fixture.store.entries.last?.nearbyRequest)
+        XCTAssertTrue(try fixture.checkpoints().isEmpty)
+
+        fixture.agent.messageSender = { _, tools in
+            XCTAssertTrue(tools.contains { $0.name == location.name })
+            return .init(content: nil, toolCalls: [location, .init(id: "search", name: "search_places",
+                argumentsJSON: #"{"query":"cafes"}"#)])
+        }
+        await fixture.store.send(text: "怎么去东京站？")
+        XCTAssertNil(fixture.store.entries.last?.nearbyRequest)
+        XCTAssertTrue(try fixture.checkpoints().isEmpty)
     }
 
     func testChatLocationRetriesTheSameMessageAfterNoFix() async throws {
@@ -1184,6 +1330,7 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
             agent.toolRouter = router
             store.configure(searchArea: { .init(name: "New York", latitude: 40.7128, longitude: -74.006) })
             store.configure(agent: agent)
+            agent.isLocationRequestForeground = { true }
             agent.nearbyLocationAuthorized = { true }
             XCTAssertTrue(agent.grantNearbyLocationForCurrentSession())
             agent.currentNearbyFix = { [weak self] in self?.fix() }

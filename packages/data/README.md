@@ -16,16 +16,16 @@ Data layer: ingestion, storage, query.
 
 ## Running migrations locally
 
-**Prerequisites**: Supabase CLI installed (`brew install supabase/tap/supabase`) and a project configured.
+Install the Supabase CLI and use the repository root:
 
 ```bash
-# Option A — against a local Supabase instance (recommended for dev)
-supabase start                        # starts local Postgres + PostGIS
-supabase db push                      # applies migrations/0001_initial.sql
-
-# Option B — directly against your hosted Supabase project
-psql "$SUPABASE_DB_URL" -f packages/data/migrations/0001_initial.sql
+pnpm db:up
+pnpm db:migrate
 ```
+
+Both commands use the local stack and the canonical migrations in
+`infra/supabase/migrations`. See the [Supabase guide](../../infra/supabase/README.md)
+for migration and rollout details.
 
 **Required env vars** (copy from `.env.example`):
 

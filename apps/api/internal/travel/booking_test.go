@@ -114,7 +114,7 @@ func TestBookingHTTPDoesNotExposeConfirmationToModelsAndRecoversAReceipt(t *test
 			t.Fatal(err)
 		}
 		response := httptest.NewRecorder()
-		handler.ServeOwner(response, httptest.NewRequest(method, "/v1/travel"+path, bytes.NewReader(content)), owner)
+		serveOwner(handler, response, httptest.NewRequest(method, "/v1/travel"+path, bytes.NewReader(content)), owner)
 		return response
 	}
 	response := call(http.MethodPost, "/bookings/preview", "owner", struct {

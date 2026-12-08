@@ -1,13 +1,9 @@
 import XCTest
 @testable import SoloCompass
 
-/// Existing travel-frequency preferences still round-trip after onboarding changes.
+/// Preferences saved by earlier releases must still round-trip.
 final class NomadCohortTests: XCTestCase {
 
-    // MARK: Persistence
-
-    /// Selecting a band writes through `persist()` and survives a reload — the
-    /// signal must not be lost if the user force-quits before finishing.
     @MainActor
     func testCohortPersistsAcrossLaunches() {
         let defaults = UserDefaults(suiteName: "test-\(UUID().uuidString)")!
@@ -38,5 +34,12 @@ final class NomadCohortTests: XCTestCase {
         preferences.nomadCohort = .frequent
         XCTAssertEqual(preferences.nomadCohortRaw, "frequent",
                        "The typed setter must write the raw rawValue")
+    }
+
+    func testStoredBandValuesRemainCompatible() {
+        XCTAssertEqual(
+            UserPreferences.NomadCohort.allCases.map(\.rawValue),
+            ["unset", "settled", "slow", "active", "frequent"]
+        )
     }
 }

@@ -13,7 +13,7 @@ public enum FeatureFlags {
     ///
     /// Default: false in beta.1, will flip to true in beta.3.
     public static var backendSync: Bool {
-        readBool("FF_BACKEND_SYNC", default: false)
+        !Secrets.usesLocalOnlyRuntime && readBool("FF_BACKEND_SYNC", default: false)
     }
 
     /// When true, AIService.synthesizeExperiences calls the Supabase
@@ -130,28 +130,16 @@ public enum FeatureFlags {
         #endif
     }
 
-    /// US-009: Master gate for the in-map Companion *layer* toggle (the
-    /// floating control that overlays nearby blurred presence cells). The
-    /// underlying discovery still returns nil today, so the toggle is a dead
-    /// button — hide it by default so users don't tap a control that never
-    /// does anything (decision A).
-    ///
-    /// Default off. In DEBUG you can flip it on without rebuilding by setting
-    /// the `FF_COMPANION_LAYER_ENABLED` UserDefaults key:
-    ///
-    ///     defaults write <app-bundle-id> FF_COMPANION_LAYER_ENABLED -bool YES
-    ///
-    /// or, in a test / debug menu, `UserDefaults.standard.set(true, forKey:
-    /// "FF_COMPANION_LAYER_ENABLED")`. The override is compiled out of Release
-    /// builds so production always reads the plist/env value (default false).
+    #if DEBUG
+    /// Toggles the presence overlay fixture in the previous map.
     public static var companionLayerEnabled: Bool {
-        #if DEBUG
-        if UserDefaults.standard.object(forKey: "FF_COMPANION_LAYER_ENABLED") != nil {
-            return UserDefaults.standard.bool(forKey: "FF_COMPANION_LAYER_ENABLED")
+        let key = "FF_COMPANION_LAYER_ENABLED"
+        if UserDefaults.standard.object(forKey: key) != nil {
+            return UserDefaults.standard.bool(forKey: key)
         }
-        #endif
-        return readBool("FF_COMPANION_LAYER_ENABLED", default: false)
+        return readBool(key, default: false)
     }
+    #endif
 
     // MARK: - Developer override registry
     //
@@ -188,8 +176,6 @@ public enum FeatureFlags {
                       subtitleKey: "dev.flag.webSearchEnrichment.subtitle", defaultValue: false),
         DeveloperFlag(key: "FF_COMPANION", titleKey: "dev.flag.companion.title",
                       subtitleKey: "dev.flag.companion.subtitle", defaultValue: false),
-        DeveloperFlag(key: "FF_COMPANION_LAYER_ENABLED", titleKey: "dev.flag.companionLayer.title",
-                      subtitleKey: "dev.flag.companionLayer.subtitle", defaultValue: false),
         DeveloperFlag(key: "FF_CITY_OS", titleKey: "dev.flag.cityOS.title",
                       subtitleKey: "dev.flag.cityOS.subtitle", defaultValue: false),
     ]

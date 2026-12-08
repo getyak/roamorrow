@@ -4,7 +4,6 @@ import SwiftUI
 /// The personal hub: identity, travel archive, people, then preferences.
 struct MeSheet: View {
     var pendingRequestCount: Int = 0
-    var deepLinkConversationId: String? = nil
     var embedded = false
     var desktop = false
     var onOpenSettings: (() -> Void)? = nil
@@ -14,6 +13,20 @@ struct MeSheet: View {
     var latestConversationAt: Date? = nil
     var workspace: CompanionWorkspace? = nil
     var refreshWorkspace: (() async -> Void)? = nil
+    var onOpenSavedChats: (() -> Void)? = nil
+    var socialRequest: SocialRequest? = nil
+
+    struct SocialRequest: Equatable {
+        enum Destination: Equatable {
+            case messages(String), friends
+        }
+        private let id = UUID()
+        let destination: Destination
+
+        init(destination: Destination) {
+            self.destination = destination
+        }
+    }
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -24,6 +37,7 @@ struct MeSheet: View {
     @State private var footprints = FootprintRecorder.shared
     @State private var profile: TravelerHarnessClient.Profile?
     @State private var accountStatus: AccountStatus = .checking
+    @State private var hasSavedChats = false
     @State private var admin = AdminService.shared
     @State private var path: [MeDestination] = []
     @State private var handledInitialDestination = false
@@ -64,8 +78,12 @@ struct MeSheet: View {
                 }
             }
             .task(id: account.identityGeneration) {
+                refreshSavedChats()
                 await admin.refreshRole()
                 if admin.canModerate { await admin.refreshReports() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: ChatHistoryStore.didChange)) { _ in
+                refreshSavedChats()
             }
             .navigationDestination(for: MeDestination.self) { destination in
                 switch destination {
@@ -99,9 +117,6 @@ struct MeSheet: View {
             .onAppear {
                 guard !handledInitialDestination else { return }
                 handledInitialDestination = true
-                if !Secrets.usesFirstPartyAccountAuth, let conversationId = deepLinkConversationId, path.isEmpty {
-                    path = [.messages(deepLinkConversationId: conversationId)]
-                }
                 #if DEBUG
                 if !Secrets.usesFirstPartyAccountAuth, ProcessInfo.processInfo.arguments.contains("-openFriends"), path.isEmpty {
                     path = [.friends]
@@ -112,9 +127,12 @@ struct MeSheet: View {
                 if ProcessInfo.processInfo.arguments.contains("-openSettings") { openSettings() }
                 #endif
             }
-            .onChange(of: deepLinkConversationId) { _, conversationId in
-                if !Secrets.usesFirstPartyAccountAuth, let conversationId {
-                    path = [.messages(deepLinkConversationId: conversationId)]
+            .onChange(of: socialRequest, initial: true) { _, request in
+                guard !Secrets.usesFirstPartyAccountAuth else { return }
+                switch request?.destination {
+                case .messages(let id): path = [.messages(deepLinkConversationId: id)]
+                case .friends: path = [.friends]
+                case nil: break
                 }
             }
             .onChange(of: account.identityGeneration) { _, _ in
@@ -122,6 +140,20 @@ struct MeSheet: View {
                 profile = nil
                 accountStatus = .checking
             }
+        }
+    }
+
+    private func refreshSavedChats() {
+        guard onOpenSavedChats != nil else { return }
+        hasSavedChats = !ChatHistoryStore().recentSessions(limit: 1).isEmpty
+    }
+
+    @ViewBuilder private var savedChatEntry: some View {
+        if let onOpenSavedChats, hasSavedChats {
+            Button(action: onOpenSavedChats) {
+                MeHubRow(symbol: "bubble.left.and.text.bubble.right", title: text("me.archive.savedChats"))
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -137,6 +169,7 @@ struct MeSheet: View {
                 .accessibilityIdentifier("me.profile.edit")
                 travelCounts
                 archiveEntry
+                savedChatEntry
                 if workspace != nil {
                     MeHubSection(title: text("me.desktop.activity")) {
                         agentActivityEntry
@@ -284,6 +317,7 @@ struct MeSheet: View {
                 travelCounts.padding(.horizontal, 20).padding(.vertical, 16)
             }
             archiveEntry
+            savedChatEntry
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -340,6 +374,7 @@ struct MeSheet: View {
     private enum AccountStatus { case checking, connected, unavailable, expired }
 
     private var accountStatusSymbol: String {
+        if Secrets.usesLocalOnlyRuntime { return "desktopcomputer" }
         guard account.identity != nil else { return "person.crop.circle" }
         switch accountStatus {
         case .checking: return "arrow.triangle.2.circlepath"
@@ -349,6 +384,7 @@ struct MeSheet: View {
     }
 
     private var accountStatusKey: String {
+        if Secrets.usesLocalOnlyRuntime { return "me.desktop.localMode" }
         guard account.identity != nil else { return "me.desktop.guestDetail" }
         switch accountStatus {
         case .checking: return "me.desktop.checking"

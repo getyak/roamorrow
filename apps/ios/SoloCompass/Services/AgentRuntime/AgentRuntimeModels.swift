@@ -61,6 +61,30 @@ struct AgentTurnContext: Codable, Equatable, Sendable {
     }
 }
 
+/// Controls model planning. The execution journal still owns dispatch and replay.
+struct AgentTurnToolPolicy {
+    static let maximumUniqueCalls = 5
+    static let maximumModelRounds = 3
+
+    private(set) var permitsPlanning: Bool
+
+    init(resumingInterruptedTurn: Bool = false) {
+        permitsPlanning = !resumingInterruptedTurn
+    }
+
+    init(restoring batches: [AgentToolBatch],
+         needsConfirmation: (AgentToolCheckpoint) -> Bool) {
+        permitsPlanning = !batches.lazy.flatMap(\.calls).contains { call in
+            call.name == "manage_follow_up" || call.state == .started || call.state == .uncertain ||
+                needsConfirmation(call)
+        }
+    }
+
+    mutating func finishPlanning() {
+        permitsPlanning = false
+    }
+}
+
 enum AgentToolExecutionState: String, Codable, Sendable {
     case planned, started, completed, uncertain
 }

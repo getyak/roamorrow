@@ -51,7 +51,7 @@ func main() {
 	router := gin.New()
 	router.Use(harness.NewRecovery(os.Stderr))
 	router.RedirectTrailingSlash = false
-	harness.NewServer(cfg, store).RegisterPersonalA2A(router, lifetime, "http://"+host, owner)
+	harness.NewServer(cfg, store, nil).RegisterPersonalA2A(router, lifetime, "http://"+host, owner)
 	server := &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Host != host {

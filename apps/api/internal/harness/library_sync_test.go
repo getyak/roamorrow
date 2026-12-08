@@ -25,7 +25,7 @@ func TestLibrarySyncLive(t *testing.T) {
 	}
 	defer db.Close()
 	router := gin.New()
-	server := NewServer(Config{FirstPartyAuth: true}, NewPostgresStore(db))
+	server := NewServer(Config{FirstPartyAuth: true}, NewPostgresStore(db), db)
 	now := time.Now().UTC().Truncate(time.Second)
 	server.now = func() time.Time { return now }
 	server.Register(router)

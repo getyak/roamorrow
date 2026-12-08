@@ -97,7 +97,7 @@ final class CompanionHomeCommitmentTests: XCTestCase {
 
         XCTAssertNil(notifications.takeCompanionReminderID(for: store, identityGeneration: 7))
         XCTAssertEqual(notifications.pendingCompanionReminder?.id, reminder.id)
-        XCTAssertEqual(notifications.takeDailyBriefReportID(), reportID)
+        XCTAssertEqual(notifications.takeDeepLink(whenReady: true), .dailyBrief(reportID: reportID))
         XCTAssertEqual(notifications.takeCompanionReminderID(for: store, identityGeneration: 7), reminder.id)
     }
 

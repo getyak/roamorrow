@@ -6,6 +6,8 @@ import OSLog
 /// One persistent conversation and one map, with four independently reachable surfaces.
 @MainActor
 struct CompanionHomeView: View {
+    let navigationReady: Bool
+
     @Environment(AIService.self) private var aiService
     @Environment(ExperienceService.self) private var experiences
     @Environment(UserPreferences.self) private var preferences
@@ -33,9 +35,14 @@ struct CompanionHomeView: View {
     @State private var recordAfterDismiss = false
     @State private var routeSession = CompanionRouteSession()
     @State private var returnNotice: String?
+    @State private var socialDestination: MeSheet.SocialRequest?
+    @State private var navigationError: String?
+    @State private var linkedRouteError: String?
+    @State private var navigationRevision = 0
 
-    init(surface: Binding<CompanionPrimaryTab>) {
+    init(surface: Binding<CompanionPrimaryTab>, navigationReady: Bool = true) {
         _surface = surface
+        self.navigationReady = navigationReady
         let account = EmailAccountService.shared
         _workspace = State(initialValue: CompanionWorkspace.current())
         let generation = account.identityGeneration
@@ -58,8 +65,8 @@ struct CompanionHomeView: View {
 
     private var presentableCompanionReminder: NotificationService.CompanionReminderTap? {
         let notifications = NotificationService.shared
-        guard scenePhase == .active, preferences.hasCompletedOnboarding, store.canResolveCompanionReminder,
-              sheet == nil, !sheetIsPresented, notifications.pendingDailyBriefReportID == nil else { return nil }
+        guard navigationReady, scenePhase == .active, store.canResolveCompanionReminder,
+              sheet == nil, !sheetIsPresented, notifications.pendingDeepLink == nil else { return nil }
         return notifications.pendingCompanionReminder
     }
 
@@ -104,6 +111,8 @@ struct CompanionHomeView: View {
         }) { destination in
             switch destination {
             case .identity: CompanionIdentitySheet()
+            case .savedChats:
+                ChatHistoryListView(store: ChatHistoryStore(), onDismiss: { sheet = nil })
             case .signIn: NavigationStack { AccountSetupView(isSettings: true) }
             case .addMedia:
                 CompanionAttachmentPicker(store: store, onRecord: { recordAfterDismiss = true })
@@ -139,6 +148,24 @@ struct CompanionHomeView: View {
                     .presentationDragIndicator(.visible)
             case .cities(let model, let onSelect):
                 CompanionCitySheet(model: model, onSelectCity: onSelect)
+            case .routeDetail(let route):
+                NavigationStack {
+                    RouteDetailView(route: route, onStartRoute: startRoute, dismissOnStart: false)
+                        .safeAreaInset(edge: .top) {
+                            if let linkedRouteError {
+                                Text(linkedRouteError)
+                                    .font(.footnote)
+                                    .frame(maxWidth: .infinity)
+                                    .padding()
+                                    .background(.regularMaterial)
+                            }
+                        }
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("common.done") { sheet = nil }
+                            }
+                        }
+                }
             case .dailyBrief(let presentation):
                 DailyBriefPanel(presentation: presentation, destination: dailyBriefDestination) { sourceDraft in
                     if store.composerDraft == sourceDraft { store.composerDraft = "" }
@@ -226,7 +253,7 @@ struct CompanionHomeView: View {
         .onChange(of: liveActivities.currentActivityID) { _, _ in
             Task { await routeSession.refresh(experiences: experiences.allExperiences) }
         }
-        .onChange(of: NotificationService.shared.pendingCalendarCoordinationID, initial: true) { _, id in
+        .onChange(of: navigationReady ? NotificationService.shared.pendingCalendarCoordinationID : nil, initial: true) { _, id in
             guard let id else { return }
             selectTab(.now)
             sheet = .calendarCoordination(.request(id))
@@ -235,24 +262,92 @@ struct CompanionHomeView: View {
                 NotificationService.shared.pendingCalendarCoordinationID = nil
             }
         }
-        .onChange(of: NotificationService.shared.pendingDailyBriefReportID, initial: true) { _, pending in
-            guard pending != nil, let id = NotificationService.shared.takeDailyBriefReportID() else { return }
-            selectTab(.now)
-            sheet = .dailyBrief(.report(id))
+        .onChange(of: navigationReady ? NotificationService.shared.pendingDeepLink : nil, initial: true) { _, link in
+            guard link != nil, let request = NotificationService.shared.takeDeepLink(whenReady: navigationReady) else { return }
+            presentNavigation(request)
         }
-        .onChange(of: presentableCompanionReminder, initial: true) { _, _ in
-            guard presentableCompanionReminder != nil,
+        .onChange(of: presentableCompanionReminder, initial: true) { _, reminder in
+            guard reminder != nil,
                   let id = NotificationService.shared.takeCompanionReminderID(for: store,
                       identityGeneration: EmailAccountService.shared.identityGeneration) else { return }
             dismissKeyboard(reason: "reminder")
             selectTab(.now)
             sheet = .reminder(id)
         }
-        .onOpenURL { url in
-            guard url.scheme == "solocompass", url.host == "companion", url.path == "/route" else { return }
+        .onReceive(NotificationCenter.default.publisher(for: RouteNavigationRequest.didRequestStart)) { note in
+            guard navigationReady, let route = RouteNavigationRequest.route(from: note) else { return }
+            startRoute(route)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: RouteNavigationRequest.didRequestCitySelection)) { _ in
+            guard navigationReady, let model = mapModel else { return }
             selectTab(.nearby)
+            sheet = .cities(model, onSelect: { sheet = nil })
+        }
+        .alert("companion.link.title", isPresented: Binding(
+            get: { navigationError != nil },
+            set: { if !$0 { navigationError = nil } }
+        )) {
+            Button("common.done") { navigationError = nil }
+        } message: {
+            Text(navigationError ?? "")
+        }
+    }
+
+    private func presentNavigation(_ link: NotificationService.DeepLink) {
+        navigationRevision &+= 1
+        switch link {
+        case .experienceDetail(let id):
+            guard let experience = experiences.getExperience(id: id) else {
+                navigationError = companionText("companion.link.missingPlace", "这个地点当前不在本机资料中。")
+                return
+            }
+            dismissKeyboard(reason: "open-link")
+            sheet = .place(experience, distanceOrigin: nil, usesGPS: false)
+        case .routePreview(let id):
+            guard let route = RouteStore().get(RouteId(rawValue: id)) else {
+                navigationError = companionText("companion.link.missingRoute", "这条路线当前不在本机资料中。")
+                return
+            }
+            dismissKeyboard(reason: "open-link")
+            linkedRouteError = nil
+            sheet = .routeDetail(route)
+        case .chatConversation(let id):
             sheet = nil
+            selectTab(.me)
+            socialDestination = .init(destination: .messages(id))
+        case .friendRequestInbox:
+            sheet = nil
+            selectTab(.me)
+            socialDestination = .init(destination: .friends)
+        case .dailyBrief(let id):
+            dismissKeyboard(reason: "open-brief")
+            selectTab(.now)
+            sheet = .dailyBrief(.report(id))
+        case .activeCompanionRoute:
+            guard routeSession.active != nil else {
+                navigationError = companionText("companion.link.noActiveRoute", "当前没有进行中的路线。")
+                return
+            }
+            sheet = nil
+            selectTab(.nearby)
             routeSession.reveal()
+        }
+    }
+
+    private func startRoute(_ route: Route) {
+        let revision = navigationRevision
+        let sheetID = sheet?.id
+        Task {
+            let started = await routeSession.start(route: route)
+            guard navigationRevision == revision, sheet?.id == sheetID else { return }
+            if started {
+                sheet = nil
+                selectTab(.nearby)
+            } else if case .routeDetail = sheet {
+                linkedRouteError = routeSession.errorMessage
+            } else {
+                navigationError = routeSession.errorMessage
+            }
         }
     }
 
@@ -309,7 +404,8 @@ struct CompanionHomeView: View {
                         onExplore: { selectTab(.nearby) }, onConversation: { selectTab(.now) },
                         onFootprintsMap: { selectTab(.nearby); footprintsRevealToken &+= 1 },
                         latestConversationAt: surface == .me ? store.entries.last(where: { $0.status == .delivered })?.createdAt : nil,
-                        workspace: workspace, refreshWorkspace: refreshWorkspace)
+                        workspace: workspace, refreshWorkspace: refreshWorkspace,
+                        onOpenSavedChats: { sheet = .savedChats }, socialRequest: socialDestination)
                         .opacity(surface == .me ? 1 : 0)
                         .allowsHitTesting(surface == .me)
                         .accessibilityHidden(surface != .me)
@@ -567,6 +663,7 @@ struct CompanionHomeView: View {
     private func selectTab(_ value: CompanionPrimaryTab) {
         if value != .now { store.cancelVoiceTranscription(); messageTranscriber.cancel() }
         guard value != surface else { return }
+        navigationRevision &+= 1
         if desktop && surface == .nearby && sheet?.isMapTask == true { sheet = nil }
         traceHomeInput("select-tab-begin")
         Task {

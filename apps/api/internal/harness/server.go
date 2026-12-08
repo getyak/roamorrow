@@ -2,6 +2,7 @@ package harness
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -19,6 +20,7 @@ import (
 type Server struct {
 	cfg                   Config
 	store                 Store
+	domainDB              *sql.DB
 	verifier              Verifier
 	accountAuth           *firstPartyAuth
 	webSearchClient       *http.Client
@@ -41,10 +43,11 @@ type Server struct {
 // NewServer builds a Server. Missing optional config degrades to disabled
 // capabilities (never a crash, never a bypass). Only non-nil concrete clients
 // are assigned so interface fields never carry typed nils.
-func NewServer(cfg Config, store Store) *Server {
+func NewServer(cfg Config, store Store, domainDB *sql.DB) *Server {
 	s := &Server{
 		cfg:                   cfg,
 		store:                 store,
+		domainDB:              domainDB,
 		limiter:               NewLimiter(cfg.RatePerMin, cfg.MaxConcurrentUser, cfg.MaxConcurrentTotal),
 		authLimiter:           NewLimiter(120, 4, 8),
 		footprintOAuthLimiter: NewLimiter(90, 5, 18),

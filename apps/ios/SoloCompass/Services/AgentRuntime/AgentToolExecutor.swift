@@ -56,7 +56,7 @@ final class AgentToolExecutor {
                 known[call.id] = call
             }
         }
-        guard known.count <= 5 else { throw AgentRuntimeError.budgetExceeded }
+        guard known.count <= AgentTurnToolPolicy.maximumUniqueCalls else { throw AgentRuntimeError.budgetExceeded }
         if let previousBatch = history.first(where: { $0.id == batch.id }) {
             guard previousBatch.calls.map(\.id) == batch.calls.map(\.id) else {
                 throw AgentRuntimeError.identityConflict

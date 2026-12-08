@@ -75,215 +75,245 @@ func travelError(w http.ResponseWriter, err error) {
 	travelJSON(w, status, map[string]any{"error": map[string]string{"code": code, "message": "The requested travel action could not be completed."}})
 }
 
-// ServeOwner accepts identity only from the project's verified auth adapter.
-// This method is not registered directly as an unauthenticated HTTP handler.
-func (h *HTTP) ServeOwner(w http.ResponseWriter, r *http.Request, owner string) {
-	if owner == "" {
-		travelJSON(w, 401, map[string]string{"error": "unauthorized"})
-		return
-	}
-	path := strings.TrimPrefix(r.URL.Path, "/v1/travel")
-	if r.Method == http.MethodGet && path == "/capabilities" {
-		readCalendar, writeCalendar := false, false
-		if h.service != nil && h.service.calendar != nil {
-			readCalendar = h.service.calendar.CheckAccess(r.Context(), owner, false) == nil
-			writeCalendar = h.service.calendar.CheckAccess(r.Context(), owner, true) == nil
-		}
-		travelJSON(w, 200, map[string]bool{
-			"source_read":                 h.sources != nil,
-			"account_plans":               h.service != nil,
-			"calendar_read":               readCalendar,
-			"calendar_write":              writeCalendar,
-			"calendar_coordination_agent": h.calendarAgentAvailable,
-			"activity_booking":            h.service != nil && h.service.booking != nil && h.service.bookingGuard != nil,
-		})
-		return
-	}
-	if r.Method == http.MethodPost && path == "/tools/call" {
-		var body struct {
-			Name      string          `json:"name"`
-			Arguments json.RawMessage `json:"arguments"`
-		}
-		if err := decodeRequest(w, r, &body); err != nil {
-			travelError(w, err)
+type OwnerHandler func(http.ResponseWriter, *http.Request, string)
+
+// RegisterOwnerRoutes publishes one route table. The host supplies the verified
+// owner, path parameters, and its rate-limiting middleware.
+func (h *HTTP) RegisterOwnerRoutes(register func(method, path string, handler OwnerHandler)) {
+	register(http.MethodGet, "/capabilities", h.authorized(false, h.capabilities))
+	register(http.MethodPost, "/tools/call", h.authorized(false, h.callTool))
+	register(http.MethodPost, "/source", h.authorized(false, h.readSource))
+	register(http.MethodPost, "/bookings/preview", h.authorized(true, h.previewBooking))
+	register(http.MethodPost, "/bookings/confirm", h.authorized(true, h.confirmBooking))
+	register(http.MethodGet, "/bookings/operations/:id", h.authorized(true, h.getBookingOperation))
+	register(http.MethodPost, "/calendar/list", h.authorized(true, h.listCalendars))
+	register(http.MethodPost, "/calendar/availability", h.authorized(true, h.calendarAvailability))
+	register(http.MethodGet, "/calendar/availability-revision", h.authorized(true, h.calendarAvailabilityRevision))
+	register(http.MethodPost, "/calendar/bindings/preview-delete", h.authorized(true, h.previewCalendarDelete))
+	register(http.MethodPost, "/calendar/preview", h.authorized(true, h.previewCalendar))
+	register(http.MethodPost, "/calendar/confirm", h.authorized(true, h.confirmCalendar))
+	register(http.MethodGet, "/calendar/bindings", h.authorized(true, h.listBindings))
+	register(http.MethodPost, "/calendar/coordination", h.authorized(true, h.createCalendarCoordination))
+	register(http.MethodGet, "/calendar/coordination/:id", h.authorized(true, coordinationRoute(h.getCalendarCoordination)))
+	register(http.MethodPost, "/calendar/coordination/:id/share", h.authorized(true, coordinationRoute(h.shareCalendarCoordination)))
+	register(http.MethodDelete, "/calendar/coordination/:id", h.authorized(true, coordinationRoute(h.revokeCalendarCoordination)))
+	register(http.MethodPost, "/calendar/coordination/:id/preview-booking", h.authorized(true, coordinationRoute(h.previewCalendarCoordinationBooking)))
+	register(http.MethodPost, "/calendar/coordination/:id/confirm-booking", h.authorized(true, coordinationRoute(h.confirmCalendarCoordinationBooking)))
+	register(http.MethodPost, "/operations/:id/reconcile", h.authorized(true, h.reconcileOperation))
+	register(http.MethodPost, "/plans/preview-user-edit", h.authorized(true, h.previewPlan(true)))
+	register(http.MethodPost, "/plans/preview", h.authorized(true, h.previewPlan(false)))
+	register(http.MethodPost, "/proposals/confirm", h.authorized(true, h.confirmProposal))
+	register(http.MethodGet, "/plans/:id", h.authorized(true, h.getPlan))
+	register(http.MethodGet, "/plans", h.authorized(true, h.listPlans))
+	register(http.MethodGet, "/proposals/:id/operation", h.authorized(true, h.getProposalOperation))
+	register(http.MethodGet, "/operations", h.authorized(true, h.listOperations))
+	register(http.MethodGet, "/operations/:id", h.authorized(true, h.getOperation))
+}
+
+func (h *HTTP) authorized(requiresAccountStore bool, next OwnerHandler) OwnerHandler {
+	return func(w http.ResponseWriter, r *http.Request, owner string) {
+		if owner == "" {
+			travelJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 			return
 		}
-		// Confirmation/apply commands are intentionally absent from the model registry.
-		if body.Name != "read_source" {
-			travelJSON(w, 403, map[string]string{"error": "tool_not_allowed"})
-			return
-		}
-		var args SourceRequest
-		decoder := json.NewDecoder(strings.NewReader(string(body.Arguments)))
-		decoder.DisallowUnknownFields()
-		if decoder.Decode(&args) != nil {
-			travelError(w, ErrInvalidArguments)
-			return
-		}
-		if h.sources == nil {
+		if requiresAccountStore && h.service == nil {
 			travelError(w, ErrUnavailable)
 			return
 		}
-		travelJSON(w, 200, h.sources.Read(r.Context(), args))
+		next(w, r, owner)
+	}
+}
+
+func (h *HTTP) capabilities(w http.ResponseWriter, r *http.Request, owner string) {
+	readCalendar, writeCalendar := false, false
+	if h.service != nil && h.service.calendar != nil {
+		readCalendar = h.service.calendar.CheckAccess(r.Context(), owner, false) == nil
+		writeCalendar = h.service.calendar.CheckAccess(r.Context(), owner, true) == nil
+	}
+	travelJSON(w, http.StatusOK, map[string]bool{
+		"source_read":                 h.sources != nil,
+		"account_plans":               h.service != nil,
+		"calendar_read":               readCalendar,
+		"calendar_write":              writeCalendar,
+		"calendar_coordination_agent": h.calendarAgentAvailable,
+		"activity_booking":            h.service != nil && h.service.booking != nil && h.service.bookingGuard != nil,
+	})
+}
+
+func (h *HTTP) callTool(w http.ResponseWriter, r *http.Request, _ string) {
+	var body struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	}
+	if err := decodeRequest(w, r, &body); err != nil {
+		travelError(w, err)
 		return
 	}
-	if r.Method == http.MethodPost && path == "/source" {
-		var body SourceRequest
-		if err := decodeRequest(w, r, &body); err != nil {
-			travelError(w, err)
-			return
-		}
-		if h.sources == nil {
-			travelError(w, ErrUnavailable)
-			return
-		}
-		travelJSON(w, 200, h.sources.Read(r.Context(), body))
+	// Confirmation/apply commands are intentionally absent from the model registry.
+	if body.Name != "read_source" {
+		travelJSON(w, 403, map[string]string{"error": "tool_not_allowed"})
 		return
 	}
-	if h.service == nil {
+	var args SourceRequest
+	decoder := json.NewDecoder(strings.NewReader(string(body.Arguments)))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&args) != nil {
+		travelError(w, ErrInvalidArguments)
+		return
+	}
+	if h.sources == nil {
 		travelError(w, ErrUnavailable)
 		return
 	}
-	if strings.HasPrefix(path, "/bookings/") {
-		h.serveBooking(w, r, owner, path)
+	travelJSON(w, 200, h.sources.Read(r.Context(), args))
+}
+
+func (h *HTTP) readSource(w http.ResponseWriter, r *http.Request, _ string) {
+	var body SourceRequest
+	if err := decodeRequest(w, r, &body); err != nil {
+		travelError(w, err)
 		return
 	}
-	if path == "/calendar/coordination" || strings.HasPrefix(path, "/calendar/coordination/") {
-		h.serveCalendarCoordination(w, r, owner, path)
+	if h.sources == nil {
+		travelError(w, ErrUnavailable)
 		return
 	}
-	if r.Method == http.MethodPost && path == "/calendar/availability" {
-		var body struct {
-			Range CalendarRange `json:"range"`
-		}
-		if err := decodeRequest(w, r, &body); err != nil {
-			travelError(w, err)
-			return
-		}
-		provider, ok := h.service.calendar.(calendarAvailabilityProvider)
-		if !ok {
-			travelError(w, ErrUnavailable)
-			return
-		}
-		availability, err := provider.Availability(r.Context(), owner, body.Range)
-		if err != nil {
-			travelError(w, err)
-			return
-		}
-		travelJSON(w, 200, availability)
+	travelJSON(w, 200, h.sources.Read(r.Context(), body))
+}
+
+func (h *HTTP) listCalendars(w http.ResponseWriter, r *http.Request, owner string) {
+	var body struct {
+		CalendarRef string        `json:"calendarRef"`
+		Range       CalendarRange `json:"range"`
+	}
+	if err := decodeRequest(w, r, &body); err != nil {
+		travelError(w, err)
 		return
 	}
-	if r.Method == http.MethodGet && path == "/calendar/availability-revision" {
-		provider, ok := h.service.calendar.(calendarAvailabilityProvider)
-		if !ok {
-			travelError(w, ErrUnavailable)
-			return
-		}
-		revision, err := provider.AvailabilityRevision(r.Context(), owner)
-		if err != nil {
-			travelError(w, err)
-			return
-		}
-		travelJSON(w, 200, map[string]string{"grantRevision": revision})
+	if h.service.calendar == nil {
+		travelError(w, ErrUnavailable)
 		return
 	}
-	if r.Method == http.MethodPost && path == "/calendar/list" {
-		var body struct {
-			CalendarRef string        `json:"calendarRef"`
-			Range       CalendarRange `json:"range"`
-		}
-		if err := decodeRequest(w, r, &body); err != nil {
-			travelError(w, err)
-			return
-		}
-		if h.service.calendar == nil {
-			travelError(w, ErrUnavailable)
-			return
-		}
-		if err := h.service.calendar.CheckAccess(r.Context(), owner, false); err != nil {
-			travelError(w, err)
-			return
-		}
-		page, err := h.service.calendar.List(r.Context(), owner, body.CalendarRef, body.Range)
-		if err != nil {
-			travelError(w, err)
-			return
-		}
-		travelJSON(w, 200, page)
+	if err := h.service.calendar.CheckAccess(r.Context(), owner, false); err != nil {
+		travelError(w, err)
 		return
 	}
-	if r.Method == http.MethodPost && path == "/calendar/bindings/preview-delete" {
-		var body struct {
-			Binding        CalendarBinding `json:"binding"`
-			IdempotencyKey string          `json:"idempotencyKey"`
-		}
-		if err := decodeRequest(w, r, &body); err != nil {
-			travelError(w, err)
-			return
-		}
-		proposal, err := h.service.PreviewBoundCalendarDelete(r.Context(), owner, body.Binding, body.IdempotencyKey)
-		if err != nil {
-			travelError(w, err)
-			return
-		}
-		travelJSON(w, 200, proposal)
+	page, err := h.service.calendar.List(r.Context(), owner, body.CalendarRef, body.Range)
+	if err != nil {
+		travelError(w, err)
 		return
 	}
-	if r.Method == http.MethodPost && path == "/calendar/preview" {
-		var body struct {
-			CalendarPreviewRequest
-			IdempotencyKey string `json:"idempotencyKey"`
-		}
-		if err := decodeRequest(w, r, &body); err != nil {
-			travelError(w, err)
-			return
-		}
-		proposal, err := h.service.PreviewCalendar(r.Context(), owner, body.CalendarPreviewRequest, body.IdempotencyKey)
-		if err != nil {
-			travelError(w, err)
-			return
-		}
-		travelJSON(w, 200, proposal)
+	travelJSON(w, 200, page)
+}
+
+func (h *HTTP) calendarAvailability(w http.ResponseWriter, r *http.Request, owner string) {
+	var body struct {
+		Range CalendarRange `json:"range"`
+	}
+	if err := decodeRequest(w, r, &body); err != nil {
+		travelError(w, err)
 		return
 	}
-	if r.Method == http.MethodPost && path == "/calendar/confirm" {
-		var body ConfirmRequest
-		if err := decodeRequest(w, r, &body); err != nil {
-			travelError(w, err)
-			return
-		}
-		op, err := h.service.ConfirmCalendar(r.Context(), owner, body)
-		if err != nil {
-			travelError(w, err)
-			return
-		}
-		travelJSON(w, 200, op)
+	provider, ok := h.service.calendar.(calendarAvailabilityProvider)
+	if !ok {
+		travelError(w, ErrUnavailable)
 		return
 	}
-	if r.Method == http.MethodGet && path == "/calendar/bindings" {
-		state, err := h.service.store.Read(r.Context(), owner)
-		if err != nil {
-			travelError(w, err)
-			return
-		}
-		bindings := []CalendarBinding{}
-		for _, binding := range state.Bindings {
-			bindings = append(bindings, binding)
-		}
-		travelJSON(w, 200, map[string]any{"bindings": bindings})
+	availability, err := provider.Availability(r.Context(), owner, body.Range)
+	if err != nil {
+		travelError(w, err)
 		return
 	}
-	if r.Method == http.MethodPost && strings.HasPrefix(path, "/operations/") && strings.HasSuffix(path, "/reconcile") {
-		id := strings.TrimSuffix(strings.TrimPrefix(path, "/operations/"), "/reconcile")
-		op, err := h.service.Reconcile(r.Context(), owner, id)
-		if err != nil {
-			travelError(w, err)
-			return
-		}
-		travelJSON(w, 200, op)
+	travelJSON(w, http.StatusOK, availability)
+}
+
+func (h *HTTP) calendarAvailabilityRevision(w http.ResponseWriter, r *http.Request, owner string) {
+	provider, ok := h.service.calendar.(calendarAvailabilityProvider)
+	if !ok {
+		travelError(w, ErrUnavailable)
 		return
 	}
-	if r.Method == http.MethodPost && (path == "/plans/preview" || path == "/plans/preview-user-edit") {
+	revision, err := provider.AvailabilityRevision(r.Context(), owner)
+	if err != nil {
+		travelError(w, err)
+		return
+	}
+	travelJSON(w, http.StatusOK, map[string]string{"grantRevision": revision})
+}
+
+func (h *HTTP) previewCalendarDelete(w http.ResponseWriter, r *http.Request, owner string) {
+	var body struct {
+		Binding        CalendarBinding `json:"binding"`
+		IdempotencyKey string          `json:"idempotencyKey"`
+	}
+	if err := decodeRequest(w, r, &body); err != nil {
+		travelError(w, err)
+		return
+	}
+	proposal, err := h.service.PreviewBoundCalendarDelete(r.Context(), owner, body.Binding, body.IdempotencyKey)
+	if err != nil {
+		travelError(w, err)
+		return
+	}
+	travelJSON(w, 200, proposal)
+}
+
+func (h *HTTP) previewCalendar(w http.ResponseWriter, r *http.Request, owner string) {
+	var body struct {
+		CalendarPreviewRequest
+		IdempotencyKey string `json:"idempotencyKey"`
+	}
+	if err := decodeRequest(w, r, &body); err != nil {
+		travelError(w, err)
+		return
+	}
+	proposal, err := h.service.PreviewCalendar(r.Context(), owner, body.CalendarPreviewRequest, body.IdempotencyKey)
+	if err != nil {
+		travelError(w, err)
+		return
+	}
+	travelJSON(w, 200, proposal)
+}
+
+func (h *HTTP) confirmCalendar(w http.ResponseWriter, r *http.Request, owner string) {
+	var body ConfirmRequest
+	if err := decodeRequest(w, r, &body); err != nil {
+		travelError(w, err)
+		return
+	}
+	op, err := h.service.ConfirmCalendar(r.Context(), owner, body)
+	if err != nil {
+		travelError(w, err)
+		return
+	}
+	travelJSON(w, 200, op)
+}
+
+func (h *HTTP) listBindings(w http.ResponseWriter, r *http.Request, owner string) {
+	state, err := h.service.store.Read(r.Context(), owner)
+	if err != nil {
+		travelError(w, err)
+		return
+	}
+	bindings := []CalendarBinding{}
+	for _, binding := range state.Bindings {
+		bindings = append(bindings, binding)
+	}
+	travelJSON(w, 200, map[string]any{"bindings": bindings})
+}
+
+func (h *HTTP) reconcileOperation(w http.ResponseWriter, r *http.Request, owner string) {
+	id := r.PathValue("id")
+	op, err := h.service.Reconcile(r.Context(), owner, id)
+	if err != nil {
+		travelError(w, err)
+		return
+	}
+	travelJSON(w, 200, op)
+}
+
+func (h *HTTP) previewPlan(userEdit bool) OwnerHandler {
+	return func(w http.ResponseWriter, r *http.Request, owner string) {
 		var body struct {
 			PlanPreviewRequest
 			IdempotencyKey string `json:"idempotencyKey"`
@@ -294,7 +324,7 @@ func (h *HTTP) ServeOwner(w http.ResponseWriter, r *http.Request, owner string) 
 		}
 		var proposal Proposal
 		var err error
-		if path == "/plans/preview-user-edit" {
+		if userEdit {
 			proposal, err = h.service.PreviewUserPlan(r.Context(), owner, body.PlanPreviewRequest, body.IdempotencyKey)
 		} else {
 			proposal, err = h.service.PreviewPlan(r.Context(), owner, body.PlanPreviewRequest, body.IdempotencyKey)
@@ -304,90 +334,88 @@ func (h *HTTP) ServeOwner(w http.ResponseWriter, r *http.Request, owner string) 
 			return
 		}
 		travelJSON(w, 200, proposal)
+	}
+}
+
+func (h *HTTP) confirmProposal(w http.ResponseWriter, r *http.Request, owner string) {
+	var body ConfirmRequest
+	if err := decodeRequest(w, r, &body); err != nil {
+		travelError(w, err)
 		return
 	}
-	if r.Method == http.MethodPost && path == "/proposals/confirm" {
-		var body ConfirmRequest
-		if err := decodeRequest(w, r, &body); err != nil {
-			travelError(w, err)
-			return
-		}
-		operation, err := h.service.Confirm(r.Context(), owner, body)
-		if err != nil {
-			travelError(w, err)
-			return
-		}
-		travelJSON(w, 200, operation)
+	operation, err := h.service.Confirm(r.Context(), owner, body)
+	if err != nil {
+		travelError(w, err)
 		return
 	}
-	if r.Method == http.MethodGet && strings.HasPrefix(path, "/plans/") {
-		plan, err := h.service.GetPlan(r.Context(), owner, strings.TrimPrefix(path, "/plans/"))
-		if err != nil {
-			travelError(w, err)
-			return
-		}
-		travelJSON(w, 200, plan)
+	travelJSON(w, 200, operation)
+}
+
+func (h *HTTP) getPlan(w http.ResponseWriter, r *http.Request, owner string) {
+	plan, err := h.service.GetPlan(r.Context(), owner, r.PathValue("id"))
+	if err != nil {
+		travelError(w, err)
 		return
 	}
-	if r.Method == http.MethodGet && path == "/plans" {
-		state, err := h.service.store.Read(r.Context(), owner)
-		if err != nil {
-			travelError(w, err)
-			return
-		}
-		plans := []Plan{}
-		for _, plan := range state.Plans {
-			plans = append(plans, plan)
-		}
-		sort.Slice(plans, func(i, j int) bool {
-			if plans[i].UpdatedAt == plans[j].UpdatedAt {
-				return plans[i].ID < plans[j].ID
-			}
-			return plans[i].UpdatedAt > plans[j].UpdatedAt
-		})
-		travelJSON(w, 200, map[string]any{"plans": plans})
+	travelJSON(w, 200, plan)
+}
+
+func (h *HTTP) listPlans(w http.ResponseWriter, r *http.Request, owner string) {
+	state, err := h.service.store.Read(r.Context(), owner)
+	if err != nil {
+		travelError(w, err)
 		return
 	}
-	if r.Method == http.MethodGet && strings.HasPrefix(path, "/proposals/") && strings.HasSuffix(path, "/operation") {
-		id := strings.TrimSuffix(strings.TrimPrefix(path, "/proposals/"), "/operation")
-		operation, err := h.service.GetProposalOperation(r.Context(), owner, id)
-		if err != nil {
-			travelError(w, err)
-			return
+	plans := []Plan{}
+	for _, plan := range state.Plans {
+		plans = append(plans, plan)
+	}
+	sort.Slice(plans, func(i, j int) bool {
+		if plans[i].UpdatedAt == plans[j].UpdatedAt {
+			return plans[i].ID < plans[j].ID
 		}
-		travelJSON(w, 200, operation)
+		return plans[i].UpdatedAt > plans[j].UpdatedAt
+	})
+	travelJSON(w, 200, map[string]any{"plans": plans})
+}
+
+func (h *HTTP) getProposalOperation(w http.ResponseWriter, r *http.Request, owner string) {
+	id := r.PathValue("id")
+	operation, err := h.service.GetProposalOperation(r.Context(), owner, id)
+	if err != nil {
+		travelError(w, err)
 		return
 	}
-	if r.Method == http.MethodGet && path == "/operations" {
-		state, err := h.service.store.Read(r.Context(), owner)
-		if err != nil {
-			travelError(w, err)
-			return
-		}
-		operations := []map[string]string{}
-		for _, op := range state.Operations {
-			if op.State == "uncertain" || op.State == "executing" || op.State == "partial" {
-				operations = append(operations, map[string]string{"id": op.ID, "proposalId": op.ProposalID, "state": op.State, "readbackStatus": op.ReadbackStatus})
-			}
-		}
-		sort.Slice(operations, func(i, j int) bool { return operations[i]["id"] < operations[j]["id"] })
-		hasMore := len(operations) > 100
-		if hasMore {
-			operations = operations[:100]
-		}
-		travelJSON(w, 200, map[string]any{"operations": operations, "hasMore": hasMore})
+	travelJSON(w, 200, operation)
+}
+
+func (h *HTTP) listOperations(w http.ResponseWriter, r *http.Request, owner string) {
+	state, err := h.service.store.Read(r.Context(), owner)
+	if err != nil {
+		travelError(w, err)
 		return
 	}
-	if r.Method == http.MethodGet && strings.HasPrefix(path, "/operations/") {
-		op, err := h.service.GetOperation(r.Context(), owner, strings.TrimPrefix(path, "/operations/"))
-		if err != nil {
-			travelError(w, err)
-			return
+	operations := []map[string]string{}
+	for _, op := range state.Operations {
+		if op.State == "uncertain" || op.State == "executing" || op.State == "partial" {
+			operations = append(operations, map[string]string{"id": op.ID, "proposalId": op.ProposalID, "state": op.State, "readbackStatus": op.ReadbackStatus})
 		}
-		travelJSON(w, 200, op)
+	}
+	sort.Slice(operations, func(i, j int) bool { return operations[i]["id"] < operations[j]["id"] })
+	hasMore := len(operations) > 100
+	if hasMore {
+		operations = operations[:100]
+	}
+	travelJSON(w, 200, map[string]any{"operations": operations, "hasMore": hasMore})
+}
+
+func (h *HTTP) getOperation(w http.ResponseWriter, r *http.Request, owner string) {
+	op, err := h.service.GetOperation(r.Context(), owner, r.PathValue("id"))
+	if err != nil {
+		travelError(w, err)
 		return
 	}
-	travelJSON(w, 404, map[string]string{"error": "not_found"})
+	travelJSON(w, 200, op)
 }
 
 // ServePublicSource reads only caller-supplied public content. It has no account

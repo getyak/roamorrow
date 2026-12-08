@@ -39,7 +39,7 @@ func TestClientModelRelayPreservesStreamingAndOwnsProviderConfig(t *testing.T) {
 		_, _ = io.WriteString(w, `{"choices":[]}`)
 	}))
 	defer upstream.Close()
-	s := NewServer(Config{DeepSeekAPIKey: "fixture-provider-key", DeepSeekBaseURL: upstream.URL, RatePerMin: 10, MaxConcurrentUser: 1, MaxConcurrentTotal: 1}, nil)
+	s := NewServer(Config{DeepSeekAPIKey: "fixture-provider-key", DeepSeekBaseURL: upstream.URL, RatePerMin: 10, MaxConcurrentUser: 1, MaxConcurrentTotal: 1}, nil, nil)
 	s.accountAuth = &firstPartyAuth{}
 	s.verifier = &fakeVerifier{tokens: map[string]Identity{"test-account-session": {ID: "example-owner"}}}
 	router := gin.New()

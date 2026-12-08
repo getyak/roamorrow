@@ -1,5 +1,8 @@
 # RFC: Data-Source Quality & Activation
 
+> Historical proposal. The evidence worker uses OSM directly. The unconnected
+> TypeScript Google Places, Wikivoyage and adapter registry were retired.
+
 **Status:** Draft · **Date:** 2026-06-05 · **Scope:** `packages/sources` + iOS data pipeline · **Theme:** 接通已写好的数据源框架,提升数据质量与透明度
 
 > 用户感受到的"数据太少、AI 处理太浅、质量不够",根因不是接的 API 太少,而是:

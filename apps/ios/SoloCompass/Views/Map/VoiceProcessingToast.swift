@@ -131,3 +131,10 @@ private struct WaveDot: View {
     )
     .padding()
 }
+
+private extension String {
+    func truncated(limit: Int) -> String {
+        guard count > limit else { return self }
+        return String(prefix(limit)) + "…"
+    }
+}

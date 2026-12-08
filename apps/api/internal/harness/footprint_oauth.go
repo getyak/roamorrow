@@ -80,8 +80,7 @@ func footprintLoopback(host string) bool {
 }
 
 func (s *Server) footprintOAuthReady() bool {
-	store, ok := s.store.(*PostgresStore)
-	return ok && store != nil && store.db != nil && s.verifier != nil &&
+	return s.domainDB != nil && s.verifier != nil &&
 		s.footprintOAuthIssuer() != "" && (s.accountAuth != nil || s.cfg.SupabaseURL != "" && s.cfg.SupabaseAnonKey != "")
 }
 

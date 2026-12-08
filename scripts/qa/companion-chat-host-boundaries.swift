@@ -68,6 +68,7 @@ struct CompanionHomeAgentResult: Sendable {
 
     enum Progress: Equatable, Sendable {
         case thinking, authorizingLocation, locating, tool(String), nearbyActivity(CompanionAGUIActivitySnapshot)
+        case locationPreview(CompanionNearbySearch.LocationPreview)
     }
     enum NearbyRouteActionError: Error { case locationUnavailable, permissionRequired }
     weak var journalStore: CompanionHomeStore?
