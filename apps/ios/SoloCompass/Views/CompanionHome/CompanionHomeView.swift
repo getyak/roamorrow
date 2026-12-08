@@ -268,7 +268,7 @@ struct CompanionHomeView: View {
                 largeText: typeSize.isAccessibilitySize, tab: surface)
             ZStack {
                 CompanionHomeStyle.paper.ignoresSafeArea()
-                // Both panes retain their identity during window and tab changes.
+                // Keep the map and composer stable during window and tab changes.
                 CompanionNearbyView(sheet: $sheet, store: store, routeSession: routeSession,
                     placement: layout.mapPlacement, desktop: desktop,
                     onModelReady: configureTools, onConversation: { selectTab(.now) }, onReturnToSource: returnToSource,
@@ -335,16 +335,21 @@ struct CompanionHomeView: View {
                     CompanionIconButton(symbol: "xmark", label: companionText("companion.dismiss_notice", "关闭提示")) { self.returnNotice = nil }
                 }.padding(.leading, 16).background(CompanionHomeStyle.incoming)
             }
-            // Keep long-history layout inside the space left by the header and composer.
+            // Recreate the mobile timeline from its saved reading position when chat returns.
+            // The hidden pane keeps the composer lifecycle while the timeline is offscreen.
             GeometryReader { viewport in
-                CompanionConversation(store: store, desktop: desktop, isActive: surface == .now && sheet == nil && scenePhase != .background, onSources: { sheet = .sources($0) },
-                    onPlace: { showMessageOnMap($0, $1, inline: showsInlineMap) },
-                    onCommitments: { sheet = .journey }, onMedia: openMedia,
-                    onQuote: { quote in
-                        store.setDraftQuote(quote)
-                        focusComposer = true
-                    })
-                    .frame(width: viewport.size.width, height: viewport.size.height)
+                if desktop || surface == .now {
+                    CompanionConversation(store: store, desktop: desktop, isActive: surface == .now && sheet == nil && scenePhase != .background, onSources: { sheet = .sources($0) },
+                        onPlace: { showMessageOnMap($0, $1, inline: showsInlineMap) },
+                        onCommitments: { sheet = .journey }, onMedia: openMedia,
+                        onQuote: { quote in
+                            store.setDraftQuote(quote)
+                            focusComposer = true
+                        })
+                        .frame(width: viewport.size.width, height: viewport.size.height)
+                        // Remove the outgoing lazy timeline immediately during tab fades.
+                        .transition(.identity)
+                }
             }
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())

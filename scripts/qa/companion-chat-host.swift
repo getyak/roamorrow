@@ -634,7 +634,9 @@ import Observation
         _ = layout.contentArrived(isUserAction: false)
         require(!layout.pinsLatestDuringLayout, "incoming history content never reanchors a reader")
         layout.revealLatest()
-        require(layout.pinsLatestDuringLayout, "explicit latest restores native sizing ownership")
+        require(!layout.pinsLatestDuringLayout, "an explicit jump precedes the sizing anchor while the tail is offscreen")
+        layout.setNearLatest(true)
+        require(layout.pinsLatestDuringLayout, "the sizing anchor follows once the tail is visible")
         layout.restore(reading: .init(anchorID: "source", followsLatest: false))
         layout.setNearLatest(true)
         require(!layout.pinsLatestDuringLayout, "history visibility readback cannot acquire latest sizing ownership")
@@ -663,8 +665,11 @@ import Observation
         withObservationTracking { _ = physical.pinsLatestDuringLayout; _ = physical.presentation } onChange: { physicalObserver.mark() }
         physical.updateNativeViewport(CGSize(width: 390, height: 607))
         require(physical.request.revision == 0, "initial native container measurement does not dispatch")
+        physical.updateNativeViewport(CGSize(width: 390, height: 550))
+        require(physical.request.revision == 0, "native sizing keeps an already visible latest tail without another command")
         physical.enqueue(kind: .explicit)
         let physicalExplicit = physical.request
+        physical.setNearLatest(false)
         physical.updateNativeViewport(CGSize(width: 390, height: 361))
         require(physical.request.revision > physicalExplicit.revision && physical.request.kind == .explicit,
             "native keyboard resize coalesces without downgrading a pending explicit send")

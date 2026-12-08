@@ -54,8 +54,8 @@ struct CompanionScrollInteractionObserver: ViewModifier {
                             visibleRect: geometry.visibleRect),
                         containerSize: geometry.containerSize)
                 } action: { _, layout in
-                    onViewportSize(layout.containerSize)
                     if isActive { onVisibility(layout.nearLatest) }
+                    onViewportSize(layout.containerSize)
                 }
                 .onScrollPhaseChange { _, phase, context in
                     guard isActive else { return }
