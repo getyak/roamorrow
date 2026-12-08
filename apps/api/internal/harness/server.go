@@ -117,6 +117,7 @@ func (s *Server) Register(r *gin.Engine) {
 	s.registerTravel(r, nil)
 	s.registerFootprints(r)
 	s.registerFootprintOAuth(r)
+	s.registerLibrarySync(r)
 	s.registerDailyBrief(r)
 	s.registerAgentRuns(r)
 }
