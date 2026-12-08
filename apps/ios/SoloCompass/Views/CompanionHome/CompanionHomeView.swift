@@ -325,6 +325,8 @@ struct CompanionHomeView: View {
                             focusComposer = true
                         })
                         .frame(width: viewport.size.width, height: viewport.size.height)
+                        // Remove the outgoing lazy timeline immediately during tab fades.
+                        .transition(.identity)
                 }
             }
             .frame(maxHeight: .infinity)
