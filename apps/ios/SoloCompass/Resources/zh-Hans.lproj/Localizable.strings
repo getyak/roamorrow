@@ -4071,14 +4071,21 @@
 "footprints.postcard.shareHelp" = "在分享菜单里存储图像，再发朋友圈。";
 
 /* Local Agents */
-"acp.title" = "本地 Agent";
-"acp.agent" = "Agent";
-"acp.disconnect" = "断开连接";
-"acp.close" = "关闭本地 Agent";
-"acp.code" = "连接码";
-"acp.connect" = "连接";
-"acp.setup" = "在终端启动 Roamorrow ACP 桥接，然后粘贴它提供的连接码。";
-"acp.local_access" = "所选 Agent 使用当前 Mac 用户权限运行，并可调用自身工具。请使用你信任的工作目录和适配器。";
+"acp.composer.agent" = "选择回复助手";
+"acp.composer.refresh" = "刷新本地助手状态";
+"acp.composer.optionUnavailable" = "%@（暂不可用）";
+"acp.composer.unavailable" = "%@ 在这台 Mac 上暂不可用。请检查本地助手设置。";
+"acp.composer.attachments" = "请移除附件或切换到 Roamorrow 后发送。";
+"acp.composer.research" = "请清除旅行研究上下文或切换到 Roamorrow 后发送。";
+"acp.chat.bridge_missing" = "找不到 Roamorrow 本机 Agent 桥接。";
+"acp.chat.timeout" = "本机 Agent 回复超时。";
+"acp.chat.empty" = "本机 Agent 返回了空回复。";
+"acp.chat.text_only" = "此 Agent 支持文本消息。附件或研究上下文可用 Roamorrow 发送。";
+"acp.chat.nearby_consent" = "Roamorrow 将用当前位置搜索附近地点，并把这次搜到的地点交给 %@。";
+"acp.chat.nearby_chip" = "使用当前位置查询，所选助手会收到地点结果";
+"acp.chat.nearby_no_result" = "这次没有查到可核实的附近地点。可以换一种问法，或在地图上选个范围。";
+"acp.chat.deny" = "拒绝";
+"acp.chat.allow" = "允许一次";
 "acp.status.disconnected" = "未连接";
 "acp.status.connecting" = "正在启动 ACP 会话…";
 "acp.status.ready" = "已连接 · ACP v1";
@@ -4103,6 +4110,7 @@
 "acp.error.stop" = "适配器未确认停止请求，连接已关闭。";
 "acp.error.rpc" = "适配器无法完成请求（ACP %d）。请检查登录状态和模型配置。";
 
+"acp.chat.share_private" = "将此工具结果交给 %@？";
 "footprints.replay.title" = "回放这一天";
 "footprints.replay.openDetail" = "看看走过的路线和停留的地方";
 "footprints.replay.summary" = "%ld 条定位样本 · %ld 次到访";

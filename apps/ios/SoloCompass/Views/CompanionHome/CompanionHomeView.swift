@@ -92,9 +92,6 @@ struct CompanionHomeView: View {
             switch destination {
             case .identity: CompanionIdentitySheet()
             case .signIn: NavigationStack { AccountSetupView(isSettings: true) }
-            #if targetEnvironment(macCatalyst)
-            case .localAgents: LocalACPView()
-            #endif
             case .addMedia:
                 CompanionAttachmentPicker(store: store, onRecord: { recordAfterDismiss = true })
             case .media(let attachment): CompanionMediaPreview(attachment: attachment)
@@ -142,6 +139,11 @@ struct CompanionHomeView: View {
             await routeSession.refresh(experiences: experiences.allExperiences)
             if shouldConfigure { await refreshResearchIdentity() }
         }
+        #if targetEnvironment(macCatalyst)
+        .task {
+            await store.refreshLocalAgents()
+        }
+        #endif
         .task(id: workspaceRefreshMode) {
             guard workspaceRefreshMode != .off else { return }
             while !Task.isCancelled {
@@ -169,6 +171,9 @@ struct CompanionHomeView: View {
             if id != nil, let recording = mediaAudio.takeCompletedRecording() { _ = store.stageAttachment(recording) }
         }
         .onDisappear {
+            #if targetEnvironment(macCatalyst)
+            store.closeLocalAgents()
+            #endif
             store.invalidateForegroundNearbySearch()
             store.cancelVoiceTranscription(); messageTranscriber.cancel()
             if store.isTranscriptAccountCurrent {
@@ -230,12 +235,7 @@ struct CompanionHomeView: View {
     }
 
     private var desktopNavigation: some View {
-        #if targetEnvironment(macCatalyst)
-        CompanionDesktopNavigation(selection: surface, onSelect: selectTab,
-            onOpenLocalAgents: { sheet = .localAgents })
-        #else
         CompanionDesktopNavigation(selection: surface, onSelect: selectTab)
-        #endif
     }
 
     private var workspaceViewport: some View {
@@ -334,7 +334,7 @@ struct CompanionHomeView: View {
             .simultaneousGesture(dismissKeyboardOnConversationTap)
             if store.nextTurnResearchReference != nil {
                 HStack {
-                    Label(travelText("travel.composerScope", "下一条消息用于这份旅行研究"), systemImage: "text.book.closed").font(.footnote)
+                    Label(researchDraftLabel, systemImage: "text.book.closed").font(.footnote)
                     Spacer()
                     Button { _ = store.setNextTurnResearch(nil) } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
                         .accessibilityLabel(travelText("travel.clearScope", "取消研究上下文"))
@@ -356,6 +356,12 @@ struct CompanionHomeView: View {
             CompanionComposer(text: $store.composerDraft, isWorking: store.isWorking, isActive: surface == .now && sheet == nil,
                 desktop: desktop, onSend: { Task {
                     guard surface == .now, sheet == nil, scenePhase == .active else { return }
+                    #if targetEnvironment(macCatalyst)
+                    if store.selectedLocalAgent != nil {
+                        await store.send()
+                        return
+                    }
+                    #endif
                     if openCalendarCoordinationForDraft() || openDailyBriefPreviewForDraft() { return }
                     await store.send()
                 } }, onCancel: { store.cancel() }, store: store, companionName: preferences.agentIdentity.displayName,
@@ -370,6 +376,15 @@ struct CompanionHomeView: View {
         .frame(maxWidth: desktop ? 700 : .infinity)
         .frame(maxWidth: .infinity)
         .background((desktop ? CompanionHomeStyle.desktopCanvas : CompanionHomeStyle.paper).ignoresSafeArea(edges: .top))
+    }
+
+    private var researchDraftLabel: String {
+        #if targetEnvironment(macCatalyst)
+        if store.selectedLocalAgent != nil {
+            return companionText("acp.composer.research", "请清除旅行研究上下文或切换到 Roamorrow 后发送。")
+        }
+        #endif
+        return travelText("travel.composerScope", "下一条消息用于这份旅行研究")
     }
 
     private var dismissKeyboardOnConversationTap: some Gesture {
