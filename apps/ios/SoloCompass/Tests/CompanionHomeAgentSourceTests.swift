@@ -6,6 +6,51 @@ import SwiftData
 
 @MainActor
 final class CompanionHomeAgentSourceTests: XCTestCase {
+    func testReplyLanguageIgnoresLatinPlaceNamesAndRespectsChineseScript() {
+        let mixed = CompanionHomeAgent.replyLanguageInstruction(for: "今天去 Apple Store 方便吗？",
+                                                                 preferredLanguage: "en")
+        XCTAssertTrue(mixed.contains("Simplified Chinese"))
+        let traditional = CompanionHomeAgent.replyLanguageInstruction(for: "從這裡去公園方便嗎？",
+                                                                        preferredLanguage: "en")
+        XCTAssertTrue(traditional.contains("Traditional Chinese"))
+        let japanese = CompanionHomeAgent.replyLanguageInstruction(for: "東京駅までどうやって行きますか？",
+                                                                      preferredLanguage: "zh-Hans")
+        XCTAssertTrue(japanese.contains("Japanese"))
+    }
+
+    func testLatestChineseInputControlsLanguageAfterAnEnglishReply() async throws {
+        let fixture = EvaluationFixture()
+        defer { fixture.cleanUp() }
+        fixture.agent.messageSender = { _, _ in .init(content: "Here is your answer.", toolCalls: []) }
+        await fixture.store.send(text: "What time is it?")
+        fixture.agent.messageSender = { messages, _ in
+            XCTAssertTrue(messages.contains { $0.role == .assistant && $0.content == "Here is your answer." })
+            XCTAssertEqual(messages.last?.role, .user)
+            XCTAssertEqual(messages.dropLast().last?.role, .system)
+            let instruction = try XCTUnwrap(messages.dropLast().last?.content)
+            XCTAssertTrue(instruction.contains("Simplified Chinese"))
+            XCTAssertTrue(instruction.contains("explicitly requests a reply in another language"))
+            return .init(content: "雨天散步，带把伞，再穿一双防滑的鞋。", toolCalls: [])
+        }
+        await fixture.store.send(text: "下雨天散步前要准备什么？")
+        XCTAssertEqual(fixture.store.entries.last?.text, "雨天散步，带把伞，再穿一双防滑的鞋。")
+    }
+
+    func testProactiveChoiceMustSelectOneSuppliedOption() {
+        func selection(_ argument: String) -> VoiceAgentSession.ToolCall {
+            .init(id: "proactive", name: "choose_companion_suggestion", argumentsJSON: argument)
+        }
+        let valid = selection(#"{"option":2}"#)
+        XCTAssertEqual(CompanionHomeAgent.proactiveOptionIndex([valid], count: 2), 1)
+        XCTAssertNil(CompanionHomeAgent.proactiveOptionIndex([valid, valid], count: 2))
+        XCTAssertNil(CompanionHomeAgent.proactiveOptionIndex([valid], count: 1))
+        XCTAssertNil(CompanionHomeAgent.proactiveOptionIndex([selection(#"{"option":0}"#)], count: 2))
+        XCTAssertNil(CompanionHomeAgent.proactiveOptionIndex([selection(#"{"option":1,"name":"Other venue"}"#)], count: 2))
+        XCTAssertNil(CompanionHomeAgent.proactiveOptionIndex([
+            .init(id: "proactive", name: "search_places", argumentsJSON: #"{"option":1}"#)
+        ], count: 2))
+    }
+
     func testNearbyCardShowsCandidatesBeforeRoutingAndRecalculatesInPlace() async throws {
         let fixture = EvaluationFixture()
         defer { fixture.cleanUp() }
@@ -259,7 +304,7 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
             return [Self.venue(1510, "Canal Cafe", amenity: "cafe")]
         }
         fixture.installModel(query: "cafes")
-        await fixture.store.send(text: "附近有什么咖啡馆？")
+        await fixture.store.send(text: "足迹把今天早些时候的一段活动估计为「移动」。帮我在现在的位置附近找个能坐下歇一会儿的地方，可以是公园或咖啡馆。")
         let turnID = try XCTUnwrap(fixture.store.entries.first?.id)
         XCTAssertEqual(fixture.store.nearbyRequest(for: turnID)?.state, .consent)
         XCTAssertEqual(fixReads, 0)
@@ -277,6 +322,48 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
         XCTAssertEqual(fixture.store.entries.last?.nearbyRequest?.state, .consent)
         XCTAssertEqual(fixReads, readsBeforeNewTask)
         XCTAssertEqual(searches, 2)
+    }
+
+    func testNearbyWordingKeepsExplicitLocationRefusal() {
+        XCTAssertTrue(CompanionNearbySearch.requestsCurrentLocation("帮我在现在的位置附近找个咖啡馆"))
+        XCTAssertFalse(CompanionNearbySearch.requestsCurrentLocation("不要在我现在的位置附近找，推荐个其他区的咖啡馆"))
+        XCTAssertFalse(CompanionNearbySearch.requestsCurrentLocation("帮我在东京站附近找个咖啡馆"))
+    }
+
+    func testNearbySearchCanCheckParkAndCafeInTheSameAuthorizedBatch() async throws {
+        let fixture = EvaluationFixture()
+        defer { fixture.cleanUp() }
+        fixture.agent.invalidateForegroundNearbySearch()
+        var searches: [String] = []
+        fixture.router.searchNearbyPlaces = { query, origin, _ in
+            XCTAssertEqual(origin.latitude, EvaluationFixture.current.latitude)
+            searches.append(query)
+            if query == "cafes" { return [Self.venue(1512, "Canal Cafe", amenity: "cafe")] }
+            return [.init(osmId: 1513, name: "Canal Park", nameEn: nil,
+                          lat: EvaluationFixture.current.latitude + 0.0003,
+                          lon: EvaluationFixture.current.longitude + 0.0003, tags: ["source": "mapkit", "leisure": "park"])]
+        }
+        fixture.agent.messageSender = { messages, tools in
+            let receipts = messages.filter { $0.role == .tool }
+            if !receipts.isEmpty {
+                XCTAssertEqual(receipts.count, 2)
+                XCTAssertTrue(tools.isEmpty)
+                return .init(content: "Here are two places to rest.", toolCalls: [])
+            }
+            XCTAssertEqual(tools.map(\.name), ["search_places"])
+            return .init(content: nil, toolCalls: [
+                .init(id: "cafe", name: "search_places", argumentsJSON: #"{"query":"cafes"}"#),
+                .init(id: "park", name: "search_places", argumentsJSON: #"{"query":"parks"}"#)
+            ])
+        }
+        await fixture.store.send(text: "帮我在现在的位置附近找个能休息的地方，公园或咖啡馆都可以。")
+        let turnID = try XCTUnwrap(fixture.store.entries.first?.id)
+        XCTAssertEqual(fixture.store.nearbyRequest(for: turnID)?.state, .consent)
+        XCTAssertTrue(searches.isEmpty)
+        await fixture.store.provideNearbyLocation(turnID: turnID)
+        XCTAssertEqual(searches, ["cafes", "parks"])
+        let reply = try XCTUnwrap(fixture.store.entries.first { $0.replyToID == turnID })
+        XCTAssertEqual(reply.mapPlaceIDs, ["exp_osm_1512", "exp_osm_1513"])
     }
 
     func testDeniedNearbySearchAcceptsNamedAreaWithoutReadingDeviceLocation() async throws {

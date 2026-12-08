@@ -216,6 +216,7 @@ struct SoloCompassApp: App {
                 .environment(bestNowClock)
                 .environment(supabaseClient)
                 .environment(\.themeService, themeService)
+                .tint(themeService.currentTheme.accent)
                 .onOpenURL { url in
                     // solocompass:// share-sheet / paste-link entry. Routes
                     // through the same pendingDeepLink mechanism APNs uses

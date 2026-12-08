@@ -2,8 +2,7 @@ import SwiftUI
 import WidgetKit
 import ActivityKit
 
-/// The Live Activity widget — one `ActivityConfiguration` driving all four
-/// scenarios (route / countdown / recording / compile) via `attributes.kind`.
+/// The Live Activity widget uses one configuration with per-kind layouts.
 ///
 /// Layout maps the design's three island states onto ActivityKit's regions:
 ///   · minimal      → `.minimal` (one glyph)
@@ -17,28 +16,34 @@ import ActivityKit
 struct SoloCompassLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: SoloCompassActivityAttributes.self) { context in
-            // Lock Screen / banner presentation.
-            LockScreenLiveActivityView(kind: context.attributes.kind, state: context.state)
-                .activityBackgroundTint(Color.black.opacity(0.92))
-                .activitySystemActionForegroundColor(IP.sunGoldSoft)
-                .widgetURL(context.state.contextID?.hasPrefix("companion-route:") == true
-                    ? URL(string: "solocompass://companion/route") : nil)
+            let isWalk = context.attributes.kind == .footprintWalk
+            let walk = WalkActivityPresentation(progress: context.state.footprintWalk, isStale: context.isStale)
+            LockScreenLiveActivityView(kind: context.attributes.kind, state: context.state, walk: walk)
+                .activityBackgroundTint(isWalk ? WalkActivityPalette.jade : Color.black.opacity(0.92))
+                .activitySystemActionForegroundColor(isWalk ? WalkActivityPalette.cream : IP.sunGoldSoft)
+                .widgetURL(returnURL(for: context.state))
         } dynamicIsland: { context in
             let kind = context.attributes.kind
             let state = context.state
+            let walk = WalkActivityPresentation(progress: state.footprintWalk, isStale: context.isStale)
             return DynamicIsland {
-                expandedRegions(kind: kind, state: state)
+                expandedRegions(kind: kind, state: state, walk: walk)
             } compactLeading: {
-                CompactLeading(kind: kind, state: state)
+                CompactLeading(kind: kind, walk: walk)
             } compactTrailing: {
-                CompactTrailing(kind: kind, state: state)
+                CompactTrailing(kind: kind, state: state, walk: walk)
             } minimal: {
-                MinimalGlyph(kind: kind, state: state)
+                MinimalGlyph(kind: kind, walk: walk)
             }
-            .keylineTint(IP.sunGold)
-            .widgetURL(context.state.contextID?.hasPrefix("companion-route:") == true
-                ? URL(string: "solocompass://companion/route") : nil)
+            .keylineTint(kind == .footprintWalk ? WalkActivityPalette.ochre : IP.sunGold)
+            .widgetURL(returnURL(for: state))
         }
+    }
+
+    private func returnURL(for state: SoloCompassActivityState) -> URL? {
+        state.footprintWalk?.returnURL
+            ?? (state.contextID?.hasPrefix("companion-route:") == true
+                ? URL(string: "solocompass://companion/route") : nil)
     }
 
     // MARK: - Expanded regions
@@ -51,16 +56,17 @@ struct SoloCompassLiveActivity: Widget {
     @DynamicIslandExpandedContentBuilder
     private func expandedRegions(
         kind: SoloCompassActivityAttributes.Kind,
-        state: SoloCompassActivityState
+        state: SoloCompassActivityState,
+        walk: WalkActivityPresentation
     ) -> DynamicIslandExpandedContent<some View> {
         DynamicIslandExpandedRegion(.leading) {
             ExpandedLeading(kind: kind)
         }
         DynamicIslandExpandedRegion(.trailing) {
-            ExpandedTrailing(kind: kind, state: state)
+            ExpandedTrailing(kind: kind, state: state, walk: walk)
         }
         DynamicIslandExpandedRegion(.center) {
-            ExpandedCenter(kind: kind, state: state)
+            ExpandedCenter(kind: kind, state: state, walk: walk)
         }
         DynamicIslandExpandedRegion(.bottom) {
             ExpandedBottom(kind: kind, state: state)
@@ -72,6 +78,7 @@ struct SoloCompassLiveActivity: Widget {
 
 private struct ExpandedLeading: View {
     let kind: SoloCompassActivityAttributes.Kind
+
     var body: some View {
         switch kind {
         case .route:          IslandIconTile(systemName: "location.north.circle.fill")
@@ -81,6 +88,7 @@ private struct ExpandedLeading: View {
         case .soloAgentHint:  IslandIconTile(systemName: "sparkle")
         case .timeCapsule:    IslandIconTile(systemName: "hourglass")
         case .dailyOmen:      IslandIconTile(systemName: "sun.max.fill")
+        case .footprintWalk:  WalkCompanionMark(size: 36)
         }
     }
 }
@@ -88,6 +96,7 @@ private struct ExpandedLeading: View {
 private struct ExpandedTrailing: View {
     let kind: SoloCompassActivityAttributes.Kind
     let state: SoloCompassActivityState
+    let walk: WalkActivityPresentation
     var body: some View {
         switch kind {
         case .route:          IslandPill(text: "\(state.currentStopIndex)/\(state.totalStops)")
@@ -98,6 +107,8 @@ private struct ExpandedTrailing: View {
         case .soloAgentHint:  IslandPill(text: "建议")
         case .timeCapsule:    IslandPill(text: "胶囊")
         case .dailyOmen:      IslandPill(text: "今日签")
+        case .footprintWalk:
+            WalkActivityMetrics(walk: walk)
         }
     }
 }
@@ -105,6 +116,7 @@ private struct ExpandedTrailing: View {
 private struct ExpandedCenter: View {
     let kind: SoloCompassActivityAttributes.Kind
     let state: SoloCompassActivityState
+    let walk: WalkActivityPresentation
     var body: some View {
         switch kind {
         case .route:
@@ -127,6 +139,8 @@ private struct ExpandedCenter: View {
             ExpandedTitle(title: state.omenLine.isEmpty ? "今日的城市签" : state.omenLine,
                           sub: state.omenMicroTask,
                           subIcon: "checkmark.circle")
+        case .footprintWalk:
+            WalkActivityTitle(walk: walk)
         }
     }
 }
@@ -149,6 +163,8 @@ private struct ExpandedBottom: View {
         case .soloAgentHint, .timeCapsule, .dailyOmen:
             // Passive one-shot activities: title + subtitle already carry the payload.
             // No bottom drawer to avoid the island growing taller than needed.
+            EmptyView()
+        case .footprintWalk:
             EmptyView()
         }
     }
@@ -207,7 +223,7 @@ private struct RecordingTitle: View {
 
 private struct CompactLeading: View {
     let kind: SoloCompassActivityAttributes.Kind
-    let state: SoloCompassActivityState
+    let walk: WalkActivityPresentation
 
     var body: some View {
         switch kind {
@@ -239,6 +255,8 @@ private struct CompactLeading: View {
             Image(systemName: "sun.max.fill")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(IP.sunGold)
+        case .footprintWalk:
+            WalkIslandMark(walk: walk, size: 22)
         }
     }
 }
@@ -246,6 +264,7 @@ private struct CompactLeading: View {
 private struct CompactTrailing: View {
     let kind: SoloCompassActivityAttributes.Kind
     let state: SoloCompassActivityState
+    let walk: WalkActivityPresentation
 
     var body: some View {
         switch kind {
@@ -271,13 +290,15 @@ private struct CompactTrailing: View {
             Text("拆开").font(.islandMono(11, .medium)).foregroundStyle(IP.sunGoldSoft)
         case .dailyOmen:
             Text("今日").font(.islandMono(11, .medium)).foregroundStyle(IP.sunGoldSoft)
+        case .footprintWalk:
+            WalkActivityMetrics(walk: walk, compact: true)
         }
     }
 }
 
 private struct MinimalGlyph: View {
     let kind: SoloCompassActivityAttributes.Kind
-    let state: SoloCompassActivityState
+    let walk: WalkActivityPresentation
 
     var body: some View {
         switch kind {
@@ -295,6 +316,8 @@ private struct MinimalGlyph: View {
             Image(systemName: "hourglass").foregroundStyle(IP.sunGoldSoft)
         case .dailyOmen:
             Image(systemName: "sun.max.fill").foregroundStyle(IP.sunGold)
+        case .footprintWalk:
+            WalkIslandMark(walk: walk, size: 21)
         }
     }
 }

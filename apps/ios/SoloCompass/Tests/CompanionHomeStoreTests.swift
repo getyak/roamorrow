@@ -105,14 +105,18 @@ final class CompanionHomeStoreTests: XCTestCase {
         while agent.pending.count < 1 { await Task.yield() }
         let id = store.entries[0].id
         store.cancel()
+        XCTAssertNil(store.retryingEntryID)
         let retry = Task { await store.retry(id: id) }
         while agent.pending.count < 2 { await Task.yield() }
+        XCTAssertEqual(store.retryingEntryID, id)
         agent.pending[0].resume(returning: .init(text: "旧结果"))
         await first.value
         XCTAssertTrue(store.isWorking)
+        XCTAssertEqual(store.retryingEntryID, id)
         XCTAssertEqual(store.entries.count, 1)
         agent.pending[1].resume(returning: .init(text: "重试结果"))
         await retry.value
+        XCTAssertNil(store.retryingEntryID)
         XCTAssertEqual(store.entries.count, 2)
         XCTAssertEqual(store.entries[1].text, "重试结果")
     }

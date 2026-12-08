@@ -33,6 +33,7 @@ public struct ItineraryDetailView: View {
 
     @Environment(UserPreferences.self) private var preferences
     @Environment(ExperienceService.self) private var experienceService
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private let store: ItineraryStore
     @State private var experienceIds: [String]
@@ -88,28 +89,21 @@ public struct ItineraryDetailView: View {
 
     public var body: some View {
         List {
-            // MARK: Header section
-            Section {
-                LabeledDetailRow(
-                    label: NSLocalizedString("itinerary.detail.city", comment: "City label"),
-                    value: itinerary.cityCode
-                )
-                LabeledDetailRow(
-                    label: NSLocalizedString("itinerary.detail.startDate", comment: "Start date label"),
-                    value: formattedStart
-                )
-                LabeledDetailRow(
-                    label: NSLocalizedString("itinerary.detail.endDate", comment: "End date label"),
-                    value: formattedEnd
-                )
-            }
+            itineraryCover
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
 
             // MARK: Note section
             if let note = itinerary.note, !note.isEmpty {
-                Section(NSLocalizedString("itinerary.detail.note.header", comment: "Notes section header")) {
+                Section {
                     Text(note)
                         .font(.body)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(CompanionHomeStyle.ink)
+                        .padding(.vertical, 8)
+                        .listRowBackground(CompanionHomeStyle.incoming)
+                } header: {
+                    notebookSectionTitle(NSLocalizedString("itinerary.detail.note.header", comment: "Notes section header"))
                 }
             }
 
@@ -121,28 +115,35 @@ public struct ItineraryDetailView: View {
                 if experienceIds.isEmpty {
                     Text(NSLocalizedString("itinerary.detail.experiences.empty", comment: "No experiences pinned yet"))
                         .font(.body)
-                        .foregroundStyle(.secondary)
-                        .italic()
+                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                        .padding(.vertical, 8)
+                        .listRowBackground(CompanionHomeStyle.incoming)
                 } else {
                     ForEach(experienceIds, id: \.self) { expId in
                         experienceRow(expId)
+                            .listRowBackground(CompanionHomeStyle.incoming)
+                            .listRowSeparatorTint(CompanionHomeStyle.line)
                     }
                     .onMove(perform: moveExperience)
                 }
             } header: {
-                HStack {
-                    Text(String(
-                        format: NSLocalizedString("itinerary.detail.experiences.header", comment: "Experiences header with count"),
+                let layout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
+                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
+                layout {
+                    notebookSectionTitle(String.localizedStringWithFormat(
+                        NSLocalizedString("itinerary.detail.experiences.header", comment: "Experiences header with count"),
                         experienceIds.count
                     ))
-                    Spacer()
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     if !preferences.favoritedExperiences.subtracting(Set(experienceIds)).isEmpty {
                         Button {
                             showingImportConfirm = true
                         } label: {
                             Text(NSLocalizedString("itinerary.detail.importFavorites", comment: "Import from favorites button"))
                                 .font(.caption.weight(.medium))
-                                .foregroundStyle(CT.accent)
+                                .foregroundStyle(CompanionHomeStyle.accent)
+                                .frame(minHeight: 44)
                         }
                         .buttonStyle(.plain)
                     }
@@ -150,8 +151,12 @@ public struct ItineraryDetailView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(CompanionHomeStyle.paper.ignoresSafeArea())
+        .tint(CompanionHomeStyle.accent)
         .navigationTitle(itinerary.title)
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(CompanionHomeStyle.paper, for: .navigationBar)
         .environment(\.editMode, .constant(.active))
         .confirmationDialog(
             NSLocalizedString("itinerary.detail.importFavorites.confirm.title", comment: "Import favorites confirm title"),
@@ -223,16 +228,55 @@ public struct ItineraryDetailView: View {
         }
     }
 
+    private var itineraryCover: some View {
+        let dates = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+        return VStack(alignment: .leading, spacing: 14) {
+            Label(itinerary.cityCode, systemImage: "mappin.and.ellipse")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(CompanionHomeStyle.seal)
+                .accessibilityLabel(NSLocalizedString("itinerary.detail.city", comment: "City label"))
+                .accessibilityValue(itinerary.cityCode)
+            Text(itinerary.title)
+                .font(.system(.largeTitle, design: .serif))
+                .foregroundStyle(CompanionHomeStyle.ink)
+                .accessibilityAddTraits(.isHeader)
+            Rectangle().fill(CompanionHomeStyle.line).frame(height: 1).accessibilityHidden(true)
+            dates {
+                LabeledDetailRow(
+                    label: NSLocalizedString("itinerary.detail.startDate", comment: "Start date label"),
+                    value: formattedStart
+                )
+                LabeledDetailRow(
+                    label: NSLocalizedString("itinerary.detail.endDate", comment: "End date label"),
+                    value: formattedEnd
+                )
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(CompanionHomeStyle.outgoing, in: .rect(cornerRadius: 20))
+    }
+
+    private func notebookSectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.system(.headline, design: .serif, weight: .semibold))
+            .foregroundStyle(CompanionHomeStyle.ink)
+            .textCase(nil)
+            .accessibilityAddTraits(.isHeader)
+    }
+
     /// Inline failure toast with a real retry (contract 3) — the previous
     /// value/order is already restored by the action that failed.
     private func saveErrorToast(message: String) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(CT.sunGoldDeep)
+                .foregroundStyle(CompanionHomeStyle.seal)
             Text(message)
                 .font(.caption.weight(.medium))
-                .foregroundStyle(.primary)
+                .foregroundStyle(CompanionHomeStyle.ink)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             if retryAction != nil {
@@ -243,7 +287,7 @@ public struct ItineraryDetailView: View {
                     retry?()
                 }
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(CT.accent)
+                .foregroundStyle(CompanionHomeStyle.accent)
                 .frame(minHeight: HitTargetMetrics.minimum)
             }
             Button {
@@ -263,7 +307,7 @@ public struct ItineraryDetailView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .background(Capsule().fill(Color(.systemBackground)).shadow(radius: 4))
+        .background(.regularMaterial, in: Capsule())
     }
 
     // MARK: - Experience row
@@ -272,9 +316,6 @@ public struct ItineraryDetailView: View {
     private func experienceRow(_ expId: String) -> some View {
         if let exp = experienceService.getExperience(id: expId) {
             HStack(spacing: 12) {
-                Image(systemName: "line.3.horizontal")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
                 ZStack {
                     Circle()
                         .fill(exp.category.color.opacity(0.15))
@@ -286,28 +327,24 @@ public struct ItineraryDetailView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(exp.title)
                         .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
+                        .foregroundStyle(CompanionHomeStyle.ink)
                     Text(exp.oneLiner)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
                 }
             }
+            .padding(.vertical, 5)
             .accessibilityElement(children: .combine)
             .accessibilityLabel(Text("\(exp.title), \(exp.oneLiner)"))
         } else {
             HStack(spacing: 12) {
-                Image(systemName: "line.3.horizontal")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
                 Image(systemName: "mappin.circle.fill")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
                 Text(NSLocalizedString("itinerary.detail.experience.unavailable", comment: "Unavailable experience fallback"))
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
             }
+            .padding(.vertical, 5)
         }
     }
 
@@ -321,21 +358,25 @@ public struct ItineraryDetailView: View {
                 NSLocalizedString("companion.post.openToCompanions", comment: "Open to companions toggle"),
                 isOn: openToCompanionsBinding
             )
-            .tint(CT.accent)
+            .tint(CompanionHomeStyle.accent)
+            .listRowBackground(CompanionHomeStyle.incoming)
+            .listRowSeparatorTint(CompanionHomeStyle.line)
 
             // Show post blurb when active
             if let post = activePost {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(post.blurb)
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
                     if !post.categories.isEmpty {
                         Text(post.categories.map(\.rawValue).joined(separator: " · "))
                             .font(.caption)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(CompanionHomeStyle.secondaryInk)
                     }
                 }
                 .padding(.vertical, 2)
+                .listRowBackground(CompanionHomeStyle.incoming)
+                .listRowSeparatorTint(CompanionHomeStyle.line)
             }
 
             // US-039: Convert to a recruiting route
@@ -347,14 +388,18 @@ public struct ItineraryDetailView: View {
                         "openForCompanions.button",
                         comment: "Button to open itinerary as a recruiting route"
                     ))
-                    .foregroundStyle(CT.accent)
+                    .foregroundStyle(CompanionHomeStyle.accent)
                     Spacer()
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
                 }
             }
             .buttonStyle(.plain)
+            .listRowBackground(CompanionHomeStyle.incoming)
+            .listRowSeparatorTint(CompanionHomeStyle.line)
+        } header: {
+            notebookSectionTitle(NSLocalizedString("itinerary.detail.companion.header", comment: "Travel style"))
         } footer: {
             if openToCompanions {
                 Text(NSLocalizedString("companion.post.openToCompanions.footer", comment: "Open to companions footer"))
@@ -590,8 +635,8 @@ public struct ItineraryDetailView: View {
         .font(.subheadline.weight(.medium))
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(Capsule().fill(Color(.systemBackground)).shadow(radius: 4))
-        .foregroundStyle(.primary)
+        .background(.regularMaterial, in: Capsule())
+        .foregroundStyle(CompanionHomeStyle.ink)
     }
 }
 
@@ -699,16 +744,16 @@ private struct LabeledDetailRow: View {
     let value: String
 
     var body: some View {
-        HStack {
+        VStack(alignment: .leading, spacing: 5) {
             Text(label)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Spacer()
+                .font(.footnote)
+                .foregroundStyle(CompanionHomeStyle.secondaryInk)
             Text(value)
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(.primary)
-                .multilineTextAlignment(.trailing)
+                .foregroundStyle(CompanionHomeStyle.ink)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }
 

@@ -7,8 +7,10 @@ import OSLog
 @MainActor
 struct CompanionConversation: View {
     let store: CompanionHomeStore
+    let scrolling: CompanionScrollState
     let desktop: Bool
     let isActive: Bool
+    let onTranscriptTap: () -> Void
     let onSources: (CompanionHomeEntry) -> Void
     let onPlace: (CompanionHomeEntry, String?) -> Void
     let onCommitments: () -> Void
@@ -20,43 +22,63 @@ struct CompanionConversation: View {
     // Only the iOS 17 binding publishes this value. Modern visible-ID readback
     // records an ignored checkpoint without invalidating the whole lazy list.
     @State private var legacyAnchorID: String?
-    @State private var scrolling: CompanionScrollState
 
-    init(store: CompanionHomeStore, desktop: Bool, isActive: Bool,
+    init(store: CompanionHomeStore, scrolling: CompanionScrollState, desktop: Bool, isActive: Bool,
+         onTranscriptTap: @escaping () -> Void,
          onSources: @escaping (CompanionHomeEntry) -> Void,
          onPlace: @escaping (CompanionHomeEntry, String?) -> Void,
          onCommitments: @escaping () -> Void, onMedia: @escaping (CompanionMediaAttachment) -> Void,
          onQuote: @escaping (CompanionQuotedMessage) -> Void) {
         self.store = store; self.desktop = desktop; self.isActive = isActive; self.onSources = onSources
+        self.scrolling = scrolling; self.onTranscriptTap = onTranscriptTap
         self.onPlace = onPlace; self.onCommitments = onCommitments; self.onMedia = onMedia
         self.onQuote = onQuote
         _legacyAnchorID = State(initialValue: store.readingState.anchorID)
-        _scrolling = State(initialValue: CompanionScrollState(reading: store.readingState))
     }
 
     var body: some View {
         let projection = store.timelineProjection
         let inlineNoticeID = replyNoticeID(in: projection)
-        return Group {
+        return VStack(spacing: 0) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     if !store.activeCommitments.isEmpty {
                         Button(action: onCommitments) {
                             HStack(spacing: 10) {
                                 Image(systemName: "text.badge.checkmark")
+                                    .foregroundStyle(CompanionHomeStyle.seal)
+                                    .accessibilityHidden(true)
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(String(format: companionText("companion.commitments.count", "%d 件待办"), store.activeCommitments.count))
-                                        .companionMetadata().foregroundStyle(CompanionHomeStyle.secondaryInk)
-                                    Text(store.activeCommitments.first?.title ?? "").lineLimit(2)
+                                        .font(.footnote.weight(.medium))
+                                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                                    Text(store.activeCommitments.first?.title ?? "")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(CompanionHomeStyle.ink)
                                 }
                                 Spacer(minLength: 0)
-                                Image(systemName: "chevron.right").companionMetadata()
-                            }.font(.subheadline).frame(minHeight: 44).contentShape(Rectangle())
+                                Image(systemName: "chevron.right")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                                    .accessibilityHidden(true)
+                            }
+                            .padding(.vertical, 8)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                            .overlay(alignment: .bottom) {
+                                Rectangle().fill(CompanionHomeStyle.line).frame(height: 1)
+                                    .allowsHitTesting(false)
+                                    .accessibilityHidden(true)
+                            }
                         }.buttonStyle(.plain)
                             .accessibilityIdentifier("companion.commitments")
                             .id("stream-commitments")
                     }
-                    if projection.events.isEmpty { introduction.id("stream-introduction") }
+                    if projection.events.isEmpty {
+                        Color.clear.frame(height: 0)
+                            .accessibilityHidden(true)
+                            .id("stream-introduction")
+                    }
                     ForEach(projection.rowIDs, id: \.self) { id in
                         VStack(alignment: .leading, spacing: 0) {
                             if let event = projection.event(forID: id) {
@@ -68,8 +90,10 @@ struct CompanionConversation: View {
                                     CompanionMessageRow(entry: entry,
                                         replyContext: projection.replyContexts[entry.id], isActive: isActive,
                                         desktop: desktop,
-                                        replyNotice: inlineNoticeID == entry.id ? store.errorMessage : nil,
-                                        onRetry: { Task { await store.retry(id: entry.id) } },
+                                        replyNotice: desktop && inlineNoticeID == entry.id ? store.errorMessage : nil,
+                                        canRetry: !store.isWorking,
+                                        isRetrying: store.retryingEntryID == entry.id,
+                                        onRetry: { Task { await retryEntry(entry.id) } },
                                         onSources: { onSources(entry) },
                                         onPlace: { id in onPlace(entry, id) },
                                         onChooseSearchArea: { onPlace(entry, nil) },
@@ -104,8 +128,8 @@ struct CompanionConversation: View {
                             }
                         }.id(id)
                     }
-                    if store.isWorking && store.liveNearbyCard == nil {
-                        CompanionWorkingIndicator(store: store, scrolling: scrolling, isActive: isActive)
+                    if store.isWorking && store.liveNearbyCard == nil && (desktop || store.retryingEntryID == nil) {
+                        CompanionWorkingIndicator(store: store)
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("companion.activity.working")
                         .id("stream-working")
@@ -116,10 +140,14 @@ struct CompanionConversation: View {
                             Spacer(minLength: 0)
                             Button { store.clearError() } label: {
                                 Image(systemName: "xmark").frame(width: 44, height: 44)
-                            }.accessibilityLabel(companionText("companion.dismiss_notice", "关闭提示"))
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(companionText("companion.dismiss_notice", "关闭提示"))
                         }
-                        .foregroundStyle(CompanionHomeStyle.secondaryInk).padding(14)
-                        .background(.background.opacity(0.7), in: RoundedRectangle(cornerRadius: 16))
+                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                        .padding(10)
+                        .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 12))
                         .id("stream-error")
                     }
                     Color.clear.frame(height: 1).id("stream-bottom")
@@ -139,9 +167,12 @@ struct CompanionConversation: View {
                 }
                 .scrollTargetLayout()
                 .padding(.top, desktop ? 10 : 20).padding(.bottom, 16)
-                .frame(maxWidth: desktop ? .infinity : 640, alignment: .leading).frame(maxWidth: .infinity)
+                .frame(maxWidth: desktop ? .infinity : 640, alignment: .leading)
+                .padding(.horizontal, desktop ? 0 : CompanionHomeStyle.inset)
+                .frame(maxWidth: .infinity)
             }
             .accessibilityIdentifier("companion.stream")
+            .onTapGesture(perform: onTranscriptTap)
             .background {
                 GeometryReader { proxy in
                     Color.clear.preference(key: CompanionConversationViewport.self, value: proxy.frame(in: .global))
@@ -155,7 +186,7 @@ struct CompanionConversation: View {
                 // execution and explicit history/user commands stay separate.
                 if resized { traceScroll("viewport-resized") }
             }
-            .contentMargins(.horizontal, CompanionHomeStyle.inset, for: .scrollContent)
+            .contentMargins(.horizontal, desktop ? CompanionHomeStyle.inset : 0, for: .scrollContent)
             .scrollDismissesKeyboard(.immediately)
             .modifier(CompanionScrollAnchors(scrolling: scrolling, isActive: isActive, desktop: desktop))
             .modifier(CompanionReadingPositionObserver(legacyID: $legacyAnchorID, isActive: isActive,
@@ -165,6 +196,9 @@ struct CompanionConversation: View {
                     let revision = scrolling.request.revision
                     scrolling.updateNativeViewport(size, isActive: isActive)
                     if scrolling.request.revision != revision { traceScroll("native-viewport-resized") }
+                }, onGeometry: { previous, current in
+                    guard !desktop, isActive else { return }
+                    scrolling.observeNativeWindow(from: previous, to: current)
                 }, action: observeInteraction))
             .onPreferenceChange(CompanionConversationBottom.self) { bottom in
                 if #available(iOS 18.0, *) { return }
@@ -194,17 +228,17 @@ struct CompanionConversation: View {
             .onChange(of: store.liveNearbyCard?.phase) { _, _ in
                 if store.isWorking && scrolling.intent.followsLatest && !scrolling.intent.isInteracting { requestLatest() }
             }
-            .onChange(of: isActive) { _, active in if active { restoreReading() } }
+            .onChange(of: isActive) { _, active in
+                if active { restoreReading() } else { scrolling.cancelKeyboardResize() }
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { notification in restoreAfterKeyboardLayout(source: "did-show", notification: notification) }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { notification in restoreAfterKeyboardLayout(source: "did-hide", notification: notification) }
             .modifier(CompanionScrollExecution(scrolling: scrolling,
                 isActive: isActive, reduceMotion: reduceMotion, trace: traceScroll))
-            .overlay(alignment: .bottom) {
-                CompanionScrollLatestControl(scrolling: scrolling, isActive: isActive) {
-                    scrolling.revealLatest()
-                    requestLatest(force: true)
-                    saveReading()
-                }
+            CompanionScrollLatestControl(scrolling: scrolling, isActive: isActive) {
+                scrolling.revealLatest()
+                requestLatest(force: true)
+                saveReading()
             }
         }
     }
@@ -237,6 +271,12 @@ struct CompanionConversation: View {
         let minY = Double(frame?.minY ?? -1)
         Self.scrollLog.debug("event=keyboard-completed-detail source=\(source, privacy: .public) endFrameKnown=\(frameKnown) endHeight=\(height) endWidth=\(width) endMinY=\(minY) active=\(isActive)")
         #endif
+        // A native mobile resize keeps the actual reading edge, including
+        // a partially visible long message. A row-ID restore would undo it.
+        if !desktop && nativeSizingEnabled {
+            scrolling.scheduleKeyboardResizeCompletion()
+            if !scrolling.intent.followsLatest { return }
+        }
         guard let target = scrolling.intent.keyboardRestorationTarget(reading: store.readingState,
             nativeSizing: nativeSizingEnabled) else { return }
         if scrolling.intent.followsLatest { requestLatest() }
@@ -257,6 +297,15 @@ struct CompanionConversation: View {
         guard isActive else { return }
         scrolling.enqueue(kind: force ? .explicit : .following)
         traceScroll(force ? "request-explicit" : "request-following")
+    }
+
+    private func retryEntry(_ id: UUID) async {
+        await store.retry(id: id)
+        guard isActive, !scrolling.intent.isInteracting,
+              store.nearbyRequest(for: id)?.state.isPending == true else { return }
+        let target = "message:\(id)"
+        if store.timelineProjection.rowIDs.last == target { requestLatest(force: true) }
+        else { scrolling.revealEarlierEntry(target) }
     }
 
     private func observeInteraction(_ active: Bool) {
@@ -292,59 +341,112 @@ struct CompanionConversation: View {
     #endif
 
     private func replyNoticeID(in projection: CompanionTimeline.Projection) -> UUID? {
-        guard desktop, let id = store.notice?.replyID,
+        guard let id = store.notice?.replyID,
               case .message(let entry) = projection.event(forID: "message:\(id)"),
               entry.role == .user, entry.status == .failed else { return nil }
         return id
     }
 
     private func timestamp(_ date: Date) -> some View {
-        Text(date, format: Date.FormatStyle(locale: locale, timeZone: timeZone).month().day().hour().minute())
-            .font(desktop ? .caption : .footnote)
-            .monospacedDigit()
-            .foregroundStyle(CompanionHomeStyle.secondaryInk)
-            .frame(maxWidth: .infinity)
-            .padding(.top, desktop ? 8 : 14)
-            .padding(.bottom, 6)
-    }
-
-    private var introduction: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            HStack(spacing: 8) {
-                Text(Date.now, format: .dateTime.month(.wide).day()).font(.subheadline)
-            }.foregroundStyle(CompanionHomeStyle.secondaryInk)
-            VStack(alignment: .leading, spacing: 14) {
-                Text(companionText("companion.welcome.title", "我在。\n你慢慢来。"))
-                    .font(.largeTitle.weight(.semibold))
-                    .lineSpacing(5).fixedSize(horizontal: false, vertical: true)
-                Text(companionText("companion.welcome.body", "想去哪里、还惦记着什么，\n都可以留在这里。"))
-                    .font(.body).lineSpacing(5).foregroundStyle(CompanionHomeStyle.secondaryInk)
-            }
-            VStack(alignment: .leading, spacing: 0) {
-                prompt(companionText("companion.example.care", "帮我照看暹粒这几天"), symbol: "sparkle")
-                Divider().padding(.leading, 40)
-                prompt(companionText("companion.example.coffee", "想找一家能安静坐会儿的咖啡馆"), symbol: "cup.and.saucer")
-                Divider().padding(.leading, 40)
-                prompt(companionText("companion.example.plan", "有几件事，想请你帮我理一理"), symbol: "text.badge.checkmark")
-            }
-            .padding(.horizontal, 14)
-            .background(.background.opacity(0.65), in: RoundedRectangle(cornerRadius: 22))
-            Text(companionText("companion.welcome.hint", "点一句放进草稿，也可以直接说。"))
-                .companionMetadata().foregroundStyle(CompanionHomeStyle.secondaryInk)
+        HStack(spacing: 12) {
+            timestampRule
+            Text(date, format: Date.FormatStyle(locale: locale, timeZone: timeZone).month().day().hour().minute())
+                .font(desktop ? .caption : .footnote)
+                .monospacedDigit()
+                .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                .layoutPriority(1)
+            timestampRule
         }
-        .foregroundStyle(CompanionHomeStyle.ink)
-        .padding(.top, 32).padding(.bottom, 32)
+        .padding(.top, desktop ? 8 : 14)
+        .padding(.bottom, 8)
     }
 
-    private func prompt(_ value: String, symbol: String) -> some View {
-        Button { store.composerDraft += (store.composerDraft.isEmpty ? "" : "\n\n") + value } label: {
-            HStack(spacing: 14) {
-                Image(systemName: symbol).font(.body).frame(width: 24)
-                Text(value).font(.subheadline).multilineTextAlignment(.leading)
-                Spacer(minLength: 4)
-                Image(systemName: "arrow.up.left").companionMetadata().foregroundStyle(.tertiary)
-            }.padding(.vertical, 17).frame(minHeight: 52)
-        }.buttonStyle(.plain)
+    private var timestampRule: some View {
+        Rectangle()
+            .fill(CompanionHomeStyle.line)
+            .frame(maxWidth: .infinity)
+            .frame(height: 1)
+            .accessibilityHidden(true)
+    }
+}
+
+@MainActor
+struct CompanionProactiveCard: View {
+    let suggestion: CompanionHomeAgent.ProactiveSuggestion
+    let onOpenPlace: () -> Void
+    let onFollowUp: () -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: suggestion.symbol)
+                    .accessibilityHidden(true)
+                Text(suggestion.usedAgent ? companionText("companion.proactive.agent", "旅伴推荐")
+                     : companionText("companion.proactive.local", "现在建议"))
+                Spacer(minLength: 0)
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(companionText("companion.proactive.dismiss", "关闭建议"))
+                .accessibilityIdentifier("companion.proactive.dismiss")
+            }
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(CompanionHomeStyle.seal)
+
+            Text(suggestion.title)
+                .font(.system(.title3, design: .serif, weight: .semibold))
+                .foregroundStyle(CompanionHomeStyle.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text(suggestion.reason)
+                .font(.subheadline)
+                .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 16) { actions }
+                VStack(alignment: .leading, spacing: 0) { actions }
+            }
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 10)
+        .padding(.bottom, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(CompanionHomeStyle.desktopComposerSurface, in: .rect(cornerRadius: 14))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14).strokeBorder(CompanionHomeStyle.line)
+                .allowsHitTesting(false)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("companion.proactive.card")
+    }
+
+    @ViewBuilder private var actions: some View {
+        if suggestion.placeID != nil {
+            Button(action: onOpenPlace) {
+                Label(companionText("companion.place.open", "查看地点"), systemImage: "map")
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("companion.proactive.place")
+            .buttonStyle(.plain)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(CompanionHomeStyle.accent)
+        }
+        Button(action: onFollowUp) {
+            Label(companionText("companion.proactive.followUp", "继续聊"), systemImage: "arrow.up.left")
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("companion.proactive.followUp")
+        .buttonStyle(.plain)
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(CompanionHomeStyle.accent)
     }
 }
 
@@ -369,10 +471,23 @@ private struct CompanionScrollLatestControl: View {
             Button(action: onLatest) {
                 Label(scrolling.presentation.hasUnread ? companionText("companion.new_content", "有新内容")
                     : companionText("companion.scroll.latest", "回到最新"), systemImage: "arrow.down")
-                    .font(.subheadline.weight(.medium)).padding(.horizontal, 16).frame(minHeight: 44)
-                    .background(.regularMaterial, in: Capsule())
-            }.padding(.bottom, 8)
-                .accessibilityIdentifier("companion.stream.latest")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(CompanionHomeStyle.accent)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, CompanionHomeStyle.inset)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .background(CompanionHomeStyle.paper)
+            .overlay(alignment: .top) {
+                Rectangle().fill(CompanionHomeStyle.line).frame(height: 1)
+                    .padding(.horizontal, CompanionHomeStyle.inset)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .accessibilityIdentifier("companion.stream.latest")
         }
     }
 }
@@ -380,13 +495,20 @@ private struct CompanionScrollLatestControl: View {
 @MainActor
 private struct CompanionWorkingIndicator: View {
     let store: CompanionHomeStore
-    let scrolling: CompanionScrollState
-    let isActive: Bool
+    @Environment(UserPreferences.self) private var preferences
+
     var body: some View {
-        HStack(spacing: 10) {
-            ProgressView().controlSize(.small).accessibilityHidden(true)
-            Text(progressText).font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
+        HStack(spacing: 8) {
+            CompanionPortrait(style: preferences.agentIdentity.portrait, size: 24)
+            ProgressView()
+                .controlSize(.small)
+                .tint(CompanionHomeStyle.seal)
+                .accessibilityHidden(true)
+            Text(progressText)
+                .font(.subheadline)
+                .foregroundStyle(CompanionHomeStyle.secondaryInk)
         }
+        .padding(.vertical, 4)
     }
     private var progressText: String {
         switch store.workingProgress {

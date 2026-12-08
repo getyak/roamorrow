@@ -26,17 +26,8 @@ struct CompanionComposer: View {
     @State private var transcribingID: UUID?
     @State private var transcriptionToken = UUID()
     @State private var notice: String?
-    @FocusState private var mobileFocused: Bool
-    @State private var desktopFocused = false
+    @State private var isFocused = false
     @State private var isComposing = false
-
-    private var isFocused: Bool {
-        get { desktop ? desktopFocused : mobileFocused }
-        nonmutating set {
-            if desktop { desktopFocused = newValue }
-            else { mobileFocused = newValue }
-        }
-    }
 
     private var hasContent: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !(store?.draftAttachments.isEmpty ?? true)
@@ -52,29 +43,8 @@ struct CompanionComposer: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            if let store, store.nextTurnUsesCurrentLocation {
-                HStack(spacing: 8) {
-                    Label(companionText("companion.location.nextMessage", "本条消息使用当前位置"), systemImage: "location.fill")
-                        .font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityIdentifier("companion.location.selected")
-                    CompanionIconButton(symbol: "xmark", label: companionText("companion.location.remove", "取消使用当前位置")) {
-                        store.nextTurnUsesCurrentLocation = false
-                    }.accessibilityIdentifier("companion.location.remove")
-                }
-                .padding(.leading, 12)
-                .background(CompanionHomeStyle.incoming, in: RoundedRectangle(cornerRadius: 16))
-            }
-            if let scopeName {
-                HStack(spacing: 8) {
-                    Image(systemName: store?.nextTurnPlace == nil ? "map" : "mappin")
-                    Text(String(format: companionText("companion.scope.next", "本次关于：%@"), scopeName))
-                        .font(.subheadline).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityIdentifier("companion.scope.next")
-                    CompanionIconButton(symbol: "xmark", label: companionText("companion.scope.clear", "清除本次范围")) {
-                        _ = store?.clearNextTurnScope()
-                    }.accessibilityIdentifier("companion.scope.clear")
-                }.padding(.leading, 12)
-                    .background(CompanionHomeStyle.incoming, in: RoundedRectangle(cornerRadius: 16))
+            if store?.nextTurnUsesCurrentLocation == true || scopeName != nil {
+                draftContext
             }
             // Keep the original visible during transcription. Inserting this section
             // on permission dismissal can stall a long lazy conversation's layout.
@@ -135,7 +105,10 @@ struct CompanionComposer: View {
             composerSurface
         }
         .foregroundStyle(CompanionHomeStyle.ink)
-        .padding(.horizontal, CompanionHomeStyle.inset).padding(.top, 5).padding(.bottom, isFocused ? 5 : 3)
+        .tint(CompanionHomeStyle.accent)
+        .padding(.horizontal, CompanionHomeStyle.inset)
+        .padding(.top, desktop ? 5 : 8)
+        .padding(.bottom, desktop ? (isFocused ? 5 : 3) : 9)
         .onAppear {
             focusIfRequested()
             traceComposer("appeared")
@@ -182,22 +155,56 @@ struct CompanionComposer: View {
         else { isFocused = true }
     }
 
-    private var composerSurface: some View {
-        let shape = RoundedRectangle(cornerRadius: desktop ? 18 : (store?.draftQuote == nil ? 24 : 21), style: .continuous)
-        return Group {
-            if desktop {
-                composerContents.background {
-                    shape.fill(CompanionHomeStyle.desktopComposerSurface)
-                        .shadow(color: .black.opacity(0.05), radius: 10, y: 3)
+    private var draftContext: some View {
+        VStack(spacing: 0) {
+            if let store, store.nextTurnUsesCurrentLocation {
+                HStack(spacing: 8) {
+                    Image(systemName: "location.fill")
+                        .foregroundStyle(CompanionHomeStyle.seal)
+                        .accessibilityHidden(true)
+                    Text(companionText("companion.location.nextMessage", "本条消息使用当前位置"))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("companion.location.selected")
+                    CompanionIconButton(symbol: "xmark", label: companionText("companion.location.remove", "取消使用当前位置")) {
+                        store.nextTurnUsesCurrentLocation = false
+                    }
+                    .accessibilityIdentifier("companion.location.remove")
                 }
-            } else {
-                composerContents.companionGlass(in: shape, interactive: false)
+            }
+            if let scopeName {
+                HStack(spacing: 8) {
+                    Image(systemName: store?.nextTurnPlace == nil ? "map" : "mappin")
+                        .foregroundStyle(CompanionHomeStyle.seal)
+                        .accessibilityHidden(true)
+                    Text(String(format: companionText("companion.scope.next", "本次关于：%@"), scopeName))
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("companion.scope.next")
+                    CompanionIconButton(symbol: "xmark", label: companionText("companion.scope.clear", "清除本次范围")) {
+                        _ = store?.clearNextTurnScope()
+                    }
+                    .accessibilityIdentifier("companion.scope.clear")
+                }
             }
         }
-        .overlay {
-            shape.strokeBorder(isFocused ? CompanionHomeStyle.accent.opacity(desktop ? 0.62 : 0.24) : CompanionHomeStyle.line,
-                               lineWidth: desktop || isFocused ? 1 : 0.5)
-                .allowsHitTesting(false)
+        .font(.subheadline)
+        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+        .padding(.leading, 12)
+        .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 12))
+    }
+
+    private var composerSurface: some View {
+        let shape = RoundedRectangle(cornerRadius: desktop ? 16 : 15, style: .continuous)
+        return HStack(alignment: .bottom, spacing: 6) {
+            if !desktop && !audio.isRecording && recordTask == nil && transcribingID == nil {
+                addMediaButton.padding(.bottom, 2)
+            }
+            composerContents
+                .background(CompanionHomeStyle.desktopComposerSurface, in: shape)
+                .overlay {
+                    shape.strokeBorder(isFocused ? CompanionHomeStyle.accent.opacity(0.55) : CompanionHomeStyle.line)
+                        .allowsHitTesting(false)
+                }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: audio.isRecording)
     }
@@ -237,7 +244,7 @@ struct CompanionComposer: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(CompanionHomeStyle.accent)
+                    .foregroundStyle(CompanionHomeStyle.seal)
                 Text(quote.text)
                     .font(.subheadline)
                     .foregroundStyle(CompanionHomeStyle.secondaryInk)
@@ -246,7 +253,7 @@ struct CompanionComposer: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, 10)
             .overlay(alignment: .leading) {
-                Capsule().fill(CompanionHomeStyle.accent.opacity(0.65)).frame(width: 2)
+                Capsule().fill(CompanionHomeStyle.seal).frame(width: 2)
             }
             .padding(.vertical, 8)
             .accessibilityElement(children: .combine)
@@ -260,7 +267,7 @@ struct CompanionComposer: View {
     private var desktopInput: some View {
         let placeholder = companionText("companion.im.placeholder", "写消息…")
         return VStack(spacing: 2) {
-            CompanionDesktopEditor(text: $text, isFocused: $desktopFocused, isComposing: $isComposing,
+            CompanionDesktopEditor(text: $text, isFocused: $isFocused, isComposing: $isComposing,
                 isActive: isActive, maximumLines: typeSize.isAccessibilitySize ? 3 : 6,
                 label: placeholder, keyboardHint: keyboardHint, onSend: sendText)
                 .overlay(alignment: .topLeading) {
@@ -275,7 +282,7 @@ struct CompanionComposer: View {
                 if let store { locationButton(store) }
                 recordingButton.disabled(isWorking || isComposing)
                 Spacer(minLength: 8)
-                if desktopFocused && !isWorking && !typeSize.isAccessibilitySize {
+                if isFocused && !isWorking && !typeSize.isAccessibilitySize {
                     Text(keyboardHint).font(.caption2).foregroundStyle(CompanionHomeStyle.secondaryInk)
                         .lineLimit(1).truncationMode(.tail).accessibilityHidden(true)
                         .padding(.trailing, 6)
@@ -311,9 +318,8 @@ struct CompanionComposer: View {
 
     private var textInput: some View {
         HStack(alignment: .bottom, spacing: 3) {
-            addMediaButton
-            if let store { locationButton(store) }
             messageField
+                .padding(.leading, 11)
             if isWorking && store?.acceptsNearbyFollowUp(text) != true {
                 stopButton
             } else if hasContent {
@@ -367,14 +373,10 @@ struct CompanionComposer: View {
     private var messageField: some View {
         let placeholder = companionText("companion.im.placeholder", "写消息…")
         return ZStack(alignment: .leading) {
-            TextField("", text: $text, axis: .vertical)
-                .font(.body)
-                .lineLimit(1...(typeSize.isAccessibilitySize ? 1 : 5))
-                .fixedSize(horizontal: false, vertical: true)
-                .focused($mobileFocused)
-                .submitLabel(.return)
-                .accessibilityLabel(placeholder)
-                .accessibilityIdentifier("companion.composer")
+            CompanionDesktopEditor(text: $text, isFocused: $isFocused, isComposing: $isComposing,
+                isActive: isActive, maximumLines: typeSize.isAccessibilitySize ? 1 : 5,
+                label: placeholder, keyboardHint: companionText("companion.composer.returnHint", "回车发送"),
+                sendsOnSoftwareReturn: true, onSend: sendText)
             if !isFocused && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text(placeholder)
                     .font(.body)
@@ -384,12 +386,7 @@ struct CompanionComposer: View {
                     .accessibilityHidden(true)
             }
         }
-        .padding(.vertical, 9)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .contentShape(Rectangle())
-        .simultaneousGesture(TapGesture().onEnded {
-            if !isFocused { isFocused = true }
-        })
     }
 
     private func composerButton(_ symbol: String, label: String, highlighted: Bool = false,
@@ -399,7 +396,7 @@ struct CompanionComposer: View {
                 .font(.system(size: desktop ? 15 : 17, weight: .medium))
                 .foregroundStyle(highlighted ? CompanionHomeStyle.ink : CompanionHomeStyle.secondaryInk)
                 .frame(width: desktop ? 28 : 32, height: desktop ? 28 : 32)
-                .background(highlighted ? CompanionHomeStyle.accent.opacity(0.12) : Color.clear, in: Circle())
+                .background(highlighted ? CompanionHomeStyle.seal.opacity(0.12) : Color.clear, in: Circle())
                 .frame(width: desktop ? 34 : 44, height: desktop ? 34 : 44)
                 .contentShape(Rectangle())
         }

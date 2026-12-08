@@ -15,7 +15,7 @@ enum CompanionPrimaryTab: String, CaseIterable, Identifiable {
         switch self {
         case .now: return "bubble.left"
         case .nearby: return "map"
-        case .itinerary: return "calendar"
+        case .itinerary: return "book.closed"
         case .me: return "person.crop.circle"
         }
     }
@@ -27,9 +27,10 @@ struct CompanionNavigationBar: View {
     let selection: CompanionPrimaryTab
     let onSelect: (CompanionPrimaryTab) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 0) {
             ForEach(CompanionPrimaryTab.allCases) { tab in
                 let selected = selection == tab
                 Button {
@@ -37,13 +38,27 @@ struct CompanionNavigationBar: View {
                     Haptics.selection()
                     onSelect(tab)
                 } label: {
-                    Image(systemName: tab.symbol)
-                    .font(.system(size: 18, weight: selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? CompanionHomeStyle.ink : CompanionHomeStyle.secondaryInk)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: typeSize.isAccessibilitySize ? 44 : 38)
-                    .background(CompanionHomeStyle.accent.opacity(selected ? 0.14 : 0), in: Capsule())
-                    .frame(minWidth: 44, minHeight: typeSize.isAccessibilitySize ? 48 : 44)
+                    VStack(spacing: 3) {
+                        Image(systemName: tab.symbol)
+                            .symbolVariant(selected ? .fill : .none)
+                            .font(.system(size: 18, weight: selected ? .semibold : .regular))
+                            .frame(width: 37, height: 27)
+                            .background {
+                                if selected {
+                                    RoundedRectangle(cornerRadius: 8)
+                                        .fill(CompanionHomeStyle.seal.opacity(0.12))
+                                }
+                            }
+                        if !typeSize.isAccessibilitySize {
+                            Text(tab.title)
+                                .font(.caption2.weight(selected ? .semibold : .medium))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                    }
+                    .foregroundStyle(selected ? CompanionHomeStyle.seal : CompanionHomeStyle.secondaryInk)
+                    .animation(reduceMotion ? nil : Motion.press, value: selected)
+                    .frame(maxWidth: .infinity, minHeight: 51)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -53,13 +68,17 @@ struct CompanionNavigationBar: View {
                 .accessibilityIdentifier("companion.surface.\(tab.rawValue)")
             }
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 1)
-        .companionGlass(in: Capsule())
-        .overlay(Capsule().strokeBorder(CompanionHomeStyle.line, lineWidth: 0.5))
-        .frame(maxWidth: typeSize.isAccessibilitySize ? 260 : 226)
-        .padding(.horizontal, 12)
-        .padding(.top, 4).padding(.bottom, 4)
+        .padding(.horizontal, CompanionHomeStyle.inset)
+        .frame(maxWidth: 520)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 3)
+        .background {
+            CompanionHomeStyle.desktopComposerSurface.ignoresSafeArea(edges: .bottom)
+        }
+        .overlay(alignment: .top) {
+            Rectangle().fill(CompanionHomeStyle.line).frame(height: 1)
+                .accessibilityHidden(true)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("companion.navigation")
     }

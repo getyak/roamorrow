@@ -29,6 +29,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     private(set) var presentationRestoreToken = 0
     private(set) var transcribingAudioIDs: Set<UUID> = []
     private(set) var isWorking = false
+    private(set) var retryingEntryID: UUID?
     private(set) var activity: CompanionActivity = .idle
     private(set) var workingProgress: CompanionHomeAgent.Progress = .thinking
     private(set) var liveNearbyCard: CompanionNearbyCardState?
@@ -780,7 +781,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
             }
             return
         }
-        await run(id: id)
+        await run(id: id, isRetry: true)
     }
 
     func retryLocation(replyID: UUID) async {
@@ -821,6 +822,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
 
     func cancel() {
         cancelNearbyReplan()
+        retryingEntryID = nil
         let voiceIDs = pendingVoiceIDs
         for index in entries.indices where !voiceIDs.isEmpty {
             for mediaIndex in entries[index].attachments?.indices ?? 0..<0 {
@@ -1457,7 +1459,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         return true
     }
 
-    private func run(id: UUID, nearbyLocationConsent: Bool? = nil,
+    private func run(id: UUID, nearbyLocationConsent: Bool? = nil, isRetry: Bool = false,
                      interruptedNearby: Task<CompanionHomeAgentResult, Error>? = nil) async {
         guard isTranscriptAccountCurrent, let index = entries.firstIndex(where: { $0.id == id }) else { return }
         guard let agent else {
@@ -1477,6 +1479,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         admittedMemoryResetAt = memory.memoryClearedAt
         activeNearbyLocationConsent = nearbyLocationConsent
         isWorking = true
+        retryingEntryID = isRetry ? id : nil
         workingProgress = .thinking
         activity = .working(id)
         activeID = id
@@ -1485,6 +1488,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         guard ownsAttempt(id, attemptID, session) else { return }
         guard startedSaved else {
             isWorking = false; activeID = nil; activeAttemptID = nil; activeNearbyLocationConsent = nil
+            retryingEntryID = nil
             entries[index].status = .failed; activity = .failed(id)
             return
         }
@@ -1551,6 +1555,20 @@ final class CompanionHomeStore: AgentExecutionJournal {
             } onCancel: { task.cancel() }
         } catch {
             guard ownsAttempt(id, attemptID, session) else { return }
+            #if DEBUG
+            switch error {
+            case AIService.AIError.missingAPIKey:
+                print("Companion reply failure: missing provider credentials")
+            case AIService.AIError.requestFailed(let status, _):
+                print("Companion reply failure: HTTP \(status)")
+            case let transport as URLError:
+                print("Companion reply failure: transport \(transport.code.rawValue)")
+            case let failure as CompanionHomeAgent.Failure:
+                print("Companion reply failure: \(failure)")
+            default:
+                print("Companion reply failure: \(type(of: error))")
+            }
+            #endif
             if !Task.isCancelled, var card = liveNearbyCard, card.id == id, !card.candidates.isEmpty {
                 if card.phase.isWorking {
                     card.phase = error is CancellationError ? .needsLocation : .routeUnavailable
@@ -1579,6 +1597,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         activeNearbyLocationConsent = nil
         liveNearbyCard = nil
         isWorking = false
+        retryingEntryID = nil
         if !saved { entries[index].status = .failed }
         let waiting = result?.nearbyRequestState?.isPending == true
         activity = responded && saved ? (waiting ? .idle : .completed(id)) : .failed(id)

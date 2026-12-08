@@ -34,7 +34,7 @@ struct CompanionNearbyView: View {
                     onModelReady: onModelReady, onConversation: onConversation,
                     onReturnToSource: onReturnToSource, onAskPlace: onAskPlace, onAskArea: onAskArea,
                     messageRevealToken: messageRevealToken, footprintsRevealToken: footprintsRevealToken)
-            } else { Color(.systemGroupedBackground) }
+            } else { CompanionHomeStyle.paper }
         }
         .task {
             guard model == nil else { return }
@@ -393,7 +393,8 @@ private struct CompanionNearbyMap: View {
             }
             mapUserLocation
         }
-        .mapStyle(MapStyleChoice.standard.mapStyle)
+        .mapStyle(.standard(elevation: .realistic, emphasis: .muted,
+                            pointsOfInterest: .including([.cafe, .restaurant, .bakery])))
         .accessibilityIdentifier("companion.nearby.map")
         .onMapCameraChange(frequency: .continuous) { context in
             guard isActive, !footprintsActive else { return }
@@ -472,7 +473,7 @@ private struct CompanionNearbyMap: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 8) {
                 if keyboardVisible {
-                    cityButton.companionGlass(in: Capsule())
+                    cityButton.companionMapPaper(in: Capsule())
                 } else {
                     MapWorkspaceControls(viewModel: model, context: cityButton,
                         sourceLabel: store.mapSource == nil ? nil : companionText("companion.map.sourceKept", "原对话与草稿已保留"),
@@ -505,7 +506,9 @@ private struct CompanionNearbyMap: View {
                             ? KeyboardShortcut(.escape, modifiers: []) : nil)
                         .accessibilityIdentifier("companion.desktop.closeSearch")
                     }
-                }.padding(.leading, 14).companionGlass(in: Capsule())
+                }
+                .padding(.leading, 14)
+                .companionMapPaper(in: Capsule())
             }
         }.padding(.top, 8)
     }
@@ -521,7 +524,7 @@ private struct CompanionNearbyMap: View {
                 if !showsSearch { dismissMapKeyboard(reason: "search-toggle-close") }
             }
         } label: {
-            Image(systemName: "magnifyingglass").font(.system(size: 20))
+            Image(systemName: "magnifyingglass").font(.system(size: 17, weight: .medium))
                 .frame(width: 44, height: 44).companionGlass(in: Circle())
                 .contentShape(Circle())
         }
@@ -542,7 +545,7 @@ private struct CompanionNearbyMap: View {
             }
             mapUserLocation
         }
-        .mapStyle(MapStyleChoice.standard.mapStyle)
+        .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll))
         .accessibilityIdentifier("companion.map.footprintLayer")
         #if DEBUG
         .accessibilityValue(Text(verbatim: String(footprintDrawing.trails.count)))
@@ -571,7 +574,7 @@ private struct CompanionNearbyMap: View {
     }
 
     private var footprintToolbar: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .top, spacing: 8) {
             Button {
                 pendingLocationCenter = nil
                 footprintsActive = false
@@ -593,7 +596,7 @@ private struct CompanionNearbyMap: View {
                 Divider().frame(height: 16).accessibilityHidden(true)
                 FootprintSyncControl(showsStatusText: desktop)
             }
-            .companionGlass(in: Capsule(), interactive: false)
+            .companionMapPaper(in: Capsule())
         }
         .foregroundStyle(CompanionHomeStyle.ink)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -604,25 +607,29 @@ private struct CompanionNearbyMap: View {
         HStack(spacing: 0) {
             Button { showFootprintFilters = true } label: {
                 HStack(spacing: 7) {
-                    Image(systemName: "slider.horizontal.3").font(.subheadline.weight(.medium))
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(CompanionHomeStyle.accent)
+                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(FootprintText.text("title")).font(.subheadline.weight(.semibold))
+                        Text(FootprintText.text("title"))
+                            .font(.system(.subheadline, design: .serif, weight: .semibold))
                         Text(footprintHistory.title(for: footprintFilter))
-                            .font(.caption2)
-                            .foregroundStyle(footprintFilter.isActive ? FootprintStyle.accent : CompanionHomeStyle.secondaryInk)
+                            .font(.caption)
+                            .foregroundStyle(footprintFilter.isActive ? CompanionHomeStyle.accent : CompanionHomeStyle.secondaryInk)
                     }
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                     Image(systemName: "chevron.down")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(CompanionHomeStyle.secondaryInk)
                 }
                 .padding(.horizontal, 12)
+                .padding(.vertical, typeSize.isAccessibilitySize ? 6 : 0)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .foregroundStyle(footprintFilter.isActive ? FootprintStyle.accent : CompanionHomeStyle.ink)
+            .foregroundStyle(CompanionHomeStyle.ink)
             .accessibilityLabel(FootprintText.text("filterTitle"))
             .accessibilityValue(footprintHistory.title(for: footprintFilter))
             .accessibilityIdentifier("companion.map.footprints.filter")
@@ -658,14 +665,15 @@ private struct CompanionNearbyMap: View {
                                 setFootprintFilter(filter)
                             } label: {
                                 HStack(spacing: 5) {
-                                    Image(systemName: "mappin").font(.caption2.weight(.semibold))
+                                    Image(systemName: "mappin")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(CompanionHomeStyle.seal)
                                     Text(city.name).font(.footnote.weight(.semibold))
                                 }
                                 .padding(.horizontal, 12)
-                                .frame(height: 32)
-                                .foregroundStyle(FootprintStyle.accent)
-                                .companionGlass(in: Capsule(), interactive: false)
-                                .frame(minHeight: 44)
+                                .frame(minHeight: typeSize.isAccessibilitySize ? 58 : 44)
+                                .companionMapPaper(in: Capsule())
+                                .fixedSize(horizontal: true, vertical: false)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -674,15 +682,25 @@ private struct CompanionNearbyMap: View {
                     }
                 }
                 .scrollIndicators(.hidden)
-                .frame(height: 44)
+                .frame(height: typeSize.isAccessibilitySize ? 58 : 44)
             }
             if let selection = selectedFootprint {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(FootprintText.title(selection)).font(.footnote.weight(.semibold)).lineLimit(1)
-                    Text(footprintSelectionTime(selection)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                HStack(spacing: 9) {
+                    Image(systemName: selection.kind == .photo ? "heart.fill" : "mappin")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(CompanionHomeStyle.seal)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(FootprintText.title(selection))
+                            .font(.system(.subheadline, design: .serif, weight: .semibold))
+                        Text(footprintSelectionTime(selection))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    }
+                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 }
-                .padding(.horizontal, 11).padding(.vertical, 5)
-                .companionGlass(in: RoundedRectangle(cornerRadius: 12), interactive: false)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .companionMapPaper(in: RoundedRectangle(cornerRadius: 14))
                 .accessibilityElement(children: .combine)
             }
             footprintResultActions
@@ -707,9 +725,10 @@ private struct CompanionNearbyMap: View {
                 HStack(spacing: 6) {
                     Image(systemName: footprintLoadFailed ? "arrow.clockwise" : "book.closed")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(FootprintStyle.accent)
+                        .foregroundStyle(CompanionHomeStyle.seal)
                     if showJournalTitle {
-                        Text(footprintJournalTitle).font(.subheadline.weight(.semibold))
+                        Text(footprintJournalTitle)
+                            .font(.system(.subheadline, design: .serif, weight: .semibold))
                             .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                     }
                 }
@@ -719,7 +738,7 @@ private struct CompanionNearbyMap: View {
             }
             .buttonStyle(.plain)
             .disabled(loadedFootprintFilter != footprintFilter && !footprintLoadFailed)
-            .companionGlass(in: Capsule(), interactive: false)
+            .companionMapPaper(in: Capsule())
             .accessibilityLabel(footprintJournalTitle)
             .accessibilityIdentifier("companion.map.footprints.journal")
             Spacer(minLength: 0)
@@ -1120,9 +1139,8 @@ private struct CompanionNearbyMap: View {
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(filterOptions ? .isSelected : [])
                 .accessibilityIdentifier("companion.panel.filters")
-                Spacer(minLength: 0)
                 Button { requestLocationCenter(.nearby) } label: {
-                    Image(systemName: "location").font(.system(size: 18, weight: .medium))
+                    Image(systemName: "location").font(.system(size: 17, weight: .medium))
                         .frame(width: 44, height: 44).companionGlass(in: Circle())
                         .contentShape(Rectangle())
                 }
@@ -1133,6 +1151,7 @@ private struct CompanionNearbyMap: View {
             }
         }
         .frame(height: 44)
+        .frame(maxWidth: .infinity, alignment: .trailing)
         .accessibilityElement(children: .contain)
     }
 
@@ -1150,9 +1169,17 @@ private struct CompanionNearbyMap: View {
                 else { page = .browse }
                 expand()
             } label: {
-                Text(collapsedTitle).font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
-                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
+                HStack(spacing: 8) {
+                    if routeSession.active != nil && page == .route {
+                        WalkCompanionMark(size: 34)
+                    }
+                    Text(collapsedTitle)
+                        .font(.system(.headline, design: .serif, weight: .medium))
+                        .foregroundStyle(CompanionHomeStyle.ink)
+                        .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityIdentifier("companion.panel.open")
     }
 
@@ -1187,7 +1214,7 @@ private struct CompanionNearbyMap: View {
         } label: {
             HStack(spacing: 4) {
                 Text(currentCityName)
-                    .font(.subheadline.weight(.medium))
+                    .font(.system(.subheadline, design: .serif, weight: .semibold))
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .semibold))
@@ -1238,9 +1265,16 @@ private struct CompanionNearbyMap: View {
     }
 
     private var panelTitle: some View {
-        Text(companionText(model.mapBrowseMode == .saved ? "map.workspace.saved" : "map.workspace.nearby",
-                           model.mapBrowseMode == .saved ? "收藏" : "附近"))
-            .font(.headline).frame(minHeight: 44)
+        let isRoute = page == .route && routeSession.active != nil
+        let saved = model.mapBrowseMode == .saved
+        let title = isRoute
+            ? companionText("companion.route.active", "路线进行中")
+            : companionText(saved ? "map.workspace.saved" : "map.workspace.nearby", saved ? "收藏" : "附近")
+        return Text(title)
+            .font(.system(.headline, design: .serif, weight: .semibold))
+            .foregroundStyle(isRoute ? CompanionHomeStyle.seal : CompanionHomeStyle.ink)
+            .frame(minHeight: 44)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private var panelActions: some View {
@@ -1325,7 +1359,9 @@ private struct CompanionNearbyMap: View {
 
     private func placePeek(_ experience: Experience) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(experience.shortName).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+            Text(experience.shortName)
+                .font(.system(.title2, design: .serif, weight: .semibold))
+                .fixedSize(horizontal: false, vertical: true)
             Text(sourceStatus(experience)).font(.caption).foregroundStyle(CompanionHomeStyle.secondaryInk)
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 8) { askPlaceButton(experience); saveButton(experience) }
@@ -1378,11 +1414,21 @@ private struct CompanionNearbyMap: View {
 
     private func routeContent(_ active: CompanionRouteProgress) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label(companionText("companion.route.active", "路线进行中"), systemImage: "figure.walk").font(.subheadline)
-                .foregroundStyle(CompanionHomeStyle.secondaryInk)
-            Text(active.placeName).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
-            Text(String(format: companionText("companion.route.progress", "第 %d 站，共 %d 站"), active.stopIndex + 1, active.totalStops))
-                .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
+            HStack(spacing: 12) {
+                WalkCompanionMark(size: 38)
+                    .padding(5)
+                    .background(CompanionHomeStyle.incoming, in: RoundedRectangle(cornerRadius: 13))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(active.placeName)
+                        .font(.system(.title2, design: .serif, weight: .semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(String(format: companionText("companion.route.progress", "第 %d 站，共 %d 站"),
+                                active.stopIndex + 1, active.totalStops))
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             Text(companionText("companion.route.timeUnknown", "时间待更新 · 到达后请标记"))
                 .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk).fixedSize(horizontal: false, vertical: true)
             Button { Task { _ = await routeSession.arrived() } } label: {
@@ -1402,7 +1448,7 @@ private struct CompanionNearbyMap: View {
                 Text(companionText("companion.route.islandUnavailable", "实时活动暂不可用，路线仍保留在这里。"))
                     .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
             }
-        }.padding(.top, 8).accessibilityElement(children: .contain)
+        }.accessibilityElement(children: .contain)
             .accessibilityIdentifier("companion.route.active")
     }
 
@@ -1603,7 +1649,7 @@ private struct CompanionNearbyMap: View {
         Text(NSLocalizedString(key, comment: "Status of the location shown on the map"))
             .font(.caption)
             .padding(.horizontal, 12).padding(.vertical, 8)
-            .companionGlass(in: Capsule(), interactive: false)
+            .companionMapPaper(in: Capsule())
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("companion.map.locationStatus")
     }
@@ -1703,19 +1749,36 @@ private struct CompanionNearbyMap: View {
         switch item { case .single(let value): return "companion.nearby.pin.\(value.id)"; case .cluster(let cluster): return "companion.nearby.cluster.\(cluster.id)" }
     }
     private func marker(_ item: MapItem) -> some View {
-        let selected: Bool
-        if case .single(let value) = item { selected = selectedPlaceID == value.id } else { selected = false }
+        let isRouteStop: Bool
+        let isSelected: Bool
+        let isCluster: Bool
+        switch item {
+        case .single(let value):
+            isRouteStop = routeSession.active?.placeID == value.id
+            isSelected = selectedPlaceID == value.id
+            isCluster = false
+        case .cluster:
+            isRouteStop = false
+            isSelected = false
+            isCluster = true
+        }
+        let emphasized = isRouteStop || isSelected
+        let diameter: CGFloat = emphasized ? 36 : isCluster ? 32 : 28
+        let shape = RoundedRectangle(cornerRadius: isRouteStop ? 9 : diameter / 2)
+        let fill = isRouteStop ? CompanionHomeStyle.seal : isSelected ? CompanionHomeStyle.accent : CompanionHomeStyle.paper
+        let foreground = emphasized ? CompanionHomeStyle.paper : CompanionHomeStyle.ink
         return Group {
             switch item {
-            case .single(let value): Image(systemName: value.category.symbol)
-            case .cluster(let cluster): Text("\(cluster.count)").fontWeight(.semibold)
+            case .single(let value): Image(systemName: isRouteStop ? "flag.fill" : value.category.symbol)
+            case .cluster(let cluster): Text("\(cluster.count)").monospacedDigit()
             }
         }
-        .font(selected ? .body : .caption)
-        .foregroundStyle(CompanionHomeStyle.paper)
-        .frame(width: selected ? 40 : 28, height: selected ? 40 : 28)
-        .background(CompanionHomeStyle.ink.opacity(selected ? 1 : 0.7), in: Circle())
-        .overlay(Circle().strokeBorder(.background, lineWidth: 2))
+        .font((emphasized ? Font.subheadline : .caption).weight(.semibold))
+        .foregroundStyle(foreground)
+        .frame(width: diameter, height: diameter)
+        .background(fill, in: shape)
+        .overlay { shape.strokeBorder(emphasized ? CompanionHomeStyle.paper : CompanionHomeStyle.ink.opacity(0.25), lineWidth: 1) }
+        .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
     }
     private func select(_ item: MapItem) {
         switch item {

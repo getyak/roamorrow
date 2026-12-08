@@ -5,8 +5,7 @@ import Observation
 import ActivityKit
 import os
 
-/// Starts, updates, and ends the four SoloCompass Live Activities (US-026):
-/// route / countdown / recording / compile. All activities are **local** —
+/// Starts, updates, and ends the SoloCompass Live Activities. All activities are **local** —
 /// `Activity.request` + `activity.update` drive the Dynamic Island without any
 /// APNs push token, so this stays clear of the disabled push provisioning.
 ///
@@ -192,6 +191,119 @@ public final class LiveActivityService {
         await update(state)
     }
 
+    // MARK: - Footprint Walk
+
+    @discardableResult
+    public func startFootprintWalk(
+        id: UUID,
+        startedAt: Date,
+        stage: FootprintWalkActivityStage = .walking,
+        distanceMeters: Double? = nil,
+        neighborhoodName: String? = nil
+    ) -> Bool {
+        let contextID = Self.footprintWalkContext(id)
+        let activities = Activity<SoloCompassActivityAttributes>.activities.filter(Self.isOngoing)
+        let journeys = activities.filter { $0.attributes.kind == .footprintWalk }
+        if journeys.contains(where: { $0.content.state.contextID == contextID }) { return true }
+        let now = Date.now
+        guard isEnabled, journeys.isEmpty else { return false }
+
+        var state = SoloCompassActivityState(footprintWalk: .init(
+            startedAt: min(startedAt, now), stage: stage, distanceMeters: distanceMeters,
+            neighborhoodName: neighborhoodName, returnURL: Self.featuredWalkReturnURL(id: id)
+        ))
+        state.contextID = contextID
+        do {
+            _ = try Activity<SoloCompassActivityAttributes>.request(
+                attributes: SoloCompassActivityAttributes(kind: .footprintWalk),
+                content: .init(state: state, staleDate: now.addingTimeInterval(Self.journeyFreshness),
+                               relevanceScore: 100),
+                pushType: nil
+            )
+            return true
+        } catch {
+            os_log("Journey Live Activity failed: %{public}@", log: Self.log, type: .error,
+                   String(describing: error))
+            return false
+        }
+    }
+
+    private static let journeyFreshness: TimeInterval = 180
+
+    public func updateFootprintWalk(
+        id: UUID,
+        stage: FootprintWalkActivityStage,
+        distanceMeters: Double? = nil,
+        stageStartedAt: Date? = nil,
+        observedAt: Date = .now
+    ) async {
+        let contextID = Self.footprintWalkContext(id)
+        guard let activity = activeFootprintWalk, activity.content.state.contextID == contextID else { return }
+        var state = activity.content.state
+        guard var progress = state.footprintWalk else { return }
+        progress.update(stage: stage, distanceMeters: distanceMeters, stageStartedAt: stageStartedAt)
+        let staleDate = observedAt.addingTimeInterval(Self.journeyFreshness)
+        guard staleDate >= (activity.content.staleDate ?? .distantPast) else { return }
+        state.footprintWalk = progress
+        await activity.update(.init(state: state, staleDate: staleDate, relevanceScore: 100))
+    }
+
+    public func endFootprintWalk(id: UUID) async {
+        let contextID = Self.footprintWalkContext(id)
+        for activity in Activity<SoloCompassActivityAttributes>.activities
+        where activity.attributes.kind == .footprintWalk && activity.content.state.contextID == contextID {
+            await endFootprintWalkActivity(activity)
+        }
+    }
+
+    func removeOrphanedFootprintWalks(keeping id: UUID?) async {
+        let contextID = id.map(Self.footprintWalkContext)
+        for activity in Activity<SoloCompassActivityAttributes>.activities
+        where activity.attributes.kind == .footprintWalk && activity.content.state.contextID != contextID {
+            await endFootprintWalkActivity(activity)
+        }
+    }
+
+    private func endFootprintWalkActivity(_ activity: Activity<SoloCompassActivityAttributes>) async {
+        if current?.id == activity.id {
+            current = nil
+            currentKind = nil
+        }
+        await activity.end(nil, dismissalPolicy: .immediate)
+    }
+
+    private var activeFootprintWalk: Activity<SoloCompassActivityAttributes>? {
+        if let current, current.attributes.kind == .footprintWalk, Self.isOngoing(current) { return current }
+        return Activity<SoloCompassActivityAttributes>.activities.first {
+            $0.attributes.kind == .footprintWalk && Self.isOngoing($0)
+        }
+    }
+
+    func hasFootprintWalk(id: UUID) -> Bool {
+        activeFootprintWalk?.content.state.contextID == Self.footprintWalkContext(id)
+    }
+
+    private static func featuredWalkReturnURL(id: UUID) -> URL? {
+        var link = URLComponents()
+        link.scheme = featuredWalkURLScheme
+        link.host = "companion"
+        link.path = "/walk"
+        link.queryItems = [URLQueryItem(name: "session", value: id.uuidString)]
+        return link.url
+    }
+
+    private nonisolated static func footprintWalkContext(_ id: UUID) -> String {
+        "footprint-walk:" + id.uuidString
+    }
+
+    private static func isOngoing(_ activity: Activity<SoloCompassActivityAttributes>) -> Bool {
+        activity.activityState == .active || activity.activityState == .stale
+    }
+
+    private static func isPassive(_ kind: SoloCompassActivityAttributes.Kind) -> Bool {
+        kind == .soloAgentHint || kind == .timeCapsule || kind == .dailyOmen
+    }
+
     // MARK: - Solo Agent Hint — 主动一句话建议 (Phase 2 P2.2 #222)
 
     /// Begin a proactive Solo Agent hint activity. Rate-limited to `maxPerDay`
@@ -206,6 +318,7 @@ public final class LiveActivityService {
         anchorName: String = "",
         maxPerDay: Int = 3
     ) -> Bool {
+        guard activeFootprintWalk == nil else { return false }
         guard consumeDailyBudget(for: .soloAgentHint, max: maxPerDay) else {
             os_log("LiveActivity start(soloAgentHint) skipped — daily budget spent",
                    log: Self.log, type: .info)
@@ -252,6 +365,7 @@ public final class LiveActivityService {
         microTask: String = "",
         maxPerDay: Int = 1
     ) -> Bool {
+        guard activeFootprintWalk == nil else { return false }
         guard consumeDailyBudget(for: .dailyOmen, max: maxPerDay) else {
             os_log("LiveActivity start(dailyOmen) skipped — already delivered today",
                    log: Self.log, type: .info)
@@ -322,10 +436,15 @@ public final class LiveActivityService {
             }
             currentKind = current?.attributes.kind
         }
-        guard current == nil || current?.content.state.contextID == value.contextID else { return false }
+        if current == nil, let activeFootprintWalk {
+            current = activeFootprintWalk
+            currentKind = .footprintWalk
+        }
+        guard current == nil || currentKind == .footprintWalk || current?.content.state.contextID == value.contextID else { return false }
         // A missing previously requested activity may have been dismissed by the
         // user. Keep the in-app route instead of recreating it on every foreground.
-        if current == nil, UserDefaults.standard.string(forKey: "companion.route.lastActivityContext") == value.contextID {
+        if current == nil || currentKind == .footprintWalk,
+           UserDefaults.standard.string(forKey: "companion.route.lastActivityContext") == value.contextID {
             return false
         }
         var state = SoloCompassActivityState(
@@ -333,7 +452,7 @@ public final class LiveActivityService {
             nextStopMeta: NSLocalizedString("companion.route.timeUnknown", value: "时间待更新 · 到达后请标记", comment: "Route progress"),
             etaText: value.etaText, currentStopIndex: value.stopIndex + 1, totalStops: value.totalStops)
         state.contextID = value.contextID
-        if let current {
+        if let current, currentKind != .footprintWalk {
             observeCompanionRoute(current)
             await update(state)
             return current.activityState == .active || current.activityState == .stale
@@ -383,12 +502,12 @@ public final class LiveActivityService {
         }
     }
 
-    /// End the running activity immediately and drop the handle.
+    /// End the running activity used by older callers. Walks end by session ID.
     public func end() async {
-        guard let activity = current else { return }
-        await activity.end(nil, dismissalPolicy: .immediate)
+        guard let activity = current, currentKind != .footprintWalk else { return }
         current = nil
         currentKind = nil
+        await activity.end(nil, dismissalPolicy: .immediate)
     }
 
     // MARK: - Core start / update
@@ -400,6 +519,9 @@ public final class LiveActivityService {
         kind: SoloCompassActivityAttributes.Kind,
         state: SoloCompassActivityState
     ) -> Bool {
+        if Self.isPassive(kind) || kind == .compile {
+            guard activeFootprintWalk == nil else { return false }
+        }
         guard isEnabled else {
             os_log("LiveActivity start(%{public}@) skipped — activities disabled by user/system",
                    log: Self.log, type: .info, kind.rawValue)
@@ -411,7 +533,9 @@ public final class LiveActivityService {
         if let prior = current {
             current = nil
             currentKind = nil
-            Task { await prior.end(nil, dismissalPolicy: .immediate) }
+            if prior.attributes.kind != .footprintWalk {
+                Task { await prior.end(nil, dismissalPolicy: .immediate) }
+            }
         }
 
         do {
@@ -480,6 +604,15 @@ public final class LiveActivityService {
     @discardableResult
     public func startDailyOmen(line: String, microTask: String = "", maxPerDay: Int = 1) -> Bool { false }
 
+    @discardableResult
+    public func startFootprintWalk(id: UUID, startedAt: Date, stage: FootprintWalkActivityStage = .walking,
+                                   distanceMeters: Double? = nil, neighborhoodName: String? = nil) -> Bool { false }
+    public func updateFootprintWalk(id: UUID, stage: FootprintWalkActivityStage, distanceMeters: Double? = nil,
+                                    stageStartedAt: Date? = nil, observedAt: Date = .now) async {}
+    public func endFootprintWalk(id: UUID) async {}
+    func removeOrphanedFootprintWalks(keeping id: UUID?) async {}
+    func hasFootprintWalk(id: UUID) -> Bool { false }
+
     func synchronizeCompanionRoute(_ value: CompanionRouteProgress) async -> Bool { false }
     func endCompanionRoute(contextID: String) async {}
     func removeOrphanedCompanionRoutes(keeping contextID: String?) async {}
@@ -488,3 +621,11 @@ public final class LiveActivityService {
     public func end() async {}
 }
 #endif
+
+extension LiveActivityService {
+    static var featuredWalkURLScheme: String {
+        let registrations = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]]
+        let registration = registrations?.first { $0["CFBundleURLName"] as? String == "com.daypage.solocompass" }
+        return (registration?["CFBundleURLSchemes"] as? [String])?.first ?? "solocompass"
+    }
+}

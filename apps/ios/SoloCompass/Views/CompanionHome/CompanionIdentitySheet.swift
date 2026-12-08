@@ -19,7 +19,9 @@ struct CompanionIdentitySheet: View {
                     VStack(spacing: 12) {
                         CompanionPortrait(style: style, size: 96)
                         Text(CompanionIdentity(name: name, portrait: style).displayName)
-                            .font(.title2.weight(.medium)).multilineTextAlignment(.center)
+                            .font(.system(.title2, design: .serif, weight: .semibold))
+                            .foregroundStyle(CompanionHomeStyle.ink)
+                            .multilineTextAlignment(.center)
                     }.frame(maxWidth: .infinity).padding(.vertical, 16)
                         .listRowBackground(Color.clear)
                 }
@@ -31,9 +33,8 @@ struct CompanionIdentitySheet: View {
                         .accessibilityIdentifier("companion.identity.name")
                 } header: {
                     Text(companionText("companion.identity.name", "名称"))
-                } footer: {
-                    Text(companionText("companion.identity.nameHint", "四个字就很好，最多 16 个字。"))
                 }
+                .listRowBackground(CompanionHomeStyle.desktopComposerSurface)
                 Section(companionText("companion.identity.appearance", "形象风格")) {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 120))], spacing: 16) {
                         ForEach(CompanionPortraitStyle.allCases) { candidate in
@@ -49,7 +50,7 @@ struct CompanionIdentitySheet: View {
                                 }
                                 .frame(maxWidth: .infinity, minHeight: 112).padding(8)
                                 .background(CompanionHomeStyle.outgoing.opacity(candidate == style ? 0.8 : 0),
-                                    in: RoundedRectangle(cornerRadius: 18))
+                                    in: Radius.shape(Radius.lg))
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain).foregroundStyle(CompanionHomeStyle.ink)
@@ -59,7 +60,10 @@ struct CompanionIdentitySheet: View {
                         }
                     }.padding(.vertical, 8)
                 }
+                .listRowBackground(CompanionHomeStyle.desktopComposerSurface)
             }
+            .scrollContentBackground(.hidden)
+            .background(CompanionHomeStyle.paper)
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle(companionText("companion.identity.edit", "我的旅伴"))
             .navigationBarTitleDisplayMode(.inline)

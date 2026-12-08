@@ -51,6 +51,7 @@ struct FootprintPostcardSheet: View {
         let stopIDs: Set<UUID>
         let routes: Bool
         let photoID: UUID?
+        let photoRevision: UInt64
         let basemap: Bool
         let mapLoaded: Bool
         let privacy: FootprintPostcardPrivacy?
@@ -68,11 +69,18 @@ struct FootprintPostcardSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     preview
-                    TextField(t("headline"), text: $title)
-                        .textFieldStyle(.roundedBorder)
-                        .accessibilityIdentifier("footprints.postcard.headline")
-                    TextField(t("caption"), text: $note)
-                        .textFieldStyle(.roundedBorder)
+                    VStack(spacing: 0) {
+                        TextField(t("headline"), text: $title)
+                            .font(.system(.headline, design: .serif))
+                            .accessibilityIdentifier("footprints.postcard.headline")
+                            .padding(12)
+                        Divider().padding(.horizontal, 12)
+                        TextField(t("caption"), text: $note, axis: .vertical)
+                            .font(.subheadline)
+                            .lineLimit(1...3)
+                            .padding(12)
+                    }
+                    .background(CompanionHomeStyle.desktopComposerSurface, in: .rect(cornerRadius: 13))
                     stops
                     routeControls
                     photoPicker
@@ -81,7 +89,8 @@ struct FootprintPostcardSheet: View {
                 .frame(maxWidth: 470)
                 .frame(maxWidth: .infinity)
             }
-            .background(Color(uiColor: .systemGroupedBackground))
+            .background(CompanionHomeStyle.paper.ignoresSafeArea())
+            .toolbarBackground(CompanionHomeStyle.paper, for: .navigationBar)
             .navigationTitle(t("title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -91,6 +100,7 @@ struct FootprintPostcardSheet: View {
             }
             .safeAreaInset(edge: .bottom) { shareBar }
         }
+        .tint(CompanionHomeStyle.accent)
         .presentationDetents([.large])
         .task { _ = recorder.reloadPostcardPrivacy(for: draft.journal) }
         .task(id: photoLoadKey) { await loadPhoto() }
@@ -134,14 +144,15 @@ struct FootprintPostcardSheet: View {
             }
         }
         .aspectRatio(4.0 / 5, contentMode: .fit)
-        .shadow(color: .black.opacity(0.17), radius: 8, y: 5)
+        .clipShape(.rect(cornerRadius: 4))
+        .shadow(color: .black.opacity(0.13), radius: 10, y: 6)
         .accessibilityLabel(t("preview"))
         .accessibilityIdentifier("footprints.postcard.preview")
     }
 
     private var stops: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(t("stops")).font(.headline)
+            Text(t("stops")).font(.system(.headline, design: .serif))
             ForEach(selectableStops) { stop in
                 let selected = stopIDs.contains(stop.id)
                 Button {
@@ -149,7 +160,7 @@ struct FootprintPostcardSheet: View {
                 } label: {
                     HStack {
                         Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(selected ? FootprintStyle.accent : .secondary)
+                            .foregroundStyle(selected ? CompanionHomeStyle.accent : .secondary)
                             .accessibilityHidden(true)
                         Text(FootprintText.title(stop))
                             .foregroundStyle(.primary)
@@ -168,6 +179,8 @@ struct FootprintPostcardSheet: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
+        .padding(12)
+        .background(CompanionHomeStyle.desktopComposerSurface, in: .rect(cornerRadius: 13))
     }
 
     private var routeControls: some View {
@@ -192,12 +205,14 @@ struct FootprintPostcardSheet: View {
                 }
             }
         }
+        .padding(12)
+        .background(CompanionHomeStyle.desktopComposerSurface, in: .rect(cornerRadius: 13))
     }
 
     @ViewBuilder private var photoPicker: some View {
         if !photos.isEmpty {
             VStack(alignment: .leading, spacing: 7) {
-                Text(t("photo")).font(.headline)
+                Text(t("photo")).font(.system(.headline, design: .serif))
                 ScrollView(.horizontal) {
                     LazyHStack(spacing: 9) {
                         ForEach(photos) { photo in
@@ -246,7 +261,10 @@ struct FootprintPostcardSheet: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 8)
-        .background(.regularMaterial)
+        .background(CompanionHomeStyle.paper)
+        .overlay(alignment: .top) {
+            Rectangle().fill(CompanionHomeStyle.line).frame(height: 1)
+        }
     }
 
     private var canUseDraft: Bool {
@@ -288,7 +306,8 @@ struct FootprintPostcardSheet: View {
 
     private var renderKey: RenderKey {
         .init(title: title, note: note, stopIDs: stopIDs, routes: includeRoute,
-              photoID: displayedPhoto == nil ? nil : selectedPhoto?.id, basemap: includeBasemap,
+              photoID: displayedPhoto == nil ? nil : selectedPhoto?.id, photoRevision: recorder.photoAccessRevision,
+              basemap: includeBasemap,
               mapLoaded: !displayedMap.isEmpty, privacy: privacy)
     }
 

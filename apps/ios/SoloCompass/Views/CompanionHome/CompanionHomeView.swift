@@ -14,6 +14,7 @@ struct CompanionHomeView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var scenePhase
     @State private var store: CompanionHomeStore
+    @State private var conversationScrolling: CompanionScrollState
     @State private var workspace: CompanionWorkspace
     @Binding private var surface: CompanionPrimaryTab
     @State private var visitedTabs: Set<CompanionPrimaryTab> = [.now]
@@ -32,6 +33,20 @@ struct CompanionHomeView: View {
     @State private var recordAfterDismiss = false
     @State private var routeSession = CompanionRouteSession()
     @State private var returnNotice: String?
+    @State private var proactiveSuggestion: CompanionHomeAgent.ProactiveSuggestion?
+    @State private var walkRecorder = FootprintRecorder.shared
+    @State private var showingFeaturedWalk = false
+    @State private var waitingForWalkPermission = false
+    @State private var featuredWalkIssue: FeaturedWalkIssue?
+    @State private var featuredWalkReturn: UUID?
+    @State private var showingJourneyJournal = false
+    @State private var zoomToFeaturedWalk = false
+    @Namespace private var featuredWalkTransition
+
+    private enum FeaturedWalkIssue: String, Identifiable {
+        case location, unavailable, otherWalk, activityUnavailable
+        var id: Self { self }
+    }
 
     init(surface: Binding<CompanionPrimaryTab>) {
         _surface = surface
@@ -40,8 +55,10 @@ struct CompanionHomeView: View {
         let generation = account.identityGeneration
         let scope = AgentTranscriptScope(owner: account.identity.flatMap { UUID(uuidString: $0.userID) })
         let legacyOwnerReference = account.identity.map { TravelIdentity.hash($0.userID) }
-        _store = State(initialValue: CompanionHomeStore(transcriptScope: scope, legacyOwnerReference: legacyOwnerReference,
-            isCurrentAccount: { account.identityGeneration == generation }))
+        let store = CompanionHomeStore(transcriptScope: scope, legacyOwnerReference: legacyOwnerReference,
+            isCurrentAccount: { account.identityGeneration == generation })
+        _store = State(initialValue: store)
+        _conversationScrolling = State(initialValue: CompanionScrollState(reading: store.readingState))
     }
 
     private var desktop: Bool {
@@ -53,6 +70,33 @@ struct CompanionHomeView: View {
 
     private var isEditingConversation: Bool {
         surface == .now && (keyboardVisible || composerFocused)
+    }
+
+    private var activeFeaturedWalk: FootprintWalkSession? {
+        guard let walk = walkRecorder.walkSession, walk.featuredRouteID == FeaturedNeighborhoodWalk.id else { return nil }
+        return walk
+    }
+
+    private var offersFeaturedWalk: Bool {
+        guard !desktop else { return false }
+        let city = mapModel?.selectedCity?.lowercased()
+        return activeFeaturedWalk != nil || city == "cmi" || city == "chiang-mai" || city == "chiangmai"
+    }
+
+    private struct ProactiveEntry: Equatable {
+        let session: AgentSessionDescriptor
+        let journal: FootprintJournalSnapshot
+        let evidence: CompanionVisitEvidenceScope?
+        let privacy: FootprintPostcardPrivacy?
+    }
+
+    private var proactiveEntry: ProactiveEntry? {
+        guard surface == .now, scenePhase == .active, store.isTranscriptAccountCurrent else { return nil }
+        let recorder = FootprintRecorder.shared
+        guard let journal = recorder.journalSnapshot else { return nil }
+        return ProactiveEntry(session: store.agentSession, journal: journal,
+                              evidence: recorder.companionVisitEvidenceScope,
+                              privacy: recorder.postcardPrivacy(for: journal.journal))
     }
 
     var body: some View {
@@ -71,12 +115,15 @@ struct CompanionHomeView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !desktop && !keyboardVisible && !isEditingConversation {
                 CompanionNavigationBar(selection: surface, onSelect: selectTab)
-                    .background(surface == .me || surface == .itinerary ? CompanionHomeStyle.paper : Color.clear)
             }
         }
         .background(CompanionHomeStyle.paper.ignoresSafeArea(edges: .bottom))
         .tint(CompanionHomeStyle.accent)
         .environment(mediaAudio)
+        .fullScreenCover(isPresented: $showingFeaturedWalk, onDismiss: clearFeaturedWalkPresentation) {
+            featuredWalkCover
+        }
+        .sheet(isPresented: $showingJourneyJournal) { FootprintJournalView() }
         .onChange(of: sheet != nil) { _, presented in
             if presented { store.cancelVoiceTranscription(); messageTranscriber.cancel() }
         }
@@ -91,7 +138,7 @@ struct CompanionHomeView: View {
             case .localAgents: LocalACPView()
             #endif
             case .addMedia:
-                CompanionAttachmentPicker(store: store, onRecord: { recordAfterDismiss = true })
+                CompanionAttachmentPicker(store: store, showsCurrentLocation: !desktop, onRecord: { recordAfterDismiss = true })
             case .media(let attachment): CompanionMediaPreview(attachment: attachment)
             case .people: CompanionPeopleSheet(store: store)
             case .journey: CompanionJourneySheet(store: store)
@@ -137,6 +184,9 @@ struct CompanionHomeView: View {
             await routeSession.refresh(experiences: experiences.allExperiences)
             if shouldConfigure { await refreshResearchIdentity() }
         }
+        .task(id: proactiveEntry) {
+            await refreshProactiveSuggestion()
+        }
         .task(id: workspaceRefreshMode) {
             guard workspaceRefreshMode != .off else { return }
             while !Task.isCancelled {
@@ -153,10 +203,12 @@ struct CompanionHomeView: View {
             Task { await routeSession.refresh(experiences: experiences.allExperiences) }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { notification in
+            if !keyboardVisible { beginConversationKeyboardResize() }
             keyboardVisible = true
             traceKeyboardFrame("keyboard-will-show", notification: notification)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { notification in
+            if keyboardVisible { beginConversationKeyboardResize() }
             keyboardVisible = false
             traceKeyboardFrame("keyboard-will-hide", notification: notification)
         }
@@ -197,8 +249,15 @@ struct CompanionHomeView: View {
                 messageTranscriber.cancel()
             }
             if phase == .background { _ = store.savePresentation(); mediaAudio.stopPlayback() }
-            if phase == .active { Task { await routeSession.refresh(experiences: experiences.allExperiences) } }
+            if phase == .active {
+                Task {
+                    if waitingForWalkPermission { startFeaturedWalkAfterPermissionChange() }
+                    await routeSession.refresh(experiences: experiences.allExperiences)
+                }
+            }
         }
+        .onChange(of: walkRecorder.authorization) { _, _ in startFeaturedWalkAfterPermissionChange() }
+        .onChange(of: walkRecorder.walkSession?.id) { _, _ in resumeFeaturedWalkFromLink() }
         .onChange(of: liveActivities.currentActivityID) { _, _ in
             Task { await routeSession.refresh(experiences: experiences.allExperiences) }
         }
@@ -217,7 +276,16 @@ struct CompanionHomeView: View {
             sheet = .dailyBrief(.report(id))
         }
         .onOpenURL { url in
-            guard url.scheme == "solocompass", url.host == "companion", url.path == "/route" else { return }
+            guard url.host == "companion" else { return }
+            if url.scheme == LiveActivityService.featuredWalkURLScheme, url.path == "/walk",
+               let values = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+               let value = values.first(where: { $0.name == "session" })?.value,
+               let id = UUID(uuidString: value) {
+                featuredWalkReturn = id
+                resumeFeaturedWalkFromLink()
+                return
+            }
+            guard url.scheme == "solocompass", url.path == "/route" else { return }
             selectTab(.nearby)
             sheet = nil
             routeSession.reveal()
@@ -267,22 +335,13 @@ struct CompanionHomeView: View {
                     .allowsHitTesting(surface == .now)
                     .accessibilityHidden(surface != .now)
                 if surface == .itinerary || visitedTabs.contains(.itinerary) {
-                    ItineraryListView(sourceCityCode: mapModel?.selectedCity)
-                        .toolbar {
-                            ToolbarItem(placement: .topBarLeading) {
-                                Button(companionText("companion.journey.open", "行程与约定")) { sheet = .journey }
-                            }
-                        }
+                    itinerarySurface
                         .opacity(surface == .itinerary ? 1 : 0)
                         .allowsHitTesting(surface == .itinerary)
                         .accessibilityHidden(surface != .itinerary)
                 }
                 if surface == .me || visitedTabs.contains(.me) {
-                    MeSheet(embedded: true, desktop: desktop, onOpenSettings: { sheet = .settings },
-                        onExplore: { selectTab(.nearby) }, onConversation: { selectTab(.now) },
-                        onFootprintsMap: { selectTab(.nearby); footprintsRevealToken &+= 1 },
-                        latestConversationAt: surface == .me ? store.entries.last(where: { $0.status == .delivered })?.createdAt : nil,
-                        workspace: workspace, refreshWorkspace: refreshWorkspace)
+                    meSurface
                         .opacity(surface == .me ? 1 : 0)
                         .allowsHitTesting(surface == .me)
                         .accessibilityHidden(surface != .me)
@@ -290,6 +349,35 @@ struct CompanionHomeView: View {
             }
             .frame(width: viewport.size.width, height: viewport.size.height)
         }
+    }
+
+    private var itinerarySurface: some View {
+        ItineraryListView(sourceCityCode: mapModel?.selectedCity)
+            .toolbar {
+                if desktop {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(companionText("companion.journey.open", "行程与约定")) { sheet = .journey }
+                    }
+                }
+            }
+    }
+
+    private var meSurface: some View {
+        let onTravelControl: (@MainActor (MeSheet.TravelControl) -> Void)?
+        if desktop {
+            onTravelControl = nil
+        } else {
+            onTravelControl = { control in
+                self.openTravelControl(control)
+            }
+        }
+        return MeSheet(
+            embedded: true, desktop: desktop, onOpenSettings: { sheet = .settings },
+            onExplore: { selectTab(.nearby) }, onConversation: { selectTab(.now) },
+            onFootprintsMap: { selectTab(.nearby); footprintsRevealToken &+= 1 },
+            latestConversationAt: surface == .me ? store.entries.last(where: { $0.status == .delivered })?.createdAt : nil,
+            workspace: workspace, refreshWorkspace: refreshWorkspace,
+            onOpenTravelControl: onTravelControl)
     }
 
     private func conversationSurface(showsInlineMap: Bool) -> some View {
@@ -308,9 +396,13 @@ struct CompanionHomeView: View {
                     CompanionIconButton(symbol: "xmark", label: companionText("companion.dismiss_notice", "关闭提示")) { self.returnNotice = nil }
                 }.padding(.leading, 16).background(CompanionHomeStyle.incoming)
             }
+            conversationRecommendation
             // Keep long-history layout inside the space left by the header and composer.
             GeometryReader { viewport in
-                CompanionConversation(store: store, desktop: desktop, isActive: surface == .now && sheet == nil && scenePhase != .background, onSources: { sheet = .sources($0) },
+                CompanionConversation(store: store, scrolling: conversationScrolling, desktop: desktop,
+                    isActive: surface == .now && sheet == nil && scenePhase != .background,
+                    onTranscriptTap: dismissKeyboardOnTranscriptTap,
+                    onSources: { sheet = .sources($0) },
                     onPlace: { showMessageOnMap($0, $1, inline: showsInlineMap) },
                     onCommitments: { sheet = .journey }, onMedia: openMedia,
                     onQuote: { quote in
@@ -320,8 +412,6 @@ struct CompanionHomeView: View {
                     .frame(width: viewport.size.width, height: viewport.size.height)
             }
             .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .simultaneousGesture(dismissKeyboardOnConversationTap)
             if store.nextTurnResearchReference != nil {
                 HStack {
                     Label(travelText("travel.composerScope", "下一条消息用于这份旅行研究"), systemImage: "text.book.closed").font(.footnote)
@@ -338,6 +428,7 @@ struct CompanionHomeView: View {
                 } }, onCancel: { store.cancel() }, store: store, companionName: preferences.agentIdentity.displayName,
                 onAddMedia: { sheet = .addMedia }, onOpenMedia: openMedia,
                 focusOnAppear: focusComposer, onFocusChange: { focused in
+                    if focused != composerFocused, !keyboardVisible { beginConversationKeyboardResize() }
                     composerFocused = focused
                     if focused { focusComposer = false }
                 })
@@ -346,26 +437,198 @@ struct CompanionHomeView: View {
         }
         .frame(maxWidth: desktop ? 700 : .infinity)
         .frame(maxWidth: .infinity)
-        .background((desktop ? CompanionHomeStyle.desktopCanvas : CompanionHomeStyle.paper).ignoresSafeArea(edges: .top))
+        .background {
+            CompanionPaperSurface().ignoresSafeArea(edges: .top)
+        }
+    }
+
+    @ViewBuilder private var conversationRecommendation: some View {
+        if sheet == nil, !isEditingConversation, (!store.isWorking || store.retryingEntryID != nil),
+           store.entries.last(where: { $0.role == .user })?.nearbyRequest?.state.isPending != true {
+            if offersFeaturedWalk {
+                featuredWalkEntry
+                    .padding(.horizontal, CompanionHomeStyle.inset)
+                    .padding(.top, 12)
+                    .padding(.bottom, 8)
+            } else if let suggestion = proactiveSuggestion, proactiveEntry != nil {
+                CompanionProactiveCard(suggestion: suggestion, onOpenPlace: {
+                    guard let id = suggestion.placeID else { return }
+                    showPlace(id)
+                }, onFollowUp: { followUp(suggestion) }, onDismiss: { proactiveSuggestion = nil })
+                .padding(.horizontal, CompanionHomeStyle.inset)
+                .padding(.top, store.timelineProjection.events.isEmpty ? 36 : 10)
+                .padding(.bottom, 6)
+            }
+        }
+    }
+
+    @ViewBuilder private var featuredWalkEntry: some View {
+        if #available(iOS 18.0, *), !reduceMotion {
+            featuredWalkButton.matchedTransitionSource(id: FeaturedNeighborhoodWalk.id, in: featuredWalkTransition)
+        } else {
+            featuredWalkButton
+        }
+    }
+
+    private var featuredWalkButton: some View {
+        Button {
+            presentFeaturedWalk(zoom: true)
+        } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                GeometryReader { canvas in
+                    Image("FeaturedChiangMaiWalk")
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: canvas.size.width, height: canvas.size.height)
+                        .clipped()
+                }
+                .frame(height: typeSize.isAccessibilitySize ? 106 : 164)
+                .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(FeaturedNeighborhoodWalk.regionName)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(CompanionHomeStyle.accent)
+                    Text(FeaturedNeighborhoodWalk.title)
+                        .font(.system(.title2, design: .serif, weight: .semibold))
+                        .foregroundStyle(CompanionHomeStyle.ink)
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(featuredWalkEntryDetail)
+                            .font(.subheadline)
+                            .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                        Spacer(minLength: 9)
+                        Image(systemName: "arrow.right")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(CompanionHomeStyle.accent)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .padding(14)
+            }
+            .background(CompanionHomeStyle.desktopComposerSurface)
+            .clipShape(.rect(cornerRadius: 20))
+            .overlay {
+                RoundedRectangle(cornerRadius: 20).strokeBorder(CompanionHomeStyle.line)
+                    .allowsHitTesting(false)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(companionText("companion.featuredWalk.open", "查看散步地图"))
+        .accessibilityIdentifier("companion.featuredWalk.recommendation")
+    }
+
+    private var featuredWalkEntryDetail: String {
+        if activeFeaturedWalk != nil { return companionText("companion.featuredWalk.resume", "继续散步") }
+        let time = Duration.seconds(FeaturedNeighborhoodWalk.durationMinutes * 60)
+            .formatted(.units(allowed: [.minutes], width: .wide))
+        return String.localizedStringWithFormat(companionText("companion.featuredWalk.estimate", "步行约 %@"), time)
+    }
+
+    @ViewBuilder private var featuredWalkCover: some View {
+        if #available(iOS 18.0, *), zoomToFeaturedWalk, !reduceMotion {
+            featuredWalkMap.navigationTransition(.zoom(sourceID: FeaturedNeighborhoodWalk.id, in: featuredWalkTransition))
+        } else {
+            featuredWalkMap
+        }
+    }
+
+    private var featuredWalkMap: some View {
+        FeaturedNeighborhoodWalkView(
+            progress: activeFeaturedWalk,
+            onStart: startFeaturedWalk,
+            onEnd: { if activeFeaturedWalk != nil { walkRecorder.endWalk() } },
+            onClose: { showingFeaturedWalk = false }
+        )
+        .alert(item: $featuredWalkIssue) { issue in
+            featuredWalkAlert(issue)
+        }
+    }
+
+    private func presentFeaturedWalk(zoom: Bool) {
+        guard store.isTranscriptAccountCurrent, !showingFeaturedWalk else { return }
+        sheet = nil
+        zoomToFeaturedWalk = zoom
+        showingFeaturedWalk = true
+    }
+
+    private func clearFeaturedWalkPresentation() {
+        waitingForWalkPermission = false
+        featuredWalkIssue = nil
+        zoomToFeaturedWalk = false
+    }
+
+    private func resumeFeaturedWalkFromLink() {
+        guard let id = featuredWalkReturn, walkRecorder.walkSession?.id == id else { return }
+        featuredWalkReturn = nil
+        if activeFeaturedWalk?.id == id {
+            presentFeaturedWalk(zoom: false)
+        } else {
+            selectTab(.nearby)
+            showingJourneyJournal = true
+        }
+    }
+
+    private func startFeaturedWalk() {
+        guard showingFeaturedWalk, store.isTranscriptAccountCurrent, scenePhase == .active else { return }
+        if walkRecorder.walkSession != nil {
+            if activeFeaturedWalk == nil { featuredWalkIssue = .otherWalk }
+            return
+        }
+        switch walkRecorder.authorization {
+        case .notDetermined:
+            guard !waitingForWalkPermission else { return }
+            waitingForWalkPermission = true
+            walkRecorder.requestWalkLocationPermission()
+        case .authorizedAlways, .authorizedWhenInUse:
+            waitingForWalkPermission = false
+            guard walkRecorder.startWalk(featuredRouteID: FeaturedNeighborhoodWalk.id,
+                                         neighborhoodName: FeaturedNeighborhoodWalk.regionName) else {
+                featuredWalkIssue = .unavailable
+                return
+            }
+            if let walk = activeFeaturedWalk, !liveActivities.hasFootprintWalk(id: walk.id) {
+                featuredWalkIssue = .activityUnavailable
+            }
+        default:
+            waitingForWalkPermission = false
+            featuredWalkIssue = .location
+        }
+    }
+
+    private func startFeaturedWalkAfterPermissionChange() {
+        guard waitingForWalkPermission, walkRecorder.authorization != .notDetermined else { return }
+        startFeaturedWalk()
+    }
+
+    private func featuredWalkAlert(_ issue: FeaturedWalkIssue) -> Alert {
+        let title = Text(companionText("companion.featuredWalk.issue." + issue.rawValue, "散步暂不可用"))
+        if issue == .location {
+            return Alert(title: title, primaryButton: .default(Text(companionText("companion.featuredWalk.settings", "打开设置"))) {
+                guard let settings = URL(string: UIApplication.openSettingsURLString) else { return }
+                UIApplication.shared.open(settings)
+            }, secondaryButton: .cancel())
+        }
+        return Alert(title: title, dismissButton: .default(Text(companionText("footprints.done", "完成"))))
     }
 
     private var dismissKeyboardOnConversationTap: some Gesture {
-        TapGesture().onEnded {
-            guard !desktop, keyboardVisible || composerFocused else { return }
-            dismissKeyboard(reason: "conversation-tap")
-        }
+        TapGesture().onEnded { dismissKeyboardOnTranscriptTap() }
+    }
+
+    private func dismissKeyboardOnTranscriptTap() {
+        guard !desktop, keyboardVisible || composerFocused else { return }
+        dismissKeyboard(reason: "conversation-tap")
     }
 
     private var desktopHeader: some View {
         let writeMessage = companionText("companion.desktop.write", "写消息")
         return HStack(spacing: 8) {
-            identityButton
+            desktopIdentityButton
             Spacer(minLength: 0)
             CompanionIconButton(symbol: "square.and.pencil", label: writeMessage) { focusComposer = true }
                 .keyboardShortcut("k", modifiers: .command)
                 .help(writeMessage + " (⌘K)")
                 .accessibilityIdentifier("companion.desktop.write")
-            headerActions
+            desktopHeaderActions
         }
         .foregroundStyle(CompanionHomeStyle.ink)
         .padding(.horizontal, CompanionHomeStyle.inset)
@@ -379,50 +642,46 @@ struct CompanionHomeView: View {
     }
 
     private var header: some View {
-        ZStack {
-            HStack {
-                headerActions
-                Spacer(minLength: 0)
-                ZStack {
-                    TestFlightUpdateButton()
-                        .opacity(isEditingConversation ? 0 : 1)
-                        .allowsHitTesting(!isEditingConversation)
-                        .accessibilityHidden(isEditingConversation)
-                    if isEditingConversation {
-                        Button { dismissKeyboard(reason: "header-keyboard") } label: {
-                            Image(systemName: "keyboard.chevron.compact.down")
-                                .frame(width: 44, height: 44).contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(companionText("companion.keyboard.hide", "收起键盘"))
-                        .accessibilityIdentifier("companion.keyboard.dismiss")
-                    }
+        HStack(spacing: 8) {
+            identityLabel
+                .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
+            if let active = routeSession.active {
+                CompanionIconButton(symbol: "figure.walk", label: active.placeName) {
+                    selectTab(.nearby)
+                    routeSession.reveal()
                 }
-                .frame(width: 44, height: 44)
+                .accessibilityIdentifier("companion.activeRoute")
             }
-            identityButton
-                .frame(maxWidth: 210)
-                .padding(.horizontal, 52)
+            if isEditingConversation {
+                CompanionIconButton(symbol: "keyboard.chevron.compact.down",
+                                    label: companionText("companion.keyboard.hide", "收起键盘")) {
+                    dismissKeyboard(reason: "header-keyboard")
+                }
+                .accessibilityIdentifier("companion.keyboard.dismiss")
+            } else {
+                TestFlightUpdateButton()
+            }
         }
         .foregroundStyle(CompanionHomeStyle.ink)
-        .padding(.horizontal, 12).padding(.vertical, 6)
-        .accessibilityElement(children: .contain).accessibilityIdentifier("companion.header")
+        .padding(.horizontal, CompanionHomeStyle.inset)
+        .padding(.vertical, 10)
+        .frame(minHeight: 60)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(CompanionHomeStyle.line).frame(height: 1)
+                .padding(.horizontal, CompanionHomeStyle.inset)
+                .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("companion.header")
     }
 
-    private var identityButton: some View {
+    private var desktopIdentityButton: some View {
         Button(action: openIdentity) {
-            if desktop {
-                identityLabel
-                    .padding(.trailing, 8)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-            } else {
-                identityLabel
-                    .padding(.leading, 5).padding(.trailing, 14)
-                    .frame(minHeight: 44)
-                    .companionGlass(in: Capsule())
-                    .contentShape(Capsule())
-            }
+            identityLabel
+                .padding(.trailing, 8)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(preferences.agentIdentity.displayName)
@@ -433,24 +692,18 @@ struct CompanionHomeView: View {
 
     private var identityLabel: some View {
         HStack(spacing: 8) {
-            CompanionPortrait(style: preferences.agentIdentity.portrait, size: 30)
-                .frame(width: 36, height: 36)
-                .background(CompanionHomeStyle.ink.opacity(0.06), in: Circle())
+            CompanionPortrait(style: preferences.agentIdentity.portrait, size: desktop ? 30 : 38)
+                .frame(width: desktop ? 36 : 44, height: desktop ? 36 : 44)
+                .background(CompanionHomeStyle.incoming, in: RoundedRectangle(cornerRadius: Radius.sm))
             Text(preferences.agentIdentity.displayName)
-                .font(desktop ? .headline : .subheadline.weight(.semibold))
+                .font(desktop ? .headline : .system(.title, design: .serif, weight: .semibold))
                 .lineLimit(1).truncationMode(.tail)
         }
     }
 
-    private var headerActions: some View {
+    private var desktopHeaderActions: some View {
         Menu {
             Button(companionText("companion.identity.edit", "我的旅伴"), systemImage: "pencil") { openIdentity() }
-            if !desktop {
-                Button(companionText("companion.keyboard.hide", "收起键盘"), systemImage: "keyboard.chevron.compact.down") {
-                    dismissKeyboard(reason: "menu-hide")
-                }
-                .accessibilityIdentifier("companion.keyboard.menuDismiss")
-            }
             Button(companionText("companion.people.open", "选择这次的同行人"), systemImage: "person.2") { sheet = .people }
             if let active = routeSession.active {
                 Button(active.placeName, systemImage: "figure.walk") { selectTab(.nearby); routeSession.reveal() }
@@ -472,6 +725,16 @@ struct CompanionHomeView: View {
                 .frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .accessibilityLabel(companionText("companion.more", "更多")).accessibilityIdentifier("companion.more")
+    }
+
+    private func openTravelControl(_ control: MeSheet.TravelControl) {
+        switch control {
+        case .identity: openIdentity()
+        case .people: sheet = .people
+        case .journey: sheet = .journey
+        case .calendar: sheet = .calendarCoordination(.overview)
+        case .dailyBrief: sheet = .dailyBrief(.overview)
+        }
     }
 
     private var dailyBriefDestination: String {
@@ -518,7 +781,7 @@ struct CompanionHomeView: View {
         focusComposer = false
         mediaAudio.stopPlayback()
         visitedTabs.insert(value)
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { surface = value }
+        surface = value
         if value == .now { store.restorePresentation() }
         traceHomeInput("select-tab-end")
     }
@@ -530,10 +793,18 @@ struct CompanionHomeView: View {
 
     private func dismissKeyboard(reason: String) {
         traceHomeInput("dismiss-keyboard-" + reason)
+        if isEditingConversation { beginConversationKeyboardResize() }
         focusComposer = false
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         keyboardVisible = false
         composerFocused = false
+    }
+
+    private func beginConversationKeyboardResize() {
+        // Snapshot before focus or keyboard visibility collapses the recommendation and navigation.
+        guard #available(iOS 18.0, *), !desktop, surface == .now, sheet == nil,
+              scenePhase != .background else { return }
+        conversationScrolling.beginKeyboardResize()
     }
 
     private func traceHomeInput(_ event: String) {
@@ -564,6 +835,30 @@ struct CompanionHomeView: View {
     private func showPlace(_ id: String) {
         guard let experience = experiences.getExperience(id: id) else { return }
         sheet = .place(experience, distanceOrigin: nil, usesGPS: false)
+    }
+
+    private func refreshProactiveSuggestion() async {
+        guard !Task.isCancelled else { return }
+        proactiveSuggestion = nil
+        guard let entry = proactiveEntry else { return }
+        let suggestion = await CompanionHomeAgent.proactiveSuggestion(
+            aiService: aiService, experienceService: experiences, preferences: preferences,
+            isCurrent: { proactiveEntry == entry }
+        )
+        guard !Task.isCancelled, proactiveEntry == entry else { return }
+        proactiveSuggestion = suggestion
+    }
+
+    private func followUp(_ suggestion: CompanionHomeAgent.ProactiveSuggestion) {
+        guard proactiveEntry != nil, !store.isWorking else { return }
+        if store.composerDraft.isEmpty, store.draftAttachments.isEmpty, store.draftQuote == nil,
+           store.nextTurnResearchReference == nil, store.nextTurnPlace == nil, store.nextTurnArea == nil,
+           let id = suggestion.placeID, let place = experiences.getExperience(id: id) {
+            _ = store.setNextTurnExperience(place)
+        }
+        store.composerDraft += (store.composerDraft.isEmpty ? "" : "\n\n") + suggestion.draft
+        proactiveSuggestion = nil
+        focusComposer = true
     }
 
     private func showMessageOnMap(_ entry: CompanionHomeEntry, _ selectedID: String?, inline: Bool) {

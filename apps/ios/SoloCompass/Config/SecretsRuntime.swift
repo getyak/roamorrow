@@ -28,8 +28,33 @@ struct DefaultAPIKeyResolver: APIKeyResolver {
            !override.isEmpty {
             return override
         }
+        #if DEBUG
+        if Secrets.deepSeekApiKey.isEmpty, Bundle.main.bundleIdentifier == "com.solocompass.app.footprintqa",
+           let endpoint = URL(string: Secrets.resolvedDeepSeekBaseURL), endpoint.scheme == "https",
+           endpoint.host == "api.deepseek.com", let qaKey = Self.qaCredential {
+            return qaKey
+        }
+        #endif
         return Secrets.deepSeekApiKey
     }
+
+    #if DEBUG
+    // Supply a development credential once through the isolated app's launch environment.
+    // Keychain keeps later Home Screen launches working without baking the key into the app.
+    private static let qaCredential: String? = {
+        let account = "qa-deepseek-provider"
+        if let value = ProcessInfo.processInfo.environment["ROAMORROW_QA_DEEPSEEK_KEY"] {
+            let key = Secrets.sanitizeKey(value)
+            if !key.isEmpty {
+                if KeychainStore.read(account: account) != key {
+                    KeychainStore.write(account: account, value: key)
+                }
+                return key
+            }
+        }
+        return KeychainStore.read(account: account)
+    }()
+    #endif
 }
 
 /// Test resolver: always returns an empty key so the unconfigured branch fires.

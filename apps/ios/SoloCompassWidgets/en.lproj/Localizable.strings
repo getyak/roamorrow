@@ -1,0 +1,14 @@
+"walk.activity.title" = "My journey";
+"walk.activity.walking" = "Walking";
+"walk.activity.stroll" = "Strolling";
+"walk.activity.cafe" = "Café stop";
+"walk.activity.park" = "Park stroll";
+"walk.activity.transit" = "In transit";
+"walk.activity.boat" = "On the water";
+"walk.activity.flight" = "In flight";
+"walk.activity.stop" = "Stopped";
+"walk.activity.unknown" = "Journey in progress";
+"walk.activity.stale" = "Awaiting signal";
+"walk.activity.elapsed" = "Journey time";
+"walk.activity.stop_elapsed" = "Time stopped";
+"walk.activity.leg_elapsed" = "This leg";

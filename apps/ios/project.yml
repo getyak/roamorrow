@@ -69,6 +69,7 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         CFBundleIconName: AppIcon
         ITSAppUsesNonExemptEncryption: false
+        NSMotionUsageDescription: "Roamorrow uses motion only during a journey you start to distinguish walking, stops, and rides."
         NSLocationWhenInUseUsageDescription: "Roamorrow uses your location to find nearby places and plan routes from your current location."
         NSLocationAlwaysAndWhenInUseUsageDescription: "Roamorrow uses background location to record your routes and stops when you turn on Footprints, and to notify you near saved experiences."
         UIBackgroundModes:
@@ -173,6 +174,7 @@ targets:
       # The ActivityAttributes contract, compiled into BOTH targets so the app
       # and the widget agree on the ContentState shape. Single source of truth.
       - path: SoloCompass/Shared/SoloCompassActivityAttributes.swift
+      - path: SoloCompass/Shared/WalkCompanionMark.swift
     info:
       path: SoloCompassWidgets/Info.plist
       properties:

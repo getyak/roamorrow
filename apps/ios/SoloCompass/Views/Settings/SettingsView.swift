@@ -90,6 +90,7 @@ public struct SettingsView: View {
                     }
                     .accessibilityIdentifier("settings.footprints")
                 }
+                .listRowBackground(CompanionHomeStyle.desktopComposerSurface)
 
                 Section {
                     NavigationLink { preferencesPage } label: {
@@ -102,6 +103,7 @@ public struct SettingsView: View {
                         overviewRow("hand.raised", title: "settings.privacy.title")
                     }
                 }
+                .listRowBackground(CompanionHomeStyle.desktopComposerSurface)
 
                 Section {
                     NavigationLink { AboutSettingsView(privacyPage: dataPage) } label: {
@@ -109,8 +111,11 @@ public struct SettingsView: View {
                     }
                     .accessibilityIdentifier("settings.about")
                 }
+                .listRowBackground(CompanionHomeStyle.desktopComposerSurface)
             }
             .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(CompanionHomeStyle.paper)
             .navigationTitle(NSLocalizedString("settings.title", comment: "Settings"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -139,10 +144,10 @@ public struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, 6)
         } icon: {
             Image(systemName: symbol)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(CompanionHomeStyle.accent)
         }
     }
 
@@ -164,6 +169,8 @@ public struct SettingsView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(CompanionHomeStyle.paper)
         .navigationTitle(NSLocalizedString("settings.preferences.title", comment: "Preferences"))
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showingCompanionConsent) {
@@ -445,6 +452,8 @@ public struct SettingsView: View {
             )
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(CompanionHomeStyle.paper)
         .navigationTitle(NSLocalizedString("settings.subscription", comment: "Subscription"))
         .navigationBarTitleDisplayMode(.inline)
         .alert(
@@ -563,6 +572,8 @@ public struct SettingsView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(CompanionHomeStyle.paper)
         .navigationTitle(NSLocalizedString("settings.privacy.title", comment: "Data & Privacy"))
         .navigationBarTitleDisplayMode(.inline)
         .alert(NSLocalizedString("settings.agentMemorySync.updateFailed", comment: "Sync preference update failed"),
@@ -827,6 +838,8 @@ struct TravelStyleSettingsView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(CompanionHomeStyle.paper)
         .navigationTitle(NSLocalizedString("settings.travelStyle", comment: "Travel Style"))
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -936,6 +949,8 @@ struct CategoryPreferencesView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(CompanionHomeStyle.paper)
         .navigationTitle(NSLocalizedString("settings.preferences", comment: "Category Preferences"))
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -1041,6 +1056,8 @@ struct CompanionHubView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(CompanionHomeStyle.paper)
         .navigationTitle(NSLocalizedString("settings.companion.hub", comment: "Companion hub"))
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -1090,6 +1107,8 @@ struct CompanionConversationsListView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(CompanionHomeStyle.paper)
         .navigationTitle(NSLocalizedString(
             "settings.companion.conversations",
             comment: "Joined conversations title"
@@ -1199,6 +1218,8 @@ struct VisibleCategoriesView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(CompanionHomeStyle.paper)
         .navigationTitle(NSLocalizedString(
             "settings.filter.visible_categories",
             comment: "Visible categories"
@@ -1307,6 +1328,8 @@ struct CustomTagsView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(CompanionHomeStyle.paper)
         .navigationTitle(NSLocalizedString(
             "settings.filter.custom_tags",
             comment: "Custom tags"

@@ -7,18 +7,7 @@ import ActivityKit
 /// updates activities) and the `SoloCompassWidgets` extension (which renders
 /// them on the Lock Screen and in the Dynamic Island).
 ///
-/// One attributes type carries all four scenarios via a `kind` discriminator on
-/// the dynamic `ContentState`, instead of four separate Activity types. iOS only
-/// surfaces one Live Activity in the compact Dynamic Island at a time, and the
-/// app never runs two of these scenarios concurrently — so a single attributes
-/// type keeps the widget's `ActivityConfiguration` to one declaration while the
-/// `ContentState.kind` switch drives which layout renders.
-///
-/// Design source: `island_notif.jsx` / `island_notif.css` from the
-/// claude.ai/design handoff (DayPage warm-amber system). Five island scenarios
-/// were specced; four are wired to real app state here (route / countdown /
-/// recording / compile). Navigation is omitted — the app has no turn-by-turn
-/// engine yet, so a live nav activity would have nothing real to update.
+/// The widget uses the fixed `kind` to choose which state to render.
 ///
 /// This file is compiled into BOTH targets. Keep it dependency-free (Foundation
 /// + ActivityKit only) so it never pulls SwiftUI or app services into the
@@ -40,6 +29,7 @@ public struct SoloCompassActivityAttributes: Codable {
         case soloAgentHint  // Solo Agent 建议 — a proactive one-line hint (Phase 2 P2.2 #220)
         case timeCapsule    // 时空胶囊 — an unopened capsule is nearby, invite to open (Phase 2 P2.2 #220)
         case dailyOmen      // 每日城市签 — one-line omen + micro-task for the day (Phase 2 P2.2 #220)
+        case footprintWalk  // A walk explicitly started in the footprint journal
     }
 
     public init(kind: Kind) {
@@ -51,14 +41,46 @@ public struct SoloCompassActivityAttributes: Codable {
 extension SoloCompassActivityAttributes: ActivityAttributes {}
 #endif
 
+public enum FootprintWalkActivityStage: String, Codable, Hashable, Sendable {
+    case walking, cafe, park, transit, stroll, boat, flight, stop, unknown
+}
+
+/// The Lock Screen projection contains coarse progress with no location payload.
+public struct FootprintWalkActivityProgress: Codable, Hashable, Sendable {
+    public let startedAt: Date
+    public private(set) var stage: FootprintWalkActivityStage
+    public private(set) var distanceMeters: Double?
+    public private(set) var stageStartedAt: Date?
+    public let neighborhoodName: String?
+    public let returnURL: URL?
+
+    public init(startedAt: Date, stage: FootprintWalkActivityStage, distanceMeters: Double? = nil,
+                neighborhoodName: String? = nil, returnURL: URL? = nil, stageStartedAt: Date? = nil) {
+        self.stageStartedAt = stageStartedAt
+        self.startedAt = startedAt
+        self.stage = stage
+        self.neighborhoodName = neighborhoodName
+        self.returnURL = returnURL
+        update(stage: stage, distanceMeters: distanceMeters)
+    }
+
+    mutating func update(stage: FootprintWalkActivityStage, distanceMeters: Double?, stageStartedAt: Date? = nil) {
+        if let stageStartedAt { self.stageStartedAt = stageStartedAt }
+        else if self.stage != stage { self.stageStartedAt = nil }
+        self.stage = stage
+        guard let distanceMeters, distanceMeters.isFinite, distanceMeters >= 25 else { return }
+        // Coarse distance avoids a new ActivityKit update for every GPS sample.
+        self.distanceMeters = max(self.distanceMeters ?? 0, (distanceMeters / 25).rounded(.down) * 25)
+    }
+}
+
 /// The mutable per-frame state pushed via `activity.update(...)`.
 ///
-/// A single flat struct holds the union of all four scenarios' fields; only the
-/// subset relevant to `attributes.kind` is populated. ActivityKit budgets the
-/// serialized `ContentState` to ~4KB, which this stays comfortably under.
+/// Only the fields relevant to the active scenario are populated.
 public struct SoloCompassActivityState: Codable, Hashable, Sendable {
     /// Optional for older activities. Identifies the durable task owning this projection.
     public var contextID: String? = nil
+    public var footprintWalk: FootprintWalkActivityProgress?
 
     // MARK: route — 路线进行中
 
@@ -155,7 +177,8 @@ public struct SoloCompassActivityState: Codable, Hashable, Sendable {
         capsulePreview: String = "",
         capsuleAnchorName: String = "",
         omenLine: String = "",
-        omenMicroTask: String = ""
+        omenMicroTask: String = "",
+        footprintWalk: FootprintWalkActivityProgress? = nil
     ) {
         self.routeTitle = routeTitle
         self.nextStopName = nextStopName
@@ -180,5 +203,6 @@ public struct SoloCompassActivityState: Codable, Hashable, Sendable {
         self.capsuleAnchorName = capsuleAnchorName
         self.omenLine = omenLine
         self.omenMicroTask = omenMicroTask
+        self.footprintWalk = footprintWalk
     }
 }

@@ -45,12 +45,111 @@ final class FootprintReplayTests: XCTestCase {
         XCTAssertFalse(confirmed.events.contains { $0.kind == .possibleStop })
     }
 
+    func testConfirmedProvisionalCafeKeepsItsCorrectionWhenVisitArrivesLate() throws {
+        let segment = UUID()
+        let entries = [
+            sample(0, 135.76000, segment), sample(160, 135.76003, segment), sample(360, 135.76002, segment),
+        ]
+        let possible = try XCTUnwrap(replay(entries).events.first { $0.kind == .possibleStop })
+        let visit = FootprintEntry(kind: .visit, at: at(20), end: at(600), latitude: 35, longitude: 135.76)
+        let date = Date(timeIntervalSince1970: Double(dayStart) / 1_000)
+        let day = FootprintMapDay(entries: entries + [visit])
+        let result = FootprintReplay(day: day, date: date, corrections: [possible.id: .cafe])
+        let event = try XCTUnwrap(result.event(at: at(180)))
+        XCTAssertEqual(event.kind, .visit)
+        XCTAssertEqual(event.entry?.id, visit.id)
+        XCTAssertEqual(event.id, possible.id)
+        XCTAssertEqual(event.activity, .cafe)
+        XCTAssertTrue(event.corrected)
+        XCTAssertEqual(FootprintReplay(day: day, date: date).event(at: at(180))?.activity, .stop)
+    }
+
     func testSparseOrInaccurateMovementIsNotLabelledWalking() {
         let segment = UUID()
         let entries = [sample(0, 135.76, segment), sample(90, 135.761, segment, accuracy: 90)]
         XCTAssertEqual(replay(entries).trails.map(\.kind), [.movement])
         let sparse = [sample(0, 135.76, segment), sample(320, 135.76001, segment), sample(460, 135.76002, segment)]
         XCTAssertFalse(replay(sparse).events.contains { $0.kind == .possibleStop })
+    }
+
+    func testModeTransitionSharesBoundaryWithoutDuplicatingRecordedPointCount() throws {
+        let segment = UUID()
+        let entries = [
+            sample(0, 135.760, segment), sample(75, 135.761, segment), sample(150, 135.762, segment),
+            sample(165, 135.764, segment), sample(180, 135.766, segment),
+        ]
+        let result = replay(entries)
+        XCTAssertEqual(result.pointCount, entries.count)
+        XCTAssertEqual(result.trails.map(\.activity), [.walking, .transit])
+        XCTAssertEqual(result.trails.map(\.samples.count), [3, 3])
+        XCTAssertEqual(result.trails.first?.end, result.trails.last?.start)
+        XCTAssertEqual(result.event(at: at(150))?.activity, .transit)
+        XCTAssertFalse(result.events.contains { $0.kind == .gap })
+    }
+
+    func testTravelAndStopCorrectionsSurviveReopenAndCanRestoreInference() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let journal = try FootprintDisk(scope: "activity-replay", directory: folder)
+        let first = UUID(), second = UUID()
+        let visit = FootprintEntry(kind: .visit, at: at(200), end: at(900), latitude: 35, longitude: 135.762)
+        let entries = [
+            sample(0, 135.760, first), sample(75, 135.761, first), sample(150, 135.762, first),
+            visit,
+            sample(950, 135.762, second), sample(1_025, 135.763, second), sample(1_100, 135.764, second),
+            sample(1_115, 135.766, second), sample(1_130, 135.768, second),
+        ]
+        for entry in entries { try journal.save(entry) }
+        try journal.setActivityCorrection(.cafe, eventID: visit.id.uuidString)
+        let parkID = entries[4].id.uuidString
+        try journal.setActivityCorrection(.park, eventID: parkID)
+        let reopened = try FootprintDisk(scope: "activity-replay", directory: folder)
+        let day = FootprintMapDay(entries: entries)
+        let date = Date(timeIntervalSince1970: Double(dayStart) / 1_000)
+        let result = FootprintReplay(day: day, date: date, corrections: try reopened.activityCorrections())
+        XCTAssertEqual(result.events.compactMap(\.activity), [.walking, .cafe, .park, .transit])
+        XCTAssertEqual(result.events.filter(\.corrected).map(\.id), [visit.id.uuidString, parkID])
+        try reopened.setActivityCorrection(nil, eventID: parkID)
+        let restored = FootprintReplay(day: day, date: date, corrections: try reopened.activityCorrections())
+        XCTAssertEqual(restored.events.compactMap(\.activity), [.walking, .cafe, .walking, .transit])
+        try reopened.clearRoutes(through: at(1_130))
+        XCTAssertEqual(try reopened.activityCorrections(), [visit.id.uuidString: .cafe])
+    }
+
+    func testJourneyEvidenceStaysOnDeviceAndSurvivesReopen() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let storage = try FootprintDisk(scope: "journey-evidence", directory: folder)
+        let segment = UUID()
+        let points = [sample(0, 135.760, segment), sample(55, 135.764, segment),
+                      sample(110, 135.768, segment)]
+        for point in points { try storage.save(point) }
+        try storage.saveJourneyEvidence(.boat, from: points[0].date, through: points[2].date)
+        let restored = try FootprintDisk(scope: "journey-evidence", directory: folder)
+        let history = try FootprintDisk.history(at: restored.url, includePhotos: false)
+        XCTAssertEqual(history.compactMap(\.journeyActivity), [.boat, .boat, .boat])
+        XCTAssertEqual(try restored.outbox().compactMap(\.journeyActivity), [])
+        let day = FootprintMapDay(entries: history)
+        XCTAssertEqual(FootprintReplay(day: day, date: points[0].date).events.compactMap(\.activity), [.boat])
+        try restored.clearRoutes(through: points[2].at)
+        XCTAssertTrue(try FootprintDisk.history(at: restored.url, includePhotos: false).isEmpty)
+    }
+
+    func testCorrectionsFollowOnlyTheirSealedGuestHistory() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let guest = try FootprintDisk(scope: "guest", directory: folder)
+        let original = sample(0, 135.760, UUID())
+        try guest.save(original)
+        try guest.setActivityCorrection(.park, eventID: original.id.uuidString)
+        XCTAssertTrue(try guest.sealGuestJournal(for: "account", mayClaim: true))
+        let later = sample(75, 135.761, UUID())
+        try guest.save(later)
+        try guest.setActivityCorrection(.walking, eventID: later.id.uuidString)
+        let account = try FootprintDisk(scope: "account", directory: folder)
+        try account.importGuestJournal(guest, scope: "account")
+        XCTAssertEqual(try account.activityCorrections(), [original.id.uuidString: .park])
+        XCTAssertEqual(try guest.activityCorrections(), [later.id.uuidString: .walking])
     }
 
     func testInterleavedCaptureDoesNotBreakARecordedSegment() throws {

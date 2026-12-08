@@ -8,18 +8,23 @@ import WidgetKit
 struct LockScreenLiveActivityView: View {
     let kind: SoloCompassActivityAttributes.Kind
     let state: SoloCompassActivityState
+    let walk: WalkActivityPresentation
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            leadingTile
-            VStack(alignment: .leading, spacing: 6) {
-                header
-                detail
+        if kind == .footprintWalk {
+            WalkLockScreenActivity(walk: walk)
+        } else {
+            HStack(alignment: .top, spacing: 12) {
+                leadingTile
+                VStack(alignment: .leading, spacing: 6) {
+                    header
+                    detail
+                }
+                Spacer(minLength: 0)
+                trailing
             }
-            Spacer(minLength: 0)
-            trailing
+            .padding(14)
         }
-        .padding(14)
     }
 
     // MARK: leading icon tile
@@ -40,6 +45,8 @@ struct LockScreenLiveActivityView: View {
             IslandIconTile(systemName: "hourglass", size: 38)
         case .dailyOmen:
             IslandIconTile(systemName: "sun.max.fill", size: 38)
+        case .footprintWalk:
+            EmptyView()
         }
     }
 
@@ -67,6 +74,7 @@ struct LockScreenLiveActivityView: View {
         case .soloAgentHint:  return state.hintText.isEmpty ? "Roamorrow 有个建议" : state.hintText
         case .timeCapsule:    return state.capsulePreview.isEmpty ? "有一个胶囊在等你" : state.capsulePreview
         case .dailyOmen:      return state.omenLine.isEmpty ? "今日的城市签" : state.omenLine
+        case .footprintWalk:  return ""
         }
     }
 
@@ -143,6 +151,8 @@ struct LockScreenLiveActivityView: View {
                     .foregroundStyle(IP.cream(0.5))
                     .lineLimit(1)
             }
+        case .footprintWalk:
+            EmptyView()
         }
     }
 
@@ -169,9 +179,33 @@ struct LockScreenLiveActivityView: View {
                 .foregroundStyle(IP.cream)
         case .compile:
             IslandCompileDots()
-        case .soloAgentHint, .timeCapsule, .dailyOmen:
+        case .soloAgentHint, .timeCapsule, .dailyOmen, .footprintWalk:
             // Passive one-shot activities have no ticking number on the trailing edge.
             EmptyView()
         }
+    }
+}
+
+private struct WalkLockScreenActivity: View {
+    let walk: WalkActivityPresentation
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 10) {
+                WalkCompanionMark(size: 44)
+                WalkActivityTitle(walk: walk, size: 18)
+                if walk.timer != nil {
+                    Rectangle()
+                        .fill(WalkActivityPalette.cream.opacity(0.24))
+                        .frame(width: 1, height: 28)
+                        .accessibilityHidden(true)
+                    WalkActivityMetrics(walk: walk)
+                }
+            }
+            WalkTrailMotif()
+                .padding(.leading, 7)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
     }
 }

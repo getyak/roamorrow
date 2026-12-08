@@ -43,6 +43,7 @@ struct CompanionScrollInteractionObserver: ViewModifier {
     let isActive: Bool
     let onVisibility: (Bool) -> Void
     let onViewportSize: (CGSize) -> Void
+    let onGeometry: (CompanionScrollWindow, CompanionScrollWindow) -> Void
     let action: (Bool) -> Void
 
     func body(content: Content) -> some View {
@@ -52,10 +53,14 @@ struct CompanionScrollInteractionObserver: ViewModifier {
                     CompanionNativeScrollLayout(
                         nearLatest: CompanionScrollVisibility.isNearLatest(contentHeight: geometry.contentSize.height,
                             visibleRect: geometry.visibleRect),
-                        containerSize: geometry.containerSize)
-                } action: { _, layout in
-                    onViewportSize(layout.containerSize)
-                    if isActive { onVisibility(layout.nearLatest) }
+                        window: CompanionScrollWindow(size: geometry.containerSize,
+                            visibleRect: geometry.visibleRect, contentHeight: geometry.contentSize.height))
+                } action: { previous, layout in
+                    onViewportSize(layout.window.size)
+                    onGeometry(previous.window, layout.window)
+                    if isActive && previous.nearLatest != layout.nearLatest {
+                        onVisibility(layout.nearLatest)
+                    }
                 }
                 .onScrollPhaseChange { _, phase, context in
                     guard isActive else { return }
@@ -70,7 +75,7 @@ struct CompanionScrollInteractionObserver: ViewModifier {
 /// Offset changes do not drive layout recovery; only the container's size does.
 private struct CompanionNativeScrollLayout: Equatable {
     let nearLatest: Bool
-    let containerSize: CGSize
+    let window: CompanionScrollWindow
 }
 
 /// iOS 17 observes its existing scroll view, without replacing the delegate,
@@ -173,7 +178,9 @@ struct CompanionScrollExecution: ViewModifier {
         } else {
             ScrollViewReader { proxy in
                 content.task(id: execution.key) {
-                    await execution.perform { target in proxy.scrollTo(target, anchor: .bottom) }
+                    await execution.perform { request in
+                        if let target = request.target { proxy.scrollTo(target, anchor: .bottom) }
+                    }
                 }
             }
         }
@@ -193,7 +200,8 @@ private struct CompanionScrollExecutionContext {
     let trace: (String) -> Void
     var key: CompanionScrollExecutionKey { .init(revision: scrolling.request.revision, isActive: isActive) }
 
-    func perform(includingInitialLatest: Bool = false, _ move: @MainActor (String) -> Void) async {
+    func perform(includingInitialLatest: Bool = false,
+                 _ move: @MainActor (CompanionScrollIntent.ScrollRequest) -> Void) async {
         let captured = scrolling.request
         // Modern native positioning needs an endpoint even before the first
         // send/latest action. Keep legacy initial-offset behavior unchanged.
@@ -201,12 +209,12 @@ private struct CompanionScrollExecutionContext {
             && captured.kind == .following && captured.target == "stream-bottom"
         guard captured.revision > 0 || initialLatest else { return }
         await Task.yield()
-        guard !Task.isCancelled, isActive, let target = captured.target,
+        guard !Task.isCancelled, isActive,
               scrolling.intent.permitsScroll(captured, current: scrolling.request) else {
             trace("request-skipped"); return
         }
         trace("perform-\(captured.kind)")
-        withAnimation(captured.animated && !reduceMotion ? .easeOut(duration: 0.2) : nil) { move(target) }
+        withAnimation(captured.animated && !reduceMotion ? .easeOut(duration: 0.2) : nil) { move(captured) }
         scrolling.consume(revision: captured.revision)
     }
 }
@@ -236,10 +244,11 @@ private struct CompanionModernScrollExecution: ViewModifier {
                 // Clear its storage too, so reactivation starts with the saved
                 // reading request rather than a previously retained native ID.
                 if !Task.isCancelled, !execution.isActive { position = ScrollPosition() }
-                await execution.perform(includingInitialLatest: true) { target in
-                    // Resolve the actual footer/row in the lazy layout and
-                    // retain it through later row-height corrections.
-                    position.scrollTo(id: target, anchor: .bottom)
+                await execution.perform(includingInitialLatest: true) { request in
+                    // A keyboard resize preserves a position within a row.
+                    // For explicit navigation keep using the measured row ID.
+                    if let y = request.verticalOffset { position.scrollTo(x: 0, y: y) }
+                    else if let target = request.target { position.scrollTo(id: target, anchor: .bottom) }
                 }
             }
     }
