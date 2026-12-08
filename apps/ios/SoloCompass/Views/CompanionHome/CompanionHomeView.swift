@@ -18,6 +18,7 @@ struct CompanionHomeView: View {
     @Binding private var surface: CompanionPrimaryTab
     @State private var visitedTabs: Set<CompanionPrimaryTab> = [.now]
     @State private var sheet: CompanionHomePresentation?
+    @State private var sheetIsPresented = false
     @State private var didConfigure = false
     @State private var toolRouter: VoiceAgentToolRouter?
     @State private var mapModel: MapViewModel?
@@ -55,6 +56,13 @@ struct CompanionHomeView: View {
         surface == .now && (keyboardVisible || composerFocused)
     }
 
+    private var presentableCompanionReminder: NotificationService.CompanionReminderTap? {
+        let notifications = NotificationService.shared
+        guard scenePhase == .active, preferences.hasCompletedOnboarding, store.canResolveCompanionReminder,
+              sheet == nil, !sheetIsPresented, notifications.pendingDailyBriefReportID == nil else { return nil }
+        return notifications.pendingCompanionReminder
+    }
+
     var body: some View {
         if store.isTranscriptAccountCurrent { companion }
         else { CompanionHomeStyle.paper.ignoresSafeArea() }
@@ -78,7 +86,11 @@ struct CompanionHomeView: View {
         .tint(CompanionHomeStyle.accent)
         .environment(mediaAudio)
         .onChange(of: sheet != nil) { _, presented in
-            if presented { store.cancelVoiceTranscription(); messageTranscriber.cancel() }
+            if presented {
+                sheetIsPresented = true
+                store.cancelVoiceTranscription()
+                messageTranscriber.cancel()
+            }
         }
         .sheet(item: $sheet, onDismiss: {
             let account = EmailAccountService.shared
@@ -87,6 +99,7 @@ struct CompanionHomeView: View {
             }
             let shouldRecord = recordAfterDismiss
             recordAfterDismiss = false
+            sheetIsPresented = false
             if shouldRecord && store.canStartRecording { Task { await mediaAudio.startRecording() } }
         }) { destination in
             switch destination {
@@ -97,6 +110,7 @@ struct CompanionHomeView: View {
             case .media(let attachment): CompanionMediaPreview(attachment: attachment)
             case .people: CompanionPeopleSheet(store: store)
             case .journey: CompanionJourneySheet(store: store)
+            case .reminder(let id): CompanionJourneySheet(store: store, focusedReminderID: id)
             case .calendarCoordination(let presentation):
                 CalendarCoordinationSheet(presentation) {
                     guard case .draft(let sourceText, _) = presentation, store.composerDraft == sourceText else { return }
@@ -225,6 +239,14 @@ struct CompanionHomeView: View {
             guard pending != nil, let id = NotificationService.shared.takeDailyBriefReportID() else { return }
             selectTab(.now)
             sheet = .dailyBrief(.report(id))
+        }
+        .onChange(of: presentableCompanionReminder, initial: true) { _, _ in
+            guard presentableCompanionReminder != nil,
+                  let id = NotificationService.shared.takeCompanionReminderID(for: store,
+                      identityGeneration: EmailAccountService.shared.identityGeneration) else { return }
+            dismissKeyboard(reason: "reminder")
+            selectTab(.now)
+            sheet = .reminder(id)
         }
         .onOpenURL { url in
             guard url.scheme == "solocompass", url.host == "companion", url.path == "/route" else { return }
@@ -741,7 +763,15 @@ struct CompanionHomeView: View {
 @MainActor
 private struct CompanionJourneySheet: View {
     let store: CompanionHomeStore
+    var focusedReminderID: UUID? = nil
     @Environment(\.dismiss) private var dismiss
+
+    private var orderedCommitments: [CompanionHomeCommitment] {
+        let active = store.activeCommitments
+        guard let focused = active.first(where: { $0.id == focusedReminderID }) else { return active }
+        return [focused] + active.filter { $0.id != focused.id }
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -750,7 +780,7 @@ private struct CompanionJourneySheet: View {
                         Text(companionText("companion.commitments.empty", "还没有记下待办。对话会先问清楚，再把需要做的事留在这里。"))
                             .foregroundStyle(CompanionHomeStyle.secondaryInk)
                     }
-                    ForEach(store.activeCommitments) { commitment in
+                    ForEach(orderedCommitments) { commitment in
                         HStack(alignment: .top, spacing: 12) {
                             Button {
                                 _ = store.completeCommitment(id: commitment.id)
@@ -761,6 +791,11 @@ private struct CompanionJourneySheet: View {
                             .accessibilityLabel(companionText("companion.commitments.complete", "标记完成") + "：" + commitment.title)
                             .accessibilityIdentifier("companion.commitment.complete.\(commitment.id)")
                             VStack(alignment: .leading, spacing: 8) {
+                                if commitment.id == focusedReminderID {
+                                    Label(companionText("companion.reminder.due", "待办提醒"), systemImage: "bell")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(CompanionHomeStyle.accent)
+                                }
                                 Text(commitment.title).font(.body)
                                 if !commitment.note.isEmpty {
                                     Text(commitment.note).font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)

@@ -70,13 +70,18 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let userInfo = response.notification.request.content.userInfo
+        let request = response.notification.request
+        let userInfo = request.content.userInfo
+        let identifier = request.identifier
+        let isCalendarTrigger = request.trigger is UNCalendarNotificationTrigger
         let actionId = response.actionIdentifier
         Task { @MainActor in
             // US-026: a quick-action tap ("我已出发 / 查看路线 / 接受 / 查看申请")
             // routes through handleActionResponse; a plain banner tap
             // (UNNotificationDefaultActionIdentifier) keeps the prior behavior.
-            if !Self.routeDailyBriefTap(action: actionId, payload: userInfo) {
+            if !Self.routeDailyBriefTap(action: actionId, payload: userInfo),
+               !NotificationService.shared.routeCompanionReminderTap(action: actionId, identifier: identifier,
+                    isCalendarTrigger: isCalendarTrigger, identityGeneration: EmailAccountService.shared.identityGeneration) {
                 if actionId == UNNotificationDefaultActionIdentifier || actionId == UNNotificationDismissActionIdentifier {
                     NotificationService.shared.handleRemotePayload(userInfo)
                 } else {

@@ -34,6 +34,89 @@ final class CompanionHomeCommitmentTests: XCTestCase {
         XCTAssertFalse(restored.cancelCommitment(id: commitment.id))
     }
 
+    func testReminderTapWaitsForCurrentStoreAndOpensPersistedCommitmentOnce() throws {
+        let notifications = NotificationService.shared
+        let url = location()
+        let scope = AgentTranscriptScope(owner: UUID())
+        var isCurrent = true
+        let previous = CompanionHomeStore(url: url, transcriptScope: scope, isCurrentAccount: { isCurrent })
+        let reminder = try createTapReminder(in: previous)
+        isCurrent = false
+        queueTap(for: reminder.id, generation: 7)
+
+        XCTAssertNil(notifications.takeCompanionReminderID(for: previous, identityGeneration: 7))
+        XCTAssertEqual(notifications.pendingCompanionReminder?.id, reminder.id)
+
+        let restored = CompanionHomeStore(url: url, transcriptScope: scope)
+        XCTAssertEqual(notifications.takeCompanionReminderID(for: restored, identityGeneration: 7), reminder.id)
+        XCTAssertNil(notifications.takeCompanionReminderID(for: restored, identityGeneration: 7))
+    }
+
+    func testReminderTapRejectsChangedAccountMissingAndCompletedCommitments() throws {
+        let notifications = NotificationService.shared
+        let url = location()
+        let store = CompanionHomeStore(url: url, transcriptScope: AgentTranscriptScope(owner: UUID()))
+        let reminder = try createTapReminder(in: store)
+
+        queueTap(for: reminder.id, generation: 7)
+        XCTAssertNil(notifications.takeCompanionReminderID(for: store, identityGeneration: 8))
+        XCTAssertNil(notifications.pendingCompanionReminder)
+
+        let other = CompanionHomeStore(url: url, transcriptScope: AgentTranscriptScope(owner: UUID()))
+        queueTap(for: reminder.id, generation: 8)
+        XCTAssertNil(notifications.takeCompanionReminderID(for: other, identityGeneration: 8))
+        XCTAssertNil(notifications.pendingCompanionReminder)
+
+        XCTAssertTrue(store.completeCommitment(id: reminder.id))
+        queueTap(for: reminder.id, generation: 7)
+        XCTAssertNil(notifications.takeCompanionReminderID(for: store, identityGeneration: 7))
+        XCTAssertNil(notifications.pendingCompanionReminder)
+    }
+
+    func testOnlyDefaultTapOnLocalCalendarReminderIsQueued() {
+        let notifications = NotificationService.shared
+        let id = NotificationService.companionReminderIdentifier(UUID())
+        XCTAssertFalse(notifications.routeCompanionReminderTap(action: UNNotificationDismissActionIdentifier,
+            identifier: id, isCalendarTrigger: true, identityGeneration: 7))
+        XCTAssertFalse(notifications.routeCompanionReminderTap(action: UNNotificationDefaultActionIdentifier,
+            identifier: id, isCalendarTrigger: false, identityGeneration: 7))
+        XCTAssertFalse(notifications.routeCompanionReminderTap(action: UNNotificationDefaultActionIdentifier,
+            identifier: "departure-\(UUID())", isCalendarTrigger: true, identityGeneration: 7))
+        XCTAssertFalse(notifications.routeCompanionReminderTap(action: UNNotificationDefaultActionIdentifier,
+            identifier: "companion-reminder-invalid", isCalendarTrigger: true, identityGeneration: 7))
+        XCTAssertNil(notifications.pendingCompanionReminder)
+    }
+
+    func testPendingDailyBriefTakesPriorityOverReminderTap() throws {
+        let notifications = NotificationService.shared
+        let store = CompanionHomeStore(url: location())
+        let reminder = try createTapReminder(in: store)
+        let reportID = UUID()
+        queueTap(for: reminder.id, generation: 7)
+        notifications.handleRemotePayload(["type": "daily_travel_brief", "reportId": reportID.uuidString])
+
+        XCTAssertNil(notifications.takeCompanionReminderID(for: store, identityGeneration: 7))
+        XCTAssertEqual(notifications.pendingCompanionReminder?.id, reminder.id)
+        XCTAssertEqual(notifications.takeDailyBriefReportID(), reportID)
+        XCTAssertEqual(notifications.takeCompanionReminderID(for: store, identityGeneration: 7), reminder.id)
+    }
+
+    private func createTapReminder(in store: CompanionHomeStore) throws -> CompanionHomeCommitment {
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T23:30:00+08:00"))
+        let result = store.manageFollowUp(try request([
+            "action": "create", "title": "看方案", "dueAt": "2026-12-03T08:00:00+08:00"
+        ]), originEntryID: UUID(), reminderInstruction: "明天早上 8 点提醒我看方案", now: now)
+        let reminder = try XCTUnwrap(result.commitment)
+        XCTAssertEqual(reminder.reminderEnabled, true)
+        return reminder
+    }
+
+    private func queueTap(for id: UUID, generation: UInt64) {
+        XCTAssertTrue(NotificationService.shared.routeCompanionReminderTap(action: UNNotificationDefaultActionIdentifier,
+            identifier: NotificationService.companionReminderIdentifier(id), isCalendarTrigger: true,
+            identityGeneration: generation))
+    }
+
     func testExplicitSingaporeReminderReusesPersistedIdentityAndReplacesTime() async throws {
         let url = location()
         let store = CompanionHomeStore(url: url)
