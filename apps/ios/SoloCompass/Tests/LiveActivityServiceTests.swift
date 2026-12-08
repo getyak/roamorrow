@@ -107,4 +107,12 @@ final class LiveActivityServiceTests: XCTestCase {
         XCTAssertEqual(state.omenLine, "")
         XCTAssertEqual(state.omenMicroTask, "")
     }
+
+    func testLegacyRouteStateDecodesWithoutWalkingPose() throws {
+        let state = SoloCompassActivityState(routeTitle: "Walk", currentStopIndex: 2, totalStops: 3)
+        let data = try JSONEncoder().encode(state)
+        let legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertNil(legacy["routeWalkingStarted"])
+        XCTAssertEqual(try JSONDecoder().decode(SoloCompassActivityState.self, from: data), state)
+    }
 }

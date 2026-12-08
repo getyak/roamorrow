@@ -1317,20 +1317,52 @@ private struct CompanionNearbyMap: View {
     }
 
     private func routeContent(_ active: CompanionRouteProgress) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Label(companionText("companion.route.active", "路线进行中"), systemImage: "figure.walk").font(.subheadline)
-                .foregroundStyle(CompanionHomeStyle.secondaryInk)
-            Text(active.placeName).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
-            Text(String(format: companionText("companion.route.progress", "第 %d 站，共 %d 站"), active.stopIndex + 1, active.totalStops))
-                .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
-            Text(companionText("companion.route.timeUnknown", "时间待更新 · 到达后请标记"))
-                .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk).fixedSize(horizontal: false, vertical: true)
-            Button { Task { _ = await routeSession.arrived() } } label: {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "location.north.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(CompanionHomeStyle.accent)
+                    .frame(width: 38, height: 38)
+                    .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 12))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(companionText("companion.route.nextStop", "下一站"))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    Text(active.placeName)
+                        .font(.title3.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .contentTransition(.opacity)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: active.placeName)
+                }
+                Spacer(minLength: 0)
+            }
+            if active.totalStops > 1 {
+                ProgressView(value: Double(active.stopIndex), total: Double(active.totalStops)) {
+                    Text(String(format: companionText("companion.route.progress", "第 %d 站，共 %d 站"),
+                                active.stopIndex + 1, active.totalStops))
+                        .font(.caption)
+                        .monospacedDigit()
+                        .contentTransition(reduceMotion ? .identity : .numericText())
+                }
+                .tint(CompanionHomeStyle.accent)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: active.stopIndex)
+            }
+            Button {
+                Task {
+                    if await routeSession.arrived(expectedContextID: active.contextID, expectedStopIndex: active.stopIndex) {
+                        Haptics.notify(.success)
+                    }
+                }
+            } label: {
                 Label(companionText("companion.route.arrived", "标记已到达"), systemImage: "checkmark")
-                    .frame(maxWidth: .infinity, minHeight: 44).foregroundStyle(CompanionHomeStyle.paper)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .foregroundStyle(CompanionHomeStyle.paper)
                     .background(CompanionHomeStyle.ink, in: Capsule())
-            }.buttonStyle(.plain).accessibilityIdentifier("companion.route.arrived")
-                .disabled(routeSession.isUpdating)
+            }
+            .buttonStyle(PressableButtonStyle())
+            .accessibilityIdentifier("companion.route.arrived")
+            .disabled(routeSession.isUpdating)
             Button(companionText("companion.route.end", "结束这次路线")) { endingRoute = true }
                 .disabled(routeSession.isUpdating)
                 .frame(minHeight: 44).accessibilityIdentifier("companion.route.end")
