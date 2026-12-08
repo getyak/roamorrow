@@ -34,6 +34,8 @@ struct CompanionHomeView: View {
     @State private var messageTranscriber = CompanionAudioTranscriber()
     @State private var recordAfterDismiss = false
     @State private var routeSession = CompanionRouteSession()
+    @State private var footprintRecorder = FootprintRecorder.shared
+    @State private var pendingJourneyReturn: UUID?
     @State private var returnNotice: String?
     @State private var socialDestination: MeSheet.SocialRequest?
     @State private var navigationError: String?
@@ -119,6 +121,7 @@ struct CompanionHomeView: View {
             case .media(let attachment): CompanionMediaPreview(attachment: attachment)
             case .people: CompanionPeopleSheet(store: store)
             case .journey: CompanionJourneySheet(store: store)
+            case .footprintJournal: FootprintJournalView()
             case .reminder(let id): CompanionJourneySheet(store: store, focusedReminderID: id)
             case .calendarCoordination(let presentation):
                 CalendarCoordinationSheet(presentation) {
@@ -248,7 +251,13 @@ struct CompanionHomeView: View {
                 messageTranscriber.cancel()
             }
             if phase == .background { _ = store.savePresentation(); mediaAudio.stopPlayback() }
-            if phase == .active { Task { await routeSession.refresh(experiences: experiences.allExperiences) } }
+            if phase == .active {
+                openJourneyIfCurrent()
+                Task { await routeSession.refresh(experiences: experiences.allExperiences) }
+            }
+        }
+        .onChange(of: footprintRecorder.walkSession?.id) { _, _ in
+            openJourneyIfCurrent()
         }
         .onChange(of: liveActivities.currentActivityID) { _, _ in
             Task { await routeSession.refresh(experiences: experiences.allExperiences) }
@@ -295,6 +304,7 @@ struct CompanionHomeView: View {
 
     private func presentNavigation(_ link: NotificationService.DeepLink) {
         navigationRevision &+= 1
+        pendingJourneyReturn = nil
         switch link {
         case .experienceDetail(let id):
             guard let experience = experiences.getExperience(id: id) else {
@@ -331,7 +341,19 @@ struct CompanionHomeView: View {
             sheet = nil
             selectTab(.nearby)
             routeSession.reveal()
+        case .activeFootprintJourney(let id):
+            pendingJourneyReturn = id
+            openJourneyIfCurrent()
         }
+    }
+
+    private func openJourneyIfCurrent() {
+        guard navigationReady, scenePhase == .active, store.isTranscriptAccountCurrent,
+              footprintRecorder.journalSnapshot != nil,
+              let pendingJourneyReturn, footprintRecorder.walkSession?.id == pendingJourneyReturn else { return }
+        self.pendingJourneyReturn = nil
+        dismissKeyboard(reason: "open-journey")
+        sheet = .footprintJournal
     }
 
     private func startRoute(_ route: Route) {

@@ -108,6 +108,58 @@ final class LiveActivityServiceTests: XCTestCase {
         XCTAssertEqual(state.omenMicroTask, "")
     }
 
+    func testWalkPayloadRoundTripsWithoutChangingLegacyRouteFields() throws {
+        let startedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        var walk = SoloCompassActivityState(footprintWalk: .init(startedAt: startedAt, stage: .park, distanceMeters: 382))
+        walk.contextID = "footprint-walk:session"
+        let encoded = try JSONEncoder().encode(walk)
+        let decoded = try JSONDecoder().decode(SoloCompassActivityState.self, from: encoded)
+        XCTAssertEqual(decoded, walk)
+        XCTAssertEqual(decoded.footprintWalk?.distanceMeters, 375)
+        XCTAssertNil(decoded.footprintWalk?.neighborhoodName)
+        XCTAssertNil(decoded.footprintWalk?.returnURL)
+        XCTAssertTrue(decoded.routeTitle.isEmpty)
+    }
+
+    func testFeaturedWalkKeepsItsReturnLinkAcrossActivityUpdates() throws {
+        let link = try XCTUnwrap(URL(string: "solocompass://companion/walk?session=preview"))
+        var progress = FootprintWalkActivityProgress(
+            startedAt: Date(timeIntervalSince1970: 1_800_000_000), stage: .walking,
+            neighborhoodName: "Chiang Mai Old City", returnURL: link
+        )
+        progress.update(stage: .park, distanceMeters: 110)
+        let decoded = try JSONDecoder().decode(
+            FootprintWalkActivityProgress.self, from: JSONEncoder().encode(progress)
+        )
+        XCTAssertEqual(decoded.neighborhoodName, "Chiang Mai Old City")
+        XCTAssertEqual(decoded.returnURL, link)
+        XCTAssertEqual(decoded.stage, .park)
+        XCTAssertEqual(decoded.distanceMeters, 100)
+    }
+
+    func testExistingActivityPayloadWithoutWalkFieldsDecodes() throws {
+        let route = SoloCompassActivityState(routeTitle: "River walk", nextStopName: "Promenade")
+        let bytes = try JSONEncoder().encode(route)
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        legacy.removeValue(forKey: "footprintWalk")
+        let decoded = try JSONDecoder().decode(
+            SoloCompassActivityState.self,
+            from: JSONSerialization.data(withJSONObject: legacy)
+        )
+        XCTAssertEqual(decoded.routeTitle, "River walk")
+        XCTAssertEqual(decoded.nextStopName, "Promenade")
+        XCTAssertNil(decoded.footprintWalk)
+    }
+
+    func testWalkProgressKeepsDistanceAcrossStageOnlyUpdates() {
+        var progress = FootprintWalkActivityProgress(startedAt: Date(), stage: .walking, distanceMeters: .nan)
+        XCTAssertNil(progress.distanceMeters)
+        progress.update(stage: .walking, distanceMeters: 264)
+        progress.update(stage: .cafe, distanceMeters: nil)
+        XCTAssertEqual(progress.stage, .cafe)
+        XCTAssertEqual(progress.distanceMeters, 250)
+    }
+
     func testLegacyRouteStateDecodesWithoutWalkingPose() throws {
         let state = SoloCompassActivityState(routeTitle: "Walk", currentStopIndex: 2, totalStops: 3)
         let data = try JSONEncoder().encode(state)

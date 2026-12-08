@@ -6,3 +6,18 @@
 "activity.route.view" = "查看路线";
 "activity.route.markArrived" = "确认到达";
 "companion.route.arrived" = "标记已到达";
+
+"walk.activity.title" = "我的旅程";
+"walk.activity.walking" = "步行中";
+"walk.activity.stroll" = "散步中";
+"walk.activity.cafe" = "咖啡馆停留";
+"walk.activity.park" = "公园散步";
+"walk.activity.transit" = "乘车中";
+"walk.activity.boat" = "乘船中";
+"walk.activity.flight" = "飞行中";
+"walk.activity.stop" = "停留中";
+"walk.activity.unknown" = "旅程记录中";
+"walk.activity.stale" = "等待新信号";
+"walk.activity.elapsed" = "旅程用时";
+"walk.activity.stop_elapsed" = "已停留";
+"walk.activity.leg_elapsed" = "本段用时";

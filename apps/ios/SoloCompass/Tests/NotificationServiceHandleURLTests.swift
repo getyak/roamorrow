@@ -93,6 +93,31 @@ final class NotificationServiceHandleURLTests: XCTestCase {
         XCTAssertEqual(service.takeDeepLink(whenReady: true), .chatConversation(conversationId: "conv_42"))
     }
 
+    func testActiveFootprintJourneyWaitsForNavigationAndConsumesOnce() throws {
+        let id = UUID()
+        let scheme = LiveActivityService.footprintWalkURLScheme
+        let url = try XCTUnwrap(URL(string: "\(scheme)://companion/walk?session=\(id.uuidString)"))
+        XCTAssertTrue(service.handleURL(url))
+        XCTAssertNil(service.takeDeepLink(whenReady: false))
+        XCTAssertEqual(service.takeDeepLink(whenReady: true), .activeFootprintJourney(sessionID: id))
+        XCTAssertNil(service.takeDeepLink(whenReady: true))
+    }
+
+    func testFootprintJourneyRejectsMalformedSessionAndForeignScheme() throws {
+        let id = UUID()
+        let scheme = LiveActivityService.footprintWalkURLScheme
+        let invalidURLs = [
+            "\(scheme)://companion/walk",
+            "\(scheme)://companion/walk?session=missing",
+            "\(scheme)://companion/walk?session=\(id.uuidString)&session=\(UUID().uuidString)",
+            "https://companion/walk?session=\(id.uuidString)",
+        ]
+        for raw in invalidURLs {
+            XCTAssertFalse(service.handleURL(try XCTUnwrap(URL(string: raw))))
+        }
+        XCTAssertNil(service.pendingDeepLink)
+    }
+
     func testDismissNeverRoutesAndRouteActionOpensTheAttachedRoute() {
         let payload = ["kind": "departure", "routeId": "mekong-sunset"]
         service.handleActionResponse(actionIdentifier: UNNotificationDismissActionIdentifier, userInfo: payload)

@@ -4163,6 +4163,37 @@
 "me.desktop.localMode" = "本地模式 · 云同步已关闭";
 "companion.footprints.localReply" = "在足迹中查看这台设备保存的停留记录。";
 
+"footprints.replay.showDayMap" = "查看全天地图";
+"footprints.replay.followSegment" = "跟随当前片段";
+"footprints.replay.recordedDuration" = "约 %@";
+"footprints.replay.observedDuration" = "定位跨度 %@";
+"footprints.replay.estimatedActivity" = "根据旅程记录估算";
+"footprints.activity.walking" = "步行";
+"footprints.activity.cafe" = "咖啡馆停留";
+"footprints.activity.park" = "公园散步";
+"footprints.activity.transit" = "乘车";
+"footprints.activity.stop" = "停留";
+"footprints.activity.movement" = "移动";
+"footprints.activity.walkInProgress" = "散步中";
+"footprints.activity.startWalk" = "开始散步";
+"footprints.activity.startWalkDetail" = "边走边看时间和距离";
+"footprints.activity.endWalk" = "结束散步";
+"footprints.replay.editActivity" = "修改活动";
+"footprints.replay.activityType" = "活动类型";
+"footprints.replay.restoreActivity" = "恢复自动标记";
+"footprints.replay.corrected" = "你已确认";
+"footprints.replay.fromPace" = "根据记录速度估算";
+"footprints.replay.summaryOneOfEach" = "%ld 个定位点 · %ld 次到访";
+"footprints.replay.summaryOneSample" = "%ld 个定位点 · %ld 次到访";
+"footprints.replay.summaryOneVisit" = "%ld 个定位点 · %ld 次到访";
+"footprints.activity.stroll" = "散步";
+"footprints.activity.boat" = "乘船";
+"footprints.activity.flight" = "飞行";
+"footprints.activity.recordingJourney" = "记录中";
+"footprints.activity.startJourney" = "记录行程";
+"footprints.activity.startJourneyDetail" = "步行、停留和乘车会自动分段。";
+"footprints.activity.endJourney" = "结束记录";
+
 "companion.tab.copilot" = "旅伴";
 "companion.reply.queued" = "等待回应";
 "companion.reply.unavailable" = "旅伴暂时没能回复";
