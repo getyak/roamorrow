@@ -37,6 +37,11 @@ struct CompanionConversation: View {
     var body: some View {
         let projection = store.timelineProjection
         let inlineNoticeID = replyNoticeID(in: projection)
+        #if targetEnvironment(macCatalyst)
+        // Observe the active session outside the lazy transcript's content closures.
+        let activeLocalAgent = store.activeLocalAgent
+        let localApproval = store.localACP.approval
+        #endif
         return ZStack(alignment: .bottom) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
@@ -80,9 +85,17 @@ struct CompanionConversation: View {
                                         onTranscript: { attachmentID, text in
                                             store.setMessageTranscript(entryID: entry.id, attachmentID: attachmentID, text: text)
                                         })
+                                    #if targetEnvironment(macCatalyst)
+                                    if let proposal = store.localRouteProposal(for: entry) {
+                                        CompanionLocalRouteCard(proposal: proposal, onPlace: { onPlace(entry, $0.id) })
+                                            .padding(.top, 8)
+                                    }
+                                    #endif
+                                    let preview = store.nearbyLocationPreview.flatMap { $0.turnID == entry.id ? $0 : nil }
                                     if entry.role == .user, entry.status != .working, let request = entry.nearbyRequest,
-                                       request.state != .completed {
-                                        CompanionNearbyLocationRequestCard(request: request, enabled: isActive && !store.isWorking,
+                                       request.state != .completed || preview != nil {
+                                        CompanionNearbyLocationRequestCard(request: request, preview: preview,
+                                            publicArea: store.selectedSearchArea, enabled: isActive && !store.isWorking,
                                             onLocate: { Task { await store.provideNearbyLocation(turnID: entry.id) } },
                                             onManual: { store.chooseNearbyManualArea(turnID: entry.id) },
                                             onArea: { name in Task { await store.submitNearbyManualArea(name, turnID: entry.id) } },
@@ -105,12 +118,11 @@ struct CompanionConversation: View {
                             }
                         }.id(id)
                     }
-                    if store.isWorking && store.liveNearbyCard == nil {
-                        CompanionWorkingIndicator(store: store, scrolling: scrolling, isActive: isActive)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("companion.activity.working")
-                        .id("stream-working")
-                    }
+                    #if targetEnvironment(macCatalyst)
+                    activeReply(agent: activeLocalAgent, approval: localApproval)
+                    #else
+                    workingIndicator
+                    #endif
                     if inlineNoticeID == nil, let notice = store.notice, !notice.requiresSignIn {
                         HStack(alignment: .top, spacing: 10) {
                             Text(notice.message).companionMetadata()
@@ -195,6 +207,11 @@ struct CompanionConversation: View {
             .onChange(of: store.liveNearbyCard?.phase) { _, _ in
                 if store.isWorking && scrolling.intent.followsLatest && !scrolling.intent.isInteracting { requestLatest() }
             }
+            #if targetEnvironment(macCatalyst)
+            .onChange(of: localApproval?.id) { _, approvalID in
+                if isActive, approvalID != nil, scrolling.contentArrived(isUserAction: false) { requestLatest() }
+            }
+            #endif
             .onChange(of: isActive) { _, active in if active { restoreReading() } }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { notification in restoreAfterKeyboardLayout(source: "did-show", notification: notification) }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { notification in restoreAfterKeyboardLayout(source: "did-hide", notification: notification) }
@@ -207,6 +224,32 @@ struct CompanionConversation: View {
                 requestLatest(force: true)
                 saveReading()
             }
+        }
+    }
+
+    #if targetEnvironment(macCatalyst)
+    @ViewBuilder
+    private func activeReply(agent: LocalACPAgent?, approval: LocalACPChatApproval?) -> some View {
+        if let agent {
+            CompanionLocalAgentActivity(store: store, agent: agent, approval: approval, isActive: isActive) {
+                if !nativeSizingEnabled && scrolling.intent.followsLatest && !scrolling.intent.isInteracting {
+                    requestLatest()
+                }
+            }
+            .id("stream-local-agent-working")
+        } else {
+            workingIndicator
+        }
+    }
+    #endif
+
+    @ViewBuilder
+    private var workingIndicator: some View {
+        if store.isWorking && store.liveNearbyCard == nil {
+            CompanionWorkingIndicator(store: store, scrolling: scrolling, isActive: isActive)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("companion.activity.working")
+                .id("stream-working")
         }
     }
 
@@ -398,7 +441,7 @@ private struct CompanionWorkingIndicator: View {
         case .thinking: return companionText("companion.progress.thinking", "正在整理回复…")
         case .authorizingLocation: return companionText("companion.nearby.authorizing", "正在等待定位授权…")
         case .locating: return companionText("companion.location.progress", "正在获取当前位置…")
-        case .nearbyActivity: return ""
+        case .nearbyActivity, .locationPreview: return ""
         case .tool(let name):
             switch name {
             case "search_places": return companionText("companion.progress.search", "正在查找地点…")

@@ -1362,24 +1362,28 @@ struct FootprintSyncControl: View {
     var body: some View {
         let status = service.syncIndicator
         let label = FootprintText.text(status?.labelKey ?? "deviceOnly")
-        Button { showsDetails = true } label: {
-            HStack(spacing: 7) {
-                Image(systemName: status?.symbol ?? "person.crop.circle")
-                    .font(.system(size: 17, weight: .medium))
-                if showsStatusText {
-                    Text(label).font(.footnote.weight(.medium)).lineLimit(1)
+        if Secrets.usesLocalOnlyRuntime {
+            if showsStatusText { Text(FootprintText.text("deviceOnly")).font(.footnote) }
+        } else {
+            Button { showsDetails = true } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: status?.symbol ?? "person.crop.circle")
+                        .font(.system(size: 17, weight: .medium))
+                    if showsStatusText {
+                        Text(label).font(.footnote.weight(.medium)).lineLimit(1)
+                    }
                 }
+                .padding(.horizontal, showsStatusText ? 11 : 0)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, showsStatusText ? 11 : 0)
-            .frame(minWidth: 44, minHeight: 44)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityLabel(FootprintText.text("syncTitle"))
+            .accessibilityValue(label)
+            .accessibilityIdentifier("footprints.syncStatus")
+            .help(label)
+            .sheet(isPresented: $showsDetails) { FootprintSyncDetail() }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(FootprintText.text("syncTitle"))
-        .accessibilityValue(label)
-        .accessibilityIdentifier("footprints.syncStatus")
-        .help(label)
-        .sheet(isPresented: $showsDetails) { FootprintSyncDetail() }
     }
 }
 
@@ -1619,7 +1623,9 @@ struct FootprintSettingsView: View {
                 }
             }
             Section(t("syncSection")) {
-                if recorder.hasAccount {
+                if Secrets.usesLocalOnlyRuntime {
+                    Label(t("deviceOnly"), systemImage: "desktopcomputer")
+                } else if recorder.hasAccount {
                     if let email = account.identity?.email {
                         LabeledContent(t("syncAccount"), value: email)
                     }
@@ -1712,7 +1718,7 @@ struct FootprintSettingsView: View {
                     Button(t("clearRoutes"), role: .destructive) { clearRoutes(for: journal) }
                     Button(NSLocalizedString("common.cancel", comment: "Cancel"), role: .cancel) {}
                 } message: { _ in
-                    Text(t(recorder.hasAccount ? "clearRoutesAccountConfirm" : "clearRoutesDeviceConfirm"))
+                    Text(t(recorder.hasAccount && !Secrets.usesLocalOnlyRuntime ? "clearRoutesAccountConfirm" : "clearRoutesDeviceConfirm"))
                 }
             } footer: {
                 Text(t("clearRoutesDetail"))
@@ -1758,7 +1764,7 @@ struct FootprintSettingsView: View {
                 return
             } catch {
                 guard recorder.journalIdentity == journal else { return }
-                routesClearMessage = t(recorder.hasAccount ? "clearRoutesAccountFailed" : "clearRoutesDeviceFailed")
+                routesClearMessage = t(recorder.hasAccount && !Secrets.usesLocalOnlyRuntime ? "clearRoutesAccountFailed" : "clearRoutesDeviceFailed")
             }
             statusRefresh += 1
         }
@@ -1781,6 +1787,7 @@ struct FootprintSettingsView: View {
     }
 
     private func refreshCloudStatus() async {
+        guard !Secrets.usesLocalOnlyRuntime else { return }
         let owner = recorder.accountID
         if statusOwner != owner {
             status = nil

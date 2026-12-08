@@ -1,35 +1,33 @@
-# Local Agents on macOS
+# Local Agents in Roamorrow chat
 
-Roamorrow's Mac Catalyst build can open a separate local conversation with Codex or Pi over [Agent Client Protocol v1](https://agentclientprotocol.com/protocol/v1/overview). Select the terminal icon in the desktop navigation bar, choose an agent, paste the bridge connection code, and connect. Send with **Command–Return** or the **Send** button. The same session handles follow-up messages while connected. **Stop** cancels the current turn. **Disconnect** or closing the sheet ends the session.
+On macOS, choose **Roamorrow**, **Codex**, or **Pi** beside the regular chat composer. Roamorrow is the default. A message keeps the selected Agent when it is retried. Replies appear in the same transcript with the sending Agent's name, and the Mac app streams each reply as it arrives. Switching engines keeps the visible history and gives each local engine its own ACP session. The selected engine receives the current message, an explicit quotation if present, and public map scope. Use Roamorrow for attachments and research context.
 
-The window shows the bridge's working directory and streamed text. Expand **Tool activity** to see the tool calls the adapter reports. The window offers one-time approval when it can display the request's full action details. You can deny a request or stop the turn. The next connection opens a new session. Roamorrow keeps the sheet's transcript in memory.
+## Local setup
 
-## Start the bridge
-
-Use Node.js 22 and working Codex and Pi installations. Authenticate in the respective CLI before connecting. Pi uses the `pi` executable from the bridge's `PATH`. Codex uses the binary bundled with its adapter. You can set `CODEX_PATH` to an absolute path to another compatible binary.
-
-From the Roamorrow checkout, set `ACP_ADAPTERS` to an absolute directory for the adapter packages. Set `ACP_WORKSPACE` to an existing directory dedicated to the local agent. An empty directory works for conversational demos.
+Install Node.js 22.19 or later and sign into the model providers through their respective CLIs. Install the two ACP adapters into a directory you control. Add that directory's binaries to the bridge's PATH. Use the OpenMA Pi adapter and its compatible Pi v1 runtime for MCP support.
 
 ```sh
 npm install --prefix "$ACP_ADAPTERS" --ignore-scripts \
-  @agentclientprotocol/codex-acp@2.13.0 pi-acp@0.0.35
+  @agentclientprotocol/codex-acp@2.13.0 \
+  @openma/pi-acp@0.1.9 @earendil-works/pi-coding-agent@1.3.0
+export PATH="$ACP_ADAPTERS/node_modules/.bin:$PATH"
+export PI_ACP_PI_PACKAGE_DIR="$ACP_ADAPTERS/node_modules/@earendil-works/pi-coding-agent"
 
 node scripts/macos/acp-bridge.mjs \
   --workspace "$ACP_WORKSPACE" \
-  --codex "$ACP_ADAPTERS/node_modules/.bin/codex-acp" \
-  --pi "$ACP_ADAPTERS/node_modules/.bin/pi-acp"
+  --app-support "$ACP_APP_SUPPORT"
 ```
 
-Copy the connection code displayed by the bridge into the Mac window. It is valid for that bridge process. Stop the bridge with **Control–C**. For scripted previews, `--token-file /absolute/new-file` writes the code to a new owner-only file. Remove that file at the end of the preview. Either provider flag can also be omitted to run one adapter.
+Use absolute paths. `ACP_WORKSPACE` is the directory the trusted CLI Agents work in. Launch Roamorrow once to create its sandbox. For the standard Mac Catalyst bundle, `ACP_APP_SUPPORT` is `$HOME/Library/Containers/com.solocompass.app/Data/Library/Application Support`. A preview app uses its own bundle identifier. The bridge automatically finds adapter executables on PATH. You can override an executable with `--codex` or `--pi` and choose the port with `--port`. For Codex, `CODEX_PATH` can point to another compatible installed binary. Pi's model can be set with `PI_ACP_MODEL` when needed.
 
-The bridge starts Codex in its `read-only` mode. Pi's runtime permissions depend on the executable and its configuration. For a text-only Pi demo, set `PI_ACP_PI_COMMAND` to the absolute path of an executable wrapper that calls your installed Pi with `--no-tools --no-extensions --no-skills --no-prompt-templates --no-context-files` and forwards its arguments. Both adapters use the Mac user's permissions and may save their own local history or send the prompts to their configured model providers. Use trusted adapters and choose the workspace before starting the bridge.
+The helper writes an owner-only registration into that app's sandbox. The app verifies the authenticated bridge's available presets and connects on send. Refresh availability in the composer menu if you started the helper after opening the app. Stop the bridge with **Control–C**.
 
-## Client and process lifecycle
+## MCP and map tools
 
-The Mac client talks to a bridge listening on IPv4 loopback at port 47321. The bridge checks the connection code on every request, launches only the explicitly configured executable for the chosen preset, and relays ACP JSON-RPC between HTTP and adapter stdio. Each connection gets a separate adapter process group. Closing the output stream shuts down that group.
+The bridge supplies a per-session Roamorrow MCP server to the selected engine over [ACP v1](https://agentclientprotocol.com/protocol/v1/session-setup). Map requests are forwarded to the native app and use its existing tool router. Place results use the regular map cards and route proposals use the existing route view and save action. Map searches use the current public viewport, the saved public area, or an explicitly provided place center. The chat displays one-time approvals for native writes and private reads. For an unscoped nearby request, the chat offers to use the device location or a named area. Roamorrow uses an approved fresh fix for that request only and passes the found places to the selected Agent. The device coordinates stay out of the Agent prompt, tool result, and persistent tool journal.
 
-The client negotiates `initialize` and `session/new`, sends text via `session/prompt`, and uses `session/update` for interim text and tool status. It passes the workspace chosen at bridge startup. It advertises no client filesystem or terminal capabilities and supplies an empty MCP server list. A prompt contains the text composed inside the sheet. The Mac app's travel account, history, location, attachments and tools are outside this path. The App Sandbox entitlements stay in place.
+For a signed-in account, Roamorrow lists the available Harness MCP tools through its authenticated account client. Each account tool call requires a one-time approval and remains subject to the service's connector scopes and data-sharing consent. The bridge and the local executable receive the approved tool result. The authenticated account request runs in the app.
 
-Run the bridge contract test with `node --test scripts/macos/acp-bridge.test.mjs`. For a Catalyst build, follow the platform configuration in the [release validation workflow](../../.github/workflows/release-validation.yml).
+Pass `--mcp-config /absolute/file.json` to expose additional trusted MCP servers to both adapters. The file is a JSON array of [ACP MCP server descriptors](https://agentclientprotocol.com/protocol/v1/session-setup#mcp-servers). Adapter capabilities determine which transports are available. Keep connector credentials in the authorized server's normal configuration. Use a workspace and executables you trust.
 
-Adapter references: [Codex ACP](https://github.com/agentclientprotocol/codex-acp) · [Pi ACP](https://github.com/svkozak/pi-acp).
+Run the protocol and discovery contract with `node --test scripts/macos/acp-bridge.test.mjs`. For the Catalyst build configuration, see the [release validation workflow](../../.github/workflows/release-validation.yml).

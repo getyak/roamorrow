@@ -2,11 +2,47 @@
 import Foundation
 import Observation
 
-enum LocalACPAgent: String, CaseIterable, Identifiable {
+enum LocalACPAgent: String, Codable, CaseIterable, Identifiable {
     case codex, pi
 
     var id: Self { self }
     var name: String { self == .codex ? "Codex" : "Pi" }
+}
+
+struct LocalACPBridgeConfiguration: Decodable, Equatable {
+    let port: Int
+    let token: String
+    let agents: [LocalACPAgent]
+
+    static func load() -> Self? {
+        guard let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        let url = support.appending(path: "Roamorrow ACP/bridge.json")
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              attributes[.type] as? FileAttributeType == .typeRegular,
+              let permissions = attributes[.posixPermissions] as? NSNumber, (permissions.intValue & 0o077) == 0,
+              let size = attributes[.size] as? NSNumber, (1...4096).contains(size.intValue),
+              let data = try? Data(contentsOf: url), data.count <= 4096,
+              let config = try? JSONDecoder().decode(Self.self, from: data),
+              (1024...65535).contains(config.port), config.token.utf8.count == 43,
+              config.token.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) ||
+                  (48...57).contains($0) || $0 == 45 || $0 == 95 }),
+              !config.agents.isEmpty else { return nil }
+        return config
+    }
+
+    var origin: URL { URL(string: "http://127.0.0.1:\(port)")! }
+
+    func availableAgents() async -> [LocalACPAgent] {
+        let session = LocalACPConversation.localSession()
+        defer { session.invalidateAndCancel() }
+        var request = URLRequest(url: origin.appending(path: "v1/agents"), timeoutInterval: 2)
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        struct Availability: Decodable { let agents: [LocalACPAgent] }
+        guard let (data, response) = try? await session.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 4096,
+              let advertised = try? JSONDecoder().decode(Availability.self, from: data) else { return [] }
+        return LocalACPAgent.allCases.filter { agents.contains($0) && advertised.agents.contains($0) }
+    }
 }
 
 private final class LocalACPRedirectGuard: NSObject, URLSessionTaskDelegate {
@@ -60,11 +96,13 @@ final class LocalACPConversation {
 
     @MainActor
     private final class Connection {
-        private static let origin = URL(string: "http://127.0.0.1:47321")!
         let agent: LocalACPAgent
         let session: URLSession
         let token: String
-        let endpoint = origin.appending(path: "v1/connections/" + UUID().uuidString.lowercased())
+        let endpoint: URL
+        var toolTask: Task<Void, Never>?
+        var toolTasks: [String: Task<Void, Never>] = [:]
+        var toolDetails: [String: [String: Any]] = [:]
         var stream: Task<Void, Never>?
         var write: Task<Void, Never>?
         var deadline: Task<Void, Never>?
@@ -72,14 +110,11 @@ final class LocalACPConversation {
         var sequence = 0
         var sessionID: String?
 
-        init(agent: LocalACPAgent, token: String) {
+        init(agent: LocalACPAgent, configuration: LocalACPBridgeConfiguration) {
             self.agent = agent
-            self.token = token
-            let config = URLSessionConfiguration.ephemeral
-            config.timeoutIntervalForRequest = 40
-            config.timeoutIntervalForResource = 12 * 60 * 60
-            config.connectionProxyDictionary = [:]
-            session = URLSession(configuration: config, delegate: LocalACPRedirectGuard(), delegateQueue: nil)
+            token = configuration.token
+            endpoint = configuration.origin.appending(path: "v1/connections/" + UUID().uuidString.lowercased())
+            session = LocalACPConversation.localSession()
         }
 
         func request(_ method: String, url: URL? = nil, body: Data? = nil) -> URLRequest {
@@ -93,8 +128,16 @@ final class LocalACPConversation {
             return request
         }
 
+        func cancelTools() {
+            for task in toolTasks.values { task.cancel() }
+            toolTasks.removeAll()
+            toolTask?.cancel()
+            toolTask = nil
+        }
+
         func close() {
             deadline?.cancel()
+            cancelTools()
             write?.cancel()
             stream?.cancel()
             session.invalidateAndCancel()
@@ -130,6 +173,22 @@ final class LocalACPConversation {
         }
     }
 
+    nonisolated static func localSession() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 40
+        config.timeoutIntervalForResource = 12 * 60 * 60
+        config.connectionProxyDictionary = [:]
+        return URLSession(configuration: config, delegate: LocalACPRedirectGuard(), delegateQueue: nil)
+    }
+
+    struct MCPCall {
+        let id: String
+        let name: String
+        let argumentsJSON: String
+    }
+
+    @ObservationIgnored private var catalog: [[String: Any]] = []
+    @ObservationIgnored var executeMCP: ((MCPCall) async -> (text: String, isError: Bool))?
     private(set) var phase = Phase.disconnected
     private(set) var workspace: String?
     private(set) var transcriptAgent: LocalACPAgent?
@@ -141,16 +200,10 @@ final class LocalACPConversation {
     @ObservationIgnored private var connection: Connection?
     private var replyIndex: Int?
 
-    static func validCode(_ code: String) -> Bool {
-        code.utf8.count == 43 && code.utf8.allSatisfy { byte in
-            (65...90).contains(byte) || (97...122).contains(byte) || (48...57).contains(byte) || byte == 45 || byte == 95
-        }
-    }
-
-    func connect(agent: LocalACPAgent, code: String) {
-        let token = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard phase == .disconnected, Self.validCode(token) else { return }
-        let link = Connection(agent: agent, token: token)
+    func connect(agent: LocalACPAgent, bridge: LocalACPBridgeConfiguration, tools: [[String: Any]]) {
+        guard phase == .disconnected, bridge.agents.contains(agent) else { return }
+        catalog = tools
+        let link = Connection(agent: agent, configuration: bridge)
         connection = link
         phase = .connecting
         workspace = nil
@@ -188,6 +241,7 @@ final class LocalACPConversation {
         link?.close()
         phase = .disconnected
         permissions = []
+        executeMCP = nil
         finishReply()
     }
 
@@ -199,6 +253,7 @@ final class LocalACPConversation {
         error = nil
         stopReason = nil
         tools = []
+        link.toolDetails.removeAll()
         messages.append(Message(isReply: false, text: prompt))
         replyIndex = messages.count
         messages.append(Message(isReply: true, text: ""))
@@ -213,6 +268,7 @@ final class LocalACPConversation {
         for permission in permissions { permissionResponse(permission.rpcID, option: nil, on: link) }
         permissions = []
         write(["jsonrpc": "2.0", "method": "session/cancel", "params": ["sessionId": sessionID]], on: link)
+        link.cancelTools()
         armDeadline(link, seconds: 6, failure: .cancellationTimedOut)
     }
 
@@ -232,6 +288,14 @@ final class LocalACPConversation {
     private func receive(_ line: String, from link: Connection) throws {
         guard let packet = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else {
             throw Failure.response
+        }
+        if let cancel = packet["mcpCancel"] as? [String: Any], let id = cancel["id"] as? String {
+            link.toolTasks.removeValue(forKey: id)?.cancel()
+            return
+        }
+        if let tool = packet["mcpCall"] as? [String: Any] {
+            receiveMCP(tool, on: link)
+            return
         }
         if let bridgeError = packet["bridgeError"] as? String {
             switch bridgeError {
@@ -273,6 +337,7 @@ final class LocalACPConversation {
         case .initialize:
             guard result["protocolVersion"] as? Int == 1 else { throw Failure.protocolVersion }
             guard let workspace else { throw Failure.response }
+            write(["jsonrpc": "2.0", "method": "roamorrow/configure_tools", "params": ["tools": catalog]], on: link)
             call(.new, params: ["cwd": workspace, "mcpServers": []], on: link)
         case .new:
             guard let id = result["sessionId"] as? String, !id.isEmpty else { throw Failure.response }
@@ -289,6 +354,38 @@ final class LocalACPConversation {
         }
     }
 
+    private func receiveMCP(_ packet: [String: Any], on link: Connection) {
+        guard let id = packet["id"] as? String, UUID(uuidString: id) != nil,
+              let name = packet["name"] as? String, let args = packet["arguments"] as? [String: Any],
+              let json = try? JSONSerialization.data(withJSONObject: args, options: [.sortedKeys]),
+              json.count <= 12_000 else { return }
+        guard phase == .responding, let handler = executeMCP else {
+            sendMCPResult(id, text: "The chat turn is no longer active.", isError: true, on: link)
+            return
+        }
+        let turn = link.pending?.id
+        let preceding = link.toolTask
+        let tool = MCPCall(id: id, name: name, argumentsJSON: String(decoding: json, as: UTF8.self))
+        guard link.toolTasks[id] == nil, link.toolTasks.count < 8 else { return }
+        let task = Task { [weak self, weak link] in
+            defer { link?.toolTasks.removeValue(forKey: id) }
+            await preceding?.value
+            guard let self, let link, self.connection === link, self.phase == .responding,
+                  link.pending?.id == turn, !Task.isCancelled else { return }
+            let result = await handler(tool)
+            guard self.connection === link, self.phase == .responding,
+                  link.pending?.id == turn, !Task.isCancelled else { return }
+            self.sendMCPResult(id, text: result.text, isError: result.isError, on: link)
+        }
+        link.toolTask = task
+        link.toolTasks[id] = task
+    }
+
+    private func sendMCPResult(_ id: String, text: String, isError: Bool, on link: Connection) {
+        write(["jsonrpc": "2.0", "method": "roamorrow/tool_result",
+               "params": ["callId": id, "result": text, "isError": isError]], on: link)
+    }
+
     private func receiveRequest(_ method: String, id: Any, params: [String: Any], on link: Connection) {
         guard method == "session/request_permission" else {
             write(["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "Method not supported"]], on: link)
@@ -300,10 +397,14 @@ final class LocalACPConversation {
             return
         }
         let options = params["options"] as? [[String: Any]] ?? []
-        let tool = params["toolCall"] as? [String: Any]
-        let toolID = tool?["toolCallId"] as? String
-        let title = tool?["title"] as? String ?? tools.first(where: { $0.id == toolID })?.title ?? ""
-        let details = tool.flatMap(Self.permissionDetails)
+        let requestTool = params["toolCall"] as? [String: Any] ?? [:]
+        let toolID = requestTool["toolCallId"] as? String ?? ""
+        // A request for an already-started MCP tool may carry only its ID.
+        // Recover the actual call arguments from its earlier tool update.
+        var tool = link.toolDetails[toolID] ?? [:]
+        tool.merge(requestTool) { _, requested in requested }
+        let title = tool["title"] as? String ?? tools.first(where: { $0.id == toolID })?.title ?? ""
+        let details = Self.permissionDetails(tool)
         let choices: [Permission.Choice] = options.prefix(12).compactMap { choice in
             guard let kind = choice["kind"] as? String, let id = choice["optionId"] as? String,
                   let name = choice["name"] as? String, !name.isEmpty else { return nil }
@@ -353,6 +454,10 @@ final class LocalACPConversation {
             guard let id = update["toolCallId"] as? String else { return }
             let title = (update["title"] as? String).map { String($0.prefix(300)) }
             let status = update["status"] as? String
+            if link.toolDetails[id] != nil || link.toolDetails.count < 100 {
+                let fields = update.filter { ["toolCallId", "kind", "title", "rawInput", "locations", "content"].contains($0.key) }
+                link.toolDetails[id, default: [:]].merge(fields) { _, new in new }
+            }
             if let index = tools.firstIndex(where: { $0.id == id }) {
                 if let title { tools[index].title = title }
                 if let status { tools[index].status = status }
@@ -364,6 +469,7 @@ final class LocalACPConversation {
     }
 
     private func completeTurn(on link: Connection) {
+        link.cancelTools()
         for permission in permissions { permissionResponse(permission.rpcID, option: nil, on: link) }
         permissions = []
         link.deadline?.cancel()

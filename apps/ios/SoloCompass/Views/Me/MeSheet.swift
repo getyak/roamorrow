@@ -374,6 +374,7 @@ struct MeSheet: View {
     private enum AccountStatus { case checking, connected, unavailable, expired }
 
     private var accountStatusSymbol: String {
+        if Secrets.usesLocalOnlyRuntime { return "desktopcomputer" }
         guard account.identity != nil else { return "person.crop.circle" }
         switch accountStatus {
         case .checking: return "arrow.triangle.2.circlepath"
@@ -383,6 +384,7 @@ struct MeSheet: View {
     }
 
     private var accountStatusKey: String {
+        if Secrets.usesLocalOnlyRuntime { return "me.desktop.localMode" }
         guard account.identity != nil else { return "me.desktop.guestDetail" }
         switch accountStatus {
         case .checking: return "me.desktop.checking"

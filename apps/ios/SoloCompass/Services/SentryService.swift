@@ -46,7 +46,7 @@ public enum SentryService {
 
     /// Idempotent. Safe to call from `SoloCompassApp` `onAppear` / `init`.
     public static func bootstrap() {
-        guard !didStart else { return }
+        guard !Secrets.usesLocalOnlyRuntime, !didStart else { return }
         let dsn = Secrets.sentryDSN
         guard !dsn.isEmpty else {
             logger.info("DSN empty — skipping SentrySDK.start (set SENTRY_DSN in .env to enable)")

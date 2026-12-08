@@ -418,10 +418,11 @@ final class EmailAccountService {
 
 /// A separate, cookie-free transport never follows credential-bearing redirects.
 enum AccountHTTP {
-    static func transport() -> URLSession {
+    static func transport(allowsProxies: Bool = true) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
+        if !allowsProxies { configuration.connectionProxyDictionary = [:] }
         return URLSession(configuration: configuration, delegate: AccountNoRedirect(), delegateQueue: nil)
     }
 }

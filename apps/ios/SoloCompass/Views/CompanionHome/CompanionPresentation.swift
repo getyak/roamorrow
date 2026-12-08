@@ -11,9 +11,6 @@ enum CompanionHomePresentation: Identifiable {
     case dailyBrief(DailyBriefPresentation)
     case routeDetail(Route)
     case calendarCoordination(CalendarCoordinationPresentation)
-    #if targetEnvironment(macCatalyst)
-    case localAgents
-    #endif
 
     var id: String {
         switch self {
@@ -31,9 +28,6 @@ enum CompanionHomePresentation: Identifiable {
         case .dailyBrief(let presentation): return "dailyBrief-\(presentation.id)"
         case .routeDetail(let route): return "route-\(route.id.rawValue)"
         case .calendarCoordination(let presentation): return presentation.id
-        #if targetEnvironment(macCatalyst)
-        case .localAgents: return "localAgents"
-        #endif
         }
     }
 
