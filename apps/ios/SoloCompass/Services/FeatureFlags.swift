@@ -13,7 +13,7 @@ public enum FeatureFlags {
     ///
     /// Default: false in beta.1, will flip to true in beta.3.
     public static var backendSync: Bool {
-        readBool("FF_BACKEND_SYNC", default: false)
+        !Secrets.usesLocalOnlyRuntime && readBool("FF_BACKEND_SYNC", default: false)
     }
 
     /// When true, AIService.synthesizeExperiences calls the Supabase

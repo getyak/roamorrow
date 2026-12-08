@@ -523,7 +523,7 @@ public struct SettingsView: View {
 
     private var dataPage: some View {
         List {
-            if let owner = account.identity.flatMap({ UUID(uuidString: $0.userID) }) {
+            if !Secrets.usesLocalOnlyRuntime, let owner = account.identity.flatMap({ UUID(uuidString: $0.userID) }) {
                 Section {
                     Toggle(isOn: Binding(
                         get: { agentMemorySyncEnabled },

@@ -4141,4 +4141,6 @@
 "companion.footprints.areaOnly" = "%@ area";
 "companion.footprints.noDeparture" = "departure not recorded";
 "companion.footprints.resend" = "Send your question again to read the saved footprints from this device.";
+"companion.local.onlineSearchUnavailable" = "Local mode can read saved records on this Mac. Online place search and directions are unavailable.";
+"me.desktop.localMode" = "Local mode · Cloud sync off";
 "companion.footprints.localReply" = "Open Footprints to review the saved stops on this device.";

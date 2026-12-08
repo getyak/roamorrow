@@ -142,6 +142,7 @@ public final class AIService {
     /// We strip only a single trailing "/" — `trimmingCharacters` is wrong
     /// here because it would also eat the leading "https://" slashes.
     private var apiURL: URL? {
+        if Secrets.usesLocalOnlyRuntime { return URL(string: "http://localhost:11434/v1/chat/completions") }
         var base = Secrets.resolvedDeepSeekBaseURL
         while base.hasSuffix("/") { base.removeLast() }
         return URL(string: base + "/chat/completions")
@@ -178,13 +179,17 @@ public final class AIService {
     }
 
     public convenience init(session: URLSession? = nil, modelContext: ModelContext? = nil) {
-        let relay = Secrets.usesFirstPartyAccountAuth
+        let relay = !Secrets.usesLocalOnlyRuntime && Secrets.usesFirstPartyAccountAuth
             ? ModelRelay(origin: Secrets.resolvedHarnessBaseURL(), account: { .shared }) : nil
         self.init(session: session, modelContext: modelContext, relay: relay)
     }
 
     init(session: URLSession?, modelContext: ModelContext? = nil, relay: ModelRelay?) {
-        self.session = session ?? (relay == nil ? .shared : AccountHTTP.transport())
+        if Secrets.usesLocalOnlyRuntime {
+            self.session = AccountHTTP.transport(allowsProxies: false)
+        } else {
+            self.session = session ?? (relay == nil ? .shared : AccountHTTP.transport())
+        }
         self.modelContext = modelContext
         self.relay = relay
         // Restore quota-exceeded from UserDefaults, but auto-clear if the
@@ -230,6 +235,7 @@ public final class AIService {
     /// vars are normalized forward so an old pin cannot silently keep a
     /// built-in route on an outdated model.
     static func modelName(for kind: ModelKind) -> String {
+        if Secrets.usesLocalOnlyRuntime { return "roamorrow-local" }
         let envKey: String
         switch kind {
         case .synthesis:   envKey = "DEEPSEEK_MODEL_SYNTHESIS"
@@ -1031,14 +1037,15 @@ public final class AIService {
         bodyDict: [String: Any],
         timeout: TimeInterval
     ) async throws -> ModelRequest {
-        if let relay {
+        let localOnly = Secrets.usesLocalOnlyRuntime
+        if !localOnly, let relay {
             let body = try Self.encodeRelayBody(bodyDict)
             return try await Self.buildRelayRequest(relay, stream: stream, body: body, timeout: timeout)
         }
-        let wireBody = Self.applyingDeepSeekOptions(to: bodyDict)
+        let wireBody = localOnly ? bodyDict : Self.applyingDeepSeekOptions(to: bodyDict)
 
         // Edge path: Pro user + flags on + Supabase session available.
-        if FeatureFlags.routeAIThroughEdge
+        if !localOnly, FeatureFlags.routeAIThroughEdge
             && FeatureFlags.backendSync
             && isProTier
         {
@@ -1065,14 +1072,14 @@ public final class AIService {
             // whole request when the backend is momentarily unreachable.
         }
 
-        // Direct DeepSeek path (legacy).
-        guard let key = Self.resolveAPIKey() else { throw AIError.missingAPIKey }
+        let key = localOnly ? nil : Self.resolveAPIKey()
+        guard localOnly || key != nil else { throw AIError.missingAPIKey }
         guard let apiURL else { throw AIError.requestFailed(status: 0, body: "bad URL") }
         let bodyData = try JSONSerialization.data(withJSONObject: wireBody)
         var request = URLRequest(url: apiURL)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        request.setValue(key.map { "Bearer \($0)" }, forHTTPHeaderField: "Authorization")
         if stream {
             request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         }
