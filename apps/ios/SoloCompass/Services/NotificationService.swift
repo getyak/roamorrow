@@ -285,10 +285,8 @@ public final class NotificationService {
         await center.removePendingNotificationRequests(withIdentifiers: ["visa-expiry"])
     }
 
-    /// ② 出发提醒 (time-sensitive) — "30 分钟后集合" with "我已出发 / 查看路线"
-    /// quick actions. Time-sensitive so it can break through Focus when the
-    /// group is about to set off. Fires at `fireDate` (e.g. 30 min before the
-    /// group's departure); a past/imminent `fireDate` is clamped to ~now.
+    /// A departure reminder fires at `fireDate` and groups by route.
+    /// If the reminder time has already passed, it fires as soon as possible.
     public func scheduleDepartureReminder(
         routeId: String,
         title: String,
@@ -300,7 +298,7 @@ public final class NotificationService {
         content.title = title
         content.body = body
         content.sound = .default
-        content.interruptionLevel = .timeSensitive
+        content.threadIdentifier = "departure-\(routeId)"
         content.categoryIdentifier = SCNotificationCategory.departure
         content.userInfo = ["routeId": routeId, "kind": "departure"]
         let seconds = max(1, fireDate.timeIntervalSinceNow)
@@ -518,6 +516,7 @@ extension NotificationService {
         let content = UNMutableNotificationContent()
         content.title = item.title
         content.sound = .default
+        content.threadIdentifier = "companion-reminders"
         // This request may be superseded while the OS is handling add. Remove
         // that stale request before the next update for this ID starts.
         defer {

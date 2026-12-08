@@ -374,8 +374,9 @@
 "notification.action.viewRequest" = "查看申请";
 
 /* US-026 — 出发提醒（时效） */
-"notification.departure.title" = "30 分钟后集合";
+"notification.departure.title" = "集合提醒";
 "notification.departure.body" = "即将出发 · 在 %@ 集合。";
+"notification.departure.scheduledBody" = "%1$@ 在 %2$@ 集合。";
 
 /* US-020 — 邀请好友直接加入招募中的路线（无需审批） */
 "invite.friends.button" = "本机添加好友";
@@ -4192,3 +4193,7 @@
 "footprints.activity.startJourney" = "记录行程";
 "footprints.activity.startJourneyDetail" = "步行、停留和乘车会自动分段。";
 "footprints.activity.endJourney" = "结束记录";
+
+"companion.tab.copilot" = "旅伴";
+"companion.reply.queued" = "等待回应";
+"companion.reply.unavailable" = "旅伴暂时没能回复";

@@ -509,17 +509,17 @@ public struct ApprovalQueueView: View {
             memberSummary: summary
         )
 
-        // US-026: also schedule a time-sensitive departure reminder 30 min before
-        // the group sets off (the design's "30 分钟后集合" banner). Local-only, so
-        // it nudges this device's owner — cross-device social pushes await APNs.
+        // Keep the real meeting time in the alert, including if approval was
+        // granted less than 30 minutes before departure.
         let meetLabel = companion.departureLabel.isEmpty ? routeTitle : companion.departureLabel
         Task {
+            guard departure > Date() else { return }
             await NotificationService.shared.scheduleDepartureReminder(
                 routeId: route.id.rawValue,
                 title: NSLocalizedString("notification.departure.title", comment: "Departure reminder title"),
                 body: String(
-                    format: NSLocalizedString("notification.departure.body", comment: "Departure reminder body — meet point"),
-                    meetLabel
+                    format: NSLocalizedString("notification.departure.scheduledBody", comment: "Meeting time and place"),
+                    departure.formatted(date: .omitted, time: .shortened), meetLabel
                 ),
                 fireDate: departure.addingTimeInterval(-30 * 60)
             )

@@ -211,7 +211,8 @@ final class ChatSendOutcomeTests: XCTestCase {
         guard case .notSent(let reason) = outcome else {
             return XCTFail("Expected .notSent, got \(outcome)")
         }
-        XCTAssertNotNil(reason, "a failed insert must carry a user-presentable reason")
+        XCTAssertEqual(reason, NSLocalizedString("chat.send.failed", comment: ""),
+                       "a failed insert should keep provider details out of the visible error")
         XCTAssertTrue(service.messages.isEmpty,
                       "nothing may be appended when the row insert failed")
     }

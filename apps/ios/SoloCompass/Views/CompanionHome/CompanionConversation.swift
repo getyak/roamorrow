@@ -67,7 +67,7 @@ struct CompanionConversation: View {
                             if let event = projection.event(forID: id) {
                                 switch event {
                                 case .message(let entry):
-                                    if projection.timestampIDs.contains(entry.id) {
+                                    if (desktop ? projection.timestampIDs : projection.dayStartIDs).contains(entry.id) {
                                         timestamp(entry.createdAt)
                                     }
                                     CompanionMessageRow(entry: entry,
@@ -124,15 +124,19 @@ struct CompanionConversation: View {
                     workingIndicator
                     #endif
                     if inlineNoticeID == nil, let notice = store.notice, !notice.requiresSignIn {
-                        HStack(alignment: .top, spacing: 10) {
-                            Text(notice.message).companionMetadata()
+                        HStack(spacing: 10) {
+                            Image(systemName: "info.circle")
+                                .foregroundStyle(CompanionHomeStyle.issue)
+                                .accessibilityHidden(true)
+                            Text(notice.message).font(.footnote)
                             Spacer(minLength: 0)
                             Button { store.clearError() } label: {
                                 Image(systemName: "xmark").frame(width: 44, height: 44)
                             }.accessibilityLabel(companionText("companion.dismiss_notice", "关闭提示"))
                         }
-                        .foregroundStyle(CompanionHomeStyle.secondaryInk).padding(14)
-                        .background(.background.opacity(0.7), in: RoundedRectangle(cornerRadius: 16))
+                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                        .padding(.leading, 12)
+                        .background(CompanionHomeStyle.composerSurface, in: .rect(cornerRadius: 14))
                         .id("stream-error")
                     }
                     Color.clear.frame(height: 1).id("stream-bottom")
@@ -343,13 +347,14 @@ struct CompanionConversation: View {
     }
 
     private func timestamp(_ date: Date) -> some View {
-        Text(date, format: Date.FormatStyle(locale: locale, timeZone: timeZone).month().day().hour().minute())
-            .font(desktop ? .caption : .footnote)
+        let style = Date.FormatStyle(locale: locale, timeZone: timeZone).month(.abbreviated).day()
+        return Text(date, format: desktop ? style.hour().minute() : style)
+            .font(.caption.weight(.medium))
             .monospacedDigit()
             .foregroundStyle(CompanionHomeStyle.secondaryInk)
             .frame(maxWidth: .infinity)
-            .padding(.top, desktop ? 8 : 14)
-            .padding(.bottom, 6)
+            .padding(.top, desktop ? 8 : 11)
+            .padding(.bottom, 3)
     }
 
     private var introduction: some View {

@@ -698,8 +698,9 @@
 "notification.action.viewRequest" = "View request";
 
 /* US-026 — Departure reminder (time-sensitive) */
-"notification.departure.title" = "Meet up in 30 minutes";
+"notification.departure.title" = "Meet-up reminder";
 "notification.departure.body" = "Heading out soon — meet at %@.";
+"notification.departure.scheduledBody" = "Meet at %2$@ at %1$@.";
 
 /* US-020 — Invite friends into a recruiting route (no approval) */
 "invite.friends.button" = "Add friends locally";
@@ -4181,3 +4182,7 @@
 "footprints.activity.startJourney" = "Record a journey";
 "footprints.activity.startJourneyDetail" = "Walking, stops and rides are grouped automatically.";
 "footprints.activity.endJourney" = "End recording";
+
+"companion.tab.copilot" = "Companion";
+"companion.reply.queued" = "Waiting for a reply";
+"companion.reply.unavailable" = "Companion couldn’t reply";
