@@ -20,6 +20,7 @@ struct CompanionMessageRow: View {
     @Environment(ExperienceService.self) private var experiences
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var isUser: Bool { entry.role == .user }
     private var parts: [String] {
         if !isUser, entry.nearbyRouteCard?.replacesRouteText == true { return [] }
@@ -37,7 +38,7 @@ struct CompanionMessageRow: View {
         let parts = self.parts.isEmpty ? [""] : self.parts
         return HStack(alignment: .top, spacing: 8) {
             if isUser { Spacer(minLength: typeSize.isAccessibilitySize ? 8 : 30) }
-            VStack(alignment: desktop && isUser ? .trailing : .leading, spacing: desktop ? 3 : 6) {
+            VStack(alignment: isUser ? .trailing : .leading, spacing: 3) {
                 ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
                     let isLast = index == parts.count - 1
                     let selectedText = actionText(part, isLast: isLast)
@@ -51,7 +52,15 @@ struct CompanionMessageRow: View {
                         bubbleContent(part: part, index: index, isLast: isLast)
                     }
                 }
-                if desktop && offersRetry { desktopRetry }
+                if offersRetry {
+                    if desktop { desktopRetry }
+                    else { mobileRetry.transition(.opacity) }
+                } else if !desktop && isUser {
+                    Text(entry.createdAt, style: .time)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                        .padding(.trailing, 4)
+                }
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("companion.message.\(entry.id)")
@@ -59,6 +68,7 @@ struct CompanionMessageRow: View {
         }
         .foregroundStyle(CompanionHomeStyle.ink)
         .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
+        .animation(reduceMotion || desktop ? nil : .easeInOut(duration: 0.18), value: offersRetry)
     }
 
     @ViewBuilder
@@ -161,14 +171,32 @@ struct CompanionMessageRow: View {
             .accessibilityIdentifier("companion.sources.\(entry.id)")
             .companionMessageControl()
         }
-        if !desktop && offersRetry {
-            Button(action: onRetry) {
-                Label(companionText("companion.im.retry", "尚未完成 · 重试"), systemImage: "arrow.clockwise")
-                    .font(.subheadline.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle())
+    }
+
+    private var mobileRetry: some View {
+        let status = entry.status == .queued
+            ? companionText("companion.reply.queued", "等待回应")
+            : companionText("companion.reply.unavailable", "旅伴暂时没能回复")
+        let retry = companionText("companion.desktop.retry", "重试")
+        return Button(action: onRetry) {
+            HStack(spacing: 6) {
+                Image(systemName: entry.status == .queued ? "clock" : "exclamationmark.circle")
+                    .foregroundStyle(CompanionHomeStyle.issue)
+                    .accessibilityHidden(true)
+                Text(status).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                Text(retry).fontWeight(.semibold).foregroundStyle(CompanionHomeStyle.accent)
             }
-            .buttonStyle(.plain).accessibilityIdentifier("companion.retry.\(entry.id)")
-            .companionMessageControl()
+            .font(.caption)
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, 4)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .disabled(!isActive)
+        .accessibilityLabel("\(status). \(retry)")
+        .accessibilityHint(replyNotice ?? "")
+        .accessibilityIdentifier("companion.retry.\(entry.id)")
     }
 
     private var desktopRetry: some View {

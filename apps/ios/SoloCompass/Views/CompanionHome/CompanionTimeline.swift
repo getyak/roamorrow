@@ -20,6 +20,7 @@ enum CompanionTimeline {
         let eventIDs: Set<String>
         let replyContexts: [UUID: String]
         let timestampIDs: Set<UUID>
+        let dayStartIDs: Set<UUID>
         let change: Change
         private let rowOrder: [String: Int]
 
@@ -60,6 +61,7 @@ enum CompanionTimeline {
             var insertedCount = 0
             var userAction = false
             var timestampIDs: Set<UUID> = []
+            var dayStartIDs: Set<UUID> = []
             var priorMessage: CompanionHomeEntry?
             for event in events {
                 if !oldIDs.contains(event.id) {
@@ -68,14 +70,19 @@ enum CompanionTimeline {
                 }
                 guard case .message(let message) = event else { continue }
                 if let priorMessage {
-                    if !calendar.isDate(priorMessage.createdAt, inSameDayAs: message.createdAt)
-                        || message.createdAt.timeIntervalSince(priorMessage.createdAt) >= 300 {
+                    let startsDay = !calendar.isDate(priorMessage.createdAt, inSameDayAs: message.createdAt)
+                    if startsDay { dayStartIDs.insert(message.id) }
+                    if startsDay || message.createdAt.timeIntervalSince(priorMessage.createdAt) >= 300 {
                         timestampIDs.insert(message.id)
                     }
-                } else { timestampIDs.insert(message.id) }
+                } else {
+                    dayStartIDs.insert(message.id)
+                    timestampIDs.insert(message.id)
+                }
                 priorMessage = message
             }
             self.timestampIDs = timestampIDs
+            self.dayStartIDs = dayStartIDs
             change = Change(revision: revision, insertedCount: insertedCount, hasUserAction: userAction,
                             reset: events.isEmpty && !(previous?.events.isEmpty ?? true),
                             contentRevision: insertedCount > 0 ? revision : (previous?.change.contentRevision ?? 0),

@@ -71,7 +71,6 @@ struct CompanionHomeView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !desktop && !keyboardVisible && !isEditingConversation {
                 CompanionNavigationBar(selection: surface, onSelect: selectTab)
-                    .background(surface == .me || surface == .itinerary ? CompanionHomeStyle.paper : Color.clear)
             }
         }
         .background(CompanionHomeStyle.paper.ignoresSafeArea(edges: .bottom))
@@ -91,10 +90,11 @@ struct CompanionHomeView: View {
             case .localAgents: LocalACPView()
             #endif
             case .addMedia:
-                CompanionAttachmentPicker(store: store, onRecord: { recordAfterDismiss = true })
+                CompanionAttachmentPicker(store: store, offersCurrentLocation: !desktop, onRecord: { recordAfterDismiss = true })
             case .media(let attachment): CompanionMediaPreview(attachment: attachment)
             case .people: CompanionPeopleSheet(store: store)
             case .journey: CompanionJourneySheet(store: store)
+            case .reminder(let id): CompanionJourneySheet(store: store, focusedReminderID: id)
             case .calendarCoordination(let presentation):
                 CalendarCoordinationSheet(presentation) {
                     guard case .draft(let sourceText, _) = presentation, store.composerDraft == sourceText else { return }
@@ -215,6 +215,13 @@ struct CompanionHomeView: View {
             guard pending != nil, let id = NotificationService.shared.takeDailyBriefReportID() else { return }
             selectTab(.now)
             sheet = .dailyBrief(.report(id))
+        }
+        .onChange(of: NotificationService.shared.pendingCompanionReminderID, initial: true) { _, pending in
+            guard pending != nil, let id = NotificationService.shared.takeCompanionReminderID(),
+                  store.activeCommitments.contains(where: { $0.id == id }) else { return }
+            dismissKeyboard(reason: "reminder")
+            selectTab(.now)
+            sheet = .reminder(id)
         }
         .onOpenURL { url in
             guard url.scheme == "solocompass", url.host == "companion", url.path == "/route" else { return }
@@ -417,11 +424,16 @@ struct CompanionHomeView: View {
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
             } else {
-                identityLabel
-                    .padding(.leading, 5).padding(.trailing, 14)
-                    .frame(minHeight: 44)
-                    .companionGlass(in: Capsule())
-                    .contentShape(Capsule())
+                HStack(spacing: 6) {
+                    identityLabel
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, 6)
+                .frame(minHeight: 44)
+                .contentShape(Capsule())
             }
         }
         .buttonStyle(.plain)
@@ -468,7 +480,8 @@ struct CompanionHomeView: View {
             .accessibilityIdentifier("dailyBrief.open")
             Button(companionText("companion.settings.open", "偏好与设置"), systemImage: "slider.horizontal.3") { sheet = .settings }
         } label: {
-            Image(systemName: "line.3.horizontal").font(.system(size: 20, weight: .medium))
+            Image(systemName: desktop ? "line.3.horizontal" : "ellipsis")
+                .font(.system(size: 19, weight: .semibold))
                 .frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .accessibilityLabel(companionText("companion.more", "更多")).accessibilityIdentifier("companion.more")
@@ -518,7 +531,7 @@ struct CompanionHomeView: View {
         focusComposer = false
         mediaAudio.stopPlayback()
         visitedTabs.insert(value)
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { surface = value }
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.24)) { surface = value }
         if value == .now { store.restorePresentation() }
         traceHomeInput("select-tab-end")
     }
@@ -695,7 +708,16 @@ struct CompanionHomeView: View {
 @MainActor
 private struct CompanionJourneySheet: View {
     let store: CompanionHomeStore
+    var focusedReminderID: UUID? = nil
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var orderedCommitments: [CompanionHomeCommitment] {
+        let active = store.activeCommitments
+        guard let id = focusedReminderID, let focused = active.first(where: { $0.id == id }) else { return active }
+        return [focused] + active.filter { $0.id != id }
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -704,10 +726,13 @@ private struct CompanionJourneySheet: View {
                         Text(companionText("companion.commitments.empty", "还没有记下待办。对话会先问清楚，再把需要做的事留在这里。"))
                             .foregroundStyle(CompanionHomeStyle.secondaryInk)
                     }
-                    ForEach(store.activeCommitments) { commitment in
+                    ForEach(orderedCommitments) { commitment in
                         HStack(alignment: .top, spacing: 12) {
                             Button {
-                                _ = store.completeCommitment(id: commitment.id)
+                                let completed = withAnimation(reduceMotion ? nil : .smooth(duration: 0.24)) {
+                                    store.completeCommitment(id: commitment.id)
+                                }
+                                if completed { Haptics.notify(.success) }
                             } label: {
                                 Image(systemName: "circle").frame(width: 44, height: 44)
                             }
@@ -715,6 +740,11 @@ private struct CompanionJourneySheet: View {
                             .accessibilityLabel(companionText("companion.commitments.complete", "标记完成") + "：" + commitment.title)
                             .accessibilityIdentifier("companion.commitment.complete.\(commitment.id)")
                             VStack(alignment: .leading, spacing: 8) {
+                                if commitment.id == focusedReminderID {
+                                    Label(companionText("companion.reminder.due", "待办提醒"), systemImage: "bell")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(CompanionHomeStyle.accent)
+                                }
                                 Text(commitment.title).font(.body)
                                 if !commitment.note.isEmpty {
                                     Text(commitment.note).font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
@@ -730,6 +760,8 @@ private struct CompanionJourneySheet: View {
                                     .accessibilityIdentifier("companion.commitment.discuss.\(commitment.id)")
                             }.padding(.vertical, 8)
                         }
+                        .listRowBackground(commitment.id == focusedReminderID
+                            ? CompanionHomeStyle.incoming : CompanionHomeStyle.composerSurface)
                     }
                 } header: {
                     Text(companionText("companion.commitments.active", "这几天的待办"))

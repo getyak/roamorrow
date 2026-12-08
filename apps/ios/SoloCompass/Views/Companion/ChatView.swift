@@ -60,9 +60,9 @@ public struct ChatView: View {
                 Divider()
             }
             messageList
-            Divider()
             inputBar
         }
+        .background(CompanionHomeStyle.paper)
         .navigationTitle(NSLocalizedString("companion.chat.title", comment: "Chat nav title"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -114,19 +114,7 @@ public struct ChatView: View {
         .onDisappear {
             service.stop()
         }
-        .alert(
-            NSLocalizedString("companion.chat.error.title", comment: "Chat error title"),
-            isPresented: Binding(
-                get: { service.lastError != nil },
-                set: { if !$0 { service.lastError = nil } }
-            )
-        ) {
-            Button(NSLocalizedString("action.ok", comment: "OK")) {
-                service.lastError = nil
-            }
-        } message: {
-            Text(service.lastError ?? "")
-        }
+
     }
 
     // MARK: - Pinned route header (groupRoute only)
@@ -223,7 +211,6 @@ private struct ChatMessageRow: View {
     /// Resolves a persisted attachment to a signed download URL (Phase D).
     let resolveURL: (ChatAttachment) async -> URL?
 
-    @Environment(\.colorScheme) private var colorScheme
 
     private static let timeFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -281,7 +268,7 @@ private struct ChatMessageRow: View {
 
                 Text(formattedTime(message.createdAt))
                     .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
                     .padding(.horizontal, 4)
             }
 
@@ -302,45 +289,15 @@ private struct ChatMessageRow: View {
         )
     }
 
-    // MARK: - Bubble (unified Voice-Agent design language)
-
-    /// Plain-text bubble matching `MessageBubble`'s tokens: 18pt continuous
-    /// corners, 14×9 padding, CT.accent fill for my messages (white text) /
-    /// surface fill for others (dark-aware), 0.5pt border, soft shadow.
-    /// DM is human-to-human, so this stays plain `Text` (no Markdown).
     private var textBubble: some View {
         Text(message.body)
             .font(.body)
-            .foregroundStyle(isFromMe ? Color.white : Color.primary)
+            .foregroundStyle(CompanionHomeStyle.ink)
             .textSelection(.enabled)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 13)
             .padding(.vertical, 9)
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(bubbleFill)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(bubbleBorder, lineWidth: 0.5)
-            )
-            .shadow(
-                color: Color.black.opacity(isFromMe ? 0.10 : 0.06),
-                radius: isFromMe ? 6 : 4,
-                x: 0,
-                y: isFromMe ? 2 : 1
-            )
-    }
-
-    /// User bubble = warm accent; other = white (light) / dark AI fill (dark),
-    /// mirroring `MessageBubble.assistantFill`.
-    private var bubbleFill: Color {
-        if isFromMe { return CT.accent }
-        return colorScheme == .dark ? CT.chatAIBubbleBgDark : CT.surfaceWhite
-    }
-
-    private var bubbleBorder: Color {
-        if isFromMe { return CT.accentBorder }
-        return colorScheme == .dark ? Color(.separator) : CT.borderSubtle
+            .background(isFromMe ? CompanionHomeStyle.outgoing : CompanionHomeStyle.incoming,
+                        in: CompanionHomeStyle.messageShape(outgoing: isFromMe))
     }
 
     @ViewBuilder

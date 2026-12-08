@@ -62,7 +62,7 @@ struct CompanionConversation: View {
                             if let event = projection.event(forID: id) {
                                 switch event {
                                 case .message(let entry):
-                                    if projection.timestampIDs.contains(entry.id) {
+                                    if (desktop ? projection.timestampIDs : projection.dayStartIDs).contains(entry.id) {
                                         timestamp(entry.createdAt)
                                     }
                                     CompanionMessageRow(entry: entry,
@@ -111,15 +111,18 @@ struct CompanionConversation: View {
                         .id("stream-working")
                     }
                     if inlineNoticeID == nil, let error = store.errorMessage {
-                        HStack(alignment: .top, spacing: 10) {
-                            Text(error).companionMetadata()
+                        HStack(spacing: 10) {
+                            Image(systemName: "info.circle").foregroundStyle(CompanionHomeStyle.issue)
+                                .accessibilityHidden(true)
+                            Text(error).font(.footnote)
                             Spacer(minLength: 0)
                             Button { store.clearError() } label: {
                                 Image(systemName: "xmark").frame(width: 44, height: 44)
                             }.accessibilityLabel(companionText("companion.dismiss_notice", "关闭提示"))
                         }
-                        .foregroundStyle(CompanionHomeStyle.secondaryInk).padding(14)
-                        .background(.background.opacity(0.7), in: RoundedRectangle(cornerRadius: 16))
+                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                        .padding(.leading, 12)
+                        .background(CompanionHomeStyle.composerSurface, in: .rect(cornerRadius: 14))
                         .id("stream-error")
                     }
                     Color.clear.frame(height: 1).id("stream-bottom")
@@ -199,7 +202,7 @@ struct CompanionConversation: View {
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { notification in restoreAfterKeyboardLayout(source: "did-hide", notification: notification) }
             .modifier(CompanionScrollExecution(scrolling: scrolling,
                 isActive: isActive, reduceMotion: reduceMotion, trace: traceScroll))
-            .overlay(alignment: .bottom) {
+            .overlay(alignment: desktop ? .bottom : .bottomTrailing) {
                 CompanionScrollLatestControl(scrolling: scrolling, isActive: isActive) {
                     scrolling.revealLatest()
                     requestLatest(force: true)
@@ -292,20 +295,21 @@ struct CompanionConversation: View {
     #endif
 
     private func replyNoticeID(in projection: CompanionTimeline.Projection) -> UUID? {
-        guard desktop, let id = store.notice?.replyID,
+        guard let id = store.notice?.replyID,
               case .message(let entry) = projection.event(forID: "message:\(id)"),
               entry.role == .user, entry.status == .failed else { return nil }
         return id
     }
 
     private func timestamp(_ date: Date) -> some View {
-        Text(date, format: Date.FormatStyle(locale: locale, timeZone: timeZone).month().day().hour().minute())
-            .font(desktop ? .caption : .footnote)
+        let style = Date.FormatStyle(locale: locale, timeZone: timeZone).month(.abbreviated).day()
+        return Text(date, format: desktop ? style.hour().minute() : style)
+            .font(.caption.weight(.medium))
             .monospacedDigit()
             .foregroundStyle(CompanionHomeStyle.secondaryInk)
             .frame(maxWidth: .infinity)
-            .padding(.top, desktop ? 8 : 14)
-            .padding(.bottom, 6)
+            .padding(.top, desktop ? 8 : 11)
+            .padding(.bottom, 3)
     }
 
     private var introduction: some View {
@@ -364,16 +368,35 @@ private struct CompanionScrollLatestControl: View {
     let scrolling: CompanionScrollState
     let isActive: Bool
     let onLatest: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        if isActive && scrolling.presentation.showsLatest {
-            Button(action: onLatest) {
-                Label(scrolling.presentation.hasUnread ? companionText("companion.new_content", "有新内容")
-                    : companionText("companion.scroll.latest", "回到最新"), systemImage: "arrow.down")
-                    .font(.subheadline.weight(.medium)).padding(.horizontal, 16).frame(minHeight: 44)
-                    .background(.regularMaterial, in: Capsule())
-            }.padding(.bottom, 8)
+        Group {
+            if isActive && scrolling.presentation.showsLatest {
+                let title = scrolling.presentation.hasUnread ? companionText("companion.new_content", "有新内容")
+                    : companionText("companion.scroll.latest", "回到最新")
+                Button(action: onLatest) {
+                    Image(systemName: "arrow.down")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(CompanionHomeStyle.ink)
+                        .frame(width: 44, height: 44)
+                        .background(CompanionHomeStyle.composerSurface, in: Circle())
+                        .companionGlass(in: Circle())
+                        .overlay(alignment: .topTrailing) {
+                            if scrolling.presentation.hasUnread {
+                                Circle().fill(CompanionHomeStyle.accent).frame(width: 7, height: 7)
+                                    .padding(5).accessibilityHidden(true)
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+                .padding([.bottom, .trailing], 12)
+                .accessibilityLabel(title)
                 .accessibilityIdentifier("companion.stream.latest")
+                .transition(.opacity)
+            }
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: scrolling.presentation.showsLatest)
     }
 }
 

@@ -76,12 +76,27 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
             // US-026: a quick-action tap ("我已出发 / 查看路线 / 接受 / 查看申请")
             // routes through handleActionResponse; a plain banner tap
             // (UNNotificationDefaultActionIdentifier) keeps the prior behavior.
-            if !Self.routeDailyBriefTap(action: actionId, payload: userInfo) {
-                if actionId == UNNotificationDefaultActionIdentifier || actionId == UNNotificationDismissActionIdentifier {
-                    NotificationService.shared.handleRemotePayload(userInfo)
-                } else {
-                    NotificationService.shared.handleActionResponse(actionIdentifier: actionId, userInfo: userInfo)
+            let notifications = NotificationService.shared
+            let request = response.notification.request
+            if Self.routeDailyBriefTap(action: actionId, payload: userInfo) {
+                completionHandler()
+                return
+            }
+            if actionId == UNNotificationDefaultActionIdentifier {
+                if request.trigger is UNCalendarNotificationTrigger,
+                   notifications.routeCompanionReminder(identifier: request.identifier) {
+                    completionHandler()
+                    return
                 }
+                if request.trigger is UNTimeIntervalNotificationTrigger, userInfo["kind"] as? String == "departure" {
+                    notifications.routeDepartureReminder(userInfo)
+                } else {
+                    notifications.handleRemotePayload(userInfo)
+                }
+            } else if actionId == UNNotificationDismissActionIdentifier {
+                notifications.handleRemotePayload(userInfo)
+            } else {
+                notifications.handleActionResponse(actionIdentifier: actionId, userInfo: userInfo)
             }
             completionHandler()
         }

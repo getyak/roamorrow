@@ -37,6 +37,22 @@ public final class NotificationService {
     /// Companion consumes this ID and fetches the report using its current verified account.
     private(set) var pendingDailyBriefReportID: UUID?
     var pendingCalendarCoordinationID: String?
+    private(set) var pendingCompanionReminderID: UUID?
+
+    func takeCompanionReminderID() -> UUID? {
+        defer { pendingCompanionReminderID = nil }
+        return pendingCompanionReminderID
+    }
+
+    @discardableResult
+    func routeCompanionReminder(identifier: String) -> Bool {
+        guard identifier.hasPrefix(Self.companionReminderPrefix),
+              let id = UUID(uuidString: String(identifier.dropFirst(Self.companionReminderPrefix.count))) else {
+            return false
+        }
+        pendingCompanionReminderID = id
+        return true
+    }
 
     func takeDailyBriefReportID() -> UUID? {
         defer { pendingDailyBriefReportID = nil }
@@ -264,10 +280,7 @@ public final class NotificationService {
         await center.removePendingNotificationRequests(withIdentifiers: ["visa-expiry"])
     }
 
-    /// ② 出发提醒 (time-sensitive) — "30 分钟后集合" with "我已出发 / 查看路线"
-    /// quick actions. Time-sensitive so it can break through Focus when the
-    /// group is about to set off. Fires at `fireDate` (e.g. 30 min before the
-    /// group's departure); a past/imminent `fireDate` is clamped to ~now.
+    /// A scheduled group departure uses ordinary notification delivery and opens the route.
     public func scheduleDepartureReminder(
         routeId: String,
         title: String,
@@ -279,7 +292,7 @@ public final class NotificationService {
         content.title = title
         content.body = body
         content.sound = .default
-        content.interruptionLevel = .timeSensitive
+        content.threadIdentifier = "departure-\(routeId)"
         content.categoryIdentifier = SCNotificationCategory.departure
         content.userInfo = ["routeId": routeId, "kind": "departure"]
         let seconds = max(1, fireDate.timeIntervalSinceNow)
@@ -346,13 +359,16 @@ public final class NotificationService {
             let requestId = userInfo["requestId"] as? String
             pendingDeepLink = .friendRequestInbox(requestId: requestId)
         case SCNotificationCategory.actionViewRoute:
-            // The map observes pendingDeepLink; a route deep link reuses the
-            // chat-conversation channel when a group thread exists, else falls
-            // through to a plain tap (handled by handleRemotePayload).
-            handleRemotePayload(userInfo)
+            routeDepartureReminder(userInfo)
         default:
             handleRemotePayload(userInfo)
         }
+    }
+
+    func routeDepartureReminder(_ userInfo: [AnyHashable: Any]) {
+        guard userInfo["kind"] as? String == "departure",
+              let id = userInfo["routeId"] as? String, !id.isEmpty else { return }
+        pendingDeepLink = .routePreview(routeId: id)
     }
 
     /// Shared scheduling tail — removes any prior request with the same id, then
@@ -475,6 +491,7 @@ extension NotificationService {
         let content = UNMutableNotificationContent()
         content.title = item.title
         content.sound = .default
+        content.threadIdentifier = "companion-reminders"
         // This request may be superseded while the OS is handling add. Remove
         // that stale request before the next update for this ID starts.
         defer {

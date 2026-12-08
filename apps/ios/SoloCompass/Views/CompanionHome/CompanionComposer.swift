@@ -191,15 +191,16 @@ struct CompanionComposer: View {
                         .shadow(color: .black.opacity(0.05), radius: 10, y: 3)
                 }
             } else {
-                composerContents.companionGlass(in: shape, interactive: false)
+                composerContents.background(CompanionHomeStyle.composerSurface, in: shape)
             }
         }
         .overlay {
-            shape.strokeBorder(isFocused ? CompanionHomeStyle.accent.opacity(desktop ? 0.62 : 0.24) : CompanionHomeStyle.line,
+            shape.strokeBorder(isFocused ? CompanionHomeStyle.accent.opacity(desktop ? 0.62 : 0.30) : CompanionHomeStyle.line,
                                lineWidth: desktop || isFocused ? 1 : 0.5)
                 .allowsHitTesting(false)
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: audio.isRecording)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: audio.isRecording)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isFocused)
     }
 
     private var composerContents: some View {
@@ -310,23 +311,38 @@ struct CompanionComposer: View {
     }
 
     private var textInput: some View {
-        HStack(alignment: .bottom, spacing: 3) {
+        HStack(alignment: .bottom, spacing: 4) {
             addMediaButton
-            if let store { locationButton(store) }
             messageField
-            if isWorking && store?.acceptsNearbyFollowUp(text) != true {
-                stopButton
-            } else if hasContent {
-                Button(action: sendText) {
-                    Image(systemName: "arrow.up").font(.system(size: 18, weight: .semibold))
-                        .frame(width: 32, height: 32).foregroundStyle(CompanionHomeStyle.paper)
-                        .background(CompanionHomeStyle.ink, in: Circle()).frame(width: 44, height: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel(companionText("companion.send", "发送"))
-                    .accessibilityIdentifier("companion.send").disabled(!canSendText)
-            } else {
-                recordingButton
+            Group {
+                if showsStopAction {
+                    stopButton
+                } else if hasContent {
+                    Button(action: sendText) {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 17, weight: .semibold))
+                            .frame(width: 32, height: 32)
+                            .foregroundStyle(CompanionHomeStyle.paper)
+                            .background(CompanionHomeStyle.ink, in: Circle())
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(PressableButtonStyle())
+                    .accessibilityLabel(companionText("companion.send", "发送"))
+                    .accessibilityIdentifier("companion.send")
+                    .disabled(!canSendText)
+                } else {
+                    recordingButton
+                }
             }
+            .transition(.opacity)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: hasContent)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: showsStopAction)
         }
+    }
+
+    private var showsStopAction: Bool {
+        isWorking && store?.acceptsNearbyFollowUp(text) != true
     }
 
     private var addMediaButton: some View {
@@ -366,30 +382,22 @@ struct CompanionComposer: View {
 
     private var messageField: some View {
         let placeholder = companionText("companion.im.placeholder", "写消息…")
-        return ZStack(alignment: .leading) {
-            TextField("", text: $text, axis: .vertical)
-                .font(.body)
-                .lineLimit(1...(typeSize.isAccessibilitySize ? 1 : 5))
-                .fixedSize(horizontal: false, vertical: true)
-                .focused($mobileFocused)
-                .submitLabel(.return)
-                .accessibilityLabel(placeholder)
-                .accessibilityIdentifier("companion.composer")
-            if !isFocused && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text(placeholder)
-                    .font(.body)
-                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
-                    .lineLimit(1)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-        }
-        .padding(.vertical, 9)
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .contentShape(Rectangle())
-        .simultaneousGesture(TapGesture().onEnded {
-            if !isFocused { isFocused = true }
-        })
+        return TextField("", text: $text,
+                         prompt: Text(placeholder).foregroundStyle(CompanionHomeStyle.secondaryInk),
+                         axis: .vertical)
+            .font(.body)
+            .lineLimit(1...(typeSize.isAccessibilitySize ? 3 : 5))
+            .fixedSize(horizontal: false, vertical: true)
+            .focused($mobileFocused)
+            .submitLabel(.return)
+            .accessibilityLabel(placeholder)
+            .accessibilityIdentifier("companion.composer")
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded {
+                if !isFocused { isFocused = true }
+            })
     }
 
     private func composerButton(_ symbol: String, label: String, highlighted: Bool = false,

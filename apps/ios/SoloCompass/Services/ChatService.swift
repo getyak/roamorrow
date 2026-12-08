@@ -178,8 +178,8 @@ public final class ChatService {
                 )
             }
             return .sent
-        case .failure(let err):
-            lastError = err.localizedDescription
+        case .failure:
+            lastError = NSLocalizedString("chat.send.failed", comment: "Message not sent; the draft is kept")
             return .notSent(lastError)
         }
     }

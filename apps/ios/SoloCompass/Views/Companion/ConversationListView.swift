@@ -53,49 +53,28 @@ public struct ConversationListView: View {
 
     public var body: some View {
         List {
-            if let loadError {
+            if let loadError, !summaries.isEmpty {
                 Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label(loadError, systemImage: "exclamationmark.triangle.fill")
-                            .font(.subheadline)
-                            .foregroundStyle(CT.sunGoldDeep)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Button(NSLocalizedString(
-                            "messages.load.retry",
-                            comment: "Retry loading the conversation list"
-                        )) {
-                            self.loadError = nil
-                            Task { await reload() }
-                        }
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(CT.accent)
-                        .frame(minHeight: HitTargetMetrics.minimum)
+                    HStack(spacing: 10) {
+                        Label(loadError, systemImage: "arrow.clockwise.circle")
+                            .font(.footnote)
+                            .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                        Spacer(minLength: 0)
+                        reloadButton
                     }
-                    .padding(.vertical, 4)
                 }
             }
-            if summaries.isEmpty {
-                Section {
-                    Text(NSLocalizedString("messages.empty", comment: "No conversations yet"))
-                        .font(.subheadline)
-                        .foregroundStyle(CT.fgSubtle)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.vertical, 24)
-                        .listRowBackground(Color.clear)
+            ForEach(summaries) { summary in
+                NavigationLink {
+                    ChatView(conversation: summary.conversation, currentUserId: currentUserId)
+                } label: {
+                    ConversationRow(summary: summary)
                 }
-            } else {
-                ForEach(summaries) { summary in
-                    NavigationLink {
-                        ChatView(
-                            conversation: summary.conversation,
-                            currentUserId: currentUserId
-                        )
-                    } label: {
-                        ConversationRow(summary: summary)
-                    }
-                }
+                .listRowBackground(CompanionHomeStyle.composerSurface)
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(CompanionHomeStyle.paper)
         .navigationTitle(NSLocalizedString("me.messages", comment: "Messages"))
         .navigationBarTitleDisplayMode(.inline)
         // US-024: a message deep link auto-pushes the matching ChatView once its
@@ -104,8 +83,21 @@ public struct ConversationListView: View {
             ChatView(conversation: conversation, currentUserId: currentUserId)
         }
         .overlay {
-            if isLoading && summaries.isEmpty {
-                ProgressView()
+            if summaries.isEmpty {
+                if isLoading || !didLoad {
+                    ProgressView()
+                } else if let loadError {
+                    ContentUnavailableView {
+                        Label(loadError, systemImage: "bubble.left.and.bubble.right")
+                    } actions: {
+                        reloadButton.buttonStyle(.bordered)
+                    }
+                } else {
+                    ContentUnavailableView {
+                        Label(NSLocalizedString("messages.empty", comment: "No conversations yet"),
+                              systemImage: "bubble.left.and.bubble.right")
+                    }
+                }
             }
         }
         .task {
@@ -134,12 +126,22 @@ public struct ConversationListView: View {
         autoOpenConversation = match.conversation
     }
 
+    private var reloadButton: some View {
+        Button(NSLocalizedString("messages.load.retry", comment: "Retry loading conversations")) {
+            Task { await reload() }
+        }
+        .tint(CompanionHomeStyle.accent)
+        .disabled(isLoading)
+        .accessibilityIdentifier("messages.reload")
+    }
+
     // MARK: - Data
 
     /// Fetch conversations, then resolve each one's preview row (last message +
     /// unread) and the group route title where applicable.
     @MainActor
     private func reload() async {
+        guard !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
 

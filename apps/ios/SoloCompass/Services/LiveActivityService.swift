@@ -330,18 +330,30 @@ public final class LiveActivityService {
         }
         var state = SoloCompassActivityState(
             routeTitle: value.title, nextStopName: value.placeName,
-            nextStopMeta: NSLocalizedString("companion.route.timeUnknown", value: "时间待更新 · 到达后请标记", comment: "Route progress"),
+            nextStopMeta: NSLocalizedString("companion.route.markOnMap", value: "到达后可在地图上确认", comment: "Route progress"),
             etaText: value.etaText, currentStopIndex: value.stopIndex + 1, totalStops: value.totalStops)
         state.contextID = value.contextID
+        state.routeWalkingStarted = true
         if let current {
             observeCompanionRoute(current)
-            await update(state)
+            if current.content.state != state { await update(state) }
             return current.activityState == .active || current.activityState == .stale
         }
-        let started = start(kind: .route, state: state)
+        var firstPose = state
+        firstPose.routeWalkingStarted = false
+        let started = start(kind: .route, state: firstPose)
         if started {
             UserDefaults.standard.set(value.contextID, forKey: "companion.route.lastActivityContext")
-            if let current { observeCompanionRoute(current) }
+            if let current {
+                observeCompanionRoute(current)
+                // One initial stride, followed by steps only when the real stop advances.
+                Task { [weak self, firstPose, state] in
+                    try? await Task.sleep(for: .milliseconds(800))
+                    guard let self, self.current?.id == current.id,
+                          current.activityState == .active, current.content.state == firstPose else { return }
+                    await self.update(state)
+                }
+            }
         }
         return started
     }

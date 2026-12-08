@@ -713,7 +713,7 @@
 "notification.action.viewRequest" = "View request";
 
 /* US-026 — Departure reminder (time-sensitive) */
-"notification.departure.title" = "Meet up in 30 minutes";
+"notification.departure.title" = "Meet-up reminder";
 "notification.departure.body" = "Heading out soon — meet at %@.";
 
 /* US-020 — Invite friends into a recruiting route (no approval) */
@@ -4199,3 +4199,12 @@
 "acp.error.timeout" = "The adapter did not start in time. Check its login and configuration.";
 "acp.error.stop" = "The adapter did not acknowledge Stop. The connection was closed.";
 "acp.error.rpc" = "The adapter could not complete the request (ACP %d). Check its login and model configuration.";
+
+"companion.tab.copilot" = "Companion";
+"companion.reply.queued" = "Waiting for a reply";
+"companion.reply.unavailable" = "Companion couldn’t reply";
+
+"notification.departure.scheduledBody" = "Meet at %2$@ at %1$@.";
+"companion.reminder.due" = "Reminder";
+"companion.route.markOnMap" = "Mark your arrival on the map";
+"companion.route.nextStop" = "Next stop";

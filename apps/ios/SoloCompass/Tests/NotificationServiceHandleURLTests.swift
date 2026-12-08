@@ -25,6 +25,24 @@ final class NotificationServiceHandleURLTests: XCTestCase {
         try await super.tearDown()
     }
 
+    func testLocalReminderOpensOnlyTheMatchingCommitmentID() {
+        _ = service.takeCompanionReminderID()
+        let id = UUID()
+        XCTAssertFalse(service.routeCompanionReminder(identifier: "departure-\(id)"))
+        XCTAssertFalse(service.routeCompanionReminder(identifier: "companion-reminder-invalid"))
+        XCTAssertNil(service.takeCompanionReminderID())
+        XCTAssertTrue(service.routeCompanionReminder(identifier: NotificationService.companionReminderIdentifier(id)))
+        XCTAssertEqual(service.takeCompanionReminderID(), id)
+        XCTAssertNil(service.takeCompanionReminderID())
+    }
+
+    func testDepartureReminderOpensItsRoute() {
+        service.routeDepartureReminder(["kind": "departure", "routeId": ""])
+        XCTAssertNil(service.pendingDeepLink)
+        service.routeDepartureReminder(["kind": "departure", "routeId": "chiang-mai-walk"])
+        XCTAssertEqual(service.pendingDeepLink, .routePreview(routeId: "chiang-mai-walk"))
+    }
+
     // MARK: - Scheme rejection
 
     func testRejectsForeignScheme() {

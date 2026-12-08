@@ -6,6 +6,7 @@ import AVFoundation
 @MainActor
 struct CompanionAttachmentPicker: View {
     let store: CompanionHomeStore
+    var offersCurrentLocation = false
     let onRecord: () -> Void
     @Environment(ExperienceService.self) private var experiences
     @Environment(UserPreferences.self) private var preferences
@@ -92,7 +93,24 @@ struct CompanionAttachmentPicker: View {
 
     private var actions: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 16) {
+                if offersCurrentLocation {
+                    Button {
+                        store.nextTurnUsesCurrentLocation = true
+                        dismiss()
+                    } label: {
+                        Label(companionText("companion.location.nextMessage", "本条消息使用当前位置"),
+                              systemImage: "location")
+                            .font(.subheadline.weight(.medium))
+                            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                            .padding(.horizontal, 14)
+                            .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 16))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(CompanionHomeStyle.ink)
+                    .disabled(store.isWorking)
+                    .accessibilityIdentifier("companion.location.use")
+                }
                 CompanionRecentPhotos(library: library, importing: importing, onChoose: { asset in
                     prepare { try await CompanionMediaPreparation.image(CompanionPhotoLibrary.original(asset)) }
                 }, onAllPhotos: { showPhotos = true })

@@ -389,7 +389,7 @@
 "notification.action.viewRequest" = "查看申请";
 
 /* US-026 — 出发提醒（时效） */
-"notification.departure.title" = "30 分钟后集合";
+"notification.departure.title" = "集合提醒";
 "notification.departure.body" = "即将出发 · 在 %@ 集合。";
 
 /* US-020 — 邀请好友直接加入招募中的路线（无需审批） */
@@ -4210,3 +4210,12 @@
 "acp.error.timeout" = "适配器启动超时。请检查登录状态和配置。";
 "acp.error.stop" = "适配器未确认停止请求，连接已关闭。";
 "acp.error.rpc" = "适配器无法完成请求（ACP %d）。请检查登录状态和模型配置。";
+
+"companion.tab.copilot" = "旅伴";
+"companion.reply.queued" = "等待回应";
+"companion.reply.unavailable" = "旅伴暂时没能回复";
+
+"notification.departure.scheduledBody" = "%1$@ 在 %2$@ 集合。";
+"companion.reminder.due" = "待办提醒";
+"companion.route.markOnMap" = "到达后可在地图上确认";
+"companion.route.nextStop" = "下一站";

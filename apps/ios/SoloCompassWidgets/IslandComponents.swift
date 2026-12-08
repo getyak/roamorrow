@@ -70,43 +70,6 @@ struct IslandAvatarStack: View {
     }
 }
 
-// MARK: - Stop progress (路线进度)
-
-/// The dotted progress rail under the route's next-stop block
-/// (`.exp-stops` — done dots gold, the current dot a haloed cream).
-struct IslandStopProgress: View {
-    let current: Int   // 1-based current stop
-    let total: Int
-
-    var body: some View {
-        HStack(spacing: 0) {
-            ForEach(0..<safeTotal, id: \.self) { i in
-                dot(for: i)
-                if i < safeTotal - 1 {
-                    Rectangle()
-                        .fill(i < current - 1 ? IP.sunGold : IP.cream(0.16))
-                        .frame(height: 2)
-                }
-            }
-        }
-        .frame(height: 11)
-    }
-
-    private var safeTotal: Int { Swift.max(total, 1) }
-
-    @ViewBuilder private func dot(for i: Int) -> some View {
-        let stop = i + 1
-        if stop < current {
-            Circle().fill(IP.sunGold).frame(width: 11, height: 11)
-        } else if stop == current {
-            Circle().fill(IP.sunGoldSoft).frame(width: 11, height: 11)
-                .overlay(Circle().stroke(IP.sunGold.opacity(0.25), lineWidth: 4))
-        } else {
-            Circle().fill(IP.cream(0.2)).frame(width: 11, height: 11)
-        }
-    }
-}
-
 // MARK: - Pill (status / count chip)
 
 /// The gold mono pill in expanded headers (`.exp-pill`).

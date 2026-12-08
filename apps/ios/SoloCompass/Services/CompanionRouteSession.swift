@@ -11,7 +11,9 @@ struct CompanionRouteProgress: Equatable, Sendable {
     var stopIndex: Int
     var totalStops: Int
     var etaText = ""
-    var contextID: String { "companion-route:" + routeID }
+    var contextID: String { Self.contextID(for: routeID) }
+
+    static func contextID(for routeID: String) -> String { "companion-route:" + routeID }
 }
 
 @MainActor
@@ -101,11 +103,16 @@ final class CompanionRouteSession {
     }
 
     @discardableResult
-    func arrived() async -> Bool {
+    func arrived(expectedContextID: String? = nil, expectedStopIndex: Int? = nil) async -> Bool {
         guard !isUpdating else { return false }
         isUpdating = true
         defer { isUpdating = false }
-        guard let current = store.loadActiveRoute(), current.stopIndex < current.route.experienceIds.count else { return false }
+        guard let current = store.loadActiveRoute(),
+              current.route.experienceIds.indices.contains(current.stopIndex) else { return false }
+        if let expectedContextID, CompanionRouteProgress.contextID(for: current.route.id.rawValue) != expectedContextID {
+            return false
+        }
+        if let expectedStopIndex, current.stopIndex != expectedStopIndex { return false }
         let id = current.route.experienceIds[current.stopIndex]
         var completed = current.completedIds
         completed.insert(id)

@@ -21,47 +21,88 @@ enum CompanionPrimaryTab: String, CaseIterable, Identifiable {
     }
 }
 
-/// Navigation stays separate from the composer and never owns conversation state.
+/// The destination dock shares the workspace's selection and mounted content.
 @MainActor
 struct CompanionNavigationBar: View {
     let selection: CompanionPrimaryTab
     let onSelect: (CompanionPrimaryTab) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Namespace private var selectionShape
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 3) {
             ForEach(CompanionPrimaryTab.allCases) { tab in
-                let selected = selection == tab
-                Button {
-                    guard !selected else { return }
-                    Haptics.selection()
-                    onSelect(tab)
-                } label: {
-                    Image(systemName: tab.symbol)
-                    .font(.system(size: 18, weight: selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? CompanionHomeStyle.ink : CompanionHomeStyle.secondaryInk)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: typeSize.isAccessibilitySize ? 44 : 38)
-                    .background(CompanionHomeStyle.accent.opacity(selected ? 0.14 : 0), in: Capsule())
-                    .frame(minWidth: 44, minHeight: typeSize.isAccessibilitySize ? 48 : 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(tab.title)
-                .accessibilityShowsLargeContentViewer { Label(tab.title, systemImage: tab.symbol) }
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                .accessibilityIdentifier("companion.surface.\(tab.rawValue)")
+                tabButton(tab)
             }
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 1)
-        .companionGlass(in: Capsule())
-        .overlay(Capsule().strokeBorder(CompanionHomeStyle.line, lineWidth: 0.5))
-        .frame(maxWidth: typeSize.isAccessibilitySize ? 260 : 226)
-        .padding(.horizontal, 12)
-        .padding(.top, 4).padding(.bottom, 4)
+        .padding(4)
+        .background { dockBackground }
+        .frame(maxWidth: 352)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: selection)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("companion.navigation")
+    }
+
+    private func tabButton(_ tab: CompanionPrimaryTab) -> some View {
+        let selected = selection == tab
+        let title = tab == .now ? companionText("companion.tab.copilot", "旅伴") : tab.title
+        return Button {
+            guard !selected else { return }
+            Haptics.selection()
+            onSelect(tab)
+        } label: {
+            VStack(spacing: 3) {
+                Image(systemName: selected ? selectedSymbol(tab) : tab.symbol)
+                    .font(.system(size: 18, weight: .medium))
+                    .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                if !typeSize.isAccessibilitySize {
+                    Text(title)
+                        .font(.caption2.weight(selected ? .semibold : .medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+            }
+            .foregroundStyle(selected ? CompanionHomeStyle.ink : CompanionHomeStyle.secondaryInk)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background {
+                if selected {
+                    Capsule().fill(CompanionHomeStyle.accent.opacity(0.16))
+                        .matchedGeometryEffect(id: "selection", in: selectionShape)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityShowsLargeContentViewer { Label(title, systemImage: tab.symbol) }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("companion.surface.\(tab.rawValue)")
+    }
+
+    @ViewBuilder private var dockBackground: some View {
+        if reduceTransparency {
+            Capsule().fill(CompanionHomeStyle.paper)
+                .overlay(Capsule().strokeBorder(CompanionHomeStyle.line))
+        } else if #available(iOS 26, *) {
+            Capsule().fill(.clear)
+                .glassEffect(.regular.tint(CompanionHomeStyle.paper.opacity(0.55)), in: .capsule)
+        } else {
+            Capsule().fill(.regularMaterial)
+        }
+    }
+
+    private func selectedSymbol(_ tab: CompanionPrimaryTab) -> String {
+        switch tab {
+        case .now: return "bubble.left.fill"
+        case .nearby: return "map.fill"
+        case .itinerary: return "calendar"
+        case .me: return "person.crop.circle.fill"
+        }
     }
 }
 

@@ -10,16 +10,35 @@ struct LockScreenLiveActivityView: View {
     let state: SoloCompassActivityState
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            leadingTile
-            VStack(alignment: .leading, spacing: 6) {
-                header
-                detail
+        if kind == .route {
+            HStack(alignment: .top, spacing: 12) {
+                if state.isCompanionWalk {
+                    RouteWalkingMascot(stop: state.mascotPose, size: 38, showsTile: true)
+                        .accessibilityHidden(true)
+                } else {
+                    IslandIconTile(systemName: "location.north.fill", fill: IP.routeTile, tint: IP.routeMint, size: 38)
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 7) {
+                    RouteActivityTitle(state: state)
+                    RouteActivityContext(state: state)
+                    RouteActivityProgress(state: state)
+                }
+                RouteActivityMetric(state: state, presentation: .lockScreen)
             }
-            Spacer(minLength: 0)
-            trailing
+            .padding(14)
+        } else {
+            HStack(alignment: .top, spacing: 12) {
+                leadingTile
+                VStack(alignment: .leading, spacing: 6) {
+                    header
+                    detail
+                }
+                Spacer(minLength: 0)
+                trailing
+            }
+            .padding(14)
         }
-        .padding(14)
     }
 
     // MARK: leading icon tile
@@ -29,7 +48,7 @@ struct LockScreenLiveActivityView: View {
         case .recording:
             IslandIconTile(systemName: "mic.fill", fill: IP.recTile, tint: IP.rec, size: 38)
         case .route:
-            IslandIconTile(systemName: "location.north.circle.fill", size: 38)
+            EmptyView()
         case .countdown:
             IslandIconTile(systemName: "person.2.fill", size: 38)
         case .compile:
@@ -75,23 +94,7 @@ struct LockScreenLiveActivityView: View {
     @ViewBuilder private var detail: some View {
         switch kind {
         case .route:
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    Text("下一站")
-                        .font(.islandMono(9.5, .medium)).textCase(.uppercase)
-                        .foregroundStyle(IP.sunGold)
-                    Text(state.nextStopName)
-                        .font(.islandDisplay(13, .semibold))
-                        .foregroundStyle(IP.cream)
-                        .lineLimit(1)
-                }
-                Text(state.nextStopMeta)
-                    .font(.islandMono(11))
-                    .foregroundStyle(IP.cream(0.5))
-                    .lineLimit(1)
-                IslandStopProgress(current: state.currentStopIndex, total: state.totalStops)
-                    .frame(maxWidth: 160)
-            }
+            EmptyView()
         case .countdown:
             VStack(alignment: .leading, spacing: 6) {
                 Label(state.meetPointName, systemImage: "mappin.and.ellipse")
@@ -151,16 +154,7 @@ struct LockScreenLiveActivityView: View {
     @ViewBuilder private var trailing: some View {
         switch kind {
         case .route:
-            if !state.etaText.isEmpty {
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(state.etaText)
-                    .font(.islandMono(20, .medium))
-                    .foregroundStyle(IP.sunGoldSoft)
-                Text("ETA")
-                    .font(.islandMono(9)).textCase(.uppercase)
-                    .foregroundStyle(IP.cream(0.5))
-            }
-            }
+            EmptyView()
         case .countdown:
             CountdownText(date: state.departureDate, font: .islandMono(22, .medium))
                 .foregroundStyle(IP.sunGoldSoft)

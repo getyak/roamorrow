@@ -102,10 +102,10 @@ struct CompanionMessageActionsView<Content: View>: View {
     }
 
     private var surface: some View {
-        let shape = RoundedRectangle(cornerRadius: desktop ? 16 : 21, style: .continuous)
+        let shape = CompanionHomeStyle.messageShape(outgoing: isOutgoing, desktop: desktop)
         return content()
-            .padding(.horizontal, 14).padding(.vertical, desktop ? 8 : 11)
-            .frame(minHeight: desktop ? 36 : 44)
+            .padding(.horizontal, 13).padding(.vertical, desktop ? 8 : 9)
+            .frame(minHeight: desktop ? 36 : 40)
             .background(isOutgoing ? CompanionHomeStyle.outgoing : CompanionHomeStyle.incoming, in: shape)
             .contentShape(.contextMenuPreview, shape)
             .overlayPreferenceValue(CompanionMessageControlBounds.self) { anchors in
@@ -164,11 +164,11 @@ struct CompanionMessageActionsView<Content: View>: View {
             }
             if !text.isEmpty { Text(text).font(.body).lineSpacing(4).fixedSize(horizontal: false, vertical: true) }
         }
-        .padding(.horizontal, 14).padding(.vertical, 11)
+        .padding(.horizontal, 13).padding(.vertical, 9)
         .frame(maxWidth: 320, alignment: .leading)
         .foregroundStyle(CompanionHomeStyle.ink)
         .background(isOutgoing ? CompanionHomeStyle.outgoing : CompanionHomeStyle.incoming,
-                    in: RoundedRectangle(cornerRadius: 21, style: .continuous))
+                    in: CompanionHomeStyle.messageShape(outgoing: isOutgoing, desktop: desktop))
         .accessibilityIdentifier("companion.preview.\(identity)")
     }
 

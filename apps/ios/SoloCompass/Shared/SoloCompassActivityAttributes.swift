@@ -59,6 +59,7 @@ extension SoloCompassActivityAttributes: ActivityAttributes {}
 public struct SoloCompassActivityState: Codable, Hashable, Sendable {
     /// Optional for older activities. Identifies the durable task owning this projection.
     public var contextID: String? = nil
+    public var routeWalkingStarted: Bool? = nil
 
     // MARK: route — 路线进行中
 
