@@ -109,3 +109,25 @@ Confirm the Apple authorization revocation and account deletion flow before a
 production release. The current Apple identity-token validation can run using
 Apple's public keys. A real Apple token exchange and automated revocation
 require the app's Apple sign-in configuration and signing credential.
+
+## Account library synchronization
+
+First-party clients can synchronize favorites, completions, and itineraries
+through `/v1/library/sync` after sign-in. The server derives the owner from
+the account session. A write carries a stable `mutation_id`, `kind`,
+`modified_at`, and typed `record`. A remove-favorite mutation sends an
+explicit JSON `null` for `favorited_at`. A deleted itinerary retains its
+identifier as a tombstone.
+
+Persist mutation IDs and timestamps in the device's outbox before sending
+and reuse them on retry. Acknowledgements contain the canonical version,
+including when a concurrent or previously downloaded change supersedes the
+local edit. Apply that version before removing the outbox item. Keep the pull
+cursor separately and advance it only after applying the pull response.
+
+Before enabling the transport in either app, keep an account-scoped cursor
+and do not assign unowned device records to whichever account happens to
+sign in. Read existing outbox owners when importing known records. Include
+the library tables in first-party account deletion verification. Test two
+simultaneous devices through a lost acknowledgement, account switch,
+favorite removal, and a resumed itinerary edit.
