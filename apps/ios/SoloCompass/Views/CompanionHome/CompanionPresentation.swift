@@ -10,9 +10,6 @@ enum CompanionHomePresentation: Identifiable {
     case cities(MapViewModel, onSelect: () -> Void)
     case dailyBrief(DailyBriefPresentation)
     case calendarCoordination(CalendarCoordinationPresentation)
-    #if targetEnvironment(macCatalyst)
-    case localAgents
-    #endif
 
     var id: String {
         switch self {
@@ -28,9 +25,6 @@ enum CompanionHomePresentation: Identifiable {
         case .cities: return "cities"
         case .dailyBrief(let presentation): return "dailyBrief-\(presentation.id)"
         case .calendarCoordination(let presentation): return presentation.id
-        #if targetEnvironment(macCatalyst)
-        case .localAgents: return "localAgents"
-        #endif
         }
     }
 
