@@ -2873,6 +2873,7 @@
 
 "companion.commitments.kept" = "还记着的事";
 "companion.commitments.active" = "这几天的待办";
+"companion.reminder.due" = "待办提醒";
 "companion.commitments.empty" = "还没有记下待办。对话会先问清楚，再把需要做的事留在这里。";
 "companion.commitments.complete" = "标记完成";
 "companion.commitments.discuss" = "接着说这件事";

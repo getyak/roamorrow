@@ -45,10 +45,17 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let userInfo = response.notification.request.content.userInfo
+        let request = response.notification.request
+        let userInfo = request.content.userInfo
+        let identifier = request.identifier
+        let isCalendarTrigger = request.trigger is UNCalendarNotificationTrigger
         let actionId = response.actionIdentifier
         Task { @MainActor in
-            NotificationService.shared.handleActionResponse(actionIdentifier: actionId, userInfo: userInfo)
+            let notifications = NotificationService.shared
+            if !notifications.routeCompanionReminderTap(action: actionId, identifier: identifier,
+                isCalendarTrigger: isCalendarTrigger, identityGeneration: EmailAccountService.shared.identityGeneration) {
+                notifications.handleActionResponse(actionIdentifier: actionId, userInfo: userInfo)
+            }
             completionHandler()
         }
     }

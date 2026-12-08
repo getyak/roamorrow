@@ -2862,6 +2862,7 @@
 
 "companion.commitments.kept" = "Things kept in mind";
 "companion.commitments.active" = "Things to do these days";
+"companion.reminder.due" = "Task reminder";
 "companion.commitments.empty" = "No tasks saved yet. Talk it through, then keep the things to do here.";
 "companion.commitments.complete" = "Mark complete";
 "companion.commitments.discuss" = "Talk about this";
