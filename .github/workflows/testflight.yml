@@ -161,7 +161,7 @@ jobs:
 
       # ── 4. Setup Ruby (for Fastlane) ─────────────────────────────────────
       - name: Setup Ruby
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+        uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0
         with:
           ruby-version: "3.1"
           bundler-cache: true
@@ -338,7 +338,7 @@ jobs:
       # ── 11. Create GitHub Release ────────────────────────────────────────
       - name: Create GitHub Release
         if: success()
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: ${{ steps.version.outputs.release_tag }}
           name: Roamorrow ${{ steps.version.outputs.release_tag }}
