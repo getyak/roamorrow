@@ -13,7 +13,7 @@ enum FootprintJourneyOcean {
     private static let columns = 1_440
     private static let cellsPerDegree = 4.0
     private static let latitudeLimit = 75.0
-    private static let resourceSHA256 = "06104050ac6a86b76cb0d7b37c40e964d47ec6ef88c98050a0f31ec6afee1a3d"
+    private static let resourceSHA256 = "f8bc9db735c5de9ee3bba7c637034ab4b431a5dfed46744a56e643f6570c3304"
 
     private static let openOcean: [[Range<Int>]]? = {
         let name = "footprint_open_ocean"
