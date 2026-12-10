@@ -6,7 +6,7 @@ RUN npm ci --ignore-scripts --include=optional --omit=dev --no-audit --no-fund \
     && node -e "require('node-addon-require-builtin').getBindingInfo()" \
     && npm cache clean --force
 
-COPY main.mjs server.mjs dsh-selector.mjs ./
+COPY main.mjs server.mjs dsh-selector.mjs openai-selector.mjs ./
 ENV NODE_ENV=production
 ENV ROAMORROW_BRIEF_WORKER_HOST=0.0.0.0
 USER node
