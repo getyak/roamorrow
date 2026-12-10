@@ -13,7 +13,9 @@ ALLOWED |= {'HARNESS_FIRST_PARTY_AUTH', 'HARNESS_APPLE_CLIENT_ID', 'HARNESS_AUTH
 BRIEF_APNS = {'HARNESS_DAILY_BRIEF_APNS_TEAM', 'HARNESS_DAILY_BRIEF_APNS_KEY_ID',
               'HARNESS_DAILY_BRIEF_APNS_TOPIC', 'HARNESS_DAILY_BRIEF_APNS_KEY_BASE64'}
 BRIEF_WORKER = {'HARNESS_DAILY_BRIEF_WORKER_URL', 'HARNESS_DAILY_BRIEF_WORKER_TOKEN'}
-ALLOWED |= BRIEF_APNS | BRIEF_WORKER | {'HARNESS_DAILY_BRIEF_ENABLED', 'HARNESS_DAILY_BRIEF_OVERPASS_URL'}
+BRIEF_OVERPASS = {'HARNESS_DAILY_BRIEF_OVERPASS_URL', 'HARNESS_DAILY_BRIEF_OVERPASS_FALLBACK_URL',
+                  'HARNESS_DAILY_BRIEF_OVERPASS_FALLBACK_DESTINATIONS'}
+ALLOWED |= BRIEF_APNS | BRIEF_WORKER | BRIEF_OVERPASS | {'HARNESS_DAILY_BRIEF_ENABLED'}
 
 
 def validate_daily_brief(values):
@@ -24,8 +26,14 @@ def validate_daily_brief(values):
         configured = {key for key in group if values.get(key)}
         if configured and configured != group:
             raise ValueError('incomplete daily brief provider configuration')
-    overpass = values.get('HARNESS_DAILY_BRIEF_OVERPASS_URL')
-    if overpass:
+    primary = values.get('HARNESS_DAILY_BRIEF_OVERPASS_URL')
+    fallback = values.get('HARNESS_DAILY_BRIEF_OVERPASS_FALLBACK_URL')
+    fallback_destinations = values.get('HARNESS_DAILY_BRIEF_OVERPASS_FALLBACK_DESTINATIONS')
+    if bool(fallback) != bool(fallback_destinations) or (fallback and (not primary or fallback == primary)):
+        raise ValueError('daily brief needs a distinct fallback and its covered destinations')
+    if fallback_destinations and any(not (0 < len(city.strip()) <= 100) for city in fallback_destinations.split(',')):
+        raise ValueError('daily brief fallback destinations must be a comma-separated list of cities')
+    for overpass in filter(None, (primary, fallback)):
         endpoint = urllib.parse.urlsplit(overpass)
         if endpoint.scheme != 'https' or not endpoint.hostname or endpoint.username or endpoint.password or endpoint.query or endpoint.fragment or not endpoint.path.endswith('/interpreter'):
             raise ValueError('daily brief requires an HTTPS Overpass interpreter')

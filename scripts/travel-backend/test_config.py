@@ -49,11 +49,19 @@ class RuntimeConfigTests(unittest.TestCase):
             "HARNESS_DAILY_BRIEF_WORKER_TOKEN=" + "A" * 48 + "\n"
         )
         self.assertEqual(self.load(self.good + brief)['HARNESS_DAILY_BRIEF_ENABLED'], 'true')
+        regional = 'HARNESS_DAILY_BRIEF_OVERPASS_FALLBACK_URL=https://regional.example.test/api/interpreter\n'
+        cities = 'HARNESS_DAILY_BRIEF_OVERPASS_FALLBACK_DESTINATIONS=Thun,Lausanne\n'
+        self.assertEqual(self.load(self.good + brief + regional + cities)[
+            'HARNESS_DAILY_BRIEF_OVERPASS_FALLBACK_DESTINATIONS'], 'Thun,Lausanne')
         for value in (
             brief.replace('true', 'yes'),
             brief.replace('agent-worker', 'unknown-service'),
             brief.replace('https://geography', 'http://geography'),
             brief[:brief.index("HARNESS_DAILY_BRIEF_WORKER_TOKEN")],
+            brief + regional,
+            brief + cities,
+            brief + regional.replace('regional.example', 'geography.example') + cities,
+            brief + regional + cities.replace('Thun,Lausanne', 'Thun,'),
         ):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 self.load(self.good + value)
