@@ -34,8 +34,9 @@ The organization controls how charges are paid after promotional credits run out
 
 [Agents API](https://developers.openai.com/api/docs/guides/agents-api/overview)
 
-`npm test` checks the HTTP contract and the SDK launch policy with fixtures. `npm run test:runtime`
-boots the pinned SDK and runtime against a synthetic Messages API stream.
+`npm test` checks the HTTP contract and launch policy without installing dependencies.
+`npm run test:runtime` exercises the installed DeepSeek runtime and OpenAI SDK against
+synthetic provider streams.
 
 `npm run test:x03` starts a fresh pinned DSH subprocess for each paired nearby, morning café brief,
 and constrained search fixture. Its only model-visible tool is the local MCP projection of

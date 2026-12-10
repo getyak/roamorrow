@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node main.mjs",
     "test": "node --test brief.test.mjs dsh-selector.test.mjs",
-    "test:runtime": "node --test sdk-runtime.test.mjs",
+    "test:runtime": "node --test sdk-runtime.test.mjs openai-selector.test.mjs",
     "test:x03": "node --test x03-runtime.test.mjs"
   },
   "dependencies": {

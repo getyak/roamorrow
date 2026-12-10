@@ -2,6 +2,8 @@
 
 Effective / 生效日期: 2026-10-16
 
+Provider disclosure updated / 服务商说明更新: 2026-12-10
+
 Operator / 运营者: Xinwei Xiong (cubxxw), maintainer of Roamorrow / Getyak · Roamorrow / Getyak 项目维护者
 
 Private privacy and deletion requests / 隐私及删除请求邮箱: privacy@roamorrow.com
@@ -33,6 +35,8 @@ We use this information to deliver the requested features, maintain and secure t
 ### 2. Service providers and other recipients
 
 Depending on your selected feature and configuration, recipients include Apple (maps, speech, sign-in and purchases), Mapbox (web maps), OpenStreetMap/Overpass (exploration), OpenWeather (weather requests), AutoNavi/Amap and Foursquare (available place lookup integrations), CARTO (web raster map tiles), Wikimedia/Wikidata (requested imagery or reference data), Tavily (requested web searches), Supabase (authentication, storage, sync and conversations), DeepSeek/OpenAI or your selected custom AI service, Sentry (diagnostics), PostHog (web analytics), and Telegram for bot interactions. The bot uses OpenAI for voice transcription. A Pro proxy may route the requested AI processing through the configured provider.
+
+When Daily Brief café suggestions are enabled, the service sends your selected public destination to Private.coffee’s Overpass service. OpenAI receives the candidate café names and street addresses from OpenStreetMap. [Private.coffee privacy policy](https://overpass.private.coffee/index.html#privacy-policy)
 
 These services process the data sent to them under their applicable terms and privacy policies, and may process data outside your country. The recipient and configuration matter: this policy does not promise that every provider has the same storage location, retention or model-training settings. Review a provider before selecting a custom endpoint. API credentials you supply are used to authenticate requests to that provider; do not share them in messages or screenshots.
 
@@ -91,6 +95,8 @@ We will date policy revisions and make material changes available with an approp
 ### 2. 服务商及其他接收者
 
 根据所用功能与配置，接收者包括 Apple（地图、语音、登录和购买）、Mapbox（网页地图）、OpenStreetMap/Overpass（探索）、OpenWeather（天气请求）、高德 AutoNavi/Amap 与 Foursquare（可用的地点查询集成）、CARTO（网页栅格地图瓦片）、Wikimedia/Wikidata（所请求的图片或参考数据）、Tavily（所请求的网页搜索）、Supabase（认证、存储、同步和对话）、DeepSeek/OpenAI 或你选择的自定义 AI 服务、Sentry（诊断）、PostHog（网页分析），以及机器人使用的 Telegram。机器人语音转录使用 OpenAI；Pro 代理可将请求交给配置的 AI 服务商。
+
+启用每日简报的咖啡馆推荐后，服务会把你选择的公开目的地发送给 Private.coffee 的 Overpass 服务。OpenAI 会收到来自 OpenStreetMap 的候选咖啡馆名称及街道地址。 [Private.coffee 隐私政策](https://overpass.private.coffee/index.html#privacy-policy)
 
 这些服务按各自适用的条款与隐私政策处理收到的数据，处理地点可能位于你所在国家之外。具体服务商及配置会影响存储位置、保留期限与模型训练设置，我们不承诺各服务完全相同。使用自定义端点前应核对其服务规则。你提供的 API 凭据用于向相应服务认证请求，请勿通过消息或截图分享凭据。
 
