@@ -9,12 +9,13 @@
   "scripts": {
     "start": "node main.mjs",
     "test": "node --test brief.test.mjs dsh-selector.test.mjs",
-    "test:runtime": "node --test sdk-runtime.test.mjs",
+    "test:runtime": "node --test sdk-runtime.test.mjs openai-selector.test.mjs",
     "test:x03": "node --test x03-runtime.test.mjs"
   },
   "dependencies": {
     "@deepseek-ai/dsh": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-sdk-client": "0.2.2-rc.5"
+    "@deepseek-ai/dsh-sdk-client": "0.2.2-rc.5",
+    "openai": "7.59.0"
   },
   "overrides": {
     "undici": "8.12.2",

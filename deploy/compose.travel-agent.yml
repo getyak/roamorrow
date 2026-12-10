@@ -1,8 +1,10 @@
 # Optional overlay used with compose.travel.yml. The worker stays internal.
 services:
   agent-worker:
+    image: "roamorrow-agent-worker:${TRAVEL_AGENT_WORKER_REVISION:-local}"
     build:
-      context: ../apps/agent-worker
+      context: "${TRAVEL_AGENT_WORKER_SOURCE:-../apps/agent-worker}"
+      target: "${TRAVEL_AGENT_WORKER_TARGET:-deepseek}"
     env_file:
       - "${TRAVEL_AGENT_WORKER_ENV:?Set the path to the private Agent Worker environment}"
     restart: unless-stopped
