@@ -18,6 +18,8 @@ Set `TRAVEL_AGENT_WORKER_REVISION` to the reviewed worker commit when building
 or starting a release image. When deploying the worker independently of the
 API's revision, set `TRAVEL_AGENT_WORKER_SOURCE` to the absolute path to the
 reviewed checkout's `apps/agent-worker` directory.
+Set `TRAVEL_AGENT_WORKER_TARGET=openai` to build an image containing only the
+OpenAI provider's SDK.
 
 The API calculates wall-clock times using IANA rules and stores UTC due instants. A day is keyed by the schedule and its local civil date. When the service restarts, a due item may resume inside the two-hour window. An expired item is recorded without sending a late report. Editing or pausing a schedule fences old executions. Report creation and delivery intent commit together. A delivery whose result is uncertain remains unknown and is not blindly retried.
 
