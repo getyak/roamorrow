@@ -49,6 +49,7 @@ export function createOpenAISelector({ apiKey, fetch }) {
       );
       const result = await stream.finalResult();
       sessionId = result.session_id;
+      console.info(JSON.stringify({ event: "daily_brief_openai_completed", model: "gpt-6-luna" }));
       return result.output_text;
     } catch (error) {
       sessionId = error?.session_id;

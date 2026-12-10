@@ -251,6 +251,45 @@ func TestDailyBriefOverpassB03ReturnsAttributedPlacesFromOneBoundary(t *testing.
 	}
 }
 
+func TestDailyBriefOverpassFallbackOnlyUsesCoveredCitiesDuringAnOutage(t *testing.T) {
+	var primaryResponse atomic.Value
+	primary := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(primaryResponse.Load().(string)))
+	}))
+	defer primary.Close()
+	var fallbackCalls atomic.Uint32
+	fallback := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fallbackCalls.Add(1)
+		if !strings.Contains(r.FormValue("data"), `["name"="Thun"]`) {
+			t.Error("fallback did not query the configured public city")
+		}
+		_, _ = w.Write([]byte(`{"elements":[{"type":"area","id":36000123},{"type":"node","id":27,"tags":{"amenity":"cafe","name":"Fallback Café"}}]}`))
+	}))
+	defer fallback.Close()
+	provider := newDailyBriefCafeSource(primary.URL, fallback.URL, "Thun").(*dailyBriefCafeFallback)
+	provider.primary.(*dailyBriefOverpass).client = primary.Client()
+	provider.fallback.(*dailyBriefOverpass).client = fallback.Client()
+
+	ctx := context.Background()
+	primaryResponse.Store(`<html>Overpass runtime error</html>`)
+	cafes, err := provider.FindDailyBriefCafes(ctx, "thun")
+	if err != nil || len(cafes) != 1 || cafes[0].ID != "osm:node:27" {
+		t.Fatalf("expected attributed regional result: %+v (%v)", cafes, err)
+	}
+	if _, err := provider.FindDailyBriefCafes(ctx, "Kyoto"); !errors.Is(err, errDailyBriefOverpass) {
+		t.Fatalf("expected original error outside regional coverage: %v", err)
+	}
+	primaryResponse.Store(`{"elements":[{"type":"area","id":36000123},{"type":"area","id":36000456}]}`)
+	if _, err := provider.FindDailyBriefCafes(ctx, "Thun"); !errors.Is(err, errDailyBriefAreaAmbiguous) {
+		t.Fatalf("expected primary ambiguity to stay authoritative: %v", err)
+	}
+	primaryResponse.Store(`{"elements":[{"type":"area","id":36000123},{"type":"node","id":31,"tags":{"amenity":"cafe","name":"Primary Café"}}]}`)
+	cafes, err = provider.FindDailyBriefCafes(ctx, "Thun")
+	if err != nil || len(cafes) != 1 || cafes[0].ID != "osm:node:31" || fallbackCalls.Load() != 1 {
+		t.Fatalf("healthy source should stay primary: %+v (%v), regional calls: %d", cafes, err, fallbackCalls.Load())
+	}
+}
+
 func TestDailyBriefB03OverpassCandidatesReachConfiguredWorker(t *testing.T) {
 	overpass := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"elements":[

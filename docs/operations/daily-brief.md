@@ -21,6 +21,13 @@ reviewed checkout's `apps/agent-worker` directory.
 Set `TRAVEL_AGENT_WORKER_TARGET=openai` to build an image containing only the
 OpenAI provider's SDK.
 
+If the primary Overpass interpreter is unavailable, configure
+`HARNESS_DAILY_BRIEF_OVERPASS_FALLBACK_URL` and
+`HARNESS_DAILY_BRIEF_OVERPASS_FALLBACK_DESTINATIONS` together. The comma-separated
+list must contain public city names within the regional interpreter's coverage.
+The fallback only runs after a primary lookup failure and only for listed
+destinations. An ambiguous result from the primary remains authoritative.
+
 The API calculates wall-clock times using IANA rules and stores UTC due instants. A day is keyed by the schedule and its local civil date. When the service restarts, a due item may resume inside the two-hour window. An expired item is recorded without sending a late report. Editing or pausing a schedule fences old executions. Report creation and delivery intent commit together. A delivery whose result is uncertain remains unknown and is not blindly retried.
 
 Footprint deletion revokes that portion of saved schedules, invalidates in-flight snapshots and removes dependent reports. Account deletion cancels the account's schedules and removes its brief data and push bindings. Push alerts use a generic message and a report id, which the app looks up again with the active account after a tap.

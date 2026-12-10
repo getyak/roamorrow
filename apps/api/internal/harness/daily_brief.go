@@ -50,7 +50,9 @@ func (s *Server) initDailyBrief() {
 	if !s.cfg.DailyBriefEnabled || s.domainDB == nil {
 		return
 	}
-	s.dailyBriefCafes = newDailyBriefCafeProvider(s.cfg.DailyBriefOverpassURL)
+	s.dailyBriefCafes = newDailyBriefCafeSource(
+		s.cfg.DailyBriefOverpassURL, s.cfg.DailyBriefOverpassFallbackURL, s.cfg.DailyBriefOverpassFallbackDestinations,
+	)
 	s.dailyBriefRanker = newDailyBriefWorker(s.cfg.DailyBriefWorkerURL, s.cfg.DailyBriefWorkerToken)
 	service := &dailyBriefService{
 		store: dailybrief.Store{DB: s.domainDB},

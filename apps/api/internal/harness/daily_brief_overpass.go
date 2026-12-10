@@ -31,6 +31,42 @@ type dailyBriefOverpass struct {
 	client   *http.Client
 }
 
+type dailyBriefCafeFallback struct {
+	primary      dailyBriefCafeProvider
+	fallback     dailyBriefCafeProvider
+	destinations map[string]string
+}
+
+func newDailyBriefCafeSource(primaryURL, fallbackURL, fallbackDestinations string) dailyBriefCafeProvider {
+	primary := newDailyBriefCafeProvider(primaryURL)
+	fallback := newDailyBriefCafeProvider(fallbackURL)
+	if primary == nil || fallback == nil || primaryURL == fallbackURL {
+		return primary
+	}
+	destinations := make(map[string]string)
+	for _, city := range strings.Split(fallbackDestinations, ",") {
+		city = strings.TrimSpace(city)
+		if !validDailyBriefPublicDestination(city) {
+			return primary
+		}
+		destinations[strings.ToLower(city)] = city
+	}
+	return &dailyBriefCafeFallback{primary: primary, fallback: fallback, destinations: destinations}
+}
+
+func (p *dailyBriefCafeFallback) FindDailyBriefCafes(ctx context.Context, destination string) ([]dailyBriefCafe, error) {
+	cafes, err := p.primary.FindDailyBriefCafes(ctx, destination)
+	city, covered := p.destinations[strings.ToLower(destination)]
+	if !covered || !errors.Is(err, errDailyBriefOverpass) || ctx.Err() != nil {
+		return cafes, err
+	}
+	regional, fallbackErr := p.fallback.FindDailyBriefCafes(ctx, city)
+	if fallbackErr == nil && len(regional) > 0 {
+		return regional, nil
+	}
+	return cafes, err
+}
+
 // This address comes from deployment configuration. The product does not send
 // any daily-brief workload to a public Overpass instance by default.
 func newDailyBriefCafeProvider(endpoint string) dailyBriefCafeProvider {
@@ -68,7 +104,7 @@ out tags qt 8;`
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "Roamorrow-DailyBrief/1.0")
+	req.Header.Set("User-Agent", "Roamorrow-DailyBrief/1.0 (https://roamorrow.com)")
 	res, err := p.client.Do(req)
 	if err != nil {
 		return nil, errDailyBriefOverpass
