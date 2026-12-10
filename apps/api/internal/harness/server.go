@@ -26,6 +26,7 @@ type Server struct {
 	webSearchClient       *http.Client
 	google                GoogleReader
 	deepseek              DeepSeekClient
+	modelRelay            *agentModelRelay
 	itineraryProvider     itineraryImportProvider
 	crypto                *Cipher
 	limiter               *Limiter
@@ -71,6 +72,12 @@ func NewServer(cfg Config, store Store, domainDB *sql.DB) *Server {
 		s.deepseek = d
 		s.itineraryProvider = d
 	}
+	if cfg.ModelProvider == "openai_agents" {
+		s.modelRelay = newAgentModelRelay(cfg.DailyBriefWorkerURL, cfg.DailyBriefWorkerToken)
+		if s.modelRelay != nil {
+			s.deepseek = s.modelRelay
+		}
+	}
 	if len(cfg.TokenKey) == 32 {
 		if c, err := NewCipher(cfg.TokenKey); err == nil {
 			s.crypto = c
@@ -104,8 +111,10 @@ func (s *Server) Register(r *gin.Engine) {
 	auth.GET("/context", s.handleContext)
 	auth.POST("/tools/call", s.handleToolsCall)
 	auth.POST("/chat", s.handleChat)
-	if s.accountAuth != nil {
+	if s.accountAuth != nil || s.modelRelay != nil {
 		auth.POST("/model/completions", s.handleClientModel)
+	}
+	if s.accountAuth != nil {
 		auth.POST("/web-search", s.handleWebSearch)
 	}
 

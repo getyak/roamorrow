@@ -20,6 +20,8 @@ HARNESS_DAILY_BRIEF_ENABLED=false
 # Optional private Daily Brief worker origin and peer token. Both are required together.
 # HARNESS_DAILY_BRIEF_WORKER_URL=http://agent-worker:4368
 # HARNESS_DAILY_BRIEF_WORKER_TOKEN=
+# Route authenticated client model calls through the private OpenAI Agents worker.
+# HARNESS_MODEL_PROVIDER=openai_agents
 # Optional APNs alert sender. Requires a signed app with the APNs entitlement.
 # HARNESS_DAILY_BRIEF_APNS_TEAM=
 # HARNESS_DAILY_BRIEF_APNS_KEY_ID=

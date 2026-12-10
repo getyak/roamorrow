@@ -3,15 +3,16 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { createDshSelector } from "./dsh-selector.mjs";
 import { createOpenAISelector } from "./openai-selector.mjs";
+import { createOpenAIModel } from "./openai-model.mjs";
 import { createBriefServer } from "./server.mjs";
 
 const host = process.env.ROAMORROW_BRIEF_WORKER_HOST ?? "127.0.0.1";
 const port = Number(process.env.ROAMORROW_BRIEF_WORKER_PORT ?? "4368");
+const provider = process.env.ROAMORROW_BRIEF_PROVIDER ?? "deepseek";
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   throw new Error("Invalid worker port");
 }
 async function createSelector() {
-  const provider = process.env.ROAMORROW_BRIEF_PROVIDER ?? "deepseek";
   if (provider === "openai") {
     return createOpenAISelector({ apiKey: process.env.OPENAI_API_KEY });
   }
@@ -36,5 +37,6 @@ async function createSelector() {
 const server = createBriefServer({
   token: process.env.ROAMORROW_BRIEF_PEER_TOKEN,
   select: await createSelector(),
+  complete: provider === "openai" ? createOpenAIModel({ apiKey: process.env.OPENAI_API_KEY }) : undefined,
 });
 server.listen(port, host);

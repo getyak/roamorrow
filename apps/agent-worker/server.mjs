@@ -2,7 +2,11 @@ import { timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 
 const briefingPath = "/v1/brief-suggestions";
+const modelPath = "/v1/model/completions";
 const limit = 32 * 1024;
+// Only the private peer can submit batches of authenticated itinerary text.
+// Device chat is independently bounded to 192 KiB by the public API.
+const modelLimit = 6 * 1024 * 1024;
 
 class RequestError extends Error {
   constructor(status, code) {
@@ -114,18 +118,18 @@ function selectedCafe(raw, ids) {
   return ids[pick - 1];
 }
 
-async function readBody(request) {
+async function readBody(request, maximum = limit) {
   if (!/^application\/json(?:\s*;|$)/iu.test(request.headers["content-type"] ?? "")) {
     throw new RequestError(415, "unsupported_content_type");
   }
-  if (Number(request.headers["content-length"]) > limit) {
+  if (Number(request.headers["content-length"]) > maximum) {
     throw new RequestError(413, "brief_too_large");
   }
   const chunks = [];
   let size = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
-    if (size > limit) throw new RequestError(413, "brief_too_large");
+    if (size > maximum) throw new RequestError(413, "brief_too_large");
     chunks.push(chunk);
   }
   try {
@@ -144,16 +148,18 @@ function json(response, status, value) {
   response.end(JSON.stringify(value));
 }
 
-export function createBriefServer({ token, select, timeoutMs = 25_000 }) {
+export function createBriefServer({ token, select, complete, timeoutMs = 25_000 }) {
   if (typeof token !== "string" || token.length < 32 || /\s/u.test(token)) {
     throw new Error("Worker requires a private peer bearer token");
   }
   const expected = Buffer.from("Bearer " + token);
-  let active = 0;
+  let activeBriefs = 0;
+  let activeModelTurns = 0;
   return createServer(
     { requestTimeout: 10_000, headersTimeout: 5_000, connectionsCheckingInterval: 500 },
     async (request, response) => {
-      if (request.url !== briefingPath) return json(response, 404, { error: "not_found" });
+      const isModel = request.url === modelPath && typeof complete === "function";
+      if (request.url !== briefingPath && !isModel) return json(response, 404, { error: "not_found" });
       const presented = Buffer.from(request.headers.authorization ?? "");
       if (presented.length !== expected.length || !timingSafeEqual(presented, expected)) {
         return json(response, 401, { error: "unauthorized" });
@@ -162,12 +168,22 @@ export function createBriefServer({ token, select, timeoutMs = 25_000 }) {
         response.setHeader("Allow", "POST");
         return json(response, 405, { error: "method_not_allowed" });
       }
-      if (active >= 2) return json(response, 503, { error: "worker_busy" });
-      active += 1;
+      if (isModel ? activeModelTurns >= 4 : activeBriefs >= 2) {
+        return json(response, 503, { error: "worker_busy" });
+      }
+      if (isModel) activeModelTurns++;
+      else activeBriefs++;
       const disconnect = new AbortController();
-      const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), disconnect.signal]);
+      const signal = AbortSignal.any([AbortSignal.timeout(isModel ? 45_000 : timeoutMs), disconnect.signal]);
       response.once("close", () => disconnect.abort());
       try {
+        if (isModel) {
+          const input = await readBody(request, modelLimit);
+          signal.throwIfAborted();
+          const output = await complete(input, signal);
+          signal.throwIfAborted();
+          return json(response, 200, output);
+        }
         const { ids, modelInput } = parseBrief(await readBody(request));
         signal.throwIfAborted();
         const raw = await select(modelInput, signal);
@@ -181,7 +197,8 @@ export function createBriefServer({ token, select, timeoutMs = 25_000 }) {
         }
         return json(response, 502, { error: "model_unavailable" });
       } finally {
-        active -= 1;
+        if (isModel) activeModelTurns--;
+        else activeBriefs--;
       }
     },
   );

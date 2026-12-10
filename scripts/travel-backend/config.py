@@ -15,10 +15,15 @@ BRIEF_APNS = {'HARNESS_DAILY_BRIEF_APNS_TEAM', 'HARNESS_DAILY_BRIEF_APNS_KEY_ID'
 BRIEF_WORKER = {'HARNESS_DAILY_BRIEF_WORKER_URL', 'HARNESS_DAILY_BRIEF_WORKER_TOKEN'}
 BRIEF_OVERPASS = {'HARNESS_DAILY_BRIEF_OVERPASS_URL', 'HARNESS_DAILY_BRIEF_OVERPASS_FALLBACK_URL',
                   'HARNESS_DAILY_BRIEF_OVERPASS_FALLBACK_DESTINATIONS'}
-ALLOWED |= BRIEF_APNS | BRIEF_WORKER | BRIEF_OVERPASS | {'HARNESS_DAILY_BRIEF_ENABLED'}
+ALLOWED |= BRIEF_APNS | BRIEF_WORKER | BRIEF_OVERPASS | {'HARNESS_DAILY_BRIEF_ENABLED', 'HARNESS_MODEL_PROVIDER'}
 
 
 def validate_daily_brief(values):
+    model_provider = values.get('HARNESS_MODEL_PROVIDER', '')
+    if model_provider not in {'', 'deepseek', 'openai_agents'}:
+        raise ValueError('unsupported model provider')
+    if model_provider == 'openai_agents' and not all(values.get(key) for key in BRIEF_WORKER):
+        raise ValueError('the OpenAI model relay needs the private agent worker')
     enabled = values.get('HARNESS_DAILY_BRIEF_ENABLED', 'false')
     if enabled not in {'true', 'false'}:
         raise ValueError('daily brief enable flag must be true or false')

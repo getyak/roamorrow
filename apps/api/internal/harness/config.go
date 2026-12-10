@@ -71,6 +71,7 @@ type Config struct {
 	DailyBriefOverpassFallbackDestinations string
 	DailyBriefWorkerURL                    string
 	DailyBriefWorkerToken                  string
+	ModelProvider                          string
 	DailyBriefAPNsTeam                     string
 	DailyBriefAPNsKeyID                    string
 	DailyBriefAPNsTopic                    string
@@ -119,6 +120,7 @@ func LoadConfig() (Config, error) {
 		DailyBriefOverpassFallbackDestinations: strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_OVERPASS_FALLBACK_DESTINATIONS")),
 		DailyBriefWorkerURL:                    strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_WORKER_URL")),
 		DailyBriefWorkerToken:                  strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_WORKER_TOKEN")),
+		ModelProvider:                          strings.TrimSpace(os.Getenv("HARNESS_MODEL_PROVIDER")),
 		DailyBriefAPNsTeam:                     strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_APNS_TEAM")),
 		DailyBriefAPNsKeyID:                    strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_APNS_KEY_ID")),
 		DailyBriefAPNsTopic:                    strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_APNS_TOPIC")),
@@ -134,6 +136,12 @@ func LoadConfig() (Config, error) {
 	}
 	if cfg.FirstPartyAuth && (cfg.SupabaseURL != "" || cfg.SupabaseAnonKey != "") {
 		return Config{}, fmt.Errorf("harness: first-party account auth cannot be combined with hosted auth configuration")
+	}
+	if cfg.ModelProvider != "" && cfg.ModelProvider != "openai_agents" && cfg.ModelProvider != "deepseek" {
+		return Config{}, fmt.Errorf("harness: unsupported HARNESS_MODEL_PROVIDER")
+	}
+	if cfg.ModelProvider == "openai_agents" && privateAgentWorkerOrigin(cfg.DailyBriefWorkerURL, cfg.DailyBriefWorkerToken) == "" {
+		return Config{}, fmt.Errorf("harness: OpenAI model relay requires the private agent worker configuration")
 	}
 	if raw := strings.TrimSpace(os.Getenv("HARNESS_AUTH_PROXY_IP")); raw != "" {
 		peer, err := netip.ParseAddr(raw)
@@ -173,20 +181,26 @@ func LoadConfig() (Config, error) {
 // Capabilities reports which optional sections are configured. Database
 // reflects actual store readiness, not just the presence of a DSN.
 type Capabilities struct {
-	EmailAuth bool `json:"email_auth"`
-	Google    bool `json:"google"`
-	DeepSeek  bool `json:"deepseek"`
-	Database  bool `json:"database"`
+	EmailAuth     bool   `json:"email_auth"`
+	Google        bool   `json:"google"`
+	DeepSeek      bool   `json:"deepseek"`
+	Database      bool   `json:"database"`
+	ModelProvider string `json:"model_provider,omitempty"`
 }
 
 // Capabilities returns the /v1/harness/capabilities payload. It never exposes
 // credentials or partial configuration details.
 func (c Config) Capabilities(dbReady bool) Capabilities {
+	modelProvider := ""
+	if c.ModelProvider == "openai_agents" && privateAgentWorkerOrigin(c.DailyBriefWorkerURL, c.DailyBriefWorkerToken) != "" {
+		modelProvider = c.ModelProvider
+	}
 	return Capabilities{
-		EmailAuth: c.FirstPartyAuth && dbReady || !c.FirstPartyAuth && c.SupabaseURL != "" && c.SupabaseAnonKey != "",
-		Google:    c.googleConfigured(),
-		DeepSeek:  c.DeepSeekAPIKey != "",
-		Database:  dbReady,
+		EmailAuth:     c.FirstPartyAuth && dbReady || !c.FirstPartyAuth && c.SupabaseURL != "" && c.SupabaseAnonKey != "",
+		Google:        c.googleConfigured(),
+		DeepSeek:      c.deepseekConfigured(),
+		Database:      dbReady,
+		ModelProvider: modelProvider,
 	}
 }
 

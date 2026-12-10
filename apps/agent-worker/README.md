@@ -32,6 +32,14 @@ Use a dedicated API project and set its spending controls before enabling the
 provider for users. Each session requests a best-effort limit of one US cent.
 The organization controls how charges are paid after promotional credits run out.
 
+To use the same worker for app and account chat, set
+`HARNESS_MODEL_PROVIDER=openai_agents` on the Go service.
+`/v1/model/completions` uses the same private peer credentials as the brief route.
+The worker returns text or requests for functions supplied in the turn. The
+device or Go account assistant authorizes and executes those functions. The
+worker uses a bounded managed session for each model turn and attempts deletion
+before completing the request.
+
 [Agents API](https://developers.openai.com/api/docs/guides/agents-api/overview)
 
 `npm test` checks the HTTP contract and launch policy without installing dependencies.

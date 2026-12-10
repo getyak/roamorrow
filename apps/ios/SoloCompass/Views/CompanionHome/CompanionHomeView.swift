@@ -23,6 +23,7 @@ struct CompanionHomeView: View {
     @State private var sheetIsPresented = false
     @State private var didConfigure = false
     @State private var toolRouter: VoiceAgentToolRouter?
+    @State private var cityBriefService = CityBriefService()
     @State private var mapModel: MapViewModel?
     @State private var mapRevealToken = 0
     @State private var footprintsRevealToken = 0
@@ -873,7 +874,9 @@ struct CompanionHomeView: View {
         })
         if let source = store.mapSource { model.openMessageResults(source.experienceIDs) }
         guard toolRouter == nil else { return }
-        let router = VoiceAgentToolRouter(mapViewModel: model, preferences: preferences, aiService: aiService)
+        let cityToolsEnabled = FeatureFlags.cityOS || aiService.usesHostedModelRelay
+        let router = VoiceAgentToolRouter(mapViewModel: model, preferences: preferences, aiService: aiService,
+                                          cityBriefService: cityToolsEnabled ? cityBriefService : nil)
         toolRouter = router
         store.configure(toolRouter: router)
     }
