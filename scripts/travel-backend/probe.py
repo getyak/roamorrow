@@ -23,7 +23,7 @@ def validated_origin(raw, loopback=False):
     return raw.rstrip('/')
 
 
-def run_probe(origin, revision, opener=None, first_party_auth=False):
+def run_probe(origin, revision, opener=None, first_party_auth=False, account_project_fingerprint=None):
     opener=opener or urllib.request.build_opener(NoRedirect())
     def request(path, body=None, expected=200):
         raw=None if body is None else json.dumps(body).encode()
@@ -46,6 +46,13 @@ def run_probe(origin, revision, opener=None, first_party_auth=False):
         model_available = capabilities.get('model_provider') == 'openai_agents' or capabilities.get('deepseek') is True
         if settings.get('account_provider') != 'roamorrow' or not all(capabilities.get(key) for key in ('database', 'email_auth')) or not model_available:
             raise RuntimeError('First-party auth or the Companion model is unavailable')
+    if account_project_fingerprint:
+        capabilities = request('/v1/harness/capabilities')
+        if (capabilities.get('account_project_fingerprint') != account_project_fingerprint
+                or capabilities.get('model_provider') != 'openai_agents'
+                or not all(capabilities.get(key) for key in ('database', 'email_auth'))):
+            raise RuntimeError('OpenAI Harness and the existing account project must match the archive')
+        request('/v1/harness/model/completions', body={}, expected=401)
     result=request('/v1/travel/public-source',{'url':'https://www.japan.travel/en/destinations/kansai/kyoto/','maxSourceReads':1,'maxCharacters':1000})
     if result.get('contractVersion')!=1 or result.get('status') not in ['ok','partial'] or not result.get('data',{}).get('contentBlocks'):
         raise RuntimeError('Public source contract not usable')
