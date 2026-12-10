@@ -114,6 +114,9 @@ func (s *Server) Register(r *gin.Engine) {
 	if s.accountAuth != nil || s.modelRelay != nil {
 		auth.POST("/model/completions", s.handleClientModel)
 	}
+	if s.modelRelay != nil && len(s.cfg.ModelServiceTokens) != 0 {
+		h.POST("/service-model/:service/chat/completions", s.handleServiceModel)
+	}
 	if s.accountAuth != nil {
 		auth.POST("/web-search", s.handleWebSearch)
 	}

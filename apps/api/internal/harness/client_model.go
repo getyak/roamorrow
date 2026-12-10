@@ -27,11 +27,17 @@ type clientModelRequest struct {
 	Stream            bool              `json:"stream"`
 	MaxTokens         int               `json:"max_tokens"`
 	Temperature       float64           `json:"temperature"`
+	ResponseFormat    *struct {
+		Type string `json:"type"`
+	} `json:"response_format,omitempty"`
 }
 
 func (r clientModelRequest) valid() bool {
 	if len(r.Messages) == 0 || len(r.Messages) > 96 || len(r.Tools) > 32 || r.MaxTokens < 1 || r.MaxTokens > 4096 ||
 		r.Temperature < 0 || r.Temperature > 1 || (r.ToolChoice != "" && r.ToolChoice != "auto" && r.ToolChoice != "none") {
+		return false
+	}
+	if r.ResponseFormat != nil && r.ResponseFormat.Type != "json_object" {
 		return false
 	}
 	for _, raw := range r.Messages {

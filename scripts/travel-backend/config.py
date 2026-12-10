@@ -16,6 +16,8 @@ BRIEF_WORKER = {'HARNESS_DAILY_BRIEF_WORKER_URL', 'HARNESS_DAILY_BRIEF_WORKER_TO
 BRIEF_OVERPASS = {'HARNESS_DAILY_BRIEF_OVERPASS_URL', 'HARNESS_DAILY_BRIEF_OVERPASS_FALLBACK_URL',
                   'HARNESS_DAILY_BRIEF_OVERPASS_FALLBACK_DESTINATIONS'}
 ALLOWED |= BRIEF_APNS | BRIEF_WORKER | BRIEF_OVERPASS | {'HARNESS_DAILY_BRIEF_ENABLED', 'HARNESS_MODEL_PROVIDER'}
+MODEL_SERVICE_KEYS = {'HARNESS_MODEL_WEB_TOKEN', 'HARNESS_MODEL_BOT_TOKEN', 'HARNESS_MODEL_CITY_TOKEN'}
+ALLOWED |= MODEL_SERVICE_KEYS
 
 
 def validate_daily_brief(values):
@@ -24,6 +26,10 @@ def validate_daily_brief(values):
         raise ValueError('unsupported model provider')
     if model_provider == 'openai_agents' and not all(values.get(key) for key in BRIEF_WORKER):
         raise ValueError('the OpenAI model relay needs the private agent worker')
+    service_tokens = [values[key] for key in MODEL_SERVICE_KEYS if values.get(key)]
+    if service_tokens and (model_provider != 'openai_agents' or len(set(service_tokens)) != len(service_tokens)
+                           or any(not re.fullmatch(r'[a-f0-9]{64}', token) for token in service_tokens)):
+        raise ValueError('model service credentials must be distinct generated tokens')
     enabled = values.get('HARNESS_DAILY_BRIEF_ENABLED', 'false')
     if enabled not in {'true', 'false'}:
         raise ValueError('daily brief enable flag must be true or false')

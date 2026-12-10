@@ -8,7 +8,12 @@ import type {
   RealInconvenience,
   InformationSource,
 } from "@solo-compass/core";
-import { createDeepseekClient, deepseekModel, withDeepSeekThinkingDisabled } from "../client";
+import {
+  createDeepseekClient,
+  createHostedHarnessClient,
+  deepseekModel,
+  withDeepSeekThinkingDisabled,
+} from "../client";
 import { withCostTracking } from "../cost-tracker";
 import { withRetry } from "../retry";
 
@@ -114,7 +119,8 @@ export async function structureExperience(
   input: StructureExperienceInput,
   client?: OpenAI,
 ): Promise<StructureExperienceResult> {
-  const deepseek = client ?? createDeepseekClient();
+  const hosted = client ? undefined : createHostedHarnessClient();
+  const modelClient = client ?? hosted ?? createDeepseekClient();
   const now = new Date().toISOString();
   const route = "structure";
 
@@ -130,16 +136,17 @@ Extract one concrete experience from the text above, or refuse if the material i
 
   const response = await withRetry(() =>
     withCostTracking(route, async () => {
-      const msg = await deepseek.chat.completions.create(
-        withDeepSeekThinkingDisabled({
-          model: deepseekModel(),
-          max_tokens: 2048,
-          response_format: { type: "json_object" },
-          messages: [
-            { role: "system", content: buildSystemPrompt(input.cityName) },
-            { role: "user", content: userMessage },
-          ],
-        }),
+      const request = {
+        model: hosted ? "roamorrow-harness" : deepseekModel(),
+        max_tokens: 2048,
+        response_format: { type: "json_object" as const },
+        messages: [
+          { role: "system" as const, content: buildSystemPrompt(input.cityName) },
+          { role: "user" as const, content: userMessage },
+        ],
+      };
+      const msg = await modelClient.chat.completions.create(
+        hosted ? request : withDeepSeekThinkingDisabled(request),
       );
       const usage = msg.usage ?? { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
       return { result: msg, usage, model: msg.model };
