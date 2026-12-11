@@ -2907,6 +2907,8 @@
 "companion.distance.km" = "km";
 "companion.distance.gps" = "Approx. straight-line distance from you";
 "companion.distance.center" = "Approx. straight-line distance from map center";
+"companion.distance.note.gps" = "Distances from you";
+"companion.distance.note.center" = "Distances from map center";
 "companion.city.scope" = "Search collected cities. Switching moves the map and preserves your messages and invitation drafts.";
 "companion.city.search" = "Search collected cities";
 "companion.city.clear" = "Clear search";

@@ -50,7 +50,8 @@ struct CompanionMessageRow: View {
     private var hasSources: Bool { !entry.sourceTitles.isEmpty || !entry.mapPlaceIDs.isEmpty }
 
     var body: some View {
-        let parts = self.parts.isEmpty ? [""] : self.parts
+        let prose = self.parts
+        let parts = prose.isEmpty ? [""] : prose
         return HStack(alignment: .top, spacing: 8) {
             if isUser { Spacer(minLength: typeSize.isAccessibilitySize ? 8 : 30) }
             VStack(alignment: isUser ? .trailing : .leading, spacing: 3) {
@@ -61,17 +62,24 @@ struct CompanionMessageRow: View {
                         .padding(.leading, 4)
                         .accessibilityIdentifier("companion.message.agent.\(entry.id)")
                 }
-                ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
-                    let isLast = index == parts.count - 1
-                    let selectedText = actionText(part, isLast: isLast)
-                    CompanionMessageActionsView(entryID: entry.id, partIndex: index, text: selectedText,
-                        previewQuote: isLast ? (entry.quotedMessage?.text ?? replyContext) : nil,
-                        attachmentNames: isLast ? (entry.attachments ?? []).map(\.name) : [],
-                        isOutgoing: isUser, isActive: isActive, desktop: desktop,
-                        reactions: entry.reactions(forPart: index), hasSources: hasSources,
-                        onQuote: { onQuote(quotation(partIndex: index, text: selectedText)) },
-                        onReaction: { onReaction(index, $0) }, onSources: onSources) {
-                        bubbleContent(part: part, index: index, isLast: isLast)
+                if prose.isEmpty, !isUser {
+                    // A reply that is entirely a card leaves no prose. Its
+                    // controls belong beside the card: wrapping them in a
+                    // bubble made an empty message with a stray label in it.
+                    trailingContent
+                } else {
+                    ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
+                        let isLast = index == parts.count - 1
+                        let selectedText = actionText(part, isLast: isLast)
+                        CompanionMessageActionsView(entryID: entry.id, partIndex: index, text: selectedText,
+                            previewQuote: isLast ? (entry.quotedMessage?.text ?? replyContext) : nil,
+                            attachmentNames: isLast ? (entry.attachments ?? []).map(\.name) : [],
+                            isOutgoing: isUser, isActive: isActive, desktop: desktop,
+                            reactions: entry.reactions(forPart: index), hasSources: hasSources,
+                            onQuote: { onQuote(quotation(partIndex: index, text: selectedText)) },
+                            onReaction: { onReaction(index, $0) }, onSources: onSources) {
+                            bubbleContent(part: part, index: index, isLast: isLast)
+                        }
                     }
                 }
                 if offersRetry {
