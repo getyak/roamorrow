@@ -43,7 +43,14 @@ public final class ProactiveNudgeScheduler {
         case lonelyHours = "com.solocompass.nudge.lonelyHours.enabled.v1"
         case cityOmen    = "com.solocompass.nudge.cityOmen.enabled.v1"
         case capsule     = "com.solocompass.nudge.capsule.enabled.v1"
+        /// Companion events pulled from the harness feed — the "事件提醒" switch.
+        case companionEvents = "com.solocompass.nudge.companionEvents.enabled.v1"
     }
+
+    /// Gate for the companion-event reminders. Kept as an observable property
+    /// so a settings row can bind a switch straight to it; the persisted copy
+    /// lives under the same UserDefaults key as the other toggles.
+    public var companionEventsEnabled: Bool
 
     public init(
         center: UNUserNotificationCenter = .current(),
@@ -51,18 +58,33 @@ public final class ProactiveNudgeScheduler {
     ) {
         self.center = center
         self.calendar = calendar
+        self.companionEventsEnabled = UserDefaults.standard.object(forKey: Toggle.companionEvents.rawValue) as? Bool ?? true
     }
 
     // MARK: - Toggles
 
     /// Whether the given nudge category is enabled (defaults to on).
     public func isEnabled(_ toggle: Toggle) -> Bool {
-        UserDefaults.standard.object(forKey: toggle.rawValue) as? Bool ?? true
+        switch toggle {
+        case .companionEvents: return companionEventsEnabled
+        default: return UserDefaults.standard.object(forKey: toggle.rawValue) as? Bool ?? true
+        }
     }
 
     /// Persists the enabled state for the given nudge category.
     public func setEnabled(_ toggle: Toggle, _ value: Bool) {
         UserDefaults.standard.set(value, forKey: toggle.rawValue)
+        if toggle == .companionEvents, companionEventsEnabled != value {
+            companionEventsEnabled = value
+        }
+    }
+
+    /// Persists the companion-event gate. Defaults to on, like every other
+    /// nudge category: a fresh traveler is opted in and can switch it off.
+    public func setCompanionEventsEnabled(_ value: Bool) {
+        guard value != companionEventsEnabled else { return }
+        companionEventsEnabled = value
+        setEnabled(.companionEvents, value)
     }
 
     // MARK: - Rate limit

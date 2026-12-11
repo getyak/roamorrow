@@ -124,6 +124,12 @@ func main() {
 		defer close(chatWorkerDone)
 		srv.RunAgentChats(lifetime)
 	}()
+	go srv.RunCompanionEvents(lifetime)
+	companionWorkerDone := make(chan struct{})
+	go func() {
+		defer close(companionWorkerDone)
+		srv.RunCompanionChats(lifetime)
+	}()
 	drained := make(chan struct{})
 	go func() {
 		<-lifetime.Done()
@@ -139,4 +145,5 @@ func main() {
 	stop()
 	<-drained
 	<-chatWorkerDone
+	<-companionWorkerDone
 }

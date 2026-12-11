@@ -14,6 +14,7 @@ SOURCES=(
   "$IOS/Views/CompanionHome/CompanionTimeline.swift" "$IOS/Services/CompanionHomeStore.swift"
   "$IOS/Services/CompanionNearbyCardState.swift" "$IOS/Services/CompanionNearbySearch.swift"
   "$IOS/Services/CompanionCurrentLocationRoute.swift"
+  "$IOS/Services/LanguageService.swift" "$IOS/Models/CompanionRun.swift"
   "$ROOT/scripts/qa/companion-chat-host-boundaries.swift" "$ROOT/scripts/qa/companion-chat-host.swift"
 )
 for file in "$IOS/Services/CompanionSnapshotWriter.swift" "$IOS/Services/CompanionHistoryEncoder.swift" "$IOS/Views/CompanionHome/CompanionScrollIntent.swift"; do

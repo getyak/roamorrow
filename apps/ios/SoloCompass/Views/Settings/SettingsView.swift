@@ -416,6 +416,21 @@ public struct SettingsView: View {
                         label: NSLocalizedString("settings.companion.hub", comment: "Companion hub link")
                     )
                 }
+
+                // Companion events are detected on the server from the coarse
+                // journey signals the device uploads, then pulled and shown as a
+                // local notification. The switch only gates the delivery; the
+                // signal upload follows the companion gate above.
+                Toggle(isOn: Binding(
+                    get: { ProactiveNudgeScheduler.shared.companionEventsEnabled },
+                    set: { ProactiveNudgeScheduler.shared.setCompanionEventsEnabled($0) }
+                )) {
+                    settingsIconLabel(
+                        icon: "figure.walk.motion", color: .orange,
+                        label: NSLocalizedString("settings.companionEvents", comment: "Companion event reminders toggle")
+                    )
+                }
+                .accessibilityIdentifier("settings.companionEvents")
             }
         } header: {
             settingsSectionHeader(

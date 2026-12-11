@@ -17,6 +17,9 @@ final class CompanionHomeStore: AgentExecutionJournal {
     private(set) var draftAttachments: [CompanionMediaAttachment] = []
     private(set) var draftQuote: CompanionQuotedMessage?
     private(set) var conversationID = UUID().uuidString
+    /// The backend conversation identity. An older local transcript id is not
+    /// always a UUID, so the backend keeps its own stable identity per account.
+    private let backendConversationID = UUID()
     private(set) var nextTurnResearchReference: TravelResearchReference?
     private(set) var nextTurnPlace: CompanionHomePlaceScope?
     private(set) var nextTurnArea: CompanionHomeAreaScope?
@@ -238,6 +241,10 @@ final class CompanionHomeStore: AgentExecutionJournal {
         production.requestNearbyPermission = CompanionHomeAgent.authorizeChatLocation
         production.nearbyAccuracyAuthorization = { LocationService.shared.accuracyAuthorization }
         production.cancelPendingNearbyFix = { LocationService.shared.cancelChatForegroundFix() }
+        production.conversationID = { [weak self] in
+            guard let self else { return nil }
+            return UUID(uuidString: self.conversationID) ?? self.backendConversationID
+        }
         productionAgent = production
         agent = production
         if !reminderSyncEnabled {
@@ -1653,8 +1660,9 @@ final class CompanionHomeStore: AgentExecutionJournal {
             guard self.ownsAttempt(id, attemptID, session) else { throw CancellationError() }
             // Retry a past input with only the history that preceded it.
             let context = Array(self.entries.prefix(index + 1))
-            if let nearbyLocationConsent, let production = agent as? CompanionHomeAgent {
-                return try await production.respond(to: context, acceptsLocationRequest: nearbyLocationConsent)
+            if let production = agent as? CompanionHomeAgent {
+                return try await self.runHostedTurn(context: context, production: production,
+                                                    acceptsLocationRequest: nearbyLocationConsent == true)
             }
             return try await agent.respond(to: context)
         }
@@ -1699,6 +1707,24 @@ final class CompanionHomeStore: AgentExecutionJournal {
         let waiting = result?.nearbyRequestState?.isPending == true
         activity = responded && saved ? (waiting ? .idle : .completed(id)) : .failed(id)
         if responded && saved && !waiting && entries[index].agentLoop == nil { recordCompletedTurn(id: id, memoryEpoch: memoryEpoch) }
+    }
+
+    /// The hosted turn. The backend owns the model loop: the device freezes the
+    /// turn context, creates the run, polls it, answers the device tools it
+    /// asks for and renders the reply the backend produced. The local entries
+    /// stay the mirror of that conversation.
+    private func runHostedTurn(context: [CompanionHomeEntry], production: CompanionHomeAgent,
+                                acceptsLocationRequest: Bool) async throws -> CompanionHomeAgentResult {
+        let preparation = try await production.prepareTurn(to: context, acceptsLocationRequest: acceptsLocationRequest)
+        let request: CompanionTurnRequest
+        switch preparation {
+        case .local(let result): return result
+        case .ready(let ready): request = ready
+        }
+        let conversation = UUID(uuidString: conversationID) ?? backendConversationID
+        let run = try await production.executeBackendTurn(request, conversationID: conversation)
+        guard run.result != nil else { throw CompanionRunClient.Failure.noResult }
+        return production.reply(for: run)
     }
 
     #if targetEnvironment(macCatalyst)

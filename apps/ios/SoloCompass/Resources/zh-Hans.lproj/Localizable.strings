@@ -2406,6 +2406,9 @@
 "settings.discovery.footer" = "只有此半径内的体验会出现在地图上。经过收藏地点时会轻声提醒——绝无营销打扰。";
 "settings.appearanceLanguage" = "外观与语言";
 "settings.companion.hub" = "同行中心";
+"settings.companionEvents" = "事件提醒";
+"companion.event.title" = "旅伴提醒";
+"companion.area.mapViewport" = "地图视野";
 "settings.account" = "账户";
 "settings.dataAbout" = "数据与关于";
 "settings.about.version" = "版本";

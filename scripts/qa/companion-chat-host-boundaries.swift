@@ -43,6 +43,24 @@ struct Experience {
     func prepare(near coordinate: CLLocationCoordinate2D) async throws {}
     func searchCoordinate(_ coordinate: CLLocationCoordinate2D) -> CLLocationCoordinate2D? { nil }
 }
+/// The device-to-backend turn contract. The wire model itself is the production
+/// CompanionRun.swift; only the transport is replaced here, so the store still
+/// executes its real hosted-turn path in this host.
+struct CompanionTurnRequest: Sendable {
+    let messageID: UUID
+    let text: String
+    let context: CompanionRunContext
+}
+enum CompanionTurnPreparation: Sendable {
+    case ready(CompanionTurnRequest)
+    case local(CompanionHomeAgentResult)
+}
+@MainActor final class CompanionRunClient {
+    enum Failure: Error {
+        case unconfigured, unavailable, signInRequired, permissionRequired, rejected, network
+        case timedOut, noResult
+    }
+}
 @MainActor protocol CompanionHomeResponding {
     func respond(to entries: [CompanionHomeEntry]) async throws -> CompanionHomeAgentResult
 }
@@ -65,6 +83,7 @@ struct CompanionHomeAgentResult: Sendable {
     ]
 
     var researchResponder: (([CompanionHomeEntry], CompanionHomeSearchArea?) async throws -> TravelResearchReference?)?
+    var conversationID: (() -> UUID?)?
 
     enum Progress: Equatable, Sendable {
         case thinking, authorizingLocation, locating, tool(String), nearbyActivity(CompanionAGUIActivitySnapshot)
@@ -97,6 +116,16 @@ struct CompanionHomeAgentResult: Sendable {
     func respond(to entries: [CompanionHomeEntry], acceptsLocationRequest: Bool) async throws -> CompanionHomeAgentResult {
         throw URLError(.notConnectedToInternet)
     }
+    /// The hosted turn is unreachable in this host: every entry point fails the
+    /// same way the old local model turn did, so the store's own recovery,
+    /// journal and transcript behaviour stays under test.
+    func prepareTurn(to entries: [CompanionHomeEntry], acceptsLocationRequest: Bool) async throws -> CompanionTurnPreparation {
+        throw URLError(.notConnectedToInternet)
+    }
+    func executeBackendTurn(_ request: CompanionTurnRequest, conversationID: UUID) async throws -> CompanionRun {
+        throw URLError(.notConnectedToInternet)
+    }
+    func reply(for run: CompanionRun) -> CompanionHomeAgentResult { .init(text: "") }
 }
 
 @MainActor final class NotificationService {

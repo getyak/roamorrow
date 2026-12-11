@@ -22,7 +22,15 @@ struct CompanionMessageRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// When this row first appeared on screen.
+    @State private var mountedAt = Date()
+    /// Whether the row has finished its entrance.
+    @State private var entered = false
     private var isUser: Bool { entry.role == .user }
+    /// A message that has only just arrived may lift into place. A row the
+    /// traveler scrolls back to must not replay the motion — replaying it
+    /// under the finger reads as a glitch, not as movement.
+    private var animatesEntrance: Bool { entry.createdAt.timeIntervalSince(mountedAt) > -5 }
     private var localAgentName: String? {
         #if targetEnvironment(macCatalyst)
         if !isUser, let raw = entry.agentLoop { return LocalACPAgent(rawValue: raw)?.name }
@@ -83,6 +91,19 @@ struct CompanionMessageRow: View {
         .foregroundStyle(CompanionHomeStyle.ink)
         .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
         .animation(reduceMotion || desktop ? nil : .easeInOut(duration: 0.18), value: offersRetry)
+        // A fresh message lifts into place with a soft spring; nothing moves
+        // when Reduce Motion is on.
+        .opacity(entered || !animatesEntrance ? 1 : 0)
+        .offset(y: entered || !animatesEntrance ? 0 : 8)
+        .onAppear {
+            guard animatesEntrance else {
+                entered = true
+                return
+            }
+            withAnimation(reduceMotion || desktop ? nil : .spring(response: 0.45, dampingFraction: 0.86)) {
+                entered = true
+            }
+        }
     }
 
     @ViewBuilder

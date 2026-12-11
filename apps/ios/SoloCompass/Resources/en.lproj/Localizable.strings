@@ -2395,6 +2395,9 @@
 "settings.discovery.footer" = "Only experiences within this radius appear on the map. Nearby nudges are quiet — no marketing, ever.";
 "settings.appearanceLanguage" = "Appearance & Language";
 "settings.companion.hub" = "Companion hub";
+"settings.companionEvents" = "Event reminders";
+"companion.event.title" = "Travel companion";
+"companion.area.mapViewport" = "Map viewport";
 "settings.account" = "Account";
 "settings.dataAbout" = "Data & About";
 "settings.about.version" = "Version";

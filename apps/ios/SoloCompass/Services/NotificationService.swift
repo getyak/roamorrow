@@ -52,7 +52,13 @@ public final class NotificationService {
     private let center = UNUserNotificationCenter.current()
     @ObservationIgnored private let companionReminders = CompanionReminderQueue()
 
-    private init() {}
+    private init() {
+        // The companion-event feed is polled by a foreground-safe coordinator.
+        // Starting it here keeps the app entry untouched: `NotificationService.shared`
+        // is created while the app is being set up, so the first pull happens at
+        // launch and the loop resumes whenever the app returns to the front.
+        CompanionEventCoordinator.shared.start()
+    }
 
     // MARK: - US-023: Remote (APNs) payload routing
 
@@ -350,6 +356,42 @@ public final class NotificationService {
         content.interruptionLevel = .passive
         content.userInfo = ["routeId": routeId, "kind": "groupFormed"]
         await deliver(content, id: "formed-\(routeId)", after: 2)
+    }
+
+    // MARK: - Companion events
+
+    /// Surface a companion event pulled from the harness feed as a local
+    /// notification.
+    ///
+    /// Uses the shared `deliver` path, so the banner keeps the same
+    /// replace-then-add semantics as every other local notification. Returns
+    /// false when the traveler has not granted notification permission, so the
+    /// caller can leave the event unacknowledged and try again later.
+    @discardableResult
+    func deliverCompanionEvent(_ event: CompanionFeedEvent) async -> Bool {
+        guard isAuthorized else { return false }
+        let content = UNMutableNotificationContent()
+        content.title = event.title.isEmpty
+            ? companionText("companion.event.title", "旅伴提醒")
+            : event.title
+        content.body = event.body.isEmpty ? event.place_name : event.body
+        content.sound = .default
+        content.threadIdentifier = "companion-events"
+        content.categoryIdentifier = SCNotificationCategory.companionEvent
+        content.userInfo = [
+            "kind": "companion_event",
+            "event_id": event.id,
+            "dedupe_key": event.dedupeIdentity,
+        ]
+        await deliver(content, id: Self.companionEventIdentifier(event.dedupeIdentity), after: 1)
+        return true
+    }
+
+    /// One stable OS request per event, so a re-delivered event replaces its
+    /// own banner instead of stacking a second one.
+    static func companionEventIdentifier(_ key: String) -> String {
+        let safe = key.map { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" ? $0 : "-" }
+        return "companion-event-" + String(safe.prefix(80))
     }
 
     /// US-026: route a quick-action tap. "我已出发" is fire-and-forget (no nav);

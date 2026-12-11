@@ -37,6 +37,7 @@ type Server struct {
 	now                   func() time.Time
 	dailyBrief            *dailyBriefService
 	agentRuns             *agentRunStore
+	companionRuns         *companionRunStore
 	dailyBriefCafes       dailyBriefCafeProvider
 	dailyBriefRanker      dailyBriefSuggestionRanker
 }
@@ -85,6 +86,7 @@ func NewServer(cfg Config, store Store, domainDB *sql.DB) *Server {
 	}
 	s.initDailyBrief()
 	s.initAgentRuns()
+	s.initCompanionRuns()
 	return s
 }
 
@@ -135,6 +137,9 @@ func (s *Server) Register(r *gin.Engine) {
 	s.registerLibrarySync(r)
 	s.registerDailyBrief(r)
 	s.registerAgentRuns(r)
+	s.registerCompanionRuns(r)
+	s.registerCompanionEvents(r)
+	s.registerCompanionData(r)
 }
 
 // checkOrigin validates browser Origin headers on /mcp against the configured

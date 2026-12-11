@@ -1,0 +1,355 @@
+package harness
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gin-gonic/gin"
+)
+
+func (s *Server) initCompanionRuns() {
+	postgres, ok := s.store.(*PostgresStore)
+	if ok && postgres != nil && postgres.db != nil && s.deepseek != nil && s.crypto != nil {
+		s.companionRuns = &companionRunStore{postgres: postgres, cipher: s.crypto}
+	}
+}
+
+func (s *Server) registerCompanionRuns(r *gin.Engine) {
+	group := r.Group("/v1/harness/companion-runs", s.AuthMiddleware, func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+	})
+	group.GET("/capabilities", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"available": s.companionRuns.available()})
+	})
+	group.Use(func(c *gin.Context) {
+		if !s.companionRuns.available() {
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "companion runs unavailable"})
+		}
+	})
+	group.POST("", s.createCompanionRun)
+	group.GET("/:conversation/:id", s.getCompanionRun)
+	group.DELETE("/:conversation/:id", s.cancelCompanionRun)
+	group.POST("/:conversation/:id/tool-results", s.submitCompanionToolResult)
+
+	conversations := r.Group("/v1/harness/companion-conversations", s.AuthMiddleware, func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+	})
+	conversations.Use(func(c *gin.Context) {
+		if !s.companionRuns.available() {
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "companion runs unavailable"})
+		}
+	})
+	conversations.GET("/:conversation/messages", s.listCompanionMessages)
+}
+
+func companionRunError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, ErrNotFound):
+		failJSON(c, http.StatusNotFound, "companion run not found")
+	case errors.Is(err, errCompanionConflict):
+		failJSON(c, http.StatusConflict, "companion run changed")
+	case errors.Is(err, errCompanionAccess):
+		failJSON(c, http.StatusForbidden, "companion run access unavailable")
+	case errors.Is(err, errCompanionLimit):
+		failJSON(c, http.StatusTooManyRequests, "companion run limit reached")
+	default:
+		failJSON(c, http.StatusServiceUnavailable, "companion run store unavailable")
+	}
+}
+
+func companionRequestKey(c *gin.Context) (companionKey, bool) {
+	owner, _ := IdentityFrom(c)
+	key := companionKey{owner.ID, c.Param("conversation"), c.Param("id")}
+	if !briefUUID.MatchString(key.conversation) || !briefUUID.MatchString(key.id) {
+		failJSON(c, http.StatusBadRequest, "invalid companion run identity")
+		return companionKey{}, false
+	}
+	return key, true
+}
+
+type createCompanionRunRequest struct {
+	ConversationID string                `json:"conversation_id"`
+	RunID          string                `json:"run_id"`
+	MessageID      string                `json:"message_id"`
+	Text           string                `json:"text"`
+	Context        *companionTurnContext `json:"context,omitempty"`
+}
+
+func (s *Server) createCompanionRun(c *gin.Context) {
+	ident, _ := IdentityFrom(c)
+	var input createCompanionRunRequest
+	if decodeStrict(c, &input, maxBodyJSON) != nil {
+		failJSON(c, http.StatusBadRequest, "invalid companion run request")
+		return
+	}
+	if !briefUUID.MatchString(input.ConversationID) || !briefUUID.MatchString(input.RunID) || !briefUUID.MatchString(input.MessageID) {
+		failJSON(c, http.StatusBadRequest, "invalid companion run identity")
+		return
+	}
+	text := strings.TrimSpace(input.Text)
+	if text == "" || len([]rune(text)) > maxMessageRunes {
+		failJSON(c, http.StatusBadRequest, "invalid message")
+		return
+	}
+	turn := companionTurnContext{}
+	if input.Context != nil {
+		turn = *input.Context
+	}
+	if len(turn.Attachments) > 8 || len(turn.DeviceTools) > 8 {
+		failJSON(c, http.StatusBadRequest, "invalid companion context")
+		return
+	}
+	for _, name := range turn.DeviceTools {
+		if _, ok := companionDeviceTools[name]; !ok {
+			failJSON(c, http.StatusBadRequest, "invalid companion context")
+			return
+		}
+	}
+	// One attachment is truncated instead of rejected: the turn stays usable
+	// and the prompt never grows past the per item limit.
+	turn.Attachments = boundCompanionAttachments(turn.Attachments)
+	now := s.now().UTC()
+	key := companionKey{ident.ID, input.ConversationID, input.RunID}
+	ctx := c.Request.Context()
+	// The message and the run are stored in one transaction. A rejected run
+	// never leaves an unanswered user message behind.
+	run, err := s.companionRuns.create(ctx, key, input.MessageID, text, turn, now)
+	if err != nil {
+		companionRunError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, run)
+}
+
+func (s *Server) getCompanionRun(c *gin.Context) {
+	key, ok := companionRequestKey(c)
+	if !ok {
+		return
+	}
+	run, err := s.companionRuns.read(c.Request.Context(), key, s.now().UTC())
+	if err != nil {
+		companionRunError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, run)
+}
+
+func (s *Server) cancelCompanionRun(c *gin.Context) {
+	key, ok := companionRequestKey(c)
+	if !ok {
+		return
+	}
+	run, err := s.companionRuns.cancel(c.Request.Context(), key, s.now().UTC())
+	if err != nil {
+		companionRunError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, run)
+}
+
+type companionToolResultRequest struct {
+	CallID string          `json:"call_id"`
+	Name   string          `json:"name"`
+	Result json.RawMessage `json:"result"`
+}
+
+func (s *Server) submitCompanionToolResult(c *gin.Context) {
+	key, ok := companionRequestKey(c)
+	if !ok {
+		return
+	}
+	var input companionToolResultRequest
+	if decodeStrict(c, &input, maxBodyJSON) != nil {
+		failJSON(c, http.StatusBadRequest, "invalid tool result")
+		return
+	}
+	if input.CallID == "" || len(input.CallID) > 128 || len(input.Result) == 0 || len(input.Result) > companionToolContentLimit {
+		failJSON(c, http.StatusBadRequest, "invalid tool result")
+		return
+	}
+	run, err := s.companionRuns.submitDeviceResult(c.Request.Context(), key, input.CallID, input.Name, input.Result, s.now().UTC())
+	if err != nil {
+		companionRunError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, run)
+}
+
+func (s *Server) listCompanionMessages(c *gin.Context) {
+	ident, _ := IdentityFrom(c)
+	conversation := c.Param("conversation")
+	if !briefUUID.MatchString(conversation) {
+		failJSON(c, http.StatusBadRequest, "invalid conversation identity")
+		return
+	}
+	messages, err := s.companionRuns.history(c.Request.Context(), ident.ID, conversation, companionHistoryLimit)
+	if err != nil {
+		companionRunError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"messages": messages})
+}
+
+// RunCompanionChats starts a bounded set of database workers on the server
+// lifetime. A disconnected UI has no ownership of an executing context.
+func (s *Server) RunCompanionChats(ctx context.Context) {
+	if !s.companionRuns.available() {
+		return
+	}
+	var workers sync.WaitGroup
+	const count = 2
+	workers.Add(count)
+	for i := 0; i < count; i++ {
+		go func() {
+			defer workers.Done()
+			timer := time.NewTimer(0)
+			defer timer.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-timer.C:
+				}
+				now := s.now().UTC()
+				// Runs nobody answers anymore are failed before the queue is
+				// read, so a stuck run can never hold an active slot.
+				if err := s.companionRuns.reapAbandoned(ctx, now); err != nil {
+					log.Printf("companion runs could not be reaped: %v", err)
+				}
+				run, err := s.companionRuns.claim(ctx, now)
+				if err == nil && run != nil {
+					s.processCompanionRun(ctx, *run)
+					timer.Reset(0)
+				} else {
+					timer.Reset(time.Second)
+				}
+			}
+		}()
+	}
+	workers.Wait()
+}
+
+// companionLeaseTick is how often the lease of a running run is checked.
+var companionLeaseTick = time.Second
+
+// monitorCompanionLease keeps the lease of a claimed run alive. The lease is
+// renewed as soon as less than half of it is left, so a long run is never
+// taken over while it is still working. A lost lease or a failed renewal
+// cancels the run: it must never keep working on a claim another worker owns.
+func (s *Server) monitorCompanionLease(ctx context.Context, run claimedCompanionRun, cancel context.CancelFunc) {
+	ticker := time.NewTicker(companionLeaseTick)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		now := s.now().UTC()
+		deadline, err := s.companionRuns.leaseDeadline(ctx, run, now)
+		if err != nil {
+			cancel()
+			return
+		}
+		if deadline.IsZero() {
+			cancel()
+			return
+		}
+		if now.Add(companionRunLease / 2).Before(deadline) {
+			// More than half of the lease is left: nothing to do.
+			continue
+		}
+		renewed, err := s.companionRuns.renew(ctx, run, now)
+		if err != nil || !renewed {
+			cancel()
+			return
+		}
+	}
+}
+
+func (s *Server) processCompanionRun(lifetime context.Context, run claimedCompanionRun) {
+	// The processing budget stays below the lease: the lease covers this
+	// timeout plus one model request, so a run can never outlive its claim.
+	ctx, cancel := context.WithTimeout(lifetime, companionRunTimeout)
+	defer cancel()
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		s.monitorCompanionLease(ctx, run, cancel)
+	}()
+	defer func() { cancel(); <-watchDone }()
+
+	state := run.checkpoint
+	if state == nil {
+		state = &companionCheckpoint{}
+	}
+	userText := ""
+	history, err := s.companionRuns.history(ctx, run.key.owner, run.key.conversation, companionHistoryLimit)
+	if err == nil {
+		filtered := make([]companionMessage, 0, len(history))
+		for _, msg := range history {
+			if msg.ID == run.messageID {
+				userText = msg.Text
+				continue
+			}
+			filtered = append(filtered, msg)
+		}
+		history = filtered
+	}
+	if userText == "" {
+		s.finishCompanionRun(lifetime, run, "failed", "message_unavailable", nil)
+		return
+	}
+
+	save := func(next companionCheckpoint) error {
+		phase := "planning"
+		if len(next.Trace) != 0 {
+			phase = "tools"
+		}
+		return s.companionRuns.save(ctx, run, s.now().UTC(), phase, next)
+	}
+	park := func(next companionCheckpoint) error {
+		return s.companionRuns.wait(ctx, run, s.now().UTC(), next)
+	}
+
+	result, err := s.runCompanionTurn(ctx, Identity{ID: run.key.owner}, state, history, userText, save, park)
+	if errors.Is(err, errCompanionWaiting) {
+		return
+	}
+	if lifetime.Err() != nil || errors.Is(err, errCompanionLease) || errors.Is(err, context.Canceled) {
+		return
+	}
+	now := s.now().UTC()
+	if err != nil {
+		code := "model_unavailable"
+		if errors.Is(err, context.DeadlineExceeded) {
+			code = "execution_budget"
+		}
+		s.finishCompanionRun(lifetime, run, "failed", code, nil)
+		return
+	}
+	// The answer of a run is stored under an id derived from the run id, so a
+	// replay of the run writes the same message row instead of colliding
+	// with the identity of the run itself.
+	if err := s.companionRuns.appendMessage(lifetime, run.key.owner, run.key.conversation,
+		companionAssistantMessageID(run.key.id), "assistant", result.Reply, nil, now); err != nil {
+		s.finishCompanionRun(lifetime, run, "failed", "store_unavailable", nil)
+		return
+	}
+	s.finishCompanionRun(lifetime, run, "completed", "", &result)
+}
+
+// finishCompanionRun persists the terminal state of a run. A failing finish is
+// never swallowed: the run keeps its lease, the reaper fails it as abandoned
+// and it can never block the owner's next conversation.
+func (s *Server) finishCompanionRun(ctx context.Context, run claimedCompanionRun, status, failure string, reply *companionResult) {
+	if err := s.companionRuns.finish(ctx, run, s.now().UTC(), status, failure, reply); err != nil {
+		log.Printf("companion run %s could not be finished: %v", run.key.id, err)
+	}
+}

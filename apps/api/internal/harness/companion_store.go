@@ -1,0 +1,680 @@
+package harness
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+)
+
+const (
+	// companionModelTimeout bounds one model request. It mirrors the timeout
+	// of the model HTTP client.
+	companionModelTimeout = 90 * time.Second
+	// companionRunTimeout bounds the processing of one run.
+	companionRunTimeout = 180 * time.Second
+	// companionRunLease must stay larger than companionRunTimeout plus
+	// companionModelTimeout: a run may never outlive its own lease, not even
+	// when the renewal of the lease fails. 300s covers the 180s processing
+	// budget plus one 90s model request.
+	companionRunLease = 300 * time.Second
+	// companionRunRetention is how long a run stays readable.
+	companionRunRetention = 30 * 24 * time.Hour
+	// companionRunMaxAttempts bounds how often one run may be handed to a
+	// worker. The last claim of the budget does not execute the run again: it
+	// lands the run in a terminal state, so a stuck run can never hold one of
+	// the owner's active run slots until it expires.
+	companionRunMaxAttempts = 4
+	// companionRunWaitWindow bounds how long a run may stay parked on a device
+	// tool call. A device that never answers (the app was killed) must not
+	// keep the run's slot forever.
+	companionRunWaitWindow = 10 * time.Minute
+	// companionRunLeaseGrace is the slack after a lease expiry before a run is
+	// declared abandoned.
+	companionRunLeaseGrace = 30 * time.Second
+	companionHistoryLimit  = 20
+	companionMaxActiveRuns = 3
+	companionMaxStoredRuns = 200
+)
+
+var (
+	errCompanionConflict = errors.New("companion run identity is already in use")
+	errCompanionLimit    = errors.New("companion run limit reached")
+	errCompanionAccess   = errors.New("companion run access changed")
+	errCompanionLease    = errors.New("companion run claim expired or lost")
+)
+
+// companionKey identifies one run inside one conversation of one owner.
+type companionKey struct{ owner, conversation, id string }
+
+func (k companionKey) aad(purpose string) []byte {
+	return TokenAAD(k.owner, "companion/"+k.conversation+"/"+k.id+"/"+purpose)
+}
+
+func companionMessageAAD(owner, conversation, id, purpose string) []byte {
+	return TokenAAD(owner, "companion/"+conversation+"/message/"+id+"/"+purpose)
+}
+
+// companionAssistantMessageID derives the stable identifier of the assistant
+// answer of one run. The run id itself is never reused as a message id: the
+// answer of a run and the run would share one identity. The derived value is a
+// valid UUID, so a replayed run always writes the same message row.
+func companionAssistantMessageID(runID string) string {
+	sum := sha256.Sum256([]byte("harness/companion/assistant/" + runID))
+	b := sum[:16]
+	b[6] = (b[6] & 0x0f) | 0x50 // version 5
+	b[8] = (b[8] & 0x3f) | 0x80 // RFC 4122 variant
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+// companionTurnContext is the authoritative current-turn UI state the device
+// froze when the user sent the message. Historical claims never override it.
+type companionTurnContext struct {
+	Locale              string          `json:"locale,omitempty"`
+	UsesCurrentLocation bool            `json:"uses_current_location,omitempty"`
+	Location            *companionFix   `json:"location,omitempty"`
+	SearchArea          *companionArea  `json:"search_area,omitempty"`
+	PlaceScope          *companionPlace `json:"place_scope,omitempty"`
+	Attachments         []string        `json:"attachments,omitempty"`
+	DeviceTools         []string        `json:"device_tools,omitempty"`
+	LocalTime           string          `json:"local_time,omitempty"`
+	TimeZone            string          `json:"time_zone,omitempty"`
+}
+
+type companionFix struct {
+	Latitude    float64 `json:"latitude"`
+	Longitude   float64 `json:"longitude"`
+	Accuracy    float64 `json:"accuracy,omitempty"`
+	Approximate bool    `json:"approximate,omitempty"`
+}
+
+type companionArea struct {
+	Name      string  `json:"name"`
+	Latitude  float64 `json:"latitude"`
+	Longitude float64 `json:"longitude"`
+}
+
+type companionPlace struct {
+	Name      string  `json:"name"`
+	Latitude  float64 `json:"latitude,omitempty"`
+	Longitude float64 `json:"longitude,omitempty"`
+}
+
+type companionMessage struct {
+	ID        string    `json:"id"`
+	Role      string    `json:"role"`
+	Text      string    `json:"text"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type companionTrace struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+}
+
+type companionPendingTool struct {
+	CallID    string          `json:"call_id"`
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments"`
+}
+
+// companionCards carries the structured payloads the device renders as cards.
+// The model never writes them; they come from verified tool results only.
+type companionCards struct {
+	Places      json.RawMessage `json:"places,omitempty"`
+	PlaceOrigin string          `json:"place_origin,omitempty"`
+	Route       json.RawMessage `json:"route,omitempty"`
+}
+
+type companionResult struct {
+	Reply   string           `json:"reply"`
+	Trace   []companionTrace `json:"tool_calls"`
+	Sources []string         `json:"sources"`
+	Cards   *companionCards  `json:"cards,omitempty"`
+}
+
+type companionRun struct {
+	ID             string                `json:"id"`
+	ConversationID string                `json:"conversation_id"`
+	MessageID      string                `json:"message_id"`
+	Status         string                `json:"status"`
+	Phase          string                `json:"phase"`
+	ToolCalls      int                   `json:"tool_calls"`
+	Failure        string                `json:"error,omitempty"`
+	Result         *companionResult      `json:"result,omitempty"`
+	Pending        *companionPendingTool `json:"pending_tool,omitempty"`
+	Context        *companionTurnContext `json:"-"`
+}
+
+// companionCheckpoint is private resumable state. The caller encrypts it
+// before persisting and never exposes the transcript as progress.
+type companionCheckpoint struct {
+	Context    companionTurnContext  `json:"context"`
+	Transcript []ChatMsg             `json:"transcript"`
+	Rounds     int                   `json:"rounds"`
+	ToolCalls  int                   `json:"tool_calls"`
+	Trace      []companionTrace      `json:"trace"`
+	Sources    []string              `json:"sources"`
+	Cards      *companionCards       `json:"cards,omitempty"`
+	Pending    *companionPendingTool `json:"pending,omitempty"`
+}
+
+type claimedCompanionRun struct {
+	key        companionKey
+	messageID  string
+	checkpoint *companionCheckpoint
+	attempt    int
+}
+
+type companionRunStore struct {
+	postgres *PostgresStore
+	cipher   *Cipher
+}
+
+func (s *companionRunStore) available() bool {
+	return s != nil && s.postgres != nil && s.postgres.db != nil && s.cipher != nil
+}
+
+// appendMessage stores one encrypted message. Re-sending the same id with the
+// same text is idempotent; a different text for the same id is a conflict.
+func (s *companionRunStore) appendMessage(ctx context.Context, owner, conversation, id, role, text string, turn *companionTurnContext, now time.Time) error {
+	tx, err := s.postgres.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := s.appendMessageTx(ctx, tx, owner, conversation, id, role, text, turn, now); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// appendMessageTx stores one encrypted message inside a transaction. The
+// insert never overwrites an existing row: the stored message is read back and
+// compared, so a replayed write stays idempotent instead of failing on the
+// unique key, and a different text for the same id stays a conflict.
+func (s *companionRunStore) appendMessageTx(ctx context.Context, tx *sql.Tx, owner, conversation, id, role, text string, turn *companionTurnContext, now time.Time) error {
+	sealedText, err := s.cipher.Seal(companionMessageAAD(owner, conversation, id, "text"), []byte(text))
+	if err != nil {
+		return err
+	}
+	var sealedContext []byte
+	if turn != nil {
+		raw, err := json.Marshal(turn)
+		if err != nil {
+			return err
+		}
+		if sealedContext, err = s.cipher.Seal(companionMessageAAD(owner, conversation, id, "context"), raw); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO harness.companion_conversations
+		(owner_id, conversation_id, created_at, updated_at) VALUES ($1,$2,$3,$3)
+		ON CONFLICT (owner_id, conversation_id) DO UPDATE SET updated_at=EXCLUDED.updated_at`,
+		owner, conversation, now); err != nil {
+		return err
+	}
+	// A concurrent replay of the same message must not fail on the unique
+	// key: the row that is already stored decides the outcome.
+	if _, err := tx.ExecContext(ctx, `INSERT INTO harness.companion_messages
+		(owner_id, conversation_id, id, role, text_enc, context_enc, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)
+		ON CONFLICT (owner_id, conversation_id, id) DO NOTHING`,
+		owner, conversation, id, role, sealedText, sealedContext, now); err != nil {
+		return err
+	}
+	var existing []byte
+	if err := tx.QueryRowContext(ctx, `SELECT text_enc FROM harness.companion_messages
+		WHERE owner_id=$1 AND conversation_id=$2 AND id=$3`, owner, conversation, id).Scan(&existing); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return errors.New("harness: companion message was not stored")
+		}
+		return err
+	}
+	plain, err := s.cipher.Open(companionMessageAAD(owner, conversation, id, "text"), existing)
+	if err != nil {
+		return err
+	}
+	if string(plain) != text {
+		return errCompanionConflict
+	}
+	return nil
+}
+
+// history returns the most recent messages in chronological order.
+func (s *companionRunStore) history(ctx context.Context, owner, conversation string, limit int) ([]companionMessage, error) {
+	if limit <= 0 || limit > 100 {
+		limit = companionHistoryLimit
+	}
+	rows, err := s.postgres.db.QueryContext(ctx, `SELECT id, role, text_enc, created_at FROM (
+		SELECT id, role, text_enc, created_at FROM harness.companion_messages
+		WHERE owner_id=$1 AND conversation_id=$2
+		ORDER BY created_at DESC, id DESC LIMIT $3) recent
+		ORDER BY created_at, id`, owner, conversation, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []companionMessage{}
+	for rows.Next() {
+		var msg companionMessage
+		var sealed []byte
+		if err := rows.Scan(&msg.ID, &msg.Role, &sealed, &msg.CreatedAt); err != nil {
+			return nil, err
+		}
+		plain, err := s.cipher.Open(companionMessageAAD(owner, conversation, msg.ID, "text"), sealed)
+		if err != nil {
+			// A row that cannot be opened was written for another key or was
+			// tampered with. It is skipped instead of failing the whole
+			// history and hiding every readable message with it.
+			continue
+		}
+		msg.Text = string(plain)
+		out = append(out, msg)
+	}
+	return out, rows.Err()
+}
+
+// create stores the user message and queues the run in one transaction. A
+// rejected run (limit, access, conflict) therefore never leaves an unanswered
+// message in the conversation that the next turn would show the model.
+func (s *companionRunStore) create(ctx context.Context, key companionKey, messageID, text string, turn companionTurnContext, now time.Time) (companionRun, error) {
+	tx, err := s.postgres.db.BeginTx(ctx, nil)
+	if err != nil {
+		return companionRun{}, err
+	}
+	defer tx.Rollback()
+	if err := s.appendMessageTx(ctx, tx, key.owner, key.conversation, messageID, "user", text, &turn, now); err != nil {
+		return companionRun{}, err
+	}
+	if _, err := s.enqueueTx(ctx, tx, key, messageID, turn, now); err != nil {
+		return companionRun{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return companionRun{}, err
+	}
+	return s.read(ctx, key, now)
+}
+
+// enqueueTx queues one run inside a transaction. It reports whether the run
+// already existed for the same message.
+func (s *companionRunStore) enqueueTx(ctx context.Context, tx *sql.Tx, key companionKey, messageID string, turn companionTurnContext, now time.Time) (bool, error) {
+	var existingMessage string
+	err := tx.QueryRowContext(ctx, `SELECT message_id FROM harness.companion_runs
+		WHERE owner_id=$1 AND conversation_id=$2 AND id=$3 AND expires_at>$4`,
+		key.owner, key.conversation, key.id, now).Scan(&existingMessage)
+	switch {
+	case err == nil:
+		if existingMessage != messageID {
+			return false, errCompanionConflict
+		}
+		return true, nil
+	case !errors.Is(err, sql.ErrNoRows):
+		return false, err
+	}
+	var deleted bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM harness.account_deletion_requests WHERE user_id=$1)`, key.owner).Scan(&deleted); err != nil {
+		return false, err
+	}
+	if deleted {
+		return false, errCompanionAccess
+	}
+	var total, active int
+	// The active count ignores rows that already outlived their window: a
+	// stuck run must never block the next conversation of its owner.
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE status IN ('queued','running','waiting')
+		AND NOT (status='waiting' AND updated_at<$3)
+		AND NOT (status='running' AND lease_until IS NOT NULL AND lease_until<$4))
+		FROM harness.companion_runs WHERE owner_id=$1 AND expires_at>$2`,
+		key.owner, now, now.Add(-companionRunWaitWindow), now.Add(-companionRunLeaseGrace)).Scan(&total, &active); err != nil {
+		return false, err
+	}
+	if total >= companionMaxStoredRuns || active >= companionMaxActiveRuns {
+		return false, errCompanionLimit
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM harness.companion_runs WHERE owner_id=$1 AND expires_at<=$2`,
+		key.owner, now); err != nil {
+		return false, err
+	}
+	seed, err := json.Marshal(companionCheckpoint{Context: turn, Trace: []companionTrace{}, Sources: []string{}})
+	if err != nil {
+		return false, err
+	}
+	sealedSeed, err := s.cipher.Seal(key.aad("checkpoint"), seed)
+	if err != nil {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO harness.companion_runs
+		(owner_id, conversation_id, id, message_id, status, phase, checkpoint_enc, created_at, updated_at, expires_at)
+		VALUES ($1,$2,$3,$4,'queued','queued',$5,$6,$6,$7)`,
+		key.owner, key.conversation, key.id, messageID, sealedSeed, now, now.Add(companionRunRetention)); err != nil {
+		return false, err
+	}
+	return false, nil
+}
+
+const companionRunColumns = `conversation_id, id, message_id, status, phase, failure, tool_calls, checkpoint_enc, result_enc`
+
+func (s *companionRunStore) read(ctx context.Context, key companionKey, now time.Time) (companionRun, error) {
+	row := s.postgres.db.QueryRowContext(ctx, `SELECT `+companionRunColumns+`
+		FROM harness.companion_runs
+		WHERE owner_id=$1 AND conversation_id=$2 AND id=$3 AND expires_at>$4`,
+		key.owner, key.conversation, key.id, now)
+	return s.scan(key, row)
+}
+
+type companionScanner interface{ Scan(...any) error }
+
+func (s *companionRunStore) scan(key companionKey, row companionScanner) (companionRun, error) {
+	var run companionRun
+	var checkpoint, result []byte
+	err := row.Scan(&run.ConversationID, &run.ID, &run.MessageID, &run.Status, &run.Phase,
+		&run.Failure, &run.ToolCalls, &checkpoint, &result)
+	if errors.Is(err, sql.ErrNoRows) {
+		return companionRun{}, ErrNotFound
+	}
+	if err != nil {
+		return companionRun{}, err
+	}
+	if len(checkpoint) != 0 {
+		plain, err := s.cipher.Open(key.aad("checkpoint"), checkpoint)
+		if err != nil {
+			return companionRun{}, err
+		}
+		var state companionCheckpoint
+		if err := json.Unmarshal(plain, &state); err != nil {
+			return companionRun{}, err
+		}
+		run.Pending = state.Pending
+	}
+	if len(result) != 0 {
+		plain, err := s.cipher.Open(key.aad("result"), result)
+		if err != nil {
+			return companionRun{}, err
+		}
+		var reply companionResult
+		if err := json.Unmarshal(plain, &reply); err != nil {
+			return companionRun{}, err
+		}
+		run.Result = &reply
+	}
+	return run, nil
+}
+
+// claim hands one queued run to a worker. A run that used up its attempt
+// budget is not executed again: it lands in a terminal state, so a stuck run
+// can never hold one of the owner's active run slots until it expires.
+func (s *companionRunStore) claim(ctx context.Context, now time.Time) (*claimedCompanionRun, error) {
+	tx, err := s.postgres.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var run claimedCompanionRun
+	var checkpoint []byte
+	err = tx.QueryRowContext(ctx, `SELECT owner_id, conversation_id, id, message_id, attempts, checkpoint_enc
+		FROM harness.companion_runs
+		WHERE expires_at>$1
+		AND (status='queued' OR (status='running' AND lease_until<=$1))
+		ORDER BY created_at, owner_id, conversation_id, id
+		LIMIT 1 FOR UPDATE SKIP LOCKED`, now).
+		Scan(&run.key.owner, &run.key.conversation, &run.key.id, &run.messageID, &run.attempt, &checkpoint)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if run.attempt+1 >= companionRunMaxAttempts {
+		if _, err := tx.ExecContext(ctx, `UPDATE harness.companion_runs
+			SET status='failed', phase='finished', failure='attempt_budget', attempts=$4,
+			    lease_until=NULL, updated_at=$5
+			WHERE (owner_id,conversation_id,id)=($1,$2,$3)`,
+			run.key.owner, run.key.conversation, run.key.id, run.attempt+1, now); err != nil {
+			return nil, err
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, err
+		}
+		return nil, nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE harness.companion_runs
+		SET status='running', phase=CASE WHEN checkpoint_enc IS NULL THEN 'planning' ELSE phase END,
+		    failure='', attempts=$4, lease_until=$5, updated_at=$6
+		WHERE (owner_id,conversation_id,id)=($1,$2,$3) AND attempts=$7`,
+		run.key.owner, run.key.conversation, run.key.id, run.attempt+1,
+		now.Add(companionRunLease), now, run.attempt); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	run.attempt++
+	state := &companionCheckpoint{}
+	if len(checkpoint) != 0 {
+		plain, err := s.cipher.Open(run.key.aad("checkpoint"), checkpoint)
+		if err != nil {
+			return nil, s.finish(ctx, run, now, "failed", "checkpoint_unavailable", nil)
+		}
+		if err := json.Unmarshal(plain, state); err != nil {
+			return nil, s.finish(ctx, run, now, "failed", "checkpoint_unavailable", nil)
+		}
+	}
+	run.checkpoint = state
+	return &run, nil
+}
+
+// reapAbandoned fails the runs nobody works on anymore. A run that waits
+// longer than the wait window for a device answer, or whose lease expired
+// beyond the grace period, can never make progress. It is failed instead of
+// holding one of the owner's active run slots until it expires.
+func (s *companionRunStore) reapAbandoned(ctx context.Context, now time.Time) error {
+	_, err := s.postgres.db.ExecContext(ctx, `UPDATE harness.companion_runs
+		SET status='failed', phase='finished', failure='abandoned', lease_until=NULL, updated_at=$1
+		WHERE expires_at>$1
+		AND ((status='waiting' AND updated_at<$2)
+		  OR (status='running' AND lease_until IS NOT NULL AND lease_until<$3))`,
+		now, now.Add(-companionRunWaitWindow), now.Add(-companionRunLeaseGrace))
+	return err
+}
+
+// A claim is fenced by attempt number and lease in the same SQL statement.
+const companionClaimWhere = `(owner_id,conversation_id,id)=($1,$2,$3) AND attempts=$4
+	AND lease_until>$5 AND expires_at>$5 AND status='running'`
+
+// leaseDeadline returns the expiry of the lease of a claimed run. A run whose
+// claim was taken over by another worker, or whose run already expired, has no
+// lease: the zero time tells the caller to stop working on it.
+func (s *companionRunStore) leaseDeadline(ctx context.Context, run claimedCompanionRun, now time.Time) (time.Time, error) {
+	var deadline sql.NullTime
+	err := s.postgres.db.QueryRowContext(ctx, `SELECT lease_until FROM harness.companion_runs
+		WHERE owner_id=$1 AND conversation_id=$2 AND id=$3 AND attempts=$4 AND status='running'
+		AND expires_at>$5`,
+		run.key.owner, run.key.conversation, run.key.id, run.attempt, now).Scan(&deadline)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	if !deadline.Valid {
+		return time.Time{}, nil
+	}
+	return deadline.Time.UTC(), nil
+}
+
+// renew extends the lease of a claimed run. The update is fenced by the claim
+// predicate, so a run whose claim was lost is never renewed.
+func (s *companionRunStore) renew(ctx context.Context, run claimedCompanionRun, now time.Time) (bool, error) {
+	result, err := s.postgres.db.ExecContext(ctx, `UPDATE harness.companion_runs
+		SET lease_until=$6, updated_at=$7 WHERE `+companionClaimWhere,
+		run.key.owner, run.key.conversation, run.key.id, run.attempt, now,
+		now.Add(companionRunLease), now)
+	if err != nil {
+		return false, err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return affected == 1, nil
+}
+
+func (s *companionRunStore) save(ctx context.Context, run claimedCompanionRun, now time.Time, phase string, state companionCheckpoint) error {
+	payload, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	sealed, err := s.cipher.Seal(run.key.aad("checkpoint"), payload)
+	if err != nil {
+		return err
+	}
+	result, err := s.postgres.db.ExecContext(ctx, `UPDATE harness.companion_runs
+		SET phase=$6, model_rounds=$7, tool_calls=$8, checkpoint_enc=$9, updated_at=$5
+		WHERE `+companionClaimWhere,
+		run.key.owner, run.key.conversation, run.key.id, run.attempt, now, phase,
+		state.Rounds, state.ToolCalls, sealed)
+	if err != nil {
+		return err
+	}
+	if affected, err := result.RowsAffected(); err != nil {
+		return err
+	} else if affected != 1 {
+		return errCompanionLease
+	}
+	return nil
+}
+
+// wait parks a run until the device answers the pending tool call.
+func (s *companionRunStore) wait(ctx context.Context, run claimedCompanionRun, now time.Time, state companionCheckpoint) error {
+	payload, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	sealed, err := s.cipher.Seal(run.key.aad("checkpoint"), payload)
+	if err != nil {
+		return err
+	}
+	result, err := s.postgres.db.ExecContext(ctx, `UPDATE harness.companion_runs
+		SET status='waiting', phase='waiting', failure='', model_rounds=$6, tool_calls=$7,
+		    checkpoint_enc=$8, lease_until=NULL, updated_at=$5
+		WHERE `+companionClaimWhere,
+		run.key.owner, run.key.conversation, run.key.id, run.attempt, now,
+		state.Rounds, state.ToolCalls, sealed)
+	if err != nil {
+		return err
+	}
+	if affected, err := result.RowsAffected(); err != nil {
+		return err
+	} else if affected != 1 {
+		return errCompanionLease
+	}
+	return nil
+}
+
+func (s *companionRunStore) finish(ctx context.Context, run claimedCompanionRun, now time.Time, status, failure string, reply *companionResult) error {
+	var sealed []byte
+	if reply != nil {
+		payload, err := json.Marshal(reply)
+		if err != nil {
+			return err
+		}
+		if sealed, err = s.cipher.Seal(run.key.aad("result"), payload); err != nil {
+			return err
+		}
+	}
+	result, err := s.postgres.db.ExecContext(ctx, `UPDATE harness.companion_runs
+		SET status=$6, phase='finished', failure=$7, result_enc=$8, lease_until=NULL, updated_at=$5
+		WHERE `+companionClaimWhere,
+		run.key.owner, run.key.conversation, run.key.id, run.attempt, now, status, failure, sealed)
+	if err != nil {
+		return err
+	}
+	if affected, err := result.RowsAffected(); err != nil {
+		return err
+	} else if affected != 1 {
+		return errCompanionLease
+	}
+	return nil
+}
+
+func (s *companionRunStore) cancel(ctx context.Context, key companionKey, now time.Time) (companionRun, error) {
+	if _, err := s.postgres.db.ExecContext(ctx, `UPDATE harness.companion_runs
+		SET status='cancelled', phase='finished', failure='', updated_at=$4, lease_until=NULL,
+		    checkpoint_enc=NULL, result_enc=NULL
+		WHERE owner_id=$1 AND conversation_id=$2 AND id=$3 AND expires_at>$4
+		AND status IN ('queued','running','waiting')`,
+		key.owner, key.conversation, key.id, now); err != nil {
+		return companionRun{}, err
+	}
+	return s.read(ctx, key, now)
+}
+
+// submitDeviceResult appends one device tool result to a waiting run and
+// requeues it. A mismatched call id or a run that is not waiting is a conflict.
+func (s *companionRunStore) submitDeviceResult(ctx context.Context, key companionKey, callID, name string, result json.RawMessage, now time.Time) (companionRun, error) {
+	tx, err := s.postgres.db.BeginTx(ctx, nil)
+	if err != nil {
+		return companionRun{}, err
+	}
+	defer tx.Rollback()
+	var status string
+	var checkpoint []byte
+	err = tx.QueryRowContext(ctx, `SELECT status, checkpoint_enc FROM harness.companion_runs
+		WHERE owner_id=$1 AND conversation_id=$2 AND id=$3 AND expires_at>$4
+		FOR UPDATE`, key.owner, key.conversation, key.id, now).Scan(&status, &checkpoint)
+	if errors.Is(err, sql.ErrNoRows) {
+		return companionRun{}, ErrNotFound
+	}
+	if err != nil {
+		return companionRun{}, err
+	}
+	if status != "waiting" || len(checkpoint) == 0 {
+		return companionRun{}, errCompanionConflict
+	}
+	plain, err := s.cipher.Open(key.aad("checkpoint"), checkpoint)
+	if err != nil {
+		return companionRun{}, err
+	}
+	var state companionCheckpoint
+	if err := json.Unmarshal(plain, &state); err != nil {
+		return companionRun{}, err
+	}
+	if state.Pending == nil || state.Pending.CallID != callID || state.Pending.Name != name {
+		return companionRun{}, errCompanionConflict
+	}
+	state.Transcript = append(state.Transcript, ChatMsg{
+		Role:       "tool",
+		ToolCallID: callID,
+		Content:    boundCompanionToolContent(result),
+	})
+	if name == "plan_route" && state.Cards == nil {
+		state.Cards = &companionCards{}
+	}
+	if name == "plan_route" && state.Cards != nil {
+		state.Cards.Route = append(json.RawMessage(nil), result...)
+	}
+	state.Pending = nil
+	payload, err := json.Marshal(state)
+	if err != nil {
+		return companionRun{}, err
+	}
+	sealed, err := s.cipher.Seal(key.aad("checkpoint"), payload)
+	if err != nil {
+		return companionRun{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE harness.companion_runs
+		SET status='queued', phase='tools', failure='', checkpoint_enc=$5, attempts=0, updated_at=$4
+		WHERE owner_id=$1 AND conversation_id=$2 AND id=$3 AND expires_at>$4`,
+		key.owner, key.conversation, key.id, now, sealed); err != nil {
+		return companionRun{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return companionRun{}, err
+	}
+	return s.read(ctx, key, now)
+}

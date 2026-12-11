@@ -3,7 +3,10 @@ package harness
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +24,7 @@ var ErrDecrypt = errors.New("harness: token decryption failed")
 // fails to decrypt.
 type Cipher struct {
 	aead cipher.AEAD
+	key  []byte
 }
 
 // Token purposes for AAD binding.
@@ -50,7 +54,7 @@ func NewCipher(key []byte) (*Cipher, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Cipher{aead: aead}, nil
+	return &Cipher{aead: aead, key: append([]byte(nil), key...)}, nil
 }
 
 // Seal encrypts plaintext with a fresh random nonce under the given AAD.
@@ -79,6 +83,19 @@ func (c *Cipher) Open(aad, ciphertext []byte) ([]byte, error) {
 		return nil, ErrDecrypt
 	}
 	return plain, nil
+}
+
+// Blind returns a stable keyed digest of value for a purpose. A deterministic
+// uniqueness key can then be stored and compared without revealing the value
+// it was derived from, so a dedupe key never leaks a place name.
+func (c *Cipher) Blind(purpose string, value []byte) (string, error) {
+	if c == nil || len(c.key) == 0 {
+		return "", errors.New("harness: cipher not configured")
+	}
+	mac := hmac.New(sha256.New, c.key)
+	mac.Write([]byte("roamorrow-harness/blind/v1|" + purpose + "|"))
+	mac.Write(value)
+	return hex.EncodeToString(mac.Sum(nil)), nil
 }
 
 // SealToken and OpenToken bind provider tokens to owner + purpose.
