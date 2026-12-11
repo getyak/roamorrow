@@ -1,5 +1,6 @@
 import CoreLocation
 import Foundation
+import os
 import UIKit
 
 /// Journey signals and the companion-event feed.
@@ -329,6 +330,10 @@ final class CompanionEventCoordinator {
     /// The pull failures already reported in this session. The loop retries
     /// every minute, so one reason is reported once instead of once a minute.
     private var reportedPullFailures: Set<String> = []
+    /// The device log is the second place a failed pull leaves a trace: a
+    /// build without telemetry has no reporter to send it to, and a feed that
+    /// stopped answering must be diagnosable somewhere.
+    private static let logger = Logger(subsystem: "com.solocompass", category: "companion-events")
     private var pollTask: Task<Void, Never>?
     /// The pull that is running right now. A second pull waits for it instead
     /// of reading the same cursor a second time.
@@ -492,6 +497,7 @@ final class CompanionEventCoordinator {
         let reason = String(describing: error)
         guard !reportedPullFailures.contains(reason) else { return }
         reportedPullFailures.insert(reason)
+        Self.logger.error("companion event pull failed: \(type(of: error), privacy: .public) \(reason, privacy: .private)")
         reporter.capture(error, context: "companion-events.pull", payload: nil)
     }
 
