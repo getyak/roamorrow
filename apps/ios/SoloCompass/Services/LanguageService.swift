@@ -70,6 +70,74 @@ public final class LanguageService {
         current.locale ?? systemLocaleOverride ?? .current
     }
 
+    /// Language of the text Roamorrow renders inside its own replies — nearby
+    /// and route cards, the daily brief report. The model answers in the
+    /// language of the traveler's message, so app-rendered reply text follows
+    /// that same signal instead of the interface language, which can differ.
+    public private(set) var replyLanguage: Option?
+
+    /// Record the language of the message the traveler just sent.
+    public func noteUserMessage(_ text: String) {
+        guard let detected = Self.detectReplyLanguage(text), detected != replyLanguage else { return }
+        replyLanguage = detected
+    }
+
+    /// Interface language as a concrete option, resolving `.system`.
+    public var interfaceLanguage: Option {
+        switch current {
+        case .english, .simplifiedChinese:
+            return current
+        case .system:
+            let code = (systemLocaleOverride ?? .current).language.languageCode?.identifier ?? ""
+            return code.lowercased().hasPrefix("zh") ? .simplifiedChinese : .english
+        }
+    }
+
+    /// Reply language, falling back to the interface language while the latest
+    /// message carries no usable signal.
+    public var resolvedReplyLanguage: Option { replyLanguage ?? interfaceLanguage }
+
+    /// Locale for durations, distances and dates inside a reply.
+    public var replyLocale: Locale { resolvedReplyLanguage.locale ?? effectiveLocale }
+
+    /// Reply text in the resolved reply language, independent of the interface language.
+    public func replyText(_ key: String, _ fallback: String) -> String {
+        guard let bundle = Self.replyBundle(for: resolvedReplyLanguage) else {
+            return NSLocalizedString(key, value: fallback, comment: "Reply text")
+        }
+        return bundle.localizedString(forKey: key, value: fallback, table: nil)
+    }
+
+    /// Han ideographs mark a Chinese message, Latin letters an English one.
+    /// Digits, punctuation and emoji alone carry no signal.
+    static func detectReplyLanguage(_ text: String) -> Option? {
+        var hasHan = false
+        var hasLatin = false
+        for scalar in text.unicodeScalars {
+            switch scalar.value {
+            case 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF: hasHan = true
+            case 0x41...0x5A, 0x61...0x7A: hasLatin = true
+            default: break
+            }
+        }
+        if hasHan { return .simplifiedChinese }
+        return hasLatin ? .english : nil
+    }
+
+    static func replyBundle(for option: Option) -> Bundle? {
+        let code: String
+        switch option {
+        case .english: code = "en"
+        case .simplifiedChinese: code = "zh-Hans"
+        case .system: return nil
+        }
+        for candidate in [Bundle.main, Bundle(for: LanguageService.self)] {
+            guard let path = candidate.path(forResource: code, ofType: "lproj") else { continue }
+            if let bundle = Bundle(path: path) { return bundle }
+        }
+        return nil
+    }
+
     /// Persist the user's choice. Returns `true` when a relaunch is needed
     /// for UI strings to actually swap (always true except for no-op writes).
     @discardableResult

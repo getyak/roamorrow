@@ -426,6 +426,12 @@ private struct DailyBriefReportScreen: View {
     let reportID: UUID
     let client: DailyBriefClient
 
+    /// Report text follows the language of the traveler's message, not the
+    /// interface language, so a Chinese conversation gets a Chinese brief.
+    private func replyText(_ key: String) -> String {
+        LanguageService.shared.replyText("dailyBrief." + key, dailyBriefText(key))
+    }
+
     var body: some View {
         List {
             if account.identity == nil {
@@ -452,25 +458,25 @@ private struct DailyBriefReportScreen: View {
             Text(report.timeZone).font(.footnote).foregroundStyle(.secondary)
             if !report.destination.isEmpty { Text(report.destination) }
         }
-        Section(dailyBriefText("yesterday") + " " + report.content.yesterday.date) {
+        Section(replyText("yesterday") + " " + report.content.yesterday.date) {
             ForEach(report.content.footprintCoverageKeys, id: \.self) { key in
-                Text(dailyBriefText(key)).font(.subheadline).foregroundStyle(.secondary)
+                Text(replyText(key)).font(.subheadline).foregroundStyle(.secondary)
             }
             ForEach(Array(report.content.yesterday.visits.enumerated()), id: \.offset) { _, visit in
                 visitRow(visit, timeZone: report.timeZone)
             }
         }
-        Section(dailyBriefText("today")) {
+        Section(replyText("today")) {
             ForEach(Array(report.content.suggestions.enumerated()), id: \.offset) { _, suggestion in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(suggestionText(suggestion, report: report))
                 }
             }
             if report.content.suggestions.isEmpty {
-                Text(dailyBriefText("noSuggestions")).foregroundStyle(.secondary)
+                Text(replyText("noSuggestions")).foregroundStyle(.secondary)
             }
         }
-        Section(dailyBriefText("cafes")) {
+        Section(replyText("cafes")) {
             ForEach(report.content.cafes) { cafe in
                 VStack(alignment: .leading, spacing: 4) {
                     if let url = cafe.safeMapsURL {
@@ -488,7 +494,7 @@ private struct DailyBriefReportScreen: View {
                 }
             }
             if report.content.cafes.isEmpty {
-                Text(dailyBriefText(cafeStatusKey(report.content.missing))).foregroundStyle(.secondary)
+                Text(replyText(cafeStatusKey(report.content.missing))).foregroundStyle(.secondary)
             }
         }
     }
@@ -496,10 +502,12 @@ private struct DailyBriefReportScreen: View {
     private func visitRow(_ visit: DailyBriefReport.Visit, timeZone: String) -> some View {
         let labels = [visit.city, visit.district].compactMap { $0 }.filter { !$0.isEmpty }
         return VStack(alignment: .leading, spacing: 4) {
-            Text(labels.isEmpty ? dailyBriefText("unnamedVisit") : labels.joined(separator: " · "))
+            Text(labels.isEmpty ? replyText("unnamedVisit") : labels.joined(separator: " · "))
             if let started = visit.startedAt {
-                let times = [started, visit.endedAt].compactMap { $0 }.map { dailyBriefDate($0, timeZone: timeZone) }
-                Text(times.joined(separator: " – ") + " · " + dailyBriefText("estimated"))
+                let locale = LanguageService.shared.replyLocale
+                let times = [started, visit.endedAt].compactMap { $0 }
+                    .map { dailyBriefDate($0, timeZone: timeZone, locale: locale) }
+                Text(times.joined(separator: " – ") + " · " + replyText("estimated"))
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -516,10 +524,10 @@ private struct DailyBriefReportScreen: View {
 
     private func suggestionText(_ suggestion: DailyBriefReport.Suggestion, report: DailyBriefReport) -> String {
         if suggestion.kind == "explore_destination", !report.destination.isEmpty {
-            return String(format: dailyBriefText("suggestionExplore"), report.destination)
+            return String(format: replyText("suggestionExplore"), report.destination)
         }
         if suggestion.kind == "cafe_option", let name = report.content.cafes.first?.name {
-            return String(format: dailyBriefText("suggestionCafe"), name)
+            return String(format: replyText("suggestionCafe"), name)
         }
         return suggestion.text
     }
@@ -557,7 +565,7 @@ private var dailyBriefSignIn: some View {
     }
 }
 
-private func dailyBriefDate(_ value: String, timeZone: String) -> String {
+private func dailyBriefDate(_ value: String, timeZone: String, locale: Locale = .current) -> String {
     let iso = ISO8601DateFormatter()
     iso.formatOptions.insert(.withFractionalSeconds)
     var date = iso.date(from: value)
@@ -567,6 +575,7 @@ private func dailyBriefDate(_ value: String, timeZone: String) -> String {
     }
     guard let date, let zone = TimeZone(identifier: timeZone) else { return value }
     let formatter = DateFormatter()
+    formatter.locale = locale
     formatter.timeZone = zone
     formatter.dateStyle = .medium
     formatter.timeStyle = .short
