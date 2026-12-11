@@ -56,9 +56,14 @@ enum CompanionTurnPreparation: Sendable {
     case local(CompanionHomeAgentResult)
 }
 @MainActor final class CompanionRunClient {
-    enum Failure: Error {
+    /// The production copy lives in CompanionRunClient.swift; the host only
+    /// needs the shape the store switches on, and the same nil description the
+    /// store already falls back from.
+    enum Failure: Error, LocalizedError {
         case unconfigured, unavailable, signInRequired, permissionRequired, rejected, network
-        case timedOut, noResult
+        case timedOut, noResult, unknownStatus
+
+        var errorDescription: String? { nil }
     }
 }
 @MainActor protocol CompanionHomeResponding {
@@ -81,6 +86,16 @@ struct CompanionHomeAgentResult: Sendable {
         "search_places", "web_search", "show_details", "manage_follow_up",
         CompanionCurrentLocationRoute.tool.name,
     ]
+
+    /// A backend run the device cannot render as a reply. The production
+    /// copy lives in CompanionHomeAgent.swift; the host only needs the shape
+    /// the store presents.
+    enum ReplyFailure: Error, LocalizedError {
+        case noReply(status: CompanionRunStatus, reason: String?)
+        case invalidMessageID(String)
+
+        var errorDescription: String? { nil }
+    }
 
     var researchResponder: (([CompanionHomeEntry], CompanionHomeSearchArea?) async throws -> TravelResearchReference?)?
     var conversationID: (() -> UUID?)?
@@ -125,7 +140,7 @@ struct CompanionHomeAgentResult: Sendable {
     func executeBackendTurn(_ request: CompanionTurnRequest, conversationID: UUID) async throws -> CompanionRun {
         throw URLError(.notConnectedToInternet)
     }
-    func reply(for run: CompanionRun) -> CompanionHomeAgentResult { .init(text: "") }
+    func reply(for run: CompanionRun) throws -> CompanionHomeAgentResult { .init(text: "") }
 }
 
 @MainActor final class NotificationService {
