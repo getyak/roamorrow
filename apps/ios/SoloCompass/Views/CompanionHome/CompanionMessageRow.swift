@@ -63,10 +63,25 @@ struct CompanionMessageRow: View {
                         .accessibilityIdentifier("companion.message.agent.\(entry.id)")
                 }
                 if prose.isEmpty, !isUser {
-                    // A reply that is entirely a card leaves no prose. Its
-                    // controls belong beside the card: wrapping them in a
-                    // bubble made an empty message with a stray label in it.
-                    trailingContent
+                    if let card = entry.nearbyRouteCard {
+                        // A reply that is entirely a card leaves no prose. Its
+                        // controls belong to the card itself: wrapping them in
+                        // a bubble made an empty message with a stray label in
+                        // it, and dropping them took the reactions and the
+                        // quotation away from the traveler. The card keeps its
+                        // own shape and still answers to the same menu.
+                        let cardText = card.selection?.name ?? ""
+                        CompanionMessageActionsView(entryID: entry.id, partIndex: 0, text: cardText,
+                            previewQuote: nil, attachmentNames: [], isOutgoing: false, isActive: isActive,
+                            desktop: desktop, reactions: entry.reactions(forPart: 0), hasSources: hasSources,
+                            showsBubble: false,
+                            onQuote: { onQuote(quotation(partIndex: 0, text: cardText)) },
+                            onReaction: { onReaction(0, $0) }, onSources: onSources) {
+                            trailingContent
+                        }
+                    } else {
+                        trailingContent
+                    }
                 } else {
                     ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
                         let isLast = index == parts.count - 1

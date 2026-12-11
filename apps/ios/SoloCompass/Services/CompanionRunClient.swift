@@ -13,17 +13,34 @@ final class CompanionRunClient {
         case timedOut
         /// The run ended without a reply payload.
         case noResult
+        /// The server reported a status this build does not know.
+        case unknownStatus
 
         var errorDescription: String? {
             switch self {
-            case .unconfigured, .unavailable: return "companion.run.unavailable"
-            case .signInRequired: return "companion.run.signInRequired"
-            case .permissionRequired: return "companion.run.permissionRequired"
-            case .rejected: return "companion.run.rejected"
-            case .network: return "companion.run.network"
-            case .timedOut: return "companion.run.timedOut"
-            case .noResult: return "companion.run.noResult"
+            case .unconfigured, .unavailable:
+                return Self.text("companion.run.unavailable", "The companion service is unavailable right now.")
+            case .signInRequired:
+                return Self.text("companion.run.signInRequired", "Sign in to continue this turn.")
+            case .permissionRequired:
+                return Self.text("companion.run.permissionRequired", "This turn needs an authorization you have not granted.")
+            case .rejected:
+                return Self.text("companion.run.rejected", "The service could not complete this turn. Please retry.")
+            case .network:
+                return Self.text("companion.run.network", "Cannot reach the companion service. Check your connection and retry.")
+            case .timedOut:
+                return Self.text("companion.run.timedOut", "The reply did not arrive in time. Your words are saved and ready to retry.")
+            case .noResult:
+                return Self.text("companion.run.noResult", "The reply came back empty. Your words are saved and ready to retry.")
+            case .unknownStatus:
+                return Self.text("companion.run.unknownStatus", "The service reported a state this version cannot read. Your words are saved and ready to retry.")
             }
+        }
+
+        /// The user-facing copy of a failure. The key exists in every
+        /// localization, so the message never shows a raw key.
+        private static func text(_ key: String, _ fallback: String) -> String {
+            NSLocalizedString(key, value: fallback, comment: "Companion run failure")
         }
     }
 
@@ -140,26 +157,47 @@ final class CompanionRunClient {
 final class CompanionRunSession {
     typealias ToolExecutor = @MainActor (CompanionRun.PendingTool) async -> [String: CompanionJSONValue]
 
+    /// How many times a status this build does not know may be seen before
+    /// the turn is reported as unreadable. One answer is enough to rule out a
+    /// slow server; the whole polling budget is not.
+    static let unknownStatusTolerance = 1
+
     private let client: CompanionRunClient
     private let toolExecutor: ToolExecutor?
+    private let identities: CompanionRunIdentityStore
     private let pollInterval: Duration
     private let budget: Duration
 
     init(client: CompanionRunClient, toolExecutor: ToolExecutor? = nil,
+         identities: CompanionRunIdentityStore = .shared,
          pollInterval: Duration = .seconds(2), budget: Duration = .seconds(90)) {
         self.client = client
         self.toolExecutor = toolExecutor
+        self.identities = identities
         self.pollInterval = pollInterval
         self.budget = budget
     }
 
     /// Creates the run and drives it to a terminal state.
+    ///
+    /// The run id is remembered with the turn, so a turn that was interrupted
+    /// — the app was killed while the reply was still being composed — is
+    /// replayed against the same run instead of starting a second one.
     func execute(conversationID: UUID, messageID: UUID, text: String,
                  context: CompanionRunContext) async throws -> CompanionRun {
-        let runID = UUID()
-        let run = try await client.createRun(conversationID: conversationID, runID: runID,
-                                             messageID: messageID, text: text, context: context)
-        return try await drive(conversationID: conversationID, runID: runID, run: run)
+        let runID = identities.runID(for: messageID)
+        do {
+            let run = try await client.createRun(conversationID: conversationID, runID: runID,
+                                                 messageID: messageID, text: text, context: context)
+            let finished = try await drive(conversationID: conversationID, runID: runID, run: run)
+            identities.finish(messageID: messageID)
+            return finished
+        } catch {
+            // The device gave up on this run, so the server was told to
+            // cancel it: the turn must not be replayed against a dead run.
+            identities.finish(messageID: messageID)
+            throw error
+        }
     }
 
     func drive(conversationID: UUID, runID: UUID, run initial: CompanionRun) async throws -> CompanionRun {
@@ -179,11 +217,18 @@ final class CompanionRunSession {
     private func loop(conversationID: UUID, runID: UUID, run initial: CompanionRun) async throws -> CompanionRun {
         var run = initial
         var answered: Set<String> = []
+        var watch = CompanionRunStatusWatch(tolerance: Self.unknownStatusTolerance)
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: budget)
         while true {
             try Task.checkCancellation()
             if run.status.isTerminal { return run }
+            // A status this build does not know must not cost the whole
+            // polling budget: the server gets one more answer and the turn is
+            // then reported as unreadable.
+            guard watch.observe(run.status) else {
+                throw CompanionRunClient.Failure.unknownStatus
+            }
             if run.status == .waiting, let pending = run.pendingTool {
                 guard !answered.contains(pending.callID) else {
                     // The backend repeated a call the device already answered.
@@ -207,5 +252,85 @@ final class CompanionRunSession {
             try await clock.sleep(for: pollInterval)
             run = try await client.run(conversationID: conversationID, runID: runID)
         }
+    }
+}
+
+/// Remembers the run id of a turn that has not finished yet.
+///
+/// The backend treats a repeated run id as the same run, so a turn that was
+/// interrupted — the app was killed while the reply was still being composed
+/// — is replayed against the same run instead of starting a second one for
+/// the same message.
+@MainActor
+final class CompanionRunIdentityStore {
+    static let shared = CompanionRunIdentityStore()
+
+    private static let key = "com.solocompass.companionRuns.pending.v1"
+    /// How many unfinished turns are remembered. A turn that never finishes
+    /// must not grow the store without bound.
+    static let historyLimit = 32
+
+    private struct Entry: Codable {
+        let messageID: String
+        let runID: String
+    }
+
+    private let defaults: UserDefaults
+    /// The unfinished turns, oldest first.
+    private var entries: [Entry]
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        if let data = defaults.data(forKey: Self.key),
+           let restored = try? JSONDecoder().decode([Entry].self, from: data) {
+            self.entries = restored
+        } else {
+            self.entries = []
+        }
+    }
+
+    /// The run id of a turn. A turn that already has one keeps it, so the
+    /// backend sees a replay instead of a second run.
+    func runID(for messageID: UUID) -> UUID {
+        let key = Self.identifier(messageID)
+        if let stored = entries.first(where: { $0.messageID == key })?.runID,
+           let id = UUID(uuidString: stored) {
+            return id
+        }
+        let id = UUID()
+        remember(id, for: messageID)
+        return id
+    }
+
+    /// Keeps the run id of a turn that is still in flight.
+    func remember(_ runID: UUID, for messageID: UUID) {
+        let key = Self.identifier(messageID)
+        entries.removeAll { $0.messageID == key }
+        entries.append(.init(messageID: key, runID: Self.identifier(runID)))
+        if entries.count > Self.historyLimit {
+            entries.removeFirst(entries.count - Self.historyLimit)
+        }
+        persist()
+    }
+
+    /// The turn is over: its run id must never be replayed.
+    func finish(messageID: UUID) {
+        let key = Self.identifier(messageID)
+        guard entries.contains(where: { $0.messageID == key }) else { return }
+        entries.removeAll { $0.messageID == key }
+        persist()
+    }
+
+    /// The run ids the device still remembers, for tests and diagnostics.
+    var pendingMessageIDs: [String] { entries.map(\.messageID) }
+
+    private static func identifier(_ id: UUID) -> String { id.uuidString.lowercased() }
+
+    private func persist() {
+        guard let data = try? JSONEncoder().encode(entries) else {
+            defaults.removeObject(forKey: Self.key)
+            return
+        }
+        defaults.set(data, forKey: Self.key)
     }
 }

@@ -2855,6 +2855,16 @@
 "companion.service_unavailable" = "暂时无法回应，原话已保留，可以稍后重试。";
 "companion.response_failed" = "这次没有完成，原话已保留，可以重试。";
 "companion.reply.signInRequired" = "登录后就能继续，消息已保存。";
+"companion.reply.runFailed" = "这次回复没有完成（%@）。原话已保留，可以重试。";
+"companion.reply.runIdentity" = "这次回复无法对应到这条消息。原话已保留，可以重试。";
+"companion.run.unavailable" = "对话服务暂时不可用。";
+"companion.run.signInRequired" = "登录后可以继续这次对话。";
+"companion.run.permissionRequired" = "这次对话需要一项你还没有授权的权限。";
+"companion.run.rejected" = "服务未能完成这次对话，请重试。";
+"companion.run.network" = "无法连接对话服务，请检查网络后重试。";
+"companion.run.timedOut" = "回复没有及时到达。原话已保留，可以重试。";
+"companion.run.noResult" = "服务返回了空回复。原话已保留，可以重试。";
+"companion.run.unknownStatus" = "服务返回了当前版本无法识别的状态。原话已保留，可以重试。";
 "companion.reply.guestSignIn" = "登录后可以提问。这条消息保留在访客记录里。";
 "ai.error.inputTooLarge" = "这条消息太长，请缩短后再发送。";
 "companion.reply.rateLimited" = "请求太频繁，请稍后重试。";
@@ -2914,6 +2924,8 @@
 "companion.source.user" = "用户提供";
 "companion.source.visit" = "到访记录";
 "companion.source.amap" = "高德地图";
+"companion.source.thisTurnSearch" = "本轮检索";
+"companion.source.tool" = "工具";
 "companion.distance.meters" = "米";
 "companion.distance.km" = "公里";
 "companion.distance.gps" = "距你直线约";

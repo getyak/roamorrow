@@ -40,6 +40,31 @@ enum CompanionTurnPreparation: Sendable {
 @MainActor
 final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
     enum Failure: Error { case emptyResponse, toolLimit, checkpointUnavailable, timedOut }
+
+    /// A backend run the device cannot render as a reply. The reason the
+    /// backend reported travels with the failure instead of being dropped.
+    enum ReplyFailure: Error, LocalizedError {
+        /// The run ended without a reply payload.
+        case noReply(status: CompanionRunStatus, reason: String?)
+        /// The run's message id is not a UUID, so its card belongs to no turn.
+        case invalidMessageID(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .noReply(let status, let reason):
+                let detail = (reason ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let text = detail.isEmpty ? status.rawValue : "\(status.rawValue): \(String(detail.prefix(80)))"
+                return String(format: NSLocalizedString("companion.reply.runFailed",
+                                                         value: "这次回复没有完成（%@）。原话已保留，可以重试。",
+                                                         comment: "A backend run ended without a reply"),
+                             text)
+            case .invalidMessageID:
+                return NSLocalizedString("companion.reply.runIdentity",
+                                         value: "这次回复无法对应到这条消息。原话已保留，可以重试。",
+                                         comment: "A backend run carries a message id that is not a turn")
+            }
+        }
+    }
     enum Progress: Equatable, Sendable {
         case thinking, authorizingLocation, locating, tool(String), nearbyActivity(CompanionAGUIActivitySnapshot)
         case locationPreview(CompanionNearbySearch.LocationPreview)
@@ -336,7 +361,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         case .ready(let request):
             guard let conversation = conversationID?() else { throw Failure.checkpointUnavailable }
             let run = try await executeBackendTurn(request, conversationID: conversation)
-            return reply(for: run)
+            return try reply(for: run)
         }
     }
 
@@ -582,14 +607,21 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
     /// The backend already replied in the language of the user's message. The
     /// device renders that reply as it is and never replaces it with a local
     /// fallback text. Sources and the tool trace become the visible evidence.
-    func reply(for run: CompanionRun) -> CompanionHomeAgentResult {
-        guard let output = run.result else { return .init(text: "") }
+    ///
+    /// A run the device cannot render is a failure, not an empty reply: the
+    /// reason the backend reported travels with it.
+    func reply(for run: CompanionRun) throws -> CompanionHomeAgentResult {
+        guard let output = run.result else {
+            throw ReplyFailure.noReply(status: run.status, reason: run.error)
+        }
         var sourceTitles: [String] = []
         for source in output.sources ?? [] {
-            sourceTitles.append(Self.sourceLabel(kind: "本轮检索", title: source, url: nil))
+            sourceTitles.append(Self.sourceLabel(kind: Self.replyText("companion.source.thisTurnSearch", "本轮检索"),
+                                                 title: source, url: nil))
         }
         for call in output.toolCalls ?? [] {
-            sourceTitles.append(Self.sourceLabel(kind: "工具", title: call.name + " · " + call.status, url: nil))
+            sourceTitles.append(Self.sourceLabel(kind: Self.replyText("companion.source.tool", "工具"),
+                                                 title: call.name + " · " + call.status, url: nil))
         }
         var result = CompanionHomeAgentResult(text: output.reply, sourceTitles: sourceTitles)
         if let cards = output.cards, let places = cards.places, !places.isEmpty {
@@ -597,19 +629,47 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             result.placeID = places.first?.id
             // The card belongs to the turn that asked for it: the store only
             // adopts a live card whose id is the id of this turn's question.
-            var card = CompanionNearbyCardState(id: UUID(uuidString: run.messageID) ?? UUID())
+            // A message id that is no UUID belongs to no turn, so the card is
+            // not rendered under an invented id.
+            guard let messageID = UUID(uuidString: run.messageID) else {
+                throw ReplyFailure.invalidMessageID(run.messageID)
+            }
+            var card = CompanionNearbyCardState(id: messageID)
             card.addCandidates(places.map { .init(id: $0.id, name: $0.name) })
             card.phase = .ready
             if let route = cards.route?.objectValue,
-               let meters = route["distance_m"]?.numberValue,
-               let seconds = route["duration_s"]?.numberValue {
-                card.route = .init(meters: Int(meters), seconds: Int(seconds),
+               let meters = Self.routeMeters(route["distance_m"]?.numberValue),
+               let seconds = Self.routeSeconds(route["duration_s"]?.numberValue) {
+                card.route = .init(meters: meters, seconds: seconds,
                                    mode: route["mode"]?.stringValue ?? "walk",
                                    approximate: cards.placeOrigin != "authorized_location")
             }
             onProgress?(.nearbyActivity(.init(card)))
         }
         return result
+    }
+
+    /// A route distance the device can render. The backend's numbers are
+    /// untrusted: a value that cannot be represented as an `Int` traps, so
+    /// anything outside a sane range is dropped instead of converted.
+    static func routeMeters(_ value: Double?) -> Int? {
+        Self.boundedRouteNumber(value, maximum: 1_000_000)
+    }
+
+    /// A route duration the device can render, in seconds.
+    static func routeSeconds(_ value: Double?) -> Int? {
+        Self.boundedRouteNumber(value, maximum: 86_400)
+    }
+
+    private static func boundedRouteNumber(_ value: Double?, maximum: Double) -> Int? {
+        guard let value, value.isFinite, value >= 0, value <= maximum else { return nil }
+        return Int(value.rounded())
+    }
+
+    /// Reply-surface text follows the language of the traveler's message, not
+    /// the interface language.
+    private static func replyText(_ key: String, _ fallback: String) -> String {
+        LanguageService.shared.replyText(key, fallback)
     }
 
     private func coordinate(for placeID: String) -> (name: String, coordinate: CompanionLocalToolBridge.Coordinate)? {

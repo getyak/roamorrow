@@ -16,12 +16,19 @@ enum CompanionRunStatus: String, Decodable, Sendable {
     }
 
     /// Polling stops on every terminal status.
+    ///
+    /// `.unknown` is not terminal: the server may have added a status this
+    /// build does not know yet. It is bounded by the session instead, which
+    /// reports the turn as unreadable after a couple of answers.
     var isTerminal: Bool {
         switch self {
         case .completed, .partial, .failed, .cancelled: return true
         case .queued, .running, .waiting, .unknown: return false
         }
     }
+
+    /// The status is one this build does not understand.
+    var isUnknown: Bool { self == .unknown }
 }
 
 enum CompanionRunPhase: String, Decodable, Sendable {
@@ -274,4 +281,29 @@ struct CompanionConversationMessage: Decodable, Equatable, Sendable {
 
 struct CompanionConversationHistory: Decodable, Sendable {
     let messages: [CompanionConversationMessage]
+}
+
+/// Bounds how long a status this build does not know may keep a turn alive.
+///
+/// The server gets one more answer; after that the turn is reported as
+/// unreadable instead of burning the whole polling budget.
+struct CompanionRunStatusWatch {
+    /// How many unknown answers are tolerated.
+    let tolerance: Int
+    /// How many unknown answers were seen in a row.
+    private(set) var unknownAnswers = 0
+
+    init(tolerance: Int = 1) {
+        self.tolerance = max(0, tolerance)
+    }
+
+    /// Records one answer and reports whether the turn may keep polling.
+    mutating func observe(_ status: CompanionRunStatus) -> Bool {
+        guard status.isUnknown else {
+            unknownAnswers = 0
+            return true
+        }
+        unknownAnswers += 1
+        return unknownAnswers <= tolerance
+    }
 }

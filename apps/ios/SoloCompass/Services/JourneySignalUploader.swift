@@ -36,7 +36,7 @@ final class JourneySignalUploader {
         var placeName: String = ""
     }
 
-    private let client: CompanionEventClient
+    private let client: CompanionEventServing
     private var pending: [CompanionJourneySignal] = []
     /// The account the buffered signals belong to.
     private var owner: String?
@@ -48,7 +48,7 @@ final class JourneySignalUploader {
     /// When the current stage was last reported to the server.
     private var lastReportedAt: Date?
 
-    init(client: CompanionEventClient) {
+    init(client: CompanionEventServing) {
         self.client = client
         restore()
     }
@@ -275,6 +275,15 @@ final class JourneySignalUploader {
     }
 }
 
+/// The seam the coordinator uses to surface an event. The production
+/// implementation is `NotificationService`; the tests use a fake.
+@MainActor
+protocol CompanionEventNotifying: AnyObject {
+    var isAuthorized: Bool { get }
+    func checkAuthorizationStatus() async
+    func deliverCompanionEvent(_ event: CompanionFeedEvent) async -> Bool
+}
+
 /// Keeps the companion-event feed fresh and turns new events into local
 /// notifications.
 ///
@@ -292,28 +301,56 @@ final class CompanionEventCoordinator {
     /// How many acked dedupe keys are remembered for redelivery protection.
     static let dedupeHistoryLimit = 256
 
-    private static let cursorKey = "com.solocompass.companionEvents.cursor.v2"
-    private static let ackedKey = "com.solocompass.companionEvents.acked.v1"
+    /// The cursor and the dedupe keys belong to one account: the keys carry
+    /// the account they were written for, so a second account never inherits
+    /// the first one's position in the feed.
+    private static let cursorKeyPrefix = "com.solocompass.companionEvents.cursor.v3"
+    private static let ackedKeyPrefix = "com.solocompass.companionEvents.acked.v2"
+    /// The account the stored cursor and dedupe keys belong to.
+    private static let ownerKey = "com.solocompass.companionEvents.owner.v1"
+    /// The keys of the first version, which were shared by every account.
+    private static let legacyCursorKey = "com.solocompass.companionEvents.cursor.v2"
+    private static let legacyAckedKey = "com.solocompass.companionEvents.acked.v1"
 
-    private let client: CompanionEventClient
+    private let client: CompanionEventServing
     private let uploader: JourneySignalUploader
+    /// The notification service is resolved lazily: the coordinator is created
+    /// while the notification service itself is starting up, so touching
+    /// `NotificationService.shared` here would re-enter its own start.
+    private let notifierProvider: @MainActor () -> CompanionEventNotifying
+    private let defaults: UserDefaults
+    /// The account the signed-in traveler has right now.
+    private let currentOwner: @MainActor () -> String?
+    /// Whether the "事件提醒" switch lets the reminders through.
+    private let remindersEnabled: @MainActor () -> Bool
     private var pollTask: Task<Void, Never>?
+    /// The pull that is running right now. A second pull waits for it instead
+    /// of reading the same cursor a second time.
+    private var activePoll: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
     private var isForeground = false
+    /// The account the cursor and the dedupe keys belong to.
+    private var owner: String?
     /// The opaque cursor the server handed out with the last complete page.
     private var cursor: String?
     /// Dedupe keys of the events already delivered and acknowledged.
     private var acked: [String] = []
 
-    init(client: CompanionEventClient = CompanionEventClient(),
-         uploader: JourneySignalUploader? = nil) {
+    init(client: CompanionEventServing = CompanionEventClient(),
+         uploader: JourneySignalUploader? = nil,
+         notifierProvider: @escaping @MainActor () -> CompanionEventNotifying = { NotificationService.shared },
+         defaults: UserDefaults = .standard,
+         currentOwner: @escaping @MainActor () -> String? = { EmailAccountService.shared.identity?.userID },
+         remindersEnabled: @escaping @MainActor () -> Bool = { ProactiveNudgeScheduler.shared.isEnabled(.companionEvents) }) {
         self.client = client
         self.uploader = uploader ?? JourneySignalUploader(client: client)
+        self.notifierProvider = notifierProvider
+        self.defaults = defaults
+        self.currentOwner = currentOwner
+        self.remindersEnabled = remindersEnabled
+        self.owner = defaults.string(forKey: Self.ownerKey)
+        restore()
     }
-
-    /// The notification service is resolved lazily: the coordinator is created
-    /// while the notification service itself is starting up.
-    private var notifications: NotificationService { .shared }
 
     // MARK: - Lifecycle
 
@@ -363,7 +400,26 @@ final class CompanionEventCoordinator {
 
     /// One cycle: upload the buffered journey signals, then pull and deliver
     /// the events composed since the last pull.
-    private func poll() async {
+    ///
+    /// One pull runs at a time. `becameActive` and `willResignActive` can
+    /// fire close together, and two overlapping pulls would read the same
+    /// cursor and deliver the same page twice.
+    func poll() async {
+        if let running = activePoll {
+            await running.value
+            return
+        }
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.pollCycle()
+        }
+        activePoll = task
+        await task.value
+        activePoll = nil
+    }
+
+    private func pollCycle() async {
+        adoptCurrentOwner()
         await uploader.collect()
         await uploader.flush()
         await deliverEvents()
@@ -372,32 +428,35 @@ final class CompanionEventCoordinator {
     private func deliverEvents() async {
         // The "事件提醒" switch gates the reminders only — the journey signals
         // keep flowing so the server can compose an event for later.
-        guard ProactiveNudgeScheduler.shared.isEnabled(.companionEvents) else { return }
-        await notifications.checkAuthorizationStatus()
+        guard remindersEnabled() else { return }
+        let notifier = notifierProvider()
+        await notifier.checkAuthorizationStatus()
         let events: [CompanionFeedEvent]
         let nextCursor: String?
         do { (events, nextCursor) = try await client.events(since: cursor, limit: Self.pageLimit) }
         catch { return }
+        guard notifier.isAuthorized else {
+            // Without notification permission there is nothing to show, so
+            // nothing is acknowledged either: the page stays unacked and the
+            // cursor stays where it is. The events composed before the
+            // traveler allows notifications are delivered later, not lost.
+            return
+        }
         var complete = true
         for event in events {
             guard !event.id.isEmpty else { continue }
             if acked.contains(event.dedupeIdentity) { continue }
-            if notifications.isAuthorized {
-                guard await notifications.deliverCompanionEvent(event) else {
-                    complete = false
-                    continue
-                }
-                do { try await client.acknowledge(id: event.id) }
-                catch {
-                    complete = false
-                    continue
-                }
-                remember(event.dedupeIdentity)
-            } else {
-                // Without notification permission there is nothing to show.
-                // Acknowledge so the same events are not pulled forever.
-                try? await client.acknowledge(id: event.id)
-                remember(event.dedupeIdentity)
+            guard await notifier.deliverCompanionEvent(event) else {
+                complete = false
+                continue
+            }
+            // The event was shown: it is remembered before the ack, so a
+            // failing ack cannot make the next pull show it a second time.
+            remember(event.dedupeIdentity)
+            do { try await client.acknowledge(id: event.id) }
+            catch {
+                complete = false
+                continue
             }
         }
         if complete, let nextCursor {
@@ -422,17 +481,46 @@ final class CompanionEventCoordinator {
 
     // MARK: - Persistence
 
+    /// The feed belongs to one account. When the signed-in traveler changes,
+    /// the cursor and the dedupe keys of the previous account must not filter
+    /// the new one's feed, so this account's own state is loaded — or reset
+    /// when this account has none yet.
+    private func adoptCurrentOwner() {
+        let current = currentOwner()
+        guard current != owner else { return }
+        owner = current
+        defaults.set(current, forKey: Self.ownerKey)
+        restore()
+    }
+
     private func restore() {
-        let defaults = UserDefaults.standard
-        cursor = defaults.string(forKey: Self.cursorKey)
-        acked = defaults.stringArray(forKey: Self.ackedKey) ?? []
+        // The keys of the first version were shared by every account.
+        defaults.removeObject(forKey: Self.legacyCursorKey)
+        defaults.removeObject(forKey: Self.legacyAckedKey)
+        guard let owner, !owner.isEmpty else {
+            cursor = nil
+            acked = []
+            return
+        }
+        cursor = defaults.string(forKey: Self.cursorKey(for: owner))
+        acked = defaults.stringArray(forKey: Self.ackedKey(for: owner)) ?? []
     }
 
     private func persistCursor() {
-        UserDefaults.standard.set(cursor, forKey: Self.cursorKey)
+        guard let owner, !owner.isEmpty else { return }
+        defaults.set(cursor, forKey: Self.cursorKey(for: owner))
     }
 
     private func persistAcked() {
-        UserDefaults.standard.set(acked, forKey: Self.ackedKey)
+        guard let owner, !owner.isEmpty else { return }
+        defaults.set(acked, forKey: Self.ackedKey(for: owner))
+    }
+
+    private static func cursorKey(for owner: String) -> String {
+        cursorKeyPrefix + "." + owner
+    }
+
+    private static func ackedKey(for owner: String) -> String {
+        ackedKeyPrefix + "." + owner
     }
 }

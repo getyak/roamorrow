@@ -2844,6 +2844,16 @@
 "companion.service_unavailable" = "I cannot reply right now. Your words are saved; try again later.";
 "companion.response_failed" = "This did not finish. Your words are saved and ready to retry.";
 "companion.reply.signInRequired" = "Sign in to continue. Your message is saved.";
+"companion.reply.runFailed" = "This reply did not finish (%@). Your words are saved and ready to retry.";
+"companion.reply.runIdentity" = "This reply could not be matched to your message. Your words are saved and ready to retry.";
+"companion.run.unavailable" = "The companion service is unavailable right now.";
+"companion.run.signInRequired" = "Sign in to continue this turn.";
+"companion.run.permissionRequired" = "This turn needs an authorization you have not granted.";
+"companion.run.rejected" = "The service could not complete this turn. Please retry.";
+"companion.run.network" = "Cannot reach the companion service. Check your connection and retry.";
+"companion.run.timedOut" = "The reply did not arrive in time. Your words are saved and ready to retry.";
+"companion.run.noResult" = "The reply came back empty. Your words are saved and ready to retry.";
+"companion.run.unknownStatus" = "The service reported a state this version cannot read. Your words are saved and ready to retry.";
 "companion.reply.guestSignIn" = "Sign in to ask. This message stays in guest history.";
 "ai.error.inputTooLarge" = "This message is too long. Send a shorter version.";
 "companion.reply.rateLimited" = "Too many requests. Try again in a moment.";
@@ -2903,6 +2913,8 @@
 "companion.source.user" = "User provided";
 "companion.source.visit" = "Visit record";
 "companion.source.amap" = "Amap";
+"companion.source.thisTurnSearch" = "This turn's search";
+"companion.source.tool" = "Tool";
 "companion.distance.meters" = "m";
 "companion.distance.km" = "km";
 "companion.distance.gps" = "Approx. straight-line distance from you";

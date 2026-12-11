@@ -1204,9 +1204,11 @@ private struct CompanionNearbyMap: View {
     }
 
     /// The rows carry a bare measurement, so the list says once what it is
-    /// measured from.
+    /// measured from. Saved places are measured the same way as nearby ones,
+    /// so the note belongs to every list that shows a distance, not only to
+    /// the nearby mode.
     @ViewBuilder private var distanceNote: some View {
-        if model.mapBrowseMode == .nearby, !model.visibleExperiences.isEmpty, distanceOrigin != nil {
+        if !model.visibleExperiences.isEmpty, distanceOrigin != nil {
             Text(companionText(hasFreshGPS ? "companion.distance.note.gps" : "companion.distance.note.center",
                                hasFreshGPS ? "距离从你算起" : "距离从地图中心算起"))
                 .font(.caption)

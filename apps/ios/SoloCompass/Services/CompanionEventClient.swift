@@ -11,8 +11,19 @@ import Foundation
 ///  • `POST /v1/harness/companion-events/signals` — upload journey signals.
 ///  • `GET  /v1/harness/companion-events?since=&limit=` — pull events.
 ///  • `POST /v1/harness/companion-events/{id}/ack` — acknowledge one event.
+/// The seam the uploader and the coordinator use to reach the feed.
+///
+/// The production implementation is `CompanionEventClient`; the tests use a
+/// fake, so the feed can be driven without a network.
 @MainActor
-final class CompanionEventClient {
+protocol CompanionEventServing: AnyObject {
+    func upload(signals: [CompanionJourneySignal]) async throws
+    func events(since cursor: String?, limit: Int) async throws -> (events: [CompanionFeedEvent], cursor: String?)
+    func acknowledge(id: String) async throws
+}
+
+@MainActor
+final class CompanionEventClient: CompanionEventServing {
     enum Failure: Error, LocalizedError {
         case unconfigured, signInRequired, unavailable, network, rejected
 
@@ -22,8 +33,10 @@ final class CompanionEventClient {
     private struct SignalBatch: Encodable { let signals: [CompanionJourneySignal] }
     private struct EventPage: Decodable {
         let events: [CompanionFeedEvent]
-        /// The newest row the server saw. The device never derives a cursor from
-        /// its own clock, so a skewed device cannot skip events.
+        /// The position of the last row the server delivered, oldest first. The
+        /// device never derives a cursor from its own clock, so a skewed device
+        /// cannot skip events, and the value is opaque: the server owns its
+        /// format and may carry the row identity inside it.
         let cursor: String?
     }
     private struct AckReceipt: Decodable { let acknowledged: Bool }

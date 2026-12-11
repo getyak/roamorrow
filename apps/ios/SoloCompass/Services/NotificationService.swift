@@ -604,3 +604,7 @@ final class CompanionReminderQueue {
         return task
     }
 }
+
+/// The notification service is the production seam of the companion-event
+/// feed: it is the only thing that may show an event.
+extension NotificationService: CompanionEventNotifying {}

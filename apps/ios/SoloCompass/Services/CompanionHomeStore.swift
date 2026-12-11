@@ -1723,8 +1723,9 @@ final class CompanionHomeStore: AgentExecutionJournal {
         }
         let conversation = UUID(uuidString: conversationID) ?? backendConversationID
         let run = try await production.executeBackendTurn(request, conversationID: conversation)
-        guard run.result != nil else { throw CompanionRunClient.Failure.noResult }
-        return production.reply(for: run)
+        // A run without a reply is a failure the traveler can read, not an
+        // empty answer: the reason the backend reported travels with it.
+        return try production.reply(for: run)
     }
 
     #if targetEnvironment(macCatalyst)
@@ -1994,7 +1995,9 @@ final class CompanionHomeStore: AgentExecutionJournal {
         }
         #endif
         switch error {
-        case AIService.AIError.authenticationRequired:
+        case AIService.AIError.authenticationRequired, CompanionRunClient.Failure.signInRequired:
+            // A signed-out turn is a sign-in, not a failed turn: the notice
+            // carries the sign-in affordance instead of a dead retry.
             return Notice(message: NSLocalizedString("companion.reply.signInRequired", value: "登录后就能继续，消息已保存。", comment: "Agent reply failure"),
                           replyID: id, requiresSignIn: true, allowsRetry: false)
         case AIService.AIError.inputTooLarge:
@@ -2004,6 +2007,14 @@ final class CompanionHomeStore: AgentExecutionJournal {
             return Notice(message: NSLocalizedString("companion.reply.rateLimited", value: "请求太频繁，请稍后重试。", comment: "Agent reply failure"), replyID: id)
         case let network as URLError where network.code == .notConnectedToInternet || network.code == .networkConnectionLost:
             return Notice(message: NSLocalizedString("companion.reply.offline", value: "网络已断开，连接后可以重试。", comment: "Agent reply failure"), replyID: id)
+        case let failure as CompanionHomeAgent.ReplyFailure:
+            return Notice(message: failure.errorDescription
+                          ?? NSLocalizedString("companion.response_failed", value: "这次没有完成，原话已保留，可以重试。", comment: "Agent reply failure"),
+                          replyID: id)
+        case let failure as CompanionRunClient.Failure:
+            return Notice(message: failure.errorDescription
+                          ?? NSLocalizedString("companion.response_failed", value: "这次没有完成，原话已保留，可以重试。", comment: "Agent reply failure"),
+                          replyID: id)
         default:
             return Notice(message: NSLocalizedString("companion.response_failed", value: "这次没有完成，原话已保留，可以重试。", comment: "Agent reply failure"), replyID: id)
         }
