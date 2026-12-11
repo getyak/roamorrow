@@ -55,6 +55,45 @@ func TestPostgresCalendarCoordination(t *testing.T) {
 	}
 }
 
+// A live request is judged by the clock that wrote its expiry. A host whose
+// clock trails the database must not lose an active coordination, and its
+// recoverable approval with it, when it opens another request.
+func TestPostgresCoordinationCleanupFollowsApplicationClock(t *testing.T) {
+	store := isolatedPostgres(t)
+	for _, file := range []string{"0007_account_deletion_requests.sql", "0014_calendar_coordination.sql"} {
+		ddl, err := os.ReadFile(filepath.Join("../../migrations/harness", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if _, err := store.db.Exec(string(ddl)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	ctx := t.Context()
+	a, b, c := newID("owner_"), newID("owner_"), newID("owner_")
+	// The application clock trails the database by a month, so the database
+	// alone would read the live request as long expired.
+	appNow := time.Now().UTC().Add(-30 * 24 * time.Hour).Truncate(time.Second)
+	window := CalendarRange{
+		Start: appNow.Add(time.Hour).Format(time.RFC3339), End: appNow.Add(2 * time.Hour).Format(time.RFC3339), Timezone: "UTC",
+	}
+	live := coordination{ID: newID("calcoord_"), Owners: [2]string{a, b}, Range: window,
+		ExpiresAt: appNow.Add(time.Hour), Version: 1}
+	if _, err := store.createCoordination(ctx, a, live, appNow); err != nil {
+		t.Fatal(err)
+	}
+	next := coordination{ID: newID("calcoord_"), Owners: [2]string{a, c}, Range: window,
+		ExpiresAt: appNow.Add(2 * time.Hour), Version: 1}
+	if _, err := store.createCoordination(ctx, a, next, appNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.readCoordination(ctx, a, live.ID); err != nil {
+		t.Fatalf("a live request was cleaned up by the database clock: %v", err)
+	}
+}
+
 func TestPostgresCalendarCoordinationRLS(t *testing.T) {
 	store := isolatedPostgres(t)
 	ddl, err := os.ReadFile("../../migrations/harness/0014_calendar_coordination.sql")
