@@ -100,6 +100,14 @@ func (s *PostgresStore) RequestAccountDeletion(ctx context.Context, owner Identi
 	if _, err = tx.ExecContext(ctx, `DELETE FROM harness.agent_chat_runs WHERE owner_id=$1`, owner.ID); err != nil {
 		return time.Time{}, err
 	}
+	// The companion tables hold the traveler's own words, places and routes.
+	// They declare no foreign key, so nothing cascades: the deletion has to
+	// remove every companion row of this owner explicitly.
+	for _, table := range companionOwnerTables {
+		if _, err = tx.ExecContext(ctx, `DELETE FROM harness.`+table+` WHERE owner_id=$1`, owner.ID); err != nil {
+			return time.Time{}, err
+		}
+	}
 	if err = travel.DeleteCalendarCoordination(ctx, tx, owner.ID); err != nil {
 		return time.Time{}, err
 	}

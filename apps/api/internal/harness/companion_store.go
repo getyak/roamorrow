@@ -4,11 +4,68 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
+
+// companionOwnerTables lists the companion tables that are scoped by
+// owner_id. None of them declares a foreign key, so an account deletion has
+// to remove the rows of every one of them explicitly.
+var companionOwnerTables = []string{
+	"companion_conversations",
+	"companion_messages",
+	"companion_runs",
+	"companion_notes",
+	"companion_routes",
+	"companion_reminders",
+	"companion_signals",
+	"companion_events",
+}
+
+// companionCursor is the position of the last delivered row of an ordered
+// feed. The rows of one batch can share their created_at, so the cursor
+// carries the row identity as well: a plain timestamp would skip a tied row.
+type companionCursor struct {
+	CreatedAt time.Time
+	ID        string
+}
+
+// encodeCompanionCursor packs a position into one opaque string.
+func encodeCompanionCursor(createdAt time.Time, id string) string {
+	raw := createdAt.UTC().Format(time.RFC3339Nano) + "|" + id
+	return base64.RawURLEncoding.EncodeToString([]byte(raw))
+}
+
+// decodeCompanionCursor reads a position. A plain RFC3339 instant is
+// accepted too: older clients send the timestamp they received, and a
+// timestamp alone is still a usable position.
+func decodeCompanionCursor(raw string) (companionCursor, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return companionCursor{}, false
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(trimmed)
+	if err != nil {
+		instant, err := time.Parse(time.RFC3339, trimmed)
+		if err != nil {
+			return companionCursor{}, false
+		}
+		return companionCursor{CreatedAt: instant.UTC()}, true
+	}
+	parts := strings.SplitN(string(decoded), "|", 2)
+	if len(parts) != 2 {
+		return companionCursor{}, false
+	}
+	instant, err := time.Parse(time.RFC3339Nano, parts[0])
+	if err != nil {
+		return companionCursor{}, false
+	}
+	return companionCursor{CreatedAt: instant.UTC(), ID: parts[1]}, true
+}
 
 const (
 	// companionModelTimeout bounds one model request. It mirrors the timeout
@@ -35,9 +92,13 @@ const (
 	// companionRunLeaseGrace is the slack after a lease expiry before a run is
 	// declared abandoned.
 	companionRunLeaseGrace = 30 * time.Second
-	companionHistoryLimit  = 20
-	companionMaxActiveRuns = 3
-	companionMaxStoredRuns = 200
+	// companionHistoryLimit is the size of the model context window. The
+	// device reads its own pages on top of it.
+	companionHistoryLimit = 20
+	// companionHistoryMaxLimit bounds one device facing page.
+	companionHistoryMaxLimit = 100
+	companionMaxActiveRuns   = 3
+	companionMaxStoredRuns   = 200
 )
 
 var (
@@ -276,6 +337,97 @@ func (s *companionRunStore) history(ctx context.Context, owner, conversation str
 		out = append(out, msg)
 	}
 	return out, rows.Err()
+}
+
+// historyPage returns one page of a conversation, oldest first. The page
+// holds the newest messages before the cursor, so a device can walk back
+// through a conversation that is longer than one page. The returned cursor
+// points at the oldest message of the page and is empty when the page is
+// empty: the caller keeps its own position then.
+func (s *companionRunStore) historyPage(ctx context.Context, owner, conversation string,
+	limit int, before *companionCursor) ([]companionMessage, *companionCursor, error) {
+	if limit <= 0 || limit > companionHistoryMaxLimit {
+		limit = companionHistoryLimit
+	}
+	query := `SELECT id::text, role, text_enc, created_at FROM (
+		SELECT id, role, text_enc, created_at FROM harness.companion_messages
+		WHERE owner_id=$1 AND conversation_id=$2
+		ORDER BY created_at DESC, id::text DESC LIMIT $3) recent
+		ORDER BY created_at, id::text`
+	args := []any{owner, conversation, limit}
+	if before != nil && before.ID != "" {
+		// The row identity travels with the cursor: the messages of one
+		// turn can share their created_at, and a plain timestamp would
+		// skip the tied ones.
+		query = `SELECT id::text, role, text_enc, created_at FROM (
+			SELECT id, role, text_enc, created_at FROM harness.companion_messages
+			WHERE owner_id=$1 AND conversation_id=$2 AND (created_at, id::text) < ($3, $4)
+			ORDER BY created_at DESC, id::text DESC LIMIT $5) recent
+			ORDER BY created_at, id::text`
+		args = []any{owner, conversation, before.CreatedAt, before.ID, limit}
+	} else if before != nil {
+		query = `SELECT id::text, role, text_enc, created_at FROM (
+			SELECT id, role, text_enc, created_at FROM harness.companion_messages
+			WHERE owner_id=$1 AND conversation_id=$2 AND created_at < $3
+			ORDER BY created_at DESC, id::text DESC LIMIT $4) recent
+			ORDER BY created_at, id::text`
+		args = []any{owner, conversation, before.CreatedAt, limit}
+	}
+	rows, err := s.postgres.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	out := []companionMessage{}
+	for rows.Next() {
+		var msg companionMessage
+		var sealed []byte
+		if err := rows.Scan(&msg.ID, &msg.Role, &sealed, &msg.CreatedAt); err != nil {
+			return nil, nil, err
+		}
+		plain, err := s.cipher.Open(companionMessageAAD(owner, conversation, msg.ID, "text"), sealed)
+		if err != nil {
+			// A row that cannot be opened was written for another key or
+			// was tampered with. It is skipped instead of failing the whole
+			// page and hiding every readable message with it.
+			continue
+		}
+		msg.Text = string(plain)
+		out = append(out, msg)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	if len(out) == 0 {
+		return out, nil, nil
+	}
+	oldest := out[0]
+	next := &companionCursor{CreatedAt: oldest.CreatedAt, ID: oldest.ID}
+	return out, next, nil
+}
+
+// message returns one stored message by its identity. A run looks its own
+// user message up this way: the conversation can grow past the context
+// window while the run waits in the queue.
+func (s *companionRunStore) message(ctx context.Context, owner, conversation, id string) (companionMessage, error) {
+	var msg companionMessage
+	var sealed []byte
+	err := s.postgres.db.QueryRowContext(ctx, `SELECT id::text, role, text_enc, created_at
+		FROM harness.companion_messages
+		WHERE owner_id=$1 AND conversation_id=$2 AND id=$3`,
+		owner, conversation, id).Scan(&msg.ID, &msg.Role, &sealed, &msg.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return companionMessage{}, ErrNotFound
+	}
+	if err != nil {
+		return companionMessage{}, err
+	}
+	plain, err := s.cipher.Open(companionMessageAAD(owner, conversation, msg.ID, "text"), sealed)
+	if err != nil {
+		return companionMessage{}, err
+	}
+	msg.Text = string(plain)
+	return msg, nil
 }
 
 // create stores the user message and queues the run in one transaction. A

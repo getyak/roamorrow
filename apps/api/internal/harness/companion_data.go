@@ -20,6 +20,26 @@ import (
 // server never overwrites it in place.
 var errCompanionReminderExists = errors.New("companion reminder already exists")
 
+// errCompanionAccountDeleting reports that the owner asked for the account
+// to be deleted. A companion write must never recreate the rows the deletion
+// request removed.
+var errCompanionAccountDeleting = errors.New("account deletion requested")
+
+// companionWriteAllowed reports whether the owner may still write companion
+// data. A pending deletion request closes the write path: the rows it
+// removed must not come back.
+func (s *Server) companionWriteAllowed(ctx context.Context, store *PostgresStore, owner string) error {
+	var deleting bool
+	if err := store.db.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM harness.account_deletion_requests WHERE user_id=$1)`, owner).Scan(&deleting); err != nil {
+		return err
+	}
+	if deleting {
+		return errCompanionAccountDeleting
+	}
+	return nil
+}
+
 const (
 	companionDataMaxBody   = 512 * 1024
 	companionDataMaxNotes  = 200
@@ -76,6 +96,56 @@ type companionNote struct {
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 	Tags      []string  `json:"tags"`
+}
+
+// companionNotePayload is the sealed content of one note. The instants the
+// device reported travel inside the ciphertext: the row itself carries the
+// server clock, so a device clock that runs ahead can never hide a note from
+// every later sync.
+type companionNotePayload struct {
+	Text      string    `json:"text"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// companionNoteView is the note the device reads back. The updated_at is the
+// server clock the device syncs on; the instants the device reported travel
+// next to it.
+type companionNoteView struct {
+	ID              string    `json:"id"`
+	Text            string    `json:"text"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
+	Tags            []string  `json:"tags"`
+	ClientCreatedAt time.Time `json:"client_created_at"`
+	ClientUpdatedAt time.Time `json:"client_updated_at"`
+}
+
+// sealCompanionNote encrypts the text and the instants of one note.
+func (s *Server) sealCompanionNote(owner string, note companionNote) ([]byte, error) {
+	raw, err := json.Marshal(companionNotePayload{
+		Text:      note.Text,
+		CreatedAt: note.CreatedAt.UTC(),
+		UpdatedAt: note.UpdatedAt.UTC(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.crypto.Seal(companionNoteAAD(owner, note.ID), raw)
+}
+
+// openCompanionNote decrypts one note. A row that cannot be opened belongs to
+// another key or was tampered with.
+func (s *Server) openCompanionNote(owner, id string, sealed []byte) (companionNotePayload, error) {
+	var payload companionNotePayload
+	plain, err := s.crypto.Open(companionNoteAAD(owner, id), sealed)
+	if err != nil {
+		return payload, err
+	}
+	if err := json.Unmarshal(plain, &payload); err != nil {
+		return payload, err
+	}
+	return payload, nil
 }
 
 // companionReminder is one stored follow-up. Title and note are encrypted;
@@ -281,14 +351,22 @@ func (s *Server) upsertCompanionNotes(c *gin.Context) {
 	ident, _ := IdentityFrom(c)
 	owner := ident.ID
 	now := s.now().UTC()
-	stored := make([]companionNote, 0, len(body.Notes))
+	if err := s.companionWriteAllowed(c.Request.Context(), store, owner); err != nil {
+		if errors.Is(err, errCompanionAccountDeleting) {
+			failJSON(c, http.StatusGone, "account deletion requested")
+			return
+		}
+		failJSON(c, http.StatusServiceUnavailable, "companion data unavailable")
+		return
+	}
+	stored := make([]companionNoteView, 0, len(body.Notes))
 	for _, note := range body.Notes {
 		clean, valid := normalizeCompanionNote(note, now)
 		if !valid {
 			failJSON(c, http.StatusBadRequest, "invalid note")
 			return
 		}
-		sealed, err := s.crypto.Seal(companionNoteAAD(owner, clean.ID), []byte(clean.Text))
+		sealed, err := s.sealCompanionNote(owner, clean)
 		if err != nil {
 			failJSON(c, http.StatusServiceUnavailable, "companion data unavailable")
 			return
@@ -298,15 +376,27 @@ func (s *Server) upsertCompanionNotes(c *gin.Context) {
 			failJSON(c, http.StatusServiceUnavailable, "companion data unavailable")
 			return
 		}
+		// The row carries the server clock for the update: a device clock
+		// that runs ahead would otherwise hide the note from every later
+		// sync. The instants the device reported stay in the sealed
+		// payload.
 		if _, err := store.db.ExecContext(c.Request.Context(), `INSERT INTO harness.companion_notes
 			(owner_id,id,text_enc,tags,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6)
 			ON CONFLICT (owner_id,id) DO UPDATE SET text_enc=EXCLUDED.text_enc,
 				tags=EXCLUDED.tags, updated_at=EXCLUDED.updated_at`,
-			owner, clean.ID, sealed, string(tags), clean.CreatedAt, clean.UpdatedAt); err != nil {
+			owner, clean.ID, sealed, string(tags), clean.CreatedAt, now); err != nil {
 			failJSON(c, http.StatusServiceUnavailable, "companion data unavailable")
 			return
 		}
-		stored = append(stored, clean)
+		stored = append(stored, companionNoteView{
+			ID:              clean.ID,
+			Text:            clean.Text,
+			CreatedAt:       clean.CreatedAt.UTC(),
+			UpdatedAt:       now,
+			Tags:            clean.Tags,
+			ClientCreatedAt: clean.CreatedAt.UTC(),
+			ClientUpdatedAt: clean.UpdatedAt.UTC(),
+		})
 	}
 	c.JSON(http.StatusOK, gin.H{"notes": stored})
 }
@@ -340,26 +430,31 @@ func (s *Server) listCompanionNotes(c *gin.Context) {
 		return
 	}
 	defer rows.Close()
-	notes := make([]companionNote, 0)
+	notes := make([]companionNoteView, 0)
 	for rows.Next() {
-		var note companionNote
+		var note companionNoteView
 		var sealed, tags []byte
 		if err := rows.Scan(&note.ID, &sealed, &tags, &note.CreatedAt, &note.UpdatedAt); err != nil {
 			failJSON(c, http.StatusServiceUnavailable, "companion data unavailable")
 			return
 		}
-		plain, err := s.crypto.Open(companionNoteAAD(owner, note.ID), sealed)
+		payload, err := s.openCompanionNote(owner, note.ID, sealed)
 		if err != nil {
-			failJSON(c, http.StatusServiceUnavailable, "companion data unavailable")
-			return
+			// A row that cannot be opened belongs to another key, was
+			// tampered with, or was written by an older payload format. It
+			// is skipped instead of failing the whole list and hiding every
+			// readable note with it.
+			continue
 		}
-		note.Text = string(plain)
+		note.Text = payload.Text
 		note.Tags = []string{}
 		if len(tags) > 0 && json.Unmarshal(tags, &note.Tags) != nil {
 			note.Tags = []string{}
 		}
 		note.CreatedAt = note.CreatedAt.UTC()
 		note.UpdatedAt = note.UpdatedAt.UTC()
+		note.ClientCreatedAt = payload.CreatedAt.UTC()
+		note.ClientUpdatedAt = payload.UpdatedAt.UTC()
 		notes = append(notes, note)
 	}
 	if err := rows.Err(); err != nil {
@@ -388,6 +483,14 @@ func (s *Server) upsertCompanionRoutes(c *gin.Context) {
 	ident, _ := IdentityFrom(c)
 	owner := ident.ID
 	now := s.now().UTC()
+	if err := s.companionWriteAllowed(c.Request.Context(), store, owner); err != nil {
+		if errors.Is(err, errCompanionAccountDeleting) {
+			failJSON(c, http.StatusGone, "account deletion requested")
+			return
+		}
+		failJSON(c, http.StatusServiceUnavailable, "companion data unavailable")
+		return
+	}
 	stored := make([]companionRoute, 0, len(body.Routes))
 	for _, route := range body.Routes {
 		clean, valid := normalizeCompanionRoute(route, now)
@@ -682,11 +785,11 @@ func (s *Server) companionNotes(ctx context.Context, store *PostgresStore, owner
 		if err := rows.Scan(&note.ID, &sealed, &tags, &note.CreatedAt, &note.UpdatedAt); err != nil {
 			return nil, err
 		}
-		plain, err := s.crypto.Open(companionNoteAAD(owner, note.ID), sealed)
+		payload, err := s.openCompanionNote(owner, note.ID, sealed)
 		if err != nil {
 			return nil, err
 		}
-		note.Text = string(plain)
+		note.Text = payload.Text
 		note.Tags = []string{}
 		if len(tags) > 0 && json.Unmarshal(tags, &note.Tags) != nil {
 			note.Tags = []string{}

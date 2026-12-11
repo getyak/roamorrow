@@ -338,55 +338,63 @@ func (s *Server) runCompanionTurn(ctx context.Context, ident Identity, state *co
 			}
 			seen[call.ID] = true
 		}
-		overBudget := len(resp.ToolCalls) > companionMaxCallsPerRound || state.ToolCalls+len(resp.ToolCalls) > companionMaxToolCalls
 		var pending *companionPendingTool
-		for _, call := range resp.ToolCalls {
+		for index, call := range resp.ToolCalls {
 			name := call.Function.Name
 			arguments := json.RawMessage(call.Function.Arguments)
 			if len(arguments) == 0 {
 				arguments = json.RawMessage("{}")
 			}
-			state.ToolCalls++
-			switch {
-			case overBudget:
+			// The budget is decided per call: a round that asks for more
+			// calls than the cap allows serves the ones that fit and
+			// refuses the rest. A refused call runs nothing, so it never
+			// spends the budget of the run.
+			if index >= companionMaxCallsPerRound || state.ToolCalls >= companionMaxToolCalls {
 				state.Trace = append(state.Trace, companionTrace{Name: name, Status: "error"})
 				state.Transcript = append(state.Transcript, companionToolMessage(call.ID, toolErr("tool_budget_exhausted")))
-			case !offered[name]:
+				continue
+			}
+			if !offered[name] {
 				state.Trace = append(state.Trace, companionTrace{Name: name, Status: "error"})
 				state.Transcript = append(state.Transcript, companionToolMessage(call.ID, toolErr("tool_unavailable")))
-			default:
-				if _, isDevice := companionDeviceTools[name]; isDevice {
-					if pending != nil {
-						// The device answers one pending call at a time.
-						state.Trace = append(state.Trace, companionTrace{Name: name, Status: "error"})
-						state.Transcript = append(state.Transcript, companionToolMessage(call.ID, toolErr("one_device_tool_per_round")))
-						continue
-					}
-					pending = &companionPendingTool{CallID: call.ID, Name: name, Arguments: arguments}
-					state.Trace = append(state.Trace, companionTrace{Name: name, Status: "waiting"})
+				continue
+			}
+			if _, isDevice := companionDeviceTools[name]; isDevice {
+				if pending != nil {
+					// The device answers one pending call at a time.
+					state.Trace = append(state.Trace, companionTrace{Name: name, Status: "error"})
+					state.Transcript = append(state.Transcript, companionToolMessage(call.ID, toolErr("one_device_tool_per_round")))
 					continue
 				}
-				result := toolErr("tool_unavailable")
-				if def := toolRegistry[name]; def != nil {
-					env := &toolEnv{s: s, ident: ident, forModel: true, referenceAt: s.now().UTC(), companion: &state.Context}
-					out, err := def.run(ctx, env, arguments)
-					if err != nil {
-						result = toolErr("invalid_arguments")
-					} else {
-						result = out
-					}
-				}
-				status := "error"
-				if result.Status == "ok" {
-					status = "ok"
-					state.Sources = appendUnique(state.Sources, result.Provenance...)
-					if name == "search_places" {
-						state.Cards = companionCardsFromSearch(result.Data, state.Cards)
-					}
-				}
-				state.Trace = append(state.Trace, companionTrace{Name: name, Status: status})
-				state.Transcript = append(state.Transcript, companionToolMessage(call.ID, result))
+				pending = &companionPendingTool{CallID: call.ID, Name: name, Arguments: arguments}
+				// The device tool became the pending call: it spends the
+				// budget of the run.
+				state.ToolCalls++
+				state.Trace = append(state.Trace, companionTrace{Name: name, Status: "waiting"})
+				continue
 			}
+			result := toolErr("tool_unavailable")
+			if def := toolRegistry[name]; def != nil {
+				env := &toolEnv{s: s, ident: ident, forModel: true, referenceAt: s.now().UTC(), companion: &state.Context}
+				out, err := def.run(ctx, env, arguments)
+				if err != nil {
+					result = toolErr("invalid_arguments")
+				} else {
+					result = out
+				}
+			}
+			// The tool ran: it spends the budget of the run.
+			state.ToolCalls++
+			status := "error"
+			if result.Status == "ok" {
+				status = "ok"
+				state.Sources = appendUnique(state.Sources, result.Provenance...)
+				if name == "search_places" {
+					state.Cards = companionCardsFromSearch(result.Data, state.Cards)
+				}
+			}
+			state.Trace = append(state.Trace, companionTrace{Name: name, Status: status})
+			state.Transcript = append(state.Transcript, companionToolMessage(call.ID, result))
 		}
 		if pending != nil {
 			state.Pending = pending
@@ -395,7 +403,7 @@ func (s *Server) runCompanionTurn(ctx context.Context, ident Identity, state *co
 			}
 			return companionResult{}, errCompanionWaiting
 		}
-		if overBudget {
+		if state.ToolCalls >= companionMaxToolCalls {
 			// The budget is spent: answer from the evidence already collected.
 			break
 		}

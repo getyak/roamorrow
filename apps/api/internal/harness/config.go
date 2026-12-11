@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"log"
 	"net/netip"
 	"os"
 	"strconv"
@@ -150,8 +151,17 @@ func LoadConfig() (Config, error) {
 		if token == "" {
 			continue
 		}
-		if cfg.ModelProvider != "openai_agents" || len(token) != 64 {
-			return Config{}, fmt.Errorf("harness: invalid model service credential")
+		// One unusable capability must never stop the whole server: the
+		// token is dropped and the rest of the configuration keeps working.
+		if cfg.ModelProvider != "openai_agents" {
+			log.Printf("harness: model service credential for %s is ignored: the model provider is %q",
+				service, cfg.ModelProvider)
+			continue
+		}
+		if len(token) != 64 {
+			log.Printf("harness: model service credential for %s is ignored: it must be 64 characters, got %d",
+				service, len(token))
+			continue
 		}
 		if cfg.ModelServiceTokens == nil {
 			cfg.ModelServiceTokens = make(map[string]string)

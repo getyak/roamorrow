@@ -105,6 +105,12 @@ func (c *companionFakeConn) QueryContext(_ context.Context, q string, args []dri
 	c.d.record(q, args)
 	rule := c.d.rule(q)
 	if rule == nil {
+		// The companion write guard asks whether the owner asked for the
+		// account deletion. Without a scripted answer the owner may still
+		// write.
+		if strings.Contains(q, "account_deletion_requests") {
+			return &fakeRows{cols: []string{"exists"}, rows: [][]driver.Value{{false}}}, nil
+		}
 		return &fakeRows{}, nil
 	}
 	if rule.err != nil {
@@ -462,6 +468,40 @@ func TestCompanionAppendMessageIsIdempotent(t *testing.T) {
 	err = store.appendMessage(context.Background(), owner, conversation, id, "user", "different", nil, companionTestNow)
 	if !errors.Is(err, errCompanionConflict) {
 		t.Fatalf("a different text for the same id must stay a conflict, got %v", err)
+	}
+}
+
+// TestCompanionRunReadsItsMessageByIdentity: a run looks its own user
+// message up by identity. The conversation can grow past the context window
+// while the run waits in the queue, and the run must not fail because of it.
+func TestCompanionRunReadsItsMessageByIdentity(t *testing.T) {
+	d, store := newCompanionTestStore(t)
+	owner := "owner"
+	conversation := "11111111-1111-1111-1111-111111111111"
+	id := "33333333-3333-3333-3333-333333333333"
+	sealed, err := store.cipher.Seal(companionMessageAAD(owner, conversation, id, "text"), []byte("where am I"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.addRule(companionFakeRule{
+		match: "id::text, role, text_enc, created_at",
+		cols:  []string{"id", "role", "text_enc", "created_at"},
+		rows:  [][]driver.Value{{id, "user", sealed, companionTestNow}},
+	})
+
+	message, err := store.message(context.Background(), owner, conversation, id)
+	if err != nil {
+		t.Fatalf("message: %v", err)
+	}
+	if message.Text != "where am I" {
+		t.Fatalf("unexpected message text %q", message.Text)
+	}
+	lookups := d.queriesContaining("conversation_id=$2 AND id=$3")
+	if len(lookups) != 1 {
+		t.Fatalf("the message must be read by its identity, got %d statements", len(lookups))
+	}
+	if len(d.queriesContaining("ORDER BY created_at DESC")) != 0 {
+		t.Fatal("the run must not look for its message in the newest window")
 	}
 }
 

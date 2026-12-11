@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -188,12 +189,36 @@ func (s *Server) listCompanionMessages(c *gin.Context) {
 		failJSON(c, http.StatusBadRequest, "invalid conversation identity")
 		return
 	}
-	messages, err := s.companionRuns.history(c.Request.Context(), ident.ID, conversation, companionHistoryLimit)
+	limit := companionHistoryLimit
+	if raw := strings.TrimSpace(c.Query("limit")); raw != "" {
+		value, err := strconv.Atoi(raw)
+		if err != nil || value < 1 || value > companionHistoryMaxLimit {
+			failJSON(c, http.StatusBadRequest, "invalid limit")
+			return
+		}
+		limit = value
+	}
+	var before *companionCursor
+	if raw := strings.TrimSpace(c.Query("before")); raw != "" {
+		cursor, ok := decodeCompanionCursor(raw)
+		if !ok {
+			failJSON(c, http.StatusBadRequest, "invalid before cursor")
+			return
+		}
+		before = &cursor
+	}
+	messages, next, err := s.companionRuns.historyPage(c.Request.Context(), ident.ID, conversation, limit, before)
 	if err != nil {
 		companionRunError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"messages": messages})
+	body := gin.H{"messages": messages}
+	// The cursor points at the oldest message of this page. A device walks
+	// back through the conversation with it until the page comes back empty.
+	if next != nil {
+		body["before"] = encodeCompanionCursor(next.CreatedAt, next.ID)
+	}
+	c.JSON(http.StatusOK, body)
 }
 
 // RunCompanionChats starts a bounded set of database workers on the server
@@ -289,22 +314,29 @@ func (s *Server) processCompanionRun(lifetime context.Context, run claimedCompan
 	if state == nil {
 		state = &companionCheckpoint{}
 	}
-	userText := ""
+	// The user message is read by its identity: 20 newer messages may
+	// have arrived while the run waited in the queue, and the run must not
+	// fail because of it.
+	message, err := s.companionRuns.message(ctx, run.key.owner, run.key.conversation, run.messageID)
+	if err != nil {
+		s.finishCompanionRun(lifetime, run, "failed", "message_unavailable", nil)
+		return
+	}
+	userText := message.Text
+	if userText == "" {
+		s.finishCompanionRun(lifetime, run, "failed", "message_unavailable", nil)
+		return
+	}
 	history, err := s.companionRuns.history(ctx, run.key.owner, run.key.conversation, companionHistoryLimit)
 	if err == nil {
 		filtered := make([]companionMessage, 0, len(history))
 		for _, msg := range history {
 			if msg.ID == run.messageID {
-				userText = msg.Text
 				continue
 			}
 			filtered = append(filtered, msg)
 		}
 		history = filtered
-	}
-	if userText == "" {
-		s.finishCompanionRun(lifetime, run, "failed", "message_unavailable", nil)
-		return
 	}
 
 	save := func(next companionCheckpoint) error {

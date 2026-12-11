@@ -181,33 +181,139 @@ func TestCompanionLoopParksOnlyOneDeviceToolPerRound(t *testing.T) {
 	}
 }
 
-func TestCompanionLoopSpendsTheBudgetWithoutParking(t *testing.T) {
+// stubCompanionServerTool replaces one registered server tool with a stub
+// that counts its executions, so a test can see which calls really ran.
+func stubCompanionServerTool(t *testing.T, name string, ran *int) {
+	t.Helper()
+	original := toolRegistry[name]
+	toolRegistry[name] = &toolDef{
+		name:        name,
+		description: "test stub",
+		inputSchema: noArgSchema,
+		run: func(ctx context.Context, e *toolEnv, args json.RawMessage) (ToolResult, error) {
+			*ran++
+			return toolOK(map[string]any{"stub": true}, "companion_stub"), nil
+		},
+	}
+	t.Cleanup(func() { toolRegistry[name] = original })
+}
+
+// toolAnswer returns the tool message the loop wrote for one call.
+func toolAnswer(transcript []ChatMsg, callID string) string {
+	for _, msg := range transcript {
+		if msg.Role == "tool" && msg.ToolCallID == callID {
+			return msg.Content
+		}
+	}
+	return ""
+}
+
+// TestCompanionLoopServesTheCallsThatFit: a round that asks for more calls
+// than the cap allows serves the ones that fit and refuses the rest. Only the
+// calls that ran spend the budget of the run.
+func TestCompanionLoopServesTheCallsThatFit(t *testing.T) {
+	ran := 0
+	stubCompanionServerTool(t, "get_footprint_day", &ran)
 	calls := []ToolCallReq{}
 	for i := 0; i <= companionMaxCallsPerRound; i++ {
-		calls = append(calls, companionTestCall(fmt.Sprintf("call_%d", i), "get_current_location", "{}"))
+		calls = append(calls, companionTestCall(fmt.Sprintf("call_%d", i), "get_footprint_day", "{}"))
 	}
 	model := &scriptedModel{responses: []ChatResponse{
 		{ToolCalls: calls},
 		{Content: "here is what I could verify"},
 	}}
 	s := newCompanionLoopServer(model)
-	state := &companionCheckpoint{Context: companionTurnContext{DeviceTools: []string{"get_current_location"}}}
-	parked := false
-	park := func(companionCheckpoint) error { parked = true; return nil }
+	state := &companionCheckpoint{}
 	save := func(companionCheckpoint) error { return nil }
+	park := func(companionCheckpoint) error {
+		t.Fatal("a round of server tools must not park on the device")
+		return nil
+	}
 
-	result, err := s.runCompanionTurn(context.Background(), Identity{ID: "owner"}, state, nil, "where am I", save, park)
+	result, err := s.runCompanionTurn(context.Background(), Identity{ID: "owner"}, state, nil, "what did I do", save, park)
 	if err != nil {
 		t.Fatalf("expected the loop to finish, got %v", err)
-	}
-	if parked {
-		t.Fatal("an over-budget round must not park on the device")
 	}
 	if result.Reply != "here is what I could verify" {
 		t.Fatalf("unexpected reply %q", result.Reply)
 	}
+	if ran != companionMaxCallsPerRound {
+		t.Fatalf("the calls that fit must run, got %d of %d", ran, companionMaxCallsPerRound)
+	}
+	if state.ToolCalls != companionMaxCallsPerRound {
+		t.Fatalf("only the calls that ran may spend the budget, got %d", state.ToolCalls)
+	}
 	if answered := answeredCallIDs(state.Transcript); len(answered) != len(calls) {
 		t.Fatalf("every call of the round must be answered, got %d of %d", len(answered), len(calls))
+	}
+	if refused := toolAnswer(state.Transcript, fmt.Sprintf("call_%d", companionMaxCallsPerRound)); !strings.Contains(refused, "tool_budget_exhausted") {
+		t.Fatalf("the call beyond the cap must be refused with the budget error, got %q", refused)
+	}
+}
+
+// TestCompanionLoopRefusedCallsDoNotSpendTheBudget: a call the loop cannot
+// serve runs nothing, so it never spends the budget of the run. The loop
+// keeps asking for tools while the budget is left.
+func TestCompanionLoopRefusedCallsDoNotSpendTheBudget(t *testing.T) {
+	ran := 0
+	stubCompanionServerTool(t, "get_footprint_day", &ran)
+	calls := []ToolCallReq{}
+	for i := 0; i <= companionMaxCallsPerRound; i++ {
+		calls = append(calls, companionTestCall(fmt.Sprintf("call_%d", i), "made_up_tool", "{}"))
+	}
+	model := &scriptedModel{responses: []ChatResponse{
+		{ToolCalls: calls},
+		{Content: "here is what I could verify"},
+	}}
+	s := newCompanionLoopServer(model)
+	state := &companionCheckpoint{}
+	save := func(companionCheckpoint) error { return nil }
+	park := func(companionCheckpoint) error { return nil }
+
+	if _, err := s.runCompanionTurn(context.Background(), Identity{ID: "owner"}, state, nil, "what did I do", save, park); err != nil {
+		t.Fatalf("expected the loop to finish, got %v", err)
+	}
+	if state.ToolCalls != 0 {
+		t.Fatalf("a refused call must not spend the budget of the run, got %d", state.ToolCalls)
+	}
+	if ran != 0 {
+		t.Fatalf("a refused call must not run a tool, got %d executions", ran)
+	}
+	if len(model.requests) != 2 {
+		t.Fatalf("the loop must keep asking while the budget is left, got %d rounds", len(model.requests))
+	}
+}
+
+// TestCompanionLoopStopsAskingWhenTheBudgetIsSpent: the loop stops asking
+// for tools once the run budget is spent and answers from the evidence it
+// collected.
+func TestCompanionLoopStopsAskingWhenTheBudgetIsSpent(t *testing.T) {
+	ran := 0
+	stubCompanionServerTool(t, "get_footprint_day", &ran)
+	model := &scriptedModel{responses: []ChatResponse{
+		{ToolCalls: []ToolCallReq{
+			companionTestCall("call_a", "get_footprint_day", "{}"),
+			companionTestCall("call_b", "get_footprint_day", "{}"),
+		}},
+		{Content: "here is what I could verify"},
+	}}
+	s := newCompanionLoopServer(model)
+	state := &companionCheckpoint{ToolCalls: companionMaxToolCalls - 1}
+	save := func(companionCheckpoint) error { return nil }
+	park := func(companionCheckpoint) error { return nil }
+
+	result, err := s.runCompanionTurn(context.Background(), Identity{ID: "owner"}, state, nil, "what did I do", save, park)
+	if err != nil {
+		t.Fatalf("expected the loop to finish, got %v", err)
+	}
+	if result.Reply != "here is what I could verify" {
+		t.Fatalf("unexpected reply %q", result.Reply)
+	}
+	if ran != 1 {
+		t.Fatalf("only the calls the budget allowed must run, got %d", ran)
+	}
+	if refused := toolAnswer(state.Transcript, "call_b"); !strings.Contains(refused, "tool_budget_exhausted") {
+		t.Fatalf("the call beyond the run budget must be refused, got %q", refused)
 	}
 	last := model.requests[len(model.requests)-1]
 	if len(last.Tools) != 0 {

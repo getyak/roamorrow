@@ -855,6 +855,14 @@ var toolManageFollowUp = &toolDef{
 		}
 		owner := e.ident.ID
 		now := e.s.now().UTC()
+		// A pending deletion request closes the write path: a follow-up
+		// must not come back after the account asked for its removal.
+		if err := e.s.companionWriteAllowed(ctx, store, owner); err != nil {
+			if errors.Is(err, errCompanionAccountDeleting) {
+				return toolErr("account_deleting"), nil
+			}
+			return toolErr("store_unavailable"), nil
+		}
 		switch action {
 		case "create":
 			title := ""

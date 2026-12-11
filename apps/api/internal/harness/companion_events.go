@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -87,6 +89,14 @@ func (s *Server) registerCompanionEvents(r *gin.Engine) {
 func (s *Server) uploadCompanionSignals(c *gin.Context) {
 	postgres, _ := s.companionEventStore()
 	ident, _ := IdentityFrom(c)
+	if err := s.companionWriteAllowed(c.Request.Context(), postgres, ident.ID); err != nil {
+		if errors.Is(err, errCompanionAccountDeleting) {
+			failJSON(c, http.StatusGone, "account deletion requested")
+			return
+		}
+		failJSON(c, http.StatusServiceUnavailable, "companion events unavailable")
+		return
+	}
 	var input struct {
 		Signals []companionSignal `json:"signals"`
 	}
@@ -156,14 +166,14 @@ func (s *Server) uploadCompanionSignals(c *gin.Context) {
 func (s *Server) listCompanionEvents(c *gin.Context) {
 	postgres, _ := s.companionEventStore()
 	ident, _ := IdentityFrom(c)
-	since := time.Time{}
+	cursor := companionCursor{}
 	if raw := strings.TrimSpace(c.Query("since")); raw != "" {
-		parsed, err := time.Parse(time.RFC3339, raw)
-		if err != nil {
+		parsed, ok := decodeCompanionCursor(raw)
+		if !ok {
 			failJSON(c, http.StatusBadRequest, "invalid since")
 			return
 		}
-		since = parsed.UTC()
+		cursor = parsed
 	}
 	limit := 50
 	if raw := strings.TrimSpace(c.Query("limit")); raw != "" {
@@ -174,20 +184,33 @@ func (s *Server) listCompanionEvents(c *gin.Context) {
 		}
 		limit = parsed
 	}
-	rows, err := postgres.db.QueryContext(c.Request.Context(), `SELECT id::text, type, content_enc,
+	// The feed is read oldest first: the device pulls the events it has not
+	// seen yet and keeps the cursor of the last row of the page. The cursor
+	// carries the row identity, so the events of one detection pass, which
+	// share their created_at, are never skipped.
+	query := `SELECT id::text, type, content_enc,
 		created_at, dedupe_key FROM harness.companion_events
 		WHERE owner_id=$1 AND acknowledged_at IS NULL AND created_at>$2
-		ORDER BY created_at DESC LIMIT $3`, ident.ID, since, limit)
+		ORDER BY created_at ASC, id::text ASC LIMIT $3`
+	args := []any{ident.ID, cursor.CreatedAt, limit}
+	if cursor.ID != "" {
+		query = `SELECT id::text, type, content_enc,
+			created_at, dedupe_key FROM harness.companion_events
+			WHERE owner_id=$1 AND acknowledged_at IS NULL AND (created_at, id::text)>($2,$3)
+			ORDER BY created_at ASC, id::text ASC LIMIT $4`
+		args = []any{ident.ID, cursor.CreatedAt, cursor.ID, limit}
+	}
+	rows, err := postgres.db.QueryContext(c.Request.Context(), query, args...)
 	if err != nil {
 		failJSON(c, http.StatusServiceUnavailable, "companion events unavailable")
 		return
 	}
 	defer rows.Close()
 	events := []companionEvent{}
-	// The cursor is the newest row this page saw, so the device never has to
-	// trust its own clock: an event created while the page was in flight has a
-	// later timestamp and is picked up next time.
-	newest := since
+	// The cursor is the last row this page saw, so the device never has to
+	// trust its own clock: an event created while the page was in flight has
+	// a later position and is picked up next time.
+	next := cursor
 	for rows.Next() {
 		var event companionEvent
 		var sealed []byte
@@ -195,9 +218,7 @@ func (s *Server) listCompanionEvents(c *gin.Context) {
 			failJSON(c, http.StatusServiceUnavailable, "companion events unavailable")
 			return
 		}
-		if event.CreatedAt.After(newest) {
-			newest = event.CreatedAt
-		}
+		next = companionCursor{CreatedAt: event.CreatedAt.UTC(), ID: event.ID}
 		// A row that cannot be opened belongs to another key or was tampered
 		// with. It is never shown, and it never fails the whole feed.
 		plain, err := s.crypto.Open(TokenAAD(ident.ID, "companion-event/"+event.ID), sealed)
@@ -216,12 +237,20 @@ func (s *Server) listCompanionEvents(c *gin.Context) {
 		failJSON(c, http.StatusServiceUnavailable, "companion events unavailable")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"events": events, "cursor": newest.UTC().Format(time.RFC3339Nano)})
+	c.JSON(http.StatusOK, gin.H{"events": events, "cursor": encodeCompanionCursor(next.CreatedAt, next.ID)})
 }
 
 func (s *Server) acknowledgeCompanionEvent(c *gin.Context) {
 	postgres, _ := s.companionEventStore()
 	ident, _ := IdentityFrom(c)
+	if err := s.companionWriteAllowed(c.Request.Context(), postgres, ident.ID); err != nil {
+		if errors.Is(err, errCompanionAccountDeleting) {
+			failJSON(c, http.StatusGone, "account deletion requested")
+			return
+		}
+		failJSON(c, http.StatusServiceUnavailable, "companion events unavailable")
+		return
+	}
 	id := c.Param("id")
 	if !briefUUID.MatchString(id) {
 		failJSON(c, http.StatusBadRequest, "invalid event identity")
@@ -269,6 +298,12 @@ func (s *Server) RunCompanionEvents(ctx context.Context) {
 		rows.Close()
 		for _, owner := range owners {
 			_ = s.detectCompanionEvents(ctx, owner, now)
+		}
+		// The signals that fell out of the window are of no use to the
+		// detection any more, so they do not have to be kept or read
+		// again.
+		if err := pruneCompanionSignals(ctx, postgres, now); err != nil {
+			log.Printf("companion signals could not be pruned: %v", err)
 		}
 	}
 }
@@ -340,8 +375,8 @@ func (s *Server) detectCompanionEvents(ctx context.Context, owner string, now ti
 		return nil
 	}
 
-	bucket := now.Unix() / int64(companionEventDedupeWindow.Seconds())
 	walks := []companionInterval{}
+	walkStart := time.Time{}
 	bestStay := companionStoredSignal{}
 	bestStaySeconds := 0
 	for _, signal := range signals {
@@ -354,6 +389,9 @@ func (s *Server) detectCompanionEvents(ctx context.Context, owner string, now ti
 			}
 			if end.After(start) {
 				walks = append(walks, companionInterval{start: start, end: end})
+				if walkStart.IsZero() || start.Before(walkStart) {
+					walkStart = start
+				}
 			}
 		case "staying":
 			seconds := signal.dwell
@@ -372,7 +410,7 @@ func (s *Server) detectCompanionEvents(ctx context.Context, owner string, now ti
 		inserted, err := s.insertCompanionEvent(ctx, owner, now, "stay",
 			"在 "+bestStay.placeName+" 待了一会儿",
 			fmt.Sprintf("你在 %s 已经待了 %d 分钟。要不要看看附近还有什么值得走过去的？", bestStay.placeName, minutes),
-			bestStay.placeName, fmt.Sprintf("stay:%s:%d", bestStay.placeName, bucket),
+			bestStay.placeName, fmt.Sprintf("stay:%s:%d", bestStay.placeName, companionEventBucket(bestStay.startedAt)),
 			map[string]any{"dwell_seconds": bestStaySeconds})
 		if err != nil {
 			return err
@@ -386,7 +424,7 @@ func (s *Server) detectCompanionEvents(ctx context.Context, owner string, now ti
 		if _, err := s.insertCompanionEvent(ctx, owner, now, "walking",
 			"散步中",
 			fmt.Sprintf("你已经走了 %d 分钟。附近有几家值得停一下的地方，要看看吗？", minutes),
-			"", fmt.Sprintf("walking:%d", bucket),
+			"", fmt.Sprintf("walking:%d", companionEventBucket(walkStart)),
 			map[string]any{"walking_seconds": walkingSeconds}); err != nil {
 			return err
 		}
@@ -438,6 +476,29 @@ func newCompanionEventID() (string, error) {
 	raw[6] = (raw[6] & 0x0f) | 0x40
 	raw[8] = (raw[8] & 0x3f) | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", raw[0:4], raw[4:6], raw[6:8], raw[8:10], raw[10:16]), nil
+}
+
+// companionEventBucket is the dedupe bucket of one signal. The bucket
+// follows the instant the signal started: one stay that is detected on both
+// sides of a bucket boundary stays one event.
+func companionEventBucket(startedAt time.Time) int64 {
+	return startedAt.UTC().Unix() / int64(companionEventDedupeWindow.Seconds())
+}
+
+// companionSignalPruneBatch bounds one prune, so a long backlog never holds
+// the table lock for a whole tick.
+const companionSignalPruneBatch = 2000
+
+// pruneCompanionSignals removes the signals that fell out of the detection
+// window. The detection rules stay untouched: only the rows the rules can
+// never read again are removed.
+func pruneCompanionSignals(ctx context.Context, postgres *PostgresStore, now time.Time) error {
+	_, err := postgres.db.ExecContext(ctx, `DELETE FROM harness.companion_signals
+		WHERE (owner_id, id) IN (
+			SELECT owner_id, id FROM harness.companion_signals
+			WHERE started_at<=$1 LIMIT $2)`,
+		now.Add(-companionSignalWindow), companionSignalPruneBatch)
+	return err
 }
 
 // companionInterval is one stretch of movement.
