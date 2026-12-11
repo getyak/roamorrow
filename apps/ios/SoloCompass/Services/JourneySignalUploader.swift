@@ -323,6 +323,12 @@ final class CompanionEventCoordinator {
     private let currentOwner: @MainActor () -> String?
     /// Whether the "事件提醒" switch lets the reminders through.
     private let remindersEnabled: @MainActor () -> Bool
+    /// Where a failed pull is reported. Injectable so the tests can assert
+    /// that a feed that stopped answering is never silently swallowed.
+    private let reporter: any SyncErrorReporting
+    /// The pull failures already reported in this session. The loop retries
+    /// every minute, so one reason is reported once instead of once a minute.
+    private var reportedPullFailures: Set<String> = []
     private var pollTask: Task<Void, Never>?
     /// The pull that is running right now. A second pull waits for it instead
     /// of reading the same cursor a second time.
@@ -341,13 +347,15 @@ final class CompanionEventCoordinator {
          notifierProvider: @escaping @MainActor () -> CompanionEventNotifying = { NotificationService.shared },
          defaults: UserDefaults = .standard,
          currentOwner: @escaping @MainActor () -> String? = { EmailAccountService.shared.identity?.userID },
-         remindersEnabled: @escaping @MainActor () -> Bool = { ProactiveNudgeScheduler.shared.isEnabled(.companionEvents) }) {
+         remindersEnabled: @escaping @MainActor () -> Bool = { ProactiveNudgeScheduler.shared.isEnabled(.companionEvents) },
+         reporter: any SyncErrorReporting = LiveSyncErrorReporter()) {
         self.client = client
         self.uploader = uploader ?? JourneySignalUploader(client: client)
         self.notifierProvider = notifierProvider
         self.defaults = defaults
         self.currentOwner = currentOwner
         self.remindersEnabled = remindersEnabled
+        self.reporter = reporter
         self.owner = defaults.string(forKey: Self.ownerKey)
         restore()
     }
@@ -434,7 +442,14 @@ final class CompanionEventCoordinator {
         let events: [CompanionFeedEvent]
         let nextCursor: String?
         do { (events, nextCursor) = try await client.events(since: cursor, limit: Self.pageLimit) }
-        catch { return }
+        catch {
+            // The next cycle retries, but a feed that stopped answering must
+            // never be silent: nothing else would tell anyone that the events
+            // are not arriving. A signed-out traveler is not a failure — the
+            // account surface already asks for a sign-in.
+            reportPullFailure(error)
+            return
+        }
         guard notifier.isAuthorized else {
             // Without notification permission there is nothing to show, so
             // nothing is acknowledged either: the page stays unacked and the
@@ -465,6 +480,19 @@ final class CompanionEventCoordinator {
             cursor = nextCursor
             persistCursor()
         }
+    }
+
+    // MARK: - Failure reporting
+
+    /// Reports one pull failure per reason. A cancelled pull and a pull that
+    /// needs a sign-in are expected states, not failures.
+    private func reportPullFailure(_ error: Error) {
+        if error is CancellationError { return }
+        if case CompanionEventClient.Failure.signInRequired = error { return }
+        let reason = String(describing: error)
+        guard !reportedPullFailures.contains(reason) else { return }
+        reportedPullFailures.insert(reason)
+        reporter.capture(error, context: "companion-events.pull", payload: nil)
     }
 
     // MARK: - Dedupe

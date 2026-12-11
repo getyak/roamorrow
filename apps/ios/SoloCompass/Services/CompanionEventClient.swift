@@ -24,10 +24,28 @@ protocol CompanionEventServing: AnyObject {
 
 @MainActor
 final class CompanionEventClient: CompanionEventServing {
-    enum Failure: Error, LocalizedError {
+    enum Failure: Error, LocalizedError, Equatable {
         case unconfigured, signInRequired, unavailable, network, rejected
+        /// The server refused this identity or this origin. A new sign-in
+        /// cannot change that answer, so it is never reported as one.
+        case forbidden
 
         var errorDescription: String? { accountText("harness.error.\(self)") }
+    }
+
+    /// The failure one HTTP status means for this feed; `nil` is a success.
+    ///
+    /// 401 asks for a new session. 403 refuses this identity or origin — the
+    /// origin guard and the account checks answer with it — so telling the
+    /// traveler to sign in again would be wrong.
+    static func failure(forStatus status: Int) -> Failure? {
+        switch status {
+        case 200..<300: return nil
+        case 401: return .signInRequired
+        case 403: return .forbidden
+        case 429, 503: return .unavailable
+        default: return .rejected
+        }
     }
 
     private struct SignalBatch: Encodable { let signals: [CompanionJourneySignal] }
@@ -138,12 +156,7 @@ final class CompanionEventClient: CompanionEventServing {
             throw Failure.signInRequired
         }
         guard let http = response as? HTTPURLResponse else { throw Failure.network }
-        switch http.statusCode {
-        case 200..<300: break
-        case 401, 403: throw Failure.signInRequired
-        case 429, 503: throw Failure.unavailable
-        default: throw Failure.rejected
-        }
+        if let failure = Self.failure(forStatus: http.statusCode) { throw failure }
         guard data.count <= 512 * 1_024 else { throw Failure.rejected }
         return data
     }

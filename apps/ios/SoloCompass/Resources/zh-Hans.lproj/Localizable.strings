@@ -3153,6 +3153,7 @@
 "harness.error.signInRequired" = "请重新登录后再访问账户资料。";
 "harness.error.permissionRequired" = "尚未获得此来源的授权，请检查连接与资料共享选项。";
 "harness.error.rejected" = "服务未能完成这次请求，请重试。";
+"harness.error.forbidden" = "当前账号无权使用这项服务，请检查账号或稍后再试。";
 "harness.error.network" = "无法连接账户后端，请确认设备已连接获授权的 Tailscale 网络。";
 "account.changeEmail" = "更换邮箱";
 "account.resendIn" = "%d 秒后可重发";

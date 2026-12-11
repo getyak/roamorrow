@@ -3142,6 +3142,7 @@
 "harness.error.signInRequired" = "Please sign in again before accessing account information.";
 "harness.error.permissionRequired" = "This source has not been authorized. Review your connection and data-sharing choices.";
 "harness.error.rejected" = "The service could not complete this request. Please retry.";
+"harness.error.forbidden" = "This account is not allowed to use this service. Check the account and try again later.";
 "harness.error.network" = "Cannot reach your account backend. Check that your device is connected to the authorized Tailscale network.";
 "account.changeEmail" = "Change email";
 "account.resendCode" = "Resend code";

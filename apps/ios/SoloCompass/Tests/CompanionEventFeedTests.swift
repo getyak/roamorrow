@@ -109,6 +109,56 @@ final class CompanionEventFeedTests: XCTestCase {
         XCTAssertEqual(client.acknowledged, ["event-1"])
     }
 
+    func testAForbiddenFeedIsNotReportedAsASignIn() {
+        XCTAssertNil(CompanionEventClient.failure(forStatus: 200))
+        XCTAssertNil(CompanionEventClient.failure(forStatus: 204))
+        XCTAssertEqual(CompanionEventClient.failure(forStatus: 401), .signInRequired)
+        XCTAssertEqual(CompanionEventClient.failure(forStatus: 403), .forbidden,
+                       "A refused identity or origin must not ask the traveler to sign in again")
+        XCTAssertEqual(CompanionEventClient.failure(forStatus: 429), .unavailable)
+        XCTAssertEqual(CompanionEventClient.failure(forStatus: 503), .unavailable)
+        XCTAssertEqual(CompanionEventClient.failure(forStatus: 500), .rejected)
+    }
+
+    func testAFailedPullIsReportedOncePerReasonAndKeepsItsPosition() async throws {
+        let defaults = try Self.defaults()
+        let client = FakeCompanionEventClient()
+        let notifier = FakeCompanionEventNotifier()
+        let reporter = RecordingErrorReporter()
+        let coordinator = Self.coordinator(client: client, notifier: notifier,
+                                           account: FakeAccount("account-a"), defaults: defaults,
+                                           reporter: reporter)
+
+        client.pullFailures = [CompanionEventClient.Failure.network,
+                               CompanionEventClient.Failure.network,
+                               CompanionEventClient.Failure.unavailable]
+        await coordinator.poll()
+        await coordinator.poll()
+        await coordinator.poll()
+
+        XCTAssertEqual(reporter.contexts, ["companion-events.pull", "companion-events.pull"],
+                       "Each reason is reported once; the loop retries every minute")
+        XCTAssertTrue(notifier.delivered.isEmpty)
+        XCTAssertEqual(client.requestedCursors, [nil, nil, nil],
+                       "A failed pull must not move the cursor")
+    }
+
+    func testASignedOutPullIsNotReportedAsAFailure() async throws {
+        let defaults = try Self.defaults()
+        let client = FakeCompanionEventClient()
+        let notifier = FakeCompanionEventNotifier()
+        let reporter = RecordingErrorReporter()
+        let coordinator = Self.coordinator(client: client, notifier: notifier,
+                                           account: FakeAccount("account-a"), defaults: defaults,
+                                           reporter: reporter)
+
+        client.pullFailures = [CompanionEventClient.Failure.signInRequired]
+        await coordinator.poll()
+
+        XCTAssertTrue(reporter.contexts.isEmpty,
+                      "A signed-out traveler is an expected state, not a failure")
+    }
+
     // MARK: - Fixtures
 
     private static func defaults() throws -> UserDefaults {
@@ -121,10 +171,12 @@ final class CompanionEventFeedTests: XCTestCase {
     private static func coordinator(client: FakeCompanionEventClient,
                                     notifier: FakeCompanionEventNotifier,
                                     account: FakeAccount,
-                                    defaults: UserDefaults) -> CompanionEventCoordinator {
+                                    defaults: UserDefaults,
+                                    reporter: any SyncErrorReporting = LiveSyncErrorReporter()) -> CompanionEventCoordinator {
         CompanionEventCoordinator(client: client, uploader: JourneySignalUploader(client: client),
                                   notifierProvider: { notifier }, defaults: defaults,
-                                  currentOwner: { account.userID }, remindersEnabled: { true })
+                                  currentOwner: { account.userID }, remindersEnabled: { true },
+                                  reporter: reporter)
     }
 
     private static func event(id: String, dedupe: String) -> CompanionFeedEvent {
@@ -153,6 +205,8 @@ final class FakeCompanionEventClient: CompanionEventServing {
     var pages: [(events: [CompanionFeedEvent], cursor: String?)] = []
     /// The events whose acknowledgement fails.
     var failingAcks: Set<String> = []
+    /// The failures the next pulls throw, oldest first.
+    var pullFailures: [Error] = []
     /// The next pull waits for the test to release it.
     var blocksUntilReleased = false
     private var waiter: CheckedContinuation<Void, Never>?
@@ -161,6 +215,7 @@ final class FakeCompanionEventClient: CompanionEventServing {
 
     func events(since cursor: String?, limit: Int) async throws -> (events: [CompanionFeedEvent], cursor: String?) {
         requestedCursors.append(cursor)
+        if !pullFailures.isEmpty { throw pullFailures.removeFirst() }
         if blocksUntilReleased {
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 waiter = continuation
@@ -179,6 +234,18 @@ final class FakeCompanionEventClient: CompanionEventServing {
         blocksUntilReleased = false
         waiter?.resume()
         waiter = nil
+    }
+}
+
+/// The error reporter, without Sentry.
+final class RecordingErrorReporter: SyncErrorReporting, @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [(context: String, payload: String?)] = []
+
+    var contexts: [String] { lock.withLock { stored.map(\.context) } }
+
+    func capture(_ error: Error, context: String, payload: String?) {
+        lock.withLock { stored.append((context, payload)) }
     }
 }
 
