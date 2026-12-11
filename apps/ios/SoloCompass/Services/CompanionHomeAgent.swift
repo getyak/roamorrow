@@ -406,9 +406,11 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         } == true
         let needsLocation = explicitLocation || implicitLocation || input?.nearbyRequest?.state.isPending == true
         let mayRequestLocation = footprintIntent == nil && input.map(Self.allowsLocationRequestTool) == true
+        // A question that already owns its area never reads the live map again.
+        let queuedArea = input?.searchArea.flatMap { $0.isValid ? $0.area : nil }
         if !Secrets.usesLocalOnlyRuntime, !needsLocation, !mayRequestLocation, footprintIntent == nil,
            input.flatMap(Self.privateRecallAuthorization) == nil,
-           let researchResponder, let reference = try await researchResponder(entries, searchArea?()) {
+           let researchResponder, let reference = try await researchResponder(entries, queuedArea ?? searchArea?()) {
             try checkScopeAuthority()
             return .local(.init(text: NSLocalizedString("travel.chat.retained", value: "资料与研究进展已保留，可以在卡片中查看和修改行程草稿。", comment: "Scoped research summary"), researchReference: reference))
         }
@@ -568,8 +570,12 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
     /// wins. A map-area question means the viewport the traveler is looking
     /// at, so its center wins over the selected city center, which may be far
     /// away from what the map shows.
+    ///
+    /// `live` is an autoclosure on purpose: a queued question that already
+    /// carries its own area, or a map-area question that already carries the
+    /// viewport, must not read the live map a second time.
     private static func turnSearchArea(map: MapSearch?, frozen: CompanionHomeSearchArea?,
-                                       live: CompanionHomeSearchArea?) -> CompanionRunContext.Area? {
+                                       live: @autoclosure () -> CompanionHomeSearchArea?) -> CompanionRunContext.Area? {
         if let frozen, frozen.isValid {
             return .init(name: frozen.name, latitude: frozen.latitude, longitude: frozen.longitude)
         }
@@ -582,7 +588,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                 : city
             return .init(name: name, latitude: map.origin.latitude, longitude: map.origin.longitude)
         }
-        guard let live, live.isValid else { return nil }
+        guard let live = live(), live.isValid else { return nil }
         return .init(name: live.name, latitude: live.latitude, longitude: live.longitude)
     }
 

@@ -641,9 +641,14 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
         let configuration = ModelConfiguration(url: venueURL, cloudKitDatabase: .none)
         let originalContainer = try ModelContainer(for: ExperienceRecord.self, configurations: configuration)
         let place = Self.venue(107, "Canal Noodle House")
-        let fixture = EvaluationFixture(container: originalContainer,
-                                         seed: [AIService.skeletonExperience(from: place, cityCode: "NYC")])
+        let venue = AIService.skeletonExperience(from: place, cityCode: "NYC")
+        let fixture = EvaluationFixture(container: originalContainer, seed: [venue])
         defer { fixture.cleanUp() }
+        // A reload reads the venue from the store, so the record this search
+        // produced has to be in that store — not only in the first service's
+        // memory — or the reopened map has nothing to select.
+        XCTAssertGreaterThan(fixture.experiences.appendGenerated([venue]), 0,
+                             "The venue a delivered card names must survive a reload")
         var backendCalls = 0
         fixture.installBackend(reply: "Here is a place from the search.",
                                places: [Self.backendPlace("exp_osm_107", name: place.name, latitude: place.lat, longitude: place.lon)],
