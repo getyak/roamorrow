@@ -21,6 +21,10 @@ struct CompanionConversation: View {
     // records an ignored checkpoint without invalidating the whole lazy list.
     @State private var legacyAnchorID: String?
     @State private var scrolling: CompanionScrollState
+    /// The last reply the traveler was told about — the arrival tap fires once.
+    @State private var announcedEntryID: String?
+    /// The empty state fades in once the transcript is ready.
+    @State private var introductionVisible = false
 
     init(store: CompanionHomeStore, desktop: Bool, isActive: Bool,
          onSources: @escaping (CompanionHomeEntry) -> Void,
@@ -37,6 +41,9 @@ struct CompanionConversation: View {
     var body: some View {
         let projection = store.timelineProjection
         let inlineNoticeID = replyNoticeID(in: projection)
+        // One scan per render instead of one per row — the transcript stays
+        // cheap to lay out even with a long history.
+        let cardTurnIDs = nearbyCardTurnIDs()
         #if targetEnvironment(macCatalyst)
         // Observe the active session outside the lazy transcript's content closures.
         let activeLocalAgent = store.activeLocalAgent
@@ -61,7 +68,17 @@ struct CompanionConversation: View {
                             .accessibilityIdentifier("companion.commitments")
                             .id("stream-commitments")
                     }
-                    if projection.events.isEmpty { introduction.id("stream-introduction") }
+                    if projection.events.isEmpty {
+                        introduction
+                            .id("stream-introduction")
+                            .opacity(introductionVisible ? 1 : 0)
+                            .onAppear {
+                                guard !introductionVisible else { return }
+                                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.28)) {
+                                    introductionVisible = true
+                                }
+                            }
+                    }
                     ForEach(projection.rowIDs, id: \.self) { id in
                         VStack(alignment: .leading, spacing: 0) {
                             if let event = projection.event(forID: id) {
@@ -101,6 +118,7 @@ struct CompanionConversation: View {
                                             onArea: { name in Task { await store.submitNearbyManualArea(name, turnID: entry.id) } },
                                             onCancel: { _ = store.cancelNearbyRequest(turnID: entry.id) })
                                             .padding(.top, 8)
+                                            .transition(.opacity)
                                     }
                                     if entry.role == .user, let card = store.nearbyCard(for: entry.id) {
                                         CompanionNearbyRouteCard(card: card, canChoose: isActive && !store.isWorking,
@@ -111,12 +129,17 @@ struct CompanionConversation: View {
                                                 if let reply = store.nearbyReply(for: entry.id) { onPlace(reply, placeID) }
                                             })
                                             .padding(.top, 8)
+                                            .transition(.opacity)
                                     }
                                 case .invite(let invite):
                                     CompanionInviteCard(invite: invite)
                                 }
                             }
-                        }.id(id)
+                        }
+                        // A reply card fades in instead of popping into the transcript.
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.22),
+                                  value: carriesNearbyCard(id, in: projection, cardTurnIDs: cardTurnIDs))
+                        .id(id)
                     }
                     #if targetEnvironment(macCatalyst)
                     activeReply(agent: activeLocalAgent, approval: localApproval)
@@ -137,6 +160,7 @@ struct CompanionConversation: View {
                         .foregroundStyle(CompanionHomeStyle.secondaryInk)
                         .padding(.leading, 12)
                         .background(CompanionHomeStyle.composerSurface, in: .rect(cornerRadius: 14))
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                         .id("stream-error")
                     }
                     Color.clear.frame(height: 1).id("stream-bottom")
@@ -155,6 +179,8 @@ struct CompanionConversation: View {
                     }
                 }
                 .scrollTargetLayout()
+                // The failure notice slides in rather than popping over the transcript.
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: store.notice?.message)
                 .padding(.top, desktop ? 10 : 20).padding(.bottom, 16)
                 .frame(maxWidth: desktop ? .infinity : 640, alignment: .leading).frame(maxWidth: .infinity)
             }
@@ -173,7 +199,9 @@ struct CompanionConversation: View {
                 if resized { traceScroll("viewport-resized") }
             }
             .contentMargins(.horizontal, CompanionHomeStyle.inset, for: .scrollContent)
-            .scrollDismissesKeyboard(.immediately)
+            // Interactive dismissal keeps the transcript under the finger while
+            // the keyboard slides away — the iOS-native habit for a chat list.
+            .scrollDismissesKeyboard(.interactively)
             .modifier(CompanionScrollAnchors(scrolling: scrolling, isActive: isActive, desktop: desktop))
             .modifier(CompanionReadingPositionObserver(legacyID: $legacyAnchorID, isActive: isActive,
                 onVisibleIDs: observeVisibleIDs))
@@ -205,6 +233,7 @@ struct CompanionConversation: View {
                 }
                 saveReading()
             }
+            .onChange(of: projection.rowIDs) { _, _ in announceNewReply() }
             .onChange(of: store.isWorking) { _, _ in
                 if scrolling.intent.followsLatest && !scrolling.intent.isInteracting { requestLatest() }
             }
@@ -255,6 +284,38 @@ struct CompanionConversation: View {
                 .accessibilityIdentifier("companion.activity.working")
                 .id("stream-working")
         }
+    }
+
+    /// One soft tap when a new reply lands, so the traveler knows the answer
+    /// arrived without staring at the transcript.
+    private func announceNewReply() {
+        guard isActive else { return }
+        let projection = store.timelineProjection
+        guard let id = projection.rowIDs.last,
+              let event = projection.event(forID: id),
+              case .message(let entry) = event,
+              entry.role == .companion, entry.status == .delivered else { return }
+        guard announcedEntryID != id else { return }
+        announcedEntryID = id
+        Haptics.impact(.light)
+    }
+
+    /// Whether the row currently carries a nearby reply card.
+    private func carriesNearbyCard(_ id: String, in projection: CompanionTimeline.Projection,
+                                   cardTurnIDs: Set<UUID>) -> Bool {
+        guard let event = projection.event(forID: id),
+              case .message(let entry) = event else { return false }
+        return cardTurnIDs.contains(entry.id)
+    }
+
+    /// The turns that currently carry a nearby reply card.
+    private func nearbyCardTurnIDs() -> Set<UUID> {
+        var ids: Set<UUID> = []
+        if let live = store.liveNearbyCard { ids.insert(live.id) }
+        for entry in store.entries {
+            if entry.nearbyRouteCard != nil, let turn = entry.replyToID { ids.insert(turn) }
+        }
+        return ids
     }
 
     private func saveReading(visibleAnchor: String? = nil) {

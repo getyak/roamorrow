@@ -8,10 +8,13 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"regexp"
 	"time"
 
 	"github.com/gin-gonic/gin"
 )
+
+var clientToolName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,63}$`)
 
 // The device's Harness executes its own tools. The relay can only complete a
 // model request. It has no location, storage, OAuth or tool-dispatch authority.
@@ -24,11 +27,17 @@ type clientModelRequest struct {
 	Stream            bool              `json:"stream"`
 	MaxTokens         int               `json:"max_tokens"`
 	Temperature       float64           `json:"temperature"`
+	ResponseFormat    *struct {
+		Type string `json:"type"`
+	} `json:"response_format,omitempty"`
 }
 
 func (r clientModelRequest) valid() bool {
 	if len(r.Messages) == 0 || len(r.Messages) > 96 || len(r.Tools) > 32 || r.MaxTokens < 1 || r.MaxTokens > 4096 ||
 		r.Temperature < 0 || r.Temperature > 1 || (r.ToolChoice != "" && r.ToolChoice != "auto" && r.ToolChoice != "none") {
+		return false
+	}
+	if r.ResponseFormat != nil && r.ResponseFormat.Type != "json_object" {
 		return false
 	}
 	for _, raw := range r.Messages {
@@ -46,9 +55,14 @@ func (r clientModelRequest) valid() bool {
 	}
 	for _, raw := range r.Tools {
 		var tool struct {
-			Type string `json:"type"`
+			Type     string `json:"type"`
+			Function struct {
+				Name       string         `json:"name"`
+				Parameters map[string]any `json:"parameters"`
+			} `json:"function"`
 		}
-		if json.Unmarshal(raw, &tool) != nil || tool.Type != "function" {
+		if json.Unmarshal(raw, &tool) != nil || tool.Type != "function" ||
+			!clientToolName.MatchString(tool.Function.Name) || tool.Function.Parameters["type"] != "object" {
 			return false
 		}
 	}
@@ -57,7 +71,7 @@ func (r clientModelRequest) valid() bool {
 
 func (s *Server) handleClientModel(c *gin.Context) {
 	provider, ok := s.deepseek.(*deepseekClient)
-	if !ok || provider == nil {
+	if s.modelRelay == nil && (!ok || provider == nil) {
 		failJSON(c, http.StatusServiceUnavailable, "model service unavailable")
 		return
 	}
@@ -77,6 +91,19 @@ func (s *Server) handleClientModel(c *gin.Context) {
 	}
 	defer release()
 
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 80*time.Second)
+	defer cancel()
+	if s.modelRelay != nil {
+		response, err := s.modelRelay.complete(ctx, input)
+		if err != nil {
+			failJSON(c, 502, "model request failed")
+			return
+		}
+		c.Header("Cache-Control", "no-store")
+		c.Data(http.StatusOK, "application/json", response)
+		return
+	}
+
 	input.Model = provider.model
 	payload := struct {
 		clientModelRequest
@@ -90,8 +117,6 @@ func (s *Server) handleClientModel(c *gin.Context) {
 		failJSON(c, 400, "invalid model request")
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 80*time.Second)
-	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, provider.url, bytes.NewReader(data))
 	if err != nil {
 		failJSON(c, 502, "model request failed")

@@ -14,6 +14,10 @@ public enum SCNotificationCategory {
     public static let departure = "sc.departure"
     /// 加入申请 (host view) — "接受" / "查看申请".
     public static let joinRequest = "sc.joinRequest"
+    /// 陪伴事件 — a companion event pulled from the harness feed. The banner
+    /// carries no quick action: tapping it opens the app, and the traveler's
+    /// own conversation is the surface the event belongs to.
+    public static let companionEvent = "sc.companionEvent"
 
     // Action identifiers (handled in NotificationService.handleActionResponse).
     public static let actionDeparted    = "sc.action.departed"
@@ -58,6 +62,13 @@ public enum SCNotificationCategory {
             options: []
         )
 
-        center.setNotificationCategories([departureCategory, joinCategory])
+        let companionEventCategory = UNNotificationCategory(
+            identifier: companionEvent,
+            actions: [],
+            intentIdentifiers: [],
+            options: []
+        )
+
+        center.setNotificationCategories([departureCategory, joinCategory, companionEventCategory])
     }
 }
