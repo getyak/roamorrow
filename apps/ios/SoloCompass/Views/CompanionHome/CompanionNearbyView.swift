@@ -91,7 +91,7 @@ private struct CompanionNearbyMap: View {
     @State private var page: PanelPage = .browse
     @State private var controlsVisible = true
     @State private var keyboardVisible = false
-    @State private var filterOptions = false
+    @State private var filterOverride: Bool?
     @State private var endingRoute = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1048,14 +1048,23 @@ private struct CompanionNearbyMap: View {
             latitudeDelta: region?.span.latitudeDelta, longitudeDelta: region?.span.longitudeDelta))
     }
 
+    // Keep categories within reach at accessibility sizes until someone makes a choice.
+    private var showsFilters: Bool { filterOverride ?? typeSize.isAccessibilitySize }
+    private var filtersVisible: Bool { level == .expanded && page == .browse && showsFilters }
+    private var filterButtonTitle: String {
+        filtersVisible
+            ? companionText("companion.panel.hide_filters", "收起筛选")
+            : companionText("companion.panel.filters", "展开筛选")
+    }
+
     private var mapControls: some View {
         CompanionGlassGroup {
             HStack(alignment: .center, spacing: 8) {
                 Button {
-                    filterOptions = level == .collapsed || page != .browse ? true : !filterOptions
+                    filterOverride = !filtersVisible
                     showResultsList()
                 } label: {
-                    Label(companionText("companion.panel.filters", "展开筛选"), systemImage: "line.3.horizontal.decrease")
+                    Label(filterButtonTitle, systemImage: "line.3.horizontal.decrease")
                         .labelStyle(.iconOnly)
                         .frame(width: 44, height: 44)
                         .companionGlass(in: Circle())
@@ -1068,9 +1077,9 @@ private struct CompanionNearbyMap: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityAddTraits(filterOptions && level == .expanded && page == .browse ? .isSelected : [])
+                .accessibilityAddTraits(filtersVisible ? .isSelected : [])
                 .accessibilityValue(model.selectedCategory?.localizedTitle ?? "")
-                .help(companionText("companion.panel.filters", "展开筛选"))
+                .help(filterButtonTitle)
                 .accessibilityIdentifier("companion.panel.filters")
                 Spacer(minLength: 0)
                 Button { requestLocationCenter(.nearby) } label: {
@@ -1203,7 +1212,7 @@ private struct CompanionNearbyMap: View {
     }
 
     @ViewBuilder private var panelContent: some View {
-        if page == .browse && filterOptions {
+        if page == .browse && showsFilters {
             ScrollView(.horizontal, showsIndicators: false) {
                 CompanionMapFilters(selected: model.selectedCategory, isFavoriteFilter: model.isFavoriteFilter, onSelect: selectCategory)
             }.fixedSize(horizontal: false, vertical: true).padding(.vertical, 6)

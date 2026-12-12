@@ -2931,6 +2931,7 @@
 "companion.panel.collapse" = "Collapse panel";
 "companion.panel.prompt" = "Where would you like to go…";
 "companion.panel.filters" = "Show filters";
+"companion.panel.hide_filters" = "Hide filters";
 "companion.panel.detail" = "Place details";
 "companion.place.favorited" = "Saved";
 "companion.route.finishFirst" = "Finish the current route before starting another.";

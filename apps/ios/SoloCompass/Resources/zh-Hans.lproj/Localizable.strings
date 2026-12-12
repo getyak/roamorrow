@@ -2942,6 +2942,7 @@
 "companion.panel.collapse" = "收起面板";
 "companion.panel.prompt" = "想去哪里…";
 "companion.panel.filters" = "展开筛选";
+"companion.panel.hide_filters" = "收起筛选";
 "companion.panel.detail" = "查看地点";
 "companion.place.favorited" = "已收藏";
 "companion.route.finishFirst" = "先结束当前路线，再开始新的路线。";
