@@ -39,10 +39,11 @@ export function HeroMotif() {
         {Array.from({ length: 24 }).map((_, i) => (
           <line
             key={i}
-            x1={330 + 196 * Math.cos((i * Math.PI) / 12)}
-            y1={290 + 196 * Math.sin((i * Math.PI) / 12)}
-            x2={330 + 204 * Math.cos((i * Math.PI) / 12)}
-            y2={290 + 204 * Math.sin((i * Math.PI) / 12)}
+            x1="526"
+            y1="290"
+            x2="534"
+            y2="290"
+            transform={`rotate(${i * 15} 330 290)`}
             stroke="var(--sun-gold-deep)"
             strokeWidth="1"
           />

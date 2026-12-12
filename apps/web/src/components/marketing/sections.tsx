@@ -62,7 +62,7 @@ export function MarketingNav({ copy, locale, homePath, altPath }: Props) {
           >
             <RoamorrowWordmark />
           </Link>
-          <div className="hidden items-center gap-1 xl:flex">
+          <div className="hidden items-center gap-1 min-[1120px]:flex">
             {items.map((it) => {
               const NavigationLink = it.fullPage ? "a" : Link;
               return (
@@ -83,11 +83,15 @@ export function MarketingNav({ copy, locale, homePath, altPath }: Props) {
           <div className="flex items-center gap-3">
             <Link
               href={altPath}
-              className="hidden min-h-[44px] min-w-[44px] items-center justify-center font-mono text-[11px] font-medium uppercase tracking-[0.16em] text-fg-muted hover:text-fg-primary xl:inline-flex"
+              className="hidden min-h-[44px] min-w-[44px] items-center justify-center font-mono text-[11px] font-medium uppercase tracking-[0.16em] text-fg-muted hover:text-fg-primary min-[1120px]:inline-flex"
             >
               {copy.langSwitch}
             </Link>
-            <ButtonLink href={ctaHref} variant="primary" className="hidden xl:inline-flex">
+            <ButtonLink
+              href={ctaHref}
+              variant="primary"
+              className="hidden min-[1120px]:inline-flex"
+            >
               {ctaLabel}
             </ButtonLink>
             <MobileNav
@@ -260,14 +264,14 @@ export function Capabilities({ copy, locale }: Props) {
         <details className="ritual-preview mt-12 border-y border-border-default">
           <summary className="min-h-12 cursor-pointer py-5 pr-12 font-serif text-2xl font-medium text-fg-primary">
             {locale === "zh"
-              ? "旅行仪式与 iPhone 界面 · Preview"
+              ? "旅行仪式与 iPhone 界面预览"
               : "Travel rituals and iPhone concepts · Preview"}
           </summary>
           <p className="ds-body-md mt-4 max-w-2xl text-fg-muted">
             {copy.capabilities.intro}{" "}
             {locale === "zh"
-              ? "以下是次级功能示意；部分仪式和归档页面仅供预览或只读，不是已开放订阅权益的承诺。"
-              : "These secondary examples include preview-only or read-only rituals and archives, not a promise of available subscription benefits."}
+              ? "部分旅行仪式和归档页面仅供预览或只读，订阅权益以应用内说明为准。"
+              : "Some rituals and archives are previews or read-only. Check the app for what your subscription includes."}
           </p>
           <div className="ritual-preview-pages mt-12 space-y-20">
             {CAPABILITY_ORDER.map(({ kind }, i) => {
@@ -302,7 +306,7 @@ export function Capabilities({ copy, locale }: Props) {
                                   : "sun"
                       }
                     >
-                      {block.eyebrow} · Preview
+                      {block.eyebrow} · {locale === "zh" ? "预览" : "Preview"}
                     </Chip>
                     <h3 className="ds-display-lg mt-6 font-display">{block.title}</h3>
                     <p className="ds-body-lg mt-6 text-fg-muted">{block.body}</p>

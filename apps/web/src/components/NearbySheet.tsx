@@ -132,8 +132,7 @@ export function NearbySheet({
             {empty && !offline && (
               <div className="mt-1 text-base text-ink-warm">
                 <p className="mt-1 text-ink-warm/80">
-                  Move the map or use your location to look somewhere else. Opening hours are not
-                  verified.
+                  Try another search or use your location to look nearby.
                 </p>
                 <Retry onRetry={onRetry} secondary />
               </div>

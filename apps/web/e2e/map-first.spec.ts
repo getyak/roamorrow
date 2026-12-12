@@ -322,7 +322,7 @@ test.describe("Map-first experience handoff", () => {
       await page.goto(origin + path);
       const preview = page.locator("#capabilities details");
       await expect(preview).not.toHaveAttribute("open");
-      await expect(preview.locator("summary")).toContainText("Preview");
+      await expect(preview.locator("summary")).toContainText(path === "/" ? "Preview" : "预览");
       await expect(page.locator('[data-capability="blindbox"]')).toBeHidden();
       const cta = page.locator('main a[href="/app"]').first();
       expect(await cta.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(
@@ -345,6 +345,13 @@ test.describe("Map-first experience handoff", () => {
     for (const colorScheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
       await page.goto(origin + "/");
+      // Let the interactive navigation hydrate before the text-size simulation
+      // mutates the server-rendered document.
+      const menu = page.getByRole("button", { name: "Open menu" });
+      await menu.click();
+      await expect(page.locator("#mobile-nav-panel")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(menu).toBeFocused();
       await doubleText(page);
       await noOverflow(page);
       const cta = page.locator('main a[href="/app"]').first();
@@ -462,8 +469,12 @@ test.describe("Travel guide navigation", () => {
     await page.keyboard.press("Escape");
     await expect(toggle).toBeFocused();
     await toggle.click();
-    await page.setViewportSize({ width: 1360, height: 768 });
+    await page.setViewportSize({ width: 1120, height: 768 });
     await expect(panel).toHaveCount(0);
+    await expect(toggle).toBeHidden();
+    await expect(page.locator('nav a[href="/pricing"]')).toBeVisible();
+    await noOverflow(page);
+    await screenshot(page, "landing-1120");
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
   });

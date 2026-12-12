@@ -3,7 +3,7 @@
 /**
  * MobileNav — the responsive menu for marketing nav (W03).
  *
- * Below the xl breakpoint the desktop link row disappeared entirely —
+ * Below the desktop breakpoint the desktop link row disappeared entirely —
  * features, pricing, manifesto, the language switch and the CTA were all
  * unreachable at 320–390px. This is a real, keyboard-accessible menu:
  * `aria-expanded` on the trigger, Esc closes and returns focus to the
@@ -84,7 +84,7 @@ export function MobileNav({
         close(false);
       }
     }
-    const desktop = window.matchMedia("(min-width: 1280px)");
+    const desktop = window.matchMedia("(min-width: 1120px)");
     function onResize() {
       if (desktop.matches) close(false);
     }
@@ -99,7 +99,7 @@ export function MobileNav({
   }, [open]);
 
   return (
-    <div className="xl:hidden">
+    <div className="min-[1120px]:hidden">
       <button
         ref={triggerRef}
         type="button"
