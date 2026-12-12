@@ -25,6 +25,19 @@ enum CompanionPlacePresentation {
     return NSLocalizedString(key, value: fallback, comment: "Known city name")
   }
 
+  /// Keep link badges and the actual source disclosure in sync.
+  static func sourceURL(_ source: InformationSource) -> URL? {
+    guard let url = source.url, let scheme = url.scheme?.lowercased(),
+          ["http", "https"].contains(scheme), let host = url.host, !host.isEmpty else { return nil }
+    return url
+  }
+
+  static func matchesCity(query: String, name: String, code: String) -> Bool {
+    let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    return term.isEmpty || name.localizedStandardContains(term) || code.localizedStandardContains(term)
+      || cityName(code: code, fallback: name).localizedStandardContains(term)
+  }
+
   static func sourceName(_ source: InformationSource) -> String {
     if let attribution = source.attribution, !attribution.isEmpty,
       source.type == .user || source.type == .fieldVisit || isChinese(attribution) || attribution.hasPrefix("@")

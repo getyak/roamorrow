@@ -152,14 +152,19 @@ struct FootprintFilterSheet: View {
             } label: {
                 HStack(spacing: 9) {
                     Image(systemName: "calendar")
-                    Text(FootprintText.text("filterCustom")).fontWeight(.medium)
-                    Spacer()
-                    if case .custom = draft.time, !expandingRange {
-                        Text(draft.time.title)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                    let layout = typeSize >= .xxLarge
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                        : AnyLayout(HStackLayout(spacing: 8))
+                    layout {
+                        Text(FootprintText.text("filterCustom")).fontWeight(.medium)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if case .custom = draft.time, !expandingRange {
+                            Text(draft.time.title)
+                                .font(.footnote)
+                                .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                        }
                     }
+                    .multilineTextAlignment(.leading)
                     Image(systemName: expandingRange ? "chevron.up" : "chevron.down")
                         .font(.caption.weight(.semibold))
                 }
@@ -290,16 +295,19 @@ struct FootprintFilterSheet: View {
     }
 
     private var resetButton: some View {
-        Button(FootprintText.text("filterReset")) {
+        Button {
             draft = FootprintFilter()
             expandingRange = false
+        } label: {
+            Text(FootprintText.text("filterReset"))
+                .font(.footnote.weight(.semibold))
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .font(.footnote.weight(.semibold))
         .foregroundStyle(FootprintStyle.accent)
         .disabled(!draft.isActive)
         .opacity(draft.isActive ? 1 : 0.45)
-        .padding(.vertical, 4)
         .accessibilityIdentifier("footprints.filter.reset")
     }
 

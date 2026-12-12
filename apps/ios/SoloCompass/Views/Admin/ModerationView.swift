@@ -13,11 +13,14 @@ import SwiftUI
 public struct ModerationView: View {
     @State private var service: AdminService
     @State private var inFlightId: String?
+    @State private var pendingBan: CompanionReport?
+    @State private var checkingRole: Bool
 
     private let autoRefresh: Bool
 
     public init(service: AdminService = .shared, autoRefresh: Bool = true) {
         _service = State(initialValue: service)
+        _checkingRole = State(initialValue: autoRefresh)
         self.autoRefresh = autoRefresh
     }
 
@@ -31,9 +34,15 @@ public struct ModerationView: View {
 
     public var body: some View {
         Group {
-            if service.isLoading && service.reports.isEmpty {
-                ProgressView()
+            if checkingRole || (service.isLoading && service.reports.isEmpty) {
+                ProgressView(NSLocalizedString("skeleton.loading", comment: "Loading reports"))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if (autoRefresh && !service.canModerate) || (service.reports.isEmpty && service.lastError != nil) {
+                ContentUnavailableView {
+                    Label("settingsRefinement.moderation.unavailable", systemImage: "exclamationmark.shield")
+                } actions: {
+                    reloadButton
+                }
             } else if service.reports.isEmpty {
                 SoloEmptyState(
                     systemImage: "checkmark.shield",
@@ -48,46 +57,73 @@ public struct ModerationView: View {
         .navigationTitle(NSLocalizedString("moderation.title", comment: "Moderation queue title"))
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            if autoRefresh {
-                await service.refreshRole()
-                await service.refreshReports()
-            }
+            if autoRefresh { await reload() }
         }
-        .refreshable { await service.refreshReports() }
-        .overlay(alignment: .bottom) {
-            if let error = service.lastError {
-                Text(error)
-                    .font(.caption)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Color.red, in: Capsule())
-                    .padding(.bottom, 16)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
+        .refreshable {
+            if !checkingRole && inFlightId == nil { await service.refreshReports() }
         }
-        .animation(.easeInOut, value: service.lastError)
+        .confirmationDialog(
+            "moderation.action.ban",
+            isPresented: Binding(get: { pendingBan != nil }, set: { if !$0 { pendingBan = nil } }),
+            titleVisibility: .visible,
+            presenting: pendingBan
+        ) { report in
+            Button("moderation.action.ban", role: .destructive) {
+                guard unresolved.contains(where: { $0.id == report.id && $0.targetUserId == report.targetUserId }) else { return }
+                act(.ban(targetUserId: report.targetUserId), id: report.id.rawValue)
+            }
+            Button("common.cancel", role: .cancel) {}
+        } message: { report in
+            Text(String(format: NSLocalizedString("settingsRefinement.moderation.confirmBan", comment: "Ban confirmation"),
+                        UserDirectory.displayName(forId: report.targetUserId)))
+        }
+    }
+
+    private var reloadButton: some View {
+        Button("settingsRefinement.moderation.reload") {
+            Task { await reload() }
+        }
+        .disabled(service.isLoading || checkingRole || inFlightId != nil)
+    }
+
+    private func reload() async {
+        checkingRole = true
+        defer { checkingRole = false }
+        await service.refreshRole()
+        await service.refreshReports()
     }
 
     private var queueList: some View {
         List {
+            if service.lastError != nil {
+                Section {
+                    Label("settingsRefinement.moderation.updateFailed", systemImage: "exclamationmark.circle")
+                        .foregroundStyle(CompanionHomeStyle.issue)
+                    reloadButton
+                }
+            }
+
             if !unresolved.isEmpty {
                 Section(NSLocalizedString("moderation.section.open", comment: "Open reports section")) {
                     ForEach(unresolved, id: \.id.rawValue) { report in
-                        ReportRow(report: report, isResolved: false)
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button(role: .destructive) {
-                                    act(.ban(targetUserId: report.targetUserId), id: report.id.rawValue)
+                        HStack(alignment: .top, spacing: 8) {
+                            ReportRow(report: report, isResolved: false)
+                            if inFlightId == report.id.rawValue {
+                                ProgressView().frame(width: 44, height: 44)
+                            } else {
+                                Menu {
+                                    reportActions(report)
                                 } label: {
-                                    Label(NSLocalizedString("moderation.action.ban", comment: "Ban user"), systemImage: "hand.raised.fill")
+                                    Image(systemName: "ellipsis.circle")
+                                        .font(.title3)
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(Rectangle())
                                 }
-                                Button {
-                                    act(.resolveReport(reportId: report.id.rawValue), id: report.id.rawValue)
-                                } label: {
-                                    Label(NSLocalizedString("moderation.action.resolve", comment: "Resolve report"), systemImage: "checkmark")
-                                }
-                                .tint(.green)
+                                .accessibilityLabel(NSLocalizedString("detail.more", comment: "More options"))
+                                .accessibilityValue(UserDirectory.displayName(forId: report.targetUserId))
                             }
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) { reportActions(report) }
                     }
                 }
             }
@@ -104,7 +140,24 @@ public struct ModerationView: View {
         .disabled(inFlightId != nil)
     }
 
+    @ViewBuilder
+    private func reportActions(_ report: CompanionReport) -> some View {
+        Button(role: .destructive) {
+            pendingBan = report
+        } label: {
+            Label(NSLocalizedString("moderation.action.ban", comment: "Ban user"), systemImage: "hand.raised.fill")
+        }
+        .disabled(report.targetUserId.isEmpty)
+        Button {
+            act(.resolveReport(reportId: report.id.rawValue), id: report.id.rawValue)
+        } label: {
+            Label(NSLocalizedString("moderation.action.resolve", comment: "Resolve report"), systemImage: "checkmark")
+        }
+        .tint(.green)
+    }
+
     private func act(_ action: AdminService.ModerationAction, id: String) {
+        guard inFlightId == nil, !service.isLoading, service.canModerate else { return }
         inFlightId = id
         Haptics.impact(.medium)
         Task {
@@ -124,7 +177,8 @@ private struct ReportRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Image(systemName: reasonIcon)
-                    .foregroundStyle(isResolved ? Color.secondary : Color.orange)
+                    .foregroundStyle(isResolved ? Color.secondary : CompanionHomeStyle.issue)
+                    .accessibilityHidden(true)
                 Text(reasonLabel)
                     .font(.headline)
                     .foregroundStyle(.primary)
@@ -133,6 +187,7 @@ private struct ReportRow: View {
                     Image(systemName: "checkmark.seal.fill")
                         .foregroundStyle(.green)
                         .font(.caption)
+                        .accessibilityHidden(true)
                 }
             }
 
@@ -147,16 +202,22 @@ private struct ReportRow: View {
                 Text(details)
                     .font(.subheadline)
                     .foregroundStyle(.primary)
-                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
-            Text(report.createdAt)
+            Text(timestamp)
                 .font(.caption)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
                 .monospacedDigit()
         }
-        .padding(.vertical, 2)
-        .opacity(isResolved ? 0.55 : 1.0)
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var timestamp: String {
+        let raw = report.createdAt
+        let date = try? Date.ISO8601FormatStyle(includingFractionalSeconds: raw.contains(".")).parse(raw)
+        return date?.formatted(date: .abbreviated, time: .shortened) ?? raw
     }
 
     private var reasonLabel: String {

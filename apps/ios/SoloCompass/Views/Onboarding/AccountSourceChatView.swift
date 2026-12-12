@@ -3,6 +3,7 @@ import SwiftUI
 @MainActor
 struct AccountSourceChatView: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var session: AccountSourceChatSession
     @FocusState private var questionFocused: Bool
 
@@ -93,22 +94,39 @@ struct AccountSourceChatView: View {
         @Bindable var session = session
         return VStack(alignment: .leading, spacing: 8) {
             if session.allowsContext {
-                TextField(accountText("account.chatRuns.placeholder"), text: $session.question, axis: .vertical)
-                    .lineLimit(1...4)
-                    .focused($questionFocused)
-                    .padding(12)
-                    .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 12))
-                    .disabled(session.pending != nil)
-                    .accessibilityIdentifier("account.chatRuns.question")
-                if session.questionTooLong { noticeLine(accountText("account.chatRuns.tooLong")) }
-                Button(accountText("account.chatRuns.send"), systemImage: "arrow.up") {
-                    session.send()
-                    questionFocused = false
+                HStack(alignment: .bottom, spacing: 10) {
+                    TextField(accountText("account.chatRuns.placeholder"), text: $session.question, axis: .vertical)
+                        .lineLimit(1...(dynamicTypeSize.isAccessibilitySize ? 2 : 4))
+                        .focused($questionFocused)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .background(CompanionHomeStyle.composerSurface, in: .rect(cornerRadius: 18))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 18)
+                                .strokeBorder(questionFocused ? CompanionHomeStyle.accent : CompanionHomeStyle.line,
+                                              lineWidth: questionFocused ? 2 : 1)
+                        }
+                        .disabled(session.pending != nil)
+                        .accessibilityIdentifier("account.chatRuns.question")
+
+                    Button {
+                        session.send()
+                        questionFocused = false
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundStyle(session.canSend ? CompanionHomeStyle.paper : CompanionHomeStyle.secondaryInk)
+                            .frame(width: 44, height: 44)
+                            .background(session.canSend ? CompanionHomeStyle.accent : CompanionHomeStyle.incoming, in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!session.canSend)
+                    .accessibilityLabel(accountText("account.chatRuns.send"))
+                    .accessibilityIdentifier("account.chatRuns.send")
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .disabled(!session.canSend)
-                .accessibilityIdentifier("account.chatRuns.send")
+                if session.questionTooLong { noticeLine(accountText("account.chatRuns.tooLong")) }
             } else {
                 Label(accountText("account.chatRuns.consent"), systemImage: "hand.raised")
                     .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
@@ -166,7 +184,9 @@ private struct AccountSourceRunRow: View {
             VStack(alignment: .leading, spacing: 10) {
                 activity
                 if let error = run.error {
-                    Text(errorText(error)).font(.subheadline)
+                    Label(errorText(error), systemImage: "exclamationmark.circle")
+                        .font(.subheadline)
+                        .foregroundStyle(CompanionHomeStyle.issue)
                 }
                 if let result = run.result {
                     if !result.reply.isEmpty { Text(result.reply).textSelection(.enabled) }

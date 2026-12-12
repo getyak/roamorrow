@@ -14,15 +14,17 @@
  */
 
 import Link from "next/link";
+import { RoamorrowMark } from "@/components/brand/RoamorrowMark";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
+import { formatGuideHours } from "@/lib/guide-hours";
 import { BRAND, publicUrl } from "@/lib/brand";
 import { WEB_CATS, type WebExperience } from "@/lib/lisbon-data";
 import { findExperienceAcrossCities, type WebCity } from "@/lib/cities-data";
 
 const FONT_DISPLAY = '-apple-system, "SF Pro Display", "Inter", system-ui, sans-serif';
 const FONT_MONO = '"JetBrains Mono", "SF Mono", ui-monospace, monospace';
-const FONT_SERIF = '"Fraunces", Georgia, "Cormorant Garamond", serif';
+const FONT_SERIF = "var(--font-serif)";
 const FONT_CN = '"PingFang SC", "Hiragino Sans GB", system-ui, sans-serif';
 
 type Lang = "zh" | "en";
@@ -121,7 +123,7 @@ function ExperienceView({
           quickFacts: "速览",
           forYou: "指南提示",
           when: "什么时候去",
-          whenLabel: ["位置", "最佳时段", "停留", "人多吗", "一人去合适吗", "花费"],
+          whenLabel: ["位置", "最佳时段", "停留", "人多吗", "独行评分", "花费"],
           why: "那一刻",
           nearby: "附近还有",
           addToTrip: "在城市指南中查看",
@@ -135,7 +137,7 @@ function ExperienceView({
           quickFacts: "Quick facts",
           forYou: "Guide note",
           when: "When to go",
-          whenLabel: ["Where", "Best time", "Stay", "Crowded?", "Solo-friendly?", "Cost"],
+          whenLabel: ["Where", "Best time", "Stay", "Crowded?", "Solo score", "Cost"],
           why: "The moment",
           nearby: "Nearby",
           addToTrip: "View in city guide",
@@ -146,17 +148,19 @@ function ExperienceView({
         };
 
   const facts: ReadonlyArray<readonly [string, string]> = [
-    [T.whenLabel[0]!, `${exp.neighborhood} · ${exp.walkMin} ${T.mins}`],
     [
-      T.whenLabel[1]!,
-      `${exp.bestHours[0]}:00 – ${exp.bestHours[exp.bestHours.length - 1]! + 1}:00`,
+      T.whenLabel[0]!,
+      lang === "zh"
+        ? `${exp.neighborhood} · 从市中心步行 ${exp.walkMin} 分钟`
+        : `${exp.neighborhood} · ${exp.walkMin} min walk from the city center`,
     ],
+    [T.whenLabel[1]!, formatGuideHours(exp.bestHours) ?? (lang === "zh" ? "待确认" : "Unknown")],
     [T.whenLabel[2]!, `${exp.durationMin} ${T.mins}`],
     [
       T.whenLabel[3]!,
       lang === "zh" ? { quiet: "安静", calm: "舒适", busy: "较热闹" }[exp.crowd] : exp.crowd,
     ],
-    [T.whenLabel[4]!, lang === "zh" ? "是 · 推荐独自前往" : "Yes · solo recommended"],
+    [T.whenLabel[4]!, `${exp.soloScore}/10`],
     [T.whenLabel[5]!, exp.pricePill],
   ];
 
@@ -164,11 +168,12 @@ function ExperienceView({
     <main
       id="main"
       className="experience-detail"
+      lang={lang === "zh" ? "zh-CN" : "en"}
       style={{
         minHeight: "100vh",
-        background: "#F1ECDF",
+        background: "var(--surface-sunken)",
         fontFamily: fontStack,
-        color: "#1A1612",
+        color: "var(--fg-primary)",
       }}
     >
       <p
@@ -178,7 +183,7 @@ function ExperienceView({
           padding: "0 18px",
           fontSize: 13,
           lineHeight: 1.6,
-          color: "#6D6358",
+          color: "var(--fg-muted)",
         }}
       >
         {lang === "zh"
@@ -189,10 +194,10 @@ function ExperienceView({
         style={{
           maxWidth: 760,
           margin: "0 auto",
-          background: "#FBF7F0",
+          background: "var(--bg-warm)",
           borderRadius: 12,
           overflow: "hidden",
-          border: "0.5px solid #E5DDCD",
+          border: "1px solid var(--border-default)",
           boxShadow: "0 1px 3px rgba(0,0,0,0.05)",
         }}
       >
@@ -200,32 +205,39 @@ function ExperienceView({
           className="exp-topbar"
           style={{
             padding: "11px 22px",
-            borderBottom: "0.5px solid #E5DDCD",
+            borderBottom: "1px solid var(--border-default)",
             display: "flex",
             alignItems: "center",
             gap: 12,
             justifyContent: "space-between",
-            background: "#F8F4ED",
+            background: "var(--bg-warm)",
           }}
         >
-          <span
-            className="exp-brand"
-            style={{ fontFamily: FONT_DISPLAY, fontSize: 13, fontWeight: 600, color: "#5C4F3E" }}
+          <Link
+            href={lang === "zh" ? "/zh" : "/"}
+            className="exp-brand inline-flex min-h-11 items-center gap-1"
+            style={{
+              fontFamily: FONT_DISPLAY,
+              fontSize: 13,
+              fontWeight: 600,
+              color: "var(--fg-muted)",
+            }}
           >
+            <RoamorrowMark strokeColor="var(--accent)" />
             Roamorrow
-          </span>
+          </Link>
           <Link
             href={`/${city.slug}${lang === "zh" ? "?lang=zh" : ""}`}
             className="exp-back"
             style={{
               fontFamily: FONT_DISPLAY,
               fontSize: 13,
-              color: "#5C4F3E",
+              color: "var(--fg-muted)",
               textDecoration: "none",
               padding: "4px 10px",
               borderRadius: 5,
-              border: "0.5px solid #E5DDCD",
-              background: "#FFF",
+              border: "1px solid var(--border-default)",
+              background: "var(--surface-white)",
             }}
           >
             {T.backToCity}
@@ -237,8 +249,8 @@ function ExperienceView({
           style={{
             paddingTop: 20,
             fontFamily: FONT_MONO,
-            fontSize: 10,
-            color: "#74695C",
+            fontSize: 12,
+            color: "var(--fg-muted)",
             letterSpacing: 1.5,
             textTransform: "uppercase",
           }}
@@ -262,8 +274,8 @@ function ExperienceView({
               fontStyle: lang === "zh" ? "normal" : "italic",
               letterSpacing: "-1px",
               margin: "0 0 12px",
-              lineHeight: 1.05,
-              color: "#1A1612",
+              lineHeight: 1.18,
+              color: "var(--fg-primary)",
               overflowWrap: "anywhere",
             }}
           >
@@ -275,7 +287,7 @@ function ExperienceView({
               fontSize: lang === "zh" ? 18 : 22,
               fontStyle: lang === "zh" ? "normal" : "italic",
               fontWeight: lang === "zh" ? 500 : 400,
-              color: "#6D4B29",
+              color: "var(--accent)",
               marginBottom: 22,
               letterSpacing: "-0.3px",
             }}
@@ -287,7 +299,7 @@ function ExperienceView({
               fontFamily: fontStack,
               fontSize: 17,
               lineHeight: 1.55,
-              color: "#1A1612",
+              color: "var(--fg-primary)",
               maxWidth: 600,
               letterSpacing: "-0.1px",
             }}
@@ -320,7 +332,7 @@ function ExperienceView({
                 fontFamily: fontStack,
                 fontSize: 15,
                 lineHeight: 1.7,
-                color: "#3D352A",
+                color: "var(--fg-primary)",
                 margin: "0 0 28px",
                 paddingLeft: 12,
                 borderLeft: `2px solid ${cat.color}`,
@@ -347,7 +359,7 @@ function ExperienceView({
                 fontFamily: fontStack,
                 fontSize: 14.5,
                 lineHeight: 1.65,
-                color: "#3D352A",
+                color: "var(--fg-primary)",
                 margin: "0 0 24px",
               }}
             >
@@ -356,8 +368,8 @@ function ExperienceView({
 
             <div
               style={{
-                background: "#FFF7EA",
-                border: "0.5px solid #EBD9B8",
+                background: "var(--accent-soft)",
+                border: "1px solid var(--accent-border)",
                 borderRadius: 8,
                 padding: 16,
                 display: "flex",
@@ -365,28 +377,12 @@ function ExperienceView({
                 alignItems: "flex-start",
               }}
             >
-              <div
-                style={{
-                  width: 22,
-                  height: 22,
-                  flexShrink: 0,
-                  borderRadius: 11,
-                  background: "linear-gradient(135deg, #FFE7C4, #C98628)",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  color: "#FFF",
-                  fontSize: 11,
-                }}
-              >
-                ✦
-              </div>
               <div style={{ flex: 1 }}>
                 <div
                   style={{
                     fontFamily: FONT_MONO,
-                    fontSize: 10,
-                    color: "#755125",
+                    fontSize: 12,
+                    color: "var(--accent)",
                     letterSpacing: 1.2,
                     textTransform: "uppercase",
                     marginBottom: 6,
@@ -398,7 +394,7 @@ function ExperienceView({
                   style={{
                     fontFamily: fontStack,
                     fontSize: 13.5,
-                    color: "#3D352A",
+                    color: "var(--fg-primary)",
                     lineHeight: 1.55,
                   }}
                 >
@@ -411,8 +407,8 @@ function ExperienceView({
           <aside
             style={{
               padding: 18,
-              background: "#FFF",
-              border: "0.5px solid #E5DDCD",
+              background: "var(--surface-white)",
+              border: "1px solid var(--border-default)",
               borderRadius: 8,
               alignSelf: "start",
             }}
@@ -421,12 +417,12 @@ function ExperienceView({
               style={{
                 fontFamily: FONT_MONO,
                 fontSize: 12,
-                color: "#74695C",
+                color: "var(--fg-muted)",
                 letterSpacing: 1.5,
                 textTransform: "uppercase",
                 marginBottom: 14,
                 paddingBottom: 10,
-                borderBottom: "0.5px solid #E5DDCD",
+                borderBottom: "1px solid var(--border-default)",
               }}
             >
               {T.quickFacts}
@@ -437,7 +433,7 @@ function ExperienceView({
                   style={{
                     fontFamily: FONT_MONO,
                     fontSize: 12,
-                    color: "#74695C",
+                    color: "var(--fg-muted)",
                     letterSpacing: 1,
                     textTransform: "uppercase",
                     marginBottom: 3,
@@ -448,8 +444,8 @@ function ExperienceView({
                 <div
                   style={{
                     fontFamily: fontStack,
-                    fontSize: 12.5,
-                    color: "#1A1612",
+                    fontSize: 14,
+                    color: "var(--fg-primary)",
                     lineHeight: 1.4,
                   }}
                 >
@@ -461,7 +457,7 @@ function ExperienceView({
               style={{
                 marginTop: 16,
                 paddingTop: 14,
-                borderTop: "0.5px solid #E5DDCD",
+                borderTop: "1px solid var(--border-default)",
                 display: "flex",
                 flexDirection: "column",
                 gap: 6,
@@ -475,7 +471,7 @@ function ExperienceView({
                   borderRadius: 5,
                   background: "var(--accent)",
                   border: "none",
-                  color: "#FFF7EA",
+                  color: "var(--on-accent)",
                   fontFamily: fontStack,
                   fontSize: 12,
                   fontWeight: 600,
@@ -493,7 +489,7 @@ function ExperienceView({
                   padding: "8px 12px",
                   borderRadius: 5,
                   background: "transparent",
-                  border: "0.5px solid #D6CEC0",
+                  border: "1px solid var(--border-default)",
                   color: "var(--accent)",
                   fontFamily: fontStack,
                   fontSize: 12,
@@ -502,14 +498,14 @@ function ExperienceView({
                   textDecoration: "none",
                 }}
               >
-                ↗ {T.viewMap}
+                {T.viewMap}
               </Link>
               <div
                 style={{
                   marginTop: 8,
                   fontFamily: FONT_MONO,
                   fontSize: 12,
-                  color: "#74695C",
+                  color: "var(--fg-muted)",
                   letterSpacing: 0.5,
                   lineHeight: 1.5,
                 }}
@@ -527,13 +523,13 @@ function ExperienceView({
             <div
               style={{
                 fontFamily: FONT_MONO,
-                fontSize: 10,
-                color: "#74695C",
+                fontSize: 12,
+                color: "var(--fg-muted)",
                 letterSpacing: 2,
                 textTransform: "uppercase",
                 paddingTop: 24,
                 marginBottom: 14,
-                borderTop: "0.5px solid #E5DDCD",
+                borderTop: "1px solid var(--border-default)",
               }}
             >
               {T.nearby}
@@ -554,8 +550,8 @@ function ExperienceView({
                     href={`/experience/${it.id}${lang === "zh" ? "?lang=zh" : ""}`}
                     style={{
                       padding: 16,
-                      background: "#FFF",
-                      border: "0.5px solid #E5DDCD",
+                      background: "var(--surface-white)",
+                      border: "1px solid var(--border-default)",
                       borderRadius: 8,
                       cursor: "pointer",
                       textDecoration: "none",
@@ -583,7 +579,7 @@ function ExperienceView({
                         style={{
                           fontFamily: FONT_MONO,
                           fontSize: 12,
-                          color: "#6D4B29",
+                          color: "var(--accent)",
                           letterSpacing: 1,
                           textTransform: "uppercase",
                           fontWeight: 600,
@@ -598,7 +594,7 @@ function ExperienceView({
                         fontSize: lang === "zh" ? 16 : 19,
                         fontWeight: lang === "zh" ? 600 : 500,
                         fontStyle: lang === "zh" ? "normal" : "italic",
-                        color: "#1A1612",
+                        color: "var(--fg-primary)",
                         marginBottom: 4,
                         letterSpacing: "-0.2px",
                       }}
@@ -609,7 +605,7 @@ function ExperienceView({
                       style={{
                         fontFamily: fontStack,
                         fontSize: 12,
-                        color: "#5C4F3E",
+                        color: "var(--fg-muted)",
                         lineHeight: 1.45,
                       }}
                     >
@@ -627,36 +623,20 @@ function ExperienceView({
           style={{
             paddingTop: 20,
             paddingBottom: 20,
-            borderTop: "0.5px solid #E5DDCD",
-            background: "#F8F4ED",
+            borderTop: "1px solid var(--border-default)",
+            background: "var(--bg-warm)",
             display: "flex",
             alignItems: "center",
             gap: 14,
           }}
         >
-          <div
-            style={{
-              width: 22,
-              height: 22,
-              borderRadius: 11,
-              background: "linear-gradient(135deg, #FFE7C4, #C98628)",
-              flexShrink: 0,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <svg width="11" height="11" viewBox="0 0 14 14" fill="none">
-              <circle cx="7" cy="7" r="5.5" stroke="#FFF" strokeWidth="1" />
-              <path d="M7 3 L8 7 L7 11 L6 7 Z" fill="#FFF" />
-            </svg>
-          </div>
+          <RoamorrowMark strokeColor="var(--accent)" />
           <div
             style={{
               flex: 1,
               fontFamily: fontStack,
-              fontSize: 11.5,
-              color: "#5C4F3E",
+              fontSize: 13,
+              color: "var(--fg-muted)",
               lineHeight: 1.5,
             }}
           >

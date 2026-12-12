@@ -27,10 +27,10 @@ struct LockScreenLiveActivityView: View {
             .padding(14)
         } else {
             HStack(alignment: .top, spacing: 12) {
-                leadingTile
+                leadingTile.accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 6) {
                     header
-                    detail
+                    detail.privacySensitive()
                 }
                 Spacer(minLength: 0)
                 trailing
@@ -69,24 +69,12 @@ struct LockScreenLiveActivityView: View {
             Text("Roamorrow")
                 .font(.islandMono(10, .medium))
                 .tracking(1.4)
-                .foregroundStyle(IP.cream(0.5))
-            Text(titleText)
+                .foregroundStyle(IP.cream(0.76))
+            Text(state.activityTitle(for: kind))
+                .privacySensitive()
                 .font(.islandDisplay(15, .semibold))
                 .foregroundStyle(IP.cream)
                 .lineLimit(1)
-        }
-    }
-
-    private var titleText: String {
-        switch kind {
-        case .route:          return state.routeTitle
-        case .countdown:      return state.groupTitle
-        case .recording:      return "正在录制语音 signal"
-        case .compile:        return state.compileTitle
-        case .soloAgentHint:  return state.hintText.isEmpty ? "Roamorrow 有个建议" : state.hintText
-        case .timeCapsule:    return state.capsulePreview.isEmpty ? "有一个胶囊在等你" : state.capsulePreview
-        case .dailyOmen:      return state.omenLine.isEmpty ? "今日的城市签" : state.omenLine
-        case .footprintWalk:  return ""
         }
     }
 
@@ -97,7 +85,7 @@ struct LockScreenLiveActivityView: View {
         case .route:
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
-                    Text("下一站")
+                    Text("activity.route.nextStop")
                         .font(.islandMono(9.5, .medium)).textCase(.uppercase)
                         .foregroundStyle(IP.sunGold)
                     Text(state.nextStopName)
@@ -106,8 +94,8 @@ struct LockScreenLiveActivityView: View {
                         .lineLimit(1)
                 }
                 Text(state.nextStopMeta)
-                    .font(.islandMono(11))
-                    .foregroundStyle(IP.cream(0.5))
+                    .font(.caption)
+                    .foregroundStyle(IP.cream(0.76))
                     .lineLimit(1)
                 IslandStopProgress(current: state.currentStopIndex, total: state.totalStops)
                     .frame(maxWidth: 160)
@@ -115,52 +103,53 @@ struct LockScreenLiveActivityView: View {
         case .countdown:
             VStack(alignment: .leading, spacing: 6) {
                 Label(state.meetPointName, systemImage: "mappin.and.ellipse")
-                    .font(.islandMono(11))
-                    .foregroundStyle(IP.cream(0.5))
+                    .font(.caption)
+                    .foregroundStyle(IP.cream(0.76))
                     .lineLimit(1)
                 HStack(spacing: 8) {
                     IslandAvatarStack(initials: state.memberInitials, size: 22)
                     Text(state.memberSummary)
                         .font(.islandDisplay(11.5))
-                        .foregroundStyle(IP.cream(0.5))
+                        .foregroundStyle(IP.cream(0.76))
                         .lineLimit(1)
                 }
             }
         case .recording:
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Circle().fill(IP.rec).frame(width: 6, height: 6)
-                    Text("REC · \(state.recordingLocality)")
-                        .font(.islandMono(10.5, .medium)).textCase(.uppercase)
-                        .foregroundStyle(IP.cream(0.5))
+                if !state.recordingLocality.isEmpty {
+                    Text(state.recordingLocality)
+                        .font(.caption)
+                        .foregroundStyle(IP.cream(0.76))
+                        .lineLimit(1)
+                        .privacySensitive()
                 }
                 IslandWaveform(samples: state.waveformSamples, barCount: 22, height: 22)
                     .frame(maxWidth: 180)
             }
         case .compile:
             Text(state.compileSubtitle)
-                .font(.islandMono(11.5, .medium)).textCase(.uppercase)
-                .foregroundStyle(IP.cream(0.5))
+                .font(.caption.weight(.medium))
+                .foregroundStyle(IP.cream(0.76))
                 .lineLimit(1)
         case .soloAgentHint:
             if !state.hintAnchorName.isEmpty {
                 Label(state.hintAnchorName, systemImage: "mappin.and.ellipse")
-                    .font(.islandMono(11))
-                    .foregroundStyle(IP.cream(0.5))
+                    .font(.caption)
+                    .foregroundStyle(IP.cream(0.76))
                     .lineLimit(1)
             }
         case .timeCapsule:
             if !state.capsuleAnchorName.isEmpty {
                 Label(state.capsuleAnchorName, systemImage: "hourglass")
-                    .font(.islandMono(11))
-                    .foregroundStyle(IP.cream(0.5))
+                    .font(.caption)
+                    .foregroundStyle(IP.cream(0.76))
                     .lineLimit(1)
             }
         case .dailyOmen:
             if !state.omenMicroTask.isEmpty {
                 Label(state.omenMicroTask, systemImage: "checkmark.circle")
-                    .font(.islandMono(11))
-                    .foregroundStyle(IP.cream(0.5))
+                    .font(.caption)
+                    .foregroundStyle(IP.cream(0.76))
                     .lineLimit(1)
             }
         case .footprintWalk:
@@ -174,14 +163,17 @@ struct LockScreenLiveActivityView: View {
         switch kind {
         case .route:
             if !state.etaText.isEmpty {
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(state.etaText)
-                    .font(.islandMono(20, .medium))
-                    .foregroundStyle(IP.sunGoldSoft)
-                Text("ETA")
-                    .font(.islandMono(9)).textCase(.uppercase)
-                    .foregroundStyle(IP.cream(0.5))
-            }
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(state.etaText)
+                        .font(.islandMono(20, .medium))
+                        .foregroundStyle(IP.sunGoldSoft)
+                    Text("activity.route.arrival")
+                        .font(.caption2)
+                        .foregroundStyle(IP.cream(0.76))
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .accessibilityElement(children: .combine)
             }
         case .countdown:
             CountdownText(date: state.departureDate, font: .islandMono(22, .medium))

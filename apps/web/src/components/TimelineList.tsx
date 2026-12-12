@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import type { CompletionEntry } from "@solo-compass/data";
 import { useCompletions } from "@/lib/use-completions";
-import { categoryEmoji, categoryLabel } from "@/lib/category";
+import { categoryLabel } from "@/lib/category";
 
 interface TimelineListProps {
   readonly onSelect?: (experienceId: string) => void;
@@ -44,13 +44,13 @@ export function TimelineList({ onSelect }: TimelineListProps) {
     <div className="space-y-5">
       {groups.map(({ label, items }) => (
         <section key={label}>
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-ink-warm/50">
+          <h3 className="border-b border-border-default pb-2 text-base font-semibold text-ink-warm">
             {label}
-            <span className="ml-1.5 font-normal normal-case text-ink-warm/40">
+            <span className="ml-1.5 font-normal tabular-nums text-ink-warm/80">
               · {items.length}
             </span>
           </h3>
-          <ul className="space-y-2">
+          <ul className="divide-y divide-border-subtle">
             {items.map((e) => (
               <li key={`${e.experience.id}-${e.completedAt}`}>
                 <TimelineCard entry={e} onSelect={onSelect} />
@@ -77,43 +77,34 @@ function TimelineCard({
     <button
       type="button"
       onClick={() => onSelect?.(exp.id)}
-      className="flex w-full items-start gap-3 rounded-xl bg-paper-cream/70 p-3 text-left ring-1 ring-ink-warm/10 transition hover:bg-paper-cream hover:ring-ink-warm/20"
+      className="group block min-h-11 w-full py-4 text-left hover:text-deep-teal"
     >
-      <span className="text-2xl leading-none" aria-hidden="true">
-        {categoryEmoji[exp.category]}
-      </span>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-baseline justify-between gap-2">
-          <h4 className="truncate text-sm font-semibold text-ink-warm">{exp.title}</h4>
-          {entry.rating !== null && (
-            <span
-              className="flex-shrink-0 text-xs text-warm-amber"
-              aria-label={`${entry.rating} of 5`}
-            >
-              {"★".repeat(entry.rating)}
-              <span className="text-ink-warm/20">{"★".repeat(5 - entry.rating)}</span>
-            </span>
-          )}
-        </div>
-        <p className="mt-0.5 truncate text-xs text-ink-warm/70">{exp.oneLiner}</p>
-        <div className="mt-1.5 flex items-center gap-2 text-[11px] text-ink-warm/60">
-          <span>{categoryLabel[exp.category]}</span>
-          <span className="text-ink-warm/30">·</span>
-          <time dateTime={entry.completedAt}>{formatRelative(completed)}</time>
-        </div>
-        {entry.note && (
-          <p className="mt-1.5 rounded-md bg-paper-cream px-2 py-1 text-xs italic text-ink-warm/80 ring-1 ring-ink-warm/5">
-            "{entry.note}"
-          </p>
+      <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm text-ink-warm/80">
+        <span className="font-medium text-deep-teal">{categoryLabel[exp.category]}</span>
+        <time dateTime={entry.completedAt}>{formatRelative(completed)}</time>
+        {entry.rating !== null && (
+          <span className="ml-auto tabular-nums">Rated {entry.rating}/5</span>
         )}
-      </div>
+      </span>
+      <span className="mt-1 block font-serif text-xl leading-snug text-ink-warm group-hover:underline">
+        {exp.title}
+      </span>
+      <span className="mt-2 block text-sm text-ink-warm/80">{exp.oneLiner}</span>
+      {entry.note && (
+        <span className="mt-3 block border-l-2 border-accent-border pl-3 text-base italic text-ink-warm">
+          {entry.note}
+        </span>
+      )}
     </button>
   );
 }
 
 function EmptyState({ children }: { readonly children: React.ReactNode }) {
   return (
-    <div className="flex h-32 items-center justify-center text-center text-sm text-ink-warm/50">
+    <div
+      role="status"
+      className="flex min-h-32 items-center justify-center px-4 py-6 text-center text-base text-ink-warm/80"
+    >
       {children}
     </div>
   );

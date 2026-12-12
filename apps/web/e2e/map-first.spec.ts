@@ -107,6 +107,29 @@ test.describe("Map-first experience handoff", () => {
     });
   }
 
+  test("an empty search can expand to 5 km and return to its original radius", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 690 });
+    await setup(page);
+    const radii: string[] = [];
+    await page.route("**/api/experiences/nearby?**", async (route) => {
+      const radius = new URL(route.request().url()).searchParams.get("radius") ?? "";
+      radii.push(radius);
+      await route.fulfill({ json: radius === "5000" ? sample : { results: [] } });
+    });
+    await page.goto(origin + "/app");
+    const expand = page.getByRole("button", { name: "Search within 5 km" });
+    await expect(expand).toBeVisible();
+    await noOverflow(page);
+    await expand.click();
+    await expect(page.locator("[data-experience-card]")).toHaveCount(5);
+    expect(radii[0]).toBe("1500");
+    expect(radii).toContain("5000");
+    await page.getByRole("button", { name: "Back to 1.5 km" }).click();
+    await expect(expand).toBeVisible();
+    await expect(page.locator("[data-experience-card]")).toHaveCount(0);
+    await noOverflow(page);
+  });
+
   test("loading, error, retry, empty and reload remain usable without expanding", async ({
     page,
   }) => {
@@ -299,7 +322,7 @@ test.describe("Map-first experience handoff", () => {
       await page.goto(origin + path);
       const preview = page.locator("#capabilities details");
       await expect(preview).not.toHaveAttribute("open");
-      await expect(preview.locator("summary")).toContainText("Preview");
+      await expect(preview.locator("summary")).toContainText(path === "/" ? "Preview" : "预览");
       await expect(page.locator('[data-capability="blindbox"]')).toBeHidden();
       const cta = page.locator('main a[href="/app"]').first();
       expect(await cta.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(
@@ -322,6 +345,13 @@ test.describe("Map-first experience handoff", () => {
     for (const colorScheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
       await page.goto(origin + "/");
+      // Let the interactive navigation hydrate before the text-size simulation
+      // mutates the server-rendered document.
+      const menu = page.getByRole("button", { name: "Open menu" });
+      await menu.click();
+      await expect(page.locator("#mobile-nav-panel")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(menu).toBeFocused();
       await doubleText(page);
       await noOverflow(page);
       const cta = page.locator('main a[href="/app"]').first();
@@ -331,5 +361,121 @@ test.describe("Map-first experience handoff", () => {
       await cta.click();
       await expect(page.locator("[data-experience-card]")).toHaveCount(5);
     }
+  });
+});
+
+test.describe("Travel guide navigation", () => {
+  test("a browser without WebGL can still open a nearby experience", async ({ page }) => {
+    await setup(page);
+    await page.addInitScript(() => {
+      const original = HTMLCanvasElement.prototype.getContext;
+      Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
+        value(this: HTMLCanvasElement, kind: string, ...args: unknown[]) {
+          if (kind.includes("webgl")) return null;
+          return Reflect.apply(original, this, [kind, ...args]);
+        },
+      });
+    });
+    await page.goto(origin + "/app");
+    await expect(page.getByRole("heading", { name: "Explore by list" })).toBeVisible();
+    await page.locator("[data-experience-card]").first().click();
+    await expect(page.getByRole("link", { name: "Get walking directions" })).toBeVisible();
+  });
+
+  test("offline map fallback leads to the expanded list, and arrows follow its layout", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await setup(page);
+    await page.goto(origin + "/app");
+    const cards = page.locator("[data-experience-card]");
+    await expect(cards).toHaveCount(5);
+    await cards.first().focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(cards.nth(1)).toBeFocused();
+    await page.keyboard.press("End");
+    await expect(cards.last()).toBeFocused();
+    await expect(cards.last()).toBeInViewport();
+    await page.getByRole("button", { name: `View ${results.length} sample experiences` }).click();
+    await expect(page.getByRole("button", { name: "Back to map", exact: true })).toBeFocused();
+    await expect(cards).toHaveCount(results.length);
+    await cards.first().focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(cards.nth(1)).toBeFocused();
+    await page.getByRole("button", { name: "My footprint", exact: true }).click();
+    await page.getByRole("button", { name: "Ask (optional)", exact: true }).click();
+    await page.getByRole("button", { name: "Close Ask", exact: true }).click();
+    await page.getByRole("button", { name: `View ${results.length} sample experiences` }).click();
+    await expect(cards).toHaveCount(results.length);
+    await noOverflow(page);
+  });
+
+  test("Ask opens at the input and Escape returns focus without losing a draft", async ({
+    page,
+  }) => {
+    await setup(page);
+    await page.goto(origin + "/app");
+    const ask = page.getByRole("button", { name: "Ask (optional)", exact: true });
+    await ask.click();
+    const input = page.getByRole("textbox");
+    await expect(input).toBeFocused();
+    await input.fill("A quiet bench for reading");
+    await page.keyboard.press("Escape");
+    await expect(input).toBeHidden();
+    await expect(ask).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(input).toHaveValue("A quiet bench for reading");
+  });
+
+  test("compact city filters recover from no results and search has a visible exit", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.goto(origin + "/porto?lang=zh");
+    const group = page.getByRole("group", { name: "体验分类" });
+    await group.getByRole("button", { name: "法多" }).click();
+    await expect(page.getByText("这座城市暂时没有这类示例体验。")).toBeVisible();
+    await page.getByRole("button", { name: "示意地图" }).click();
+    await expect(page.locator(".city-guide-detail")).toHaveCount(0);
+    await expect(page.locator(".illustrated-map-pin")).toHaveCount(0);
+    await page.getByRole("button", { name: "体验列表" }).click();
+    await page.getByRole("button", { name: "显示全部体验" }).click();
+    await expect(group.getByRole("button", { name: "全部" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    const search = page.getByRole("button", { name: "搜索城市与体验" });
+    await expect(search).toBeInViewport();
+    await search.click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("textbox")).toBeFocused();
+    await dialog.getByRole("button", { name: "取消" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(search).toBeFocused();
+    await noOverflow(page);
+  });
+
+  test("short-screen marketing menu scrolls, closes on escape, and resets on resize", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 568, height: 320 });
+    await page.goto(origin + "/");
+    const toggle = page.getByRole("button", { name: "Open menu" });
+    await toggle.click();
+    const panel = page.locator("#mobile-nav-panel");
+    const finalLink = panel.getByRole("link").last();
+    await finalLink.focus();
+    await expect(finalLink).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Escape");
+    await expect(toggle).toBeFocused();
+    await toggle.click();
+    await page.setViewportSize({ width: 1120, height: 768 });
+    await expect(panel).toHaveCount(0);
+    await expect(toggle).toBeHidden();
+    await expect(page.locator('nav a[href="/pricing"]')).toBeVisible();
+    await noOverflow(page);
+    await screenshot(page, "landing-1120");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
   });
 });

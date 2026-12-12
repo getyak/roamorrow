@@ -59,28 +59,19 @@ export default function PricingPageZh() {
     copy: copy.zh,
     locale: "zh" as const,
     homePath: "/zh",
-    altPath: "/",
+    altPath: "/pricing",
   };
   return (
     <div lang="zh-CN">
       <HomeJsonLd locale="zh" />
       <MarketingNav {...props} />
       <main id="main">
-        <Section className="pt-24 md:pt-32 pb-8">
-          <Container width="narrow" className="text-center">
-            <Eyebrow dot="accent" className="justify-center">
-              {copy.zh.pricing.eyebrow}
-            </Eyebrow>
-            <h1 className="ds-display-xl mt-6 font-display">{copy.zh.pricing.title}</h1>
-            <p className="ds-body-xl mt-6">{copy.zh.pricing.sub}</p>
-          </Container>
-        </Section>
-        <Pricing {...props} />
+        <Pricing {...props} standalone />
 
         <Section className="border-t border-border-subtle">
           <Container width="narrow">
             <Eyebrow dot="sun">常见问题</Eyebrow>
-            <h2 className="ds-display-md mt-6 font-display">真实用户会问的问题，诚实回答。</h2>
+            <h2 className="ds-display-md mt-6 font-display">关于订阅与试用</h2>
             <dl className="mt-12 divide-y divide-border-subtle">
               {FAQ_ZH.map((item, i) => (
                 <div key={i} className="py-8">

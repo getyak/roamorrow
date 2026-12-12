@@ -9,12 +9,17 @@ struct CompanionRecentPhotos: View {
     let onAllPhotos: () -> Void
 
     @State private var permissionTask: Task<Void, Never>?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
+        let header = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout())
+        return VStack(alignment: .leading, spacing: 10) {
+            header {
                 Text(companionText("companion.media.recent", "最近照片")).font(.subheadline.weight(.semibold))
-                Spacer(minLength: 8)
+                    .accessibilityAddTraits(.isHeader)
+                if !typeSize.isAccessibilitySize { Spacer(minLength: 8) }
                 Button(companionText("companion.media.allPhotos", "所有照片"), action: onAllPhotos)
                     .font(.subheadline).frame(minHeight: 44)
                     .accessibilityIdentifier("companion.media.allPhotos")

@@ -107,6 +107,26 @@ private struct ExpandedLeading: View {
     }
 }
 
+extension SoloCompassActivityState {
+    /// Keep the lock screen and expanded island in the same language even
+    /// when a brief update has not supplied its own title yet.
+    func activityTitle(for kind: SoloCompassActivityAttributes.Kind) -> String {
+        switch kind {
+        case .route: return routeTitle
+        case .countdown: return groupTitle
+        case .recording: return NSLocalizedString("activity.recording", comment: "Live voice recording")
+        case .compile: return compileTitle
+        case .soloAgentHint:
+            return hintText.isEmpty ? NSLocalizedString("activity.hint.title", comment: "Travel tip") : hintText
+        case .timeCapsule:
+            return capsulePreview.isEmpty ? NSLocalizedString("activity.capsule.title", comment: "Time capsule") : capsulePreview
+        case .dailyOmen:
+            return omenLine.isEmpty ? NSLocalizedString("activity.omen.title", comment: "City fortune") : omenLine
+        case .footprintWalk: return ""
+        }
+    }
+}
+
 private struct ExpandedTrailing: View {
     let kind: SoloCompassActivityAttributes.Kind
     let state: SoloCompassActivityState
@@ -122,12 +142,12 @@ private struct ExpandedTrailing: View {
                 IslandPill(text: "\(state.currentStopIndex)/\(state.totalStops)")
                     .lineLimit(1).fixedSize(horizontal: true, vertical: false)
             }
-        case .countdown:      CountdownPill(date: state.departureDate)
+        case .countdown:      EmptyView()
         case .recording:      RecPill(start: state.recordingStartDate)
         case .compile:        IslandCompileDots()
-        case .soloAgentHint:  IslandPill(text: "建议")
-        case .timeCapsule:    IslandPill(text: "胶囊")
-        case .dailyOmen:      IslandPill(text: "今日签")
+        case .soloAgentHint:  IslandPill(text: NSLocalizedString("activity.hint.short", comment: "Island badge"))
+        case .timeCapsule:    IslandPill(text: NSLocalizedString("activity.capsule.short", comment: "Island badge"))
+        case .dailyOmen:      IslandPill(text: NSLocalizedString("activity.omen.short", comment: "Island badge"))
         }
     }
 }
@@ -144,7 +164,7 @@ private struct ExpandedCenter: View {
             if state.isCompanionWalk {
                 RouteActivityTitle(state: state)
             } else {
-                ExpandedTitle(title: state.routeTitle, sub: "进行中 · 第 \(state.currentStopIndex) 站")
+                ExpandedTitle(title: state.routeTitle, sub: NSLocalizedString("activity.route.inProgress", comment: "Active route"))
             }
         case .countdown:
             ExpandedTitle(title: state.groupTitle, sub: state.meetPointName, subIcon: "mappin.and.ellipse")
@@ -153,15 +173,15 @@ private struct ExpandedCenter: View {
         case .compile:
             ExpandedTitle(title: state.compileTitle, sub: state.compileSubtitle)
         case .soloAgentHint:
-            ExpandedTitle(title: state.hintText.isEmpty ? "Roamorrow 有个建议" : state.hintText,
+            ExpandedTitle(title: state.activityTitle(for: kind),
                           sub: state.hintAnchorName,
                           subIcon: "sparkle")
         case .timeCapsule:
-            ExpandedTitle(title: state.capsulePreview.isEmpty ? "有一个胶囊在等你" : state.capsulePreview,
+            ExpandedTitle(title: state.activityTitle(for: kind),
                           sub: state.capsuleAnchorName,
                           subIcon: "hourglass")
         case .dailyOmen:
-            ExpandedTitle(title: state.omenLine.isEmpty ? "今日的城市签" : state.omenLine,
+            ExpandedTitle(title: state.activityTitle(for: kind),
                           sub: state.omenMicroTask,
                           subIcon: "checkmark.circle")
         }
@@ -201,7 +221,7 @@ private struct ExpandedBottom: View {
 
 // MARK: - Shared expanded header
 
-/// Title + uppercase mono subtitle used by route / countdown / compile centers.
+/// Title and secondary context used by route / countdown / compile centers.
 struct ExpandedTitle: View {
     let title: String
     let sub: String
@@ -213,16 +233,17 @@ struct ExpandedTitle: View {
                 .font(.islandDisplay(14, .semibold))
                 .foregroundStyle(IP.cream)
                 .lineLimit(1)
-            HStack(spacing: 5) {
-                if let subIcon {
-                    Image(systemName: subIcon).font(.system(size: 9))
+                .privacySensitive()
+            if !sub.isEmpty {
+                HStack(spacing: 5) {
+                    if let subIcon {
+                        Image(systemName: subIcon).font(.caption2).accessibilityHidden(true)
+                    }
+                    Text(sub).lineLimit(1).privacySensitive()
                 }
-                Text(sub)
-                    .lineLimit(1)
+                .font(.caption)
+                .foregroundStyle(IP.cream(0.76))
             }
-            .font(.islandMono(10.5, .medium))
-            .foregroundStyle(IP.cream(0.5))
-            .textCase(.uppercase)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -232,16 +253,16 @@ private struct RecordingTitle: View {
     let locality: String
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("正在录制语音 signal")
+            Text("activity.recording")
                 .font(.islandDisplay(14, .semibold))
                 .foregroundStyle(IP.cream)
                 .lineLimit(1)
-            HStack(spacing: 6) {
-                Circle().fill(IP.rec).frame(width: 6, height: 6)
-                Text("REC · \(locality)")
-                    .font(.islandMono(10.5, .medium))
-                    .foregroundStyle(IP.cream(0.5))
-                    .textCase(.uppercase)
+            if !locality.isEmpty {
+                Text(locality)
+                    .font(.caption)
+                    .foregroundStyle(IP.cream(0.76))
+                    .lineLimit(1)
+                    .privacySensitive()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -316,7 +337,7 @@ private struct CompactTrailing: View {
                 RouteActivityMetric(state: state, presentation: .compact)
             } else {
                 HStack(spacing: 3) {
-                    Image(systemName: "figure.walk").font(.system(size: 11)).foregroundStyle(IP.cream(0.5))
+                    Image(systemName: "figure.walk").font(.system(size: 11)).foregroundStyle(IP.cream(0.76))
                     Text(state.etaText.isEmpty ? "\(state.currentStopIndex)/\(state.totalStops)" : state.etaText)
                         .font(.islandMono(13, .medium))
                         .foregroundStyle(IP.cream)
@@ -334,9 +355,9 @@ private struct CompactTrailing: View {
         case .soloAgentHint:
             Text("Roamorrow").font(.islandMono(11, .medium)).foregroundStyle(IP.sunGoldSoft)
         case .timeCapsule:
-            Text("拆开").font(.islandMono(11, .medium)).foregroundStyle(IP.sunGoldSoft)
+            Text("activity.capsule.open").font(.islandMono(11, .medium)).foregroundStyle(IP.sunGoldSoft)
         case .dailyOmen:
-            Text("今日").font(.islandMono(11, .medium)).foregroundStyle(IP.sunGoldSoft)
+            Text("activity.omen.today").font(.islandMono(11, .medium)).foregroundStyle(IP.sunGoldSoft)
         }
     }
 }
@@ -383,7 +404,7 @@ private struct RouteBottom: View {
         VStack(spacing: 12) {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("下一站")
+                    Text("activity.route.nextStop")
                         .font(.islandMono(10, .medium)).textCase(.uppercase)
                         .foregroundStyle(IP.sunGold)
                     Text(state.nextStopName)
@@ -392,7 +413,7 @@ private struct RouteBottom: View {
                         .lineLimit(1)
                     Text(state.nextStopMeta)
                         .font(.islandMono(11.5))
-                        .foregroundStyle(IP.cream(0.5))
+                        .foregroundStyle(IP.cream(0.76))
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
@@ -400,9 +421,9 @@ private struct RouteBottom: View {
                     Text(state.etaText)
                         .font(.islandMono(22, .medium))
                         .foregroundStyle(IP.sunGoldSoft)
-                    Text("预计到达")
+                    Text("activity.route.arrival")
                         .font(.islandMono(10)).textCase(.uppercase)
-                        .foregroundStyle(IP.cream(0.5))
+                        .foregroundStyle(IP.cream(0.76))
                 } }
             }
             IslandStopProgress(current: state.currentStopIndex, total: state.totalStops)
@@ -550,32 +571,33 @@ private struct CountdownBottom: View {
     let state: SoloCompassActivityState
 
     var body: some View {
-        VStack(spacing: 12) {
-            HStack(alignment: .bottom) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("距集合")
-                        .font(.islandMono(10, .medium)).textCase(.uppercase)
-                        .foregroundStyle(IP.sunGold)
-                    CountdownText(date: state.departureDate, font: .islandMono(38, .medium))
-                        .foregroundStyle(IP.cream)
-                }
-                Spacer()
-                Label("已到达", systemImage: "checkmark")
-                    .font(.islandDisplay(13, .semibold))
-                    .foregroundStyle(IP.sunGoldSoft)
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-                    .background(Capsule().fill(IP.cream(0.1)))
-                    .overlay(Capsule().stroke(IP.cream(0.16), lineWidth: 0.5))
-            }
-            HStack(spacing: 9) {
-                IslandAvatarStack(initials: state.memberInitials)
-                Text(state.memberSummary)
-                    .font(.islandDisplay(12, .regular))
-                    .foregroundStyle(IP.cream(0.5))
+        VStack(alignment: .leading, spacing: 8) {
+            // The activity carries a meeting time, not an arrival receipt.
+            HStack(alignment: .firstTextBaseline) {
+                Text("activity.countdown.until")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(IP.sunGold)
+                Spacer(minLength: 6)
+                CountdownText(date: state.departureDate, font: .islandMono(26, .semibold))
+                    .foregroundStyle(IP.cream)
+                    .multilineTextAlignment(.trailing)
                     .lineLimit(1)
-                Spacer(minLength: 0)
+                    .minimumScaleFactor(0.75)
+            }
+            .accessibilityElement(children: .combine)
+            if !state.memberSummary.isEmpty || !state.memberInitials.isEmpty {
+                HStack(spacing: 9) {
+                    IslandAvatarStack(initials: state.memberInitials)
+                        .accessibilityHidden(!state.memberSummary.isEmpty)
+                    Text(state.memberSummary)
+                        .font(.caption)
+                        .foregroundStyle(IP.cream(0.76))
+                        .lineLimit(1)
+                }
+                .privacySensitive()
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -645,17 +667,6 @@ struct DurationText: View {
         } else {
             Text("0:00").font(font)
         }
-    }
-}
-
-private struct CountdownPill: View {
-    let date: Date?
-    var body: some View {
-        CountdownText(date: date, font: .islandMono(11, .medium))
-            .foregroundStyle(IP.sunGoldSoft)
-            .padding(.horizontal, 9).padding(.vertical, 3)
-            .background(Capsule().fill(IP.goldPill))
-            .overlay(Capsule().stroke(IP.goldBorder, lineWidth: 1))
     }
 }
 

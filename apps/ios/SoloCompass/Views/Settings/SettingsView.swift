@@ -69,11 +69,12 @@ public struct SettingsView: View {
                     NavigationLink {
                         AccountSetupView(isSettings: true)
                     } label: {
-                        overviewRow("person.crop.circle", title: account.identity == nil ? "account.signIn" : "settings.account",
-                                    detail: account.identity?.email)
+                        accountRow
                     }
                     .accessibilityIdentifier("settings.emailAccount")
+                }
 
+                Section {
                     NavigationLink {
                         FootprintConnectionView()
                     } label: {
@@ -123,6 +124,8 @@ public struct SettingsView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(CompanionHomeStyle.paper)
             .navigationTitle(NSLocalizedString("settings.title", comment: "Settings"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -141,21 +144,39 @@ public struct SettingsView: View {
         return FootprintText.text(sync.labelKey)
     }
 
-    private func overviewRow(_ symbol: String, title: String, detail: String? = nil) -> some View {
-        Label {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(NSLocalizedString(title, comment: "Settings destination"))
-                if let detail {
-                    Text(detail)
+    private var accountRow: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "person.crop.circle.fill")
+                .font(.system(size: 42, weight: .regular))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(CompanionHomeStyle.accent)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(accountText(account.identity == nil ? "account.signIn" : "settings.account"))
+                    .font(.headline)
+                if let email = account.identity?.email {
+                    Text(email)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(.vertical, 4)
-        } icon: {
-            Image(systemName: symbol)
-                .foregroundStyle(.secondary)
         }
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func overviewRow(_ symbol: String, title: String, detail: String? = nil) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.body.weight(.medium))
+                .foregroundStyle(CompanionHomeStyle.accent)
+                .frame(minWidth: 26)
+                .accessibilityHidden(true)
+            settingsValueLabel(NSLocalizedString(title, comment: "Settings destination"), value: detail)
+        }
+        .frame(minHeight: 36)
+        .accessibilityElement(children: .combine)
     }
 
     private var preferencesPage: some View {
@@ -247,18 +268,12 @@ public struct SettingsView: View {
         Section {
             let displayedKm = draftDistanceKm ?? preferences.maxDistanceKm
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Image(systemName: "location.magnifyingglass")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(.white)
-                        .frame(width: 30, height: 30)
-                        .background(Color.green, in: RoundedRectangle(cornerRadius: 7))
-                    Text(NSLocalizedString("settings.maxDistance", comment: "Max Distance"))
-                    Spacer()
-                    Text(distanceLabel(displayedKm))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
+                settingsIconRow(
+                    icon: "location.magnifyingglass", color: .green,
+                    label: NSLocalizedString("settings.maxDistance", comment: "Max Distance"),
+                    value: Self.distanceLabel(displayedKm)
+                )
+                .accessibilityHidden(true)
                 Slider(
                     value: Binding(
                         get: { draftDistanceKm ?? preferences.maxDistanceKm },
@@ -273,7 +288,10 @@ public struct SettingsView: View {
                             onDistanceCommitted?()
                         }
                     }
-                ).tint(.blue)
+                )
+                .tint(CompanionHomeStyle.accent)
+                .accessibilityLabel(NSLocalizedString("settings.maxDistance", comment: "Max Distance"))
+                .accessibilityValue(Self.distanceLabel(displayedKm))
             }
 
             Toggle(isOn: Binding(
@@ -301,13 +319,18 @@ public struct SettingsView: View {
 
     private var appearanceSection: some View {
         Section {
-            Picker(NSLocalizedString("settings.theme", comment: "Theme"), selection: Binding(
+            Picker(selection: Binding(
                 get: { themeService.selectedOption },
                 set: { themeService.selectedOption = $0 }
             )) {
                 ForEach(ThemeService.ThemeOption.allCases) { option in
                     Text(option.localizedName).tag(option)
                 }
+            } label: {
+                settingsIconLabel(
+                    icon: "circle.lefthalf.filled", color: .indigo,
+                    label: NSLocalizedString("settings.theme", comment: "Theme")
+                )
             }
             .pickerStyle(.menu)
 
@@ -320,17 +343,10 @@ public struct SettingsView: View {
                     }
                 }
             )) {
-                HStack(spacing: 10) {
-                    Image(systemName: "hand.tap.fill")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(.white)
-                        .frame(width: 30, height: 30)
-                        .background(
-                            LinearGradient(colors: [Color.purple, Color.indigo], startPoint: .topLeading, endPoint: .bottomTrailing),
-                            in: RoundedRectangle(cornerRadius: 7)
-                        )
-                    Text(NSLocalizedString("settings.haptics.toggle", comment: "Haptic Feedback"))
-                }
+                settingsIconLabel(
+                    icon: "hand.tap.fill", color: .purple,
+                    label: NSLocalizedString("settings.haptics.toggle", comment: "Haptic Feedback")
+                )
             }
             .accessibilityLabel(NSLocalizedString("settings.haptics.toggle.a11y", comment: "Toggle haptic feedback"))
 
@@ -450,15 +466,11 @@ public struct SettingsView: View {
 
     private var subscriptionPage: some View {
         List {
-            HStack {
-                settingsIconLabel(
-                    icon: "crown", color: .orange,
-                    label: NSLocalizedString("settings.subscription", comment: "Subscription")
-                )
-                Spacer()
-                Text(entitlementLabel)
-                    .foregroundStyle(.secondary)
-            }
+            settingsIconRow(
+                icon: "crown", color: .orange,
+                label: NSLocalizedString("settings.subscription", comment: "Subscription"),
+                value: entitlementLabel
+            )
 
             Button {
                 Task { await runRestore() }
@@ -473,10 +485,11 @@ public struct SettingsView: View {
             }
             .disabled(restoreInFlight)
 
-            Link(
-                NSLocalizedString("settings.manage", comment: "Manage subscription"),
-                destination: URL(string: "https://apps.apple.com/account/subscriptions")!
-            )
+            if let url = URL(string: "https://apps.apple.com/account/subscriptions") {
+                Link(destination: url) {
+                    Label(NSLocalizedString("settings.manage", comment: "Manage subscription"), systemImage: "arrow.up.right.square")
+                }
+            }
         }
         .listStyle(.insetGrouped)
         .navigationTitle(NSLocalizedString("settings.subscription", comment: "Subscription"))
@@ -779,20 +792,21 @@ public struct SettingsView: View {
     }
 
     private func runRestore() async {
+        guard !restoreInFlight else { return }
         restoreInFlight = true
         defer { restoreInFlight = false }
         let success = await subscriptionService.restorePurchases()
-        restoreToast = NSLocalizedString(
-            success ? "restore.success" : "restore.failure",
-            comment: "Restore result"
-        )
+        let outcome = RestoreOutcome.resolve(success: success, lastError: subscriptionService.lastError)
+        restoreToast = outcome.message ?? NSLocalizedString("restore.success", comment: "Restore result")
     }
 
-    private func distanceLabel(_ km: Double) -> String {
-        if Locale.current.measurementSystem == .us {
-            return String(format: "%.1f mi", km * 0.621371)
+    static func distanceLabel(_ km: Double, locale: Locale = .current) -> String {
+        if locale.measurementSystem == .us {
+            return String(format: "%.1f mi", locale: locale, km * 0.621371)
         }
-        return km >= 10 ? String(format: "%.0f km", km) : String(format: "%.1f km", km)
+        // A 0.5 km step must remain distinguishable above 10 km, too.
+        let format = km.rounded() == km ? "%.0f km" : "%.1f km"
+        return String(format: format, locale: locale, km)
     }
 }
 
@@ -805,25 +819,50 @@ func settingsSectionHeader(_ symbol: String, label: String) -> some View {
         .foregroundStyle(.secondary)
 }
 
-/// US-020: 30×30 rounded filled icon + label (no trailing value).
-func settingsIconLabel(icon: String, color: Color, label: String) -> some View {
-    HStack(spacing: 10) {
-        Image(systemName: icon)
-            .font(.system(size: 16, weight: .medium))
-            .foregroundStyle(.white)
-            .frame(width: 30, height: 30)
-            .background(color, in: RoundedRectangle(cornerRadius: 7))
+/// Keep values on one line when possible. Long translations and larger text
+/// wrap beneath the title, still aligned to its leading edge.
+@ViewBuilder
+private func settingsValueLabel(_ label: String, value: String?) -> some View {
+    if let value, !value.isEmpty {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                Text(label).fixedSize()
+                Spacer(minLength: 0)
+                Text(value).foregroundStyle(.secondary).monospacedDigit().fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(label)
+                Text(value).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    } else {
         Text(label)
     }
 }
 
-/// US-020: Row with a 30×30 rounded filled icon and a secondary trailing value.
-func settingsIconRow(icon: String, color: Color, label: String, value: String) -> some View {
-    HStack {
-        settingsIconLabel(icon: icon, color: color, label: label)
-        Spacer()
-        Text(value).foregroundStyle(.secondary).monospacedDigit()
+private func settingsGlyph(_ icon: String, color: Color) -> some View {
+    Image(systemName: icon)
+        .font(.system(size: 16, weight: .medium))
+        .foregroundStyle(.white)
+        .frame(width: 30, height: 30)
+        .background(color, in: RoundedRectangle(cornerRadius: 7))
+        .accessibilityHidden(true)
+}
+
+func settingsIconLabel(icon: String, color: Color, label: String) -> some View {
+    HStack(spacing: 10) {
+        settingsGlyph(icon, color: color)
+        Text(label)
     }
+}
+
+func settingsIconRow(icon: String, color: Color, label: String, value: String) -> some View {
+    HStack(spacing: 10) {
+        settingsGlyph(icon, color: color)
+        settingsValueLabel(label, value: value)
+    }
+    .accessibilityElement(children: .combine)
 }
 
 // MARK: - Travel Style (child page)
@@ -836,25 +875,28 @@ struct TravelStyleSettingsView: View {
         List {
             Section {
                 ForEach(UserPreferences.SoloTravelStyle.allCases) { style in
-                    HStack {
-                        Image(systemName: travelStyleIcon(style))
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(.white)
-                            .frame(width: 30, height: 30)
-                            .background(travelStyleColor(style), in: RoundedRectangle(cornerRadius: 7))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(style.localizedTitle).font(.body)
-                            Text(style.localizedDescription).font(.caption).foregroundStyle(.secondary)
+                    let isSelected = preferences.soloTravelStyle == style
+                    Button {
+                        Haptics.selection()
+                        preferences.soloTravelStyle = style
+                    } label: {
+                        HStack(spacing: 12) {
+                            settingsGlyph(travelStyleIcon(style), color: travelStyleColor(style))
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(style.localizedTitle).font(.body)
+                                Text(style.localizedDescription).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 0)
+                            if isSelected {
+                                Image(systemName: "checkmark").foregroundStyle(CompanionHomeStyle.accent)
+                                    .fontWeight(.semibold).accessibilityHidden(true)
+                            }
                         }
-                        Spacer()
-                        if preferences.soloTravelStyle == style {
-                            Image(systemName: "checkmark").foregroundStyle(.blue).fontWeight(.semibold)
-                        }
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
                     }
-                    .contentShape(Rectangle())
-                    .onTapGesture { Haptics.selection(); preferences.soloTravelStyle = style }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(preferences.soloTravelStyle == style ? [.isButton, .isSelected] : .isButton)
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             } footer: {
                 Text(NSLocalizedString("settings.travelStyle.footer", comment: "Travel style footer"))
@@ -1206,24 +1248,24 @@ struct VisibleCategoriesView: View {
             Section {
                 ForEach(ExperienceCategory.allCases) { category in
                     let isOn = preferences.visibleCategories.contains(category)
-                    HStack(spacing: 12) {
-                        Image(systemName: category.symbol)
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(.white)
-                            .frame(width: 30, height: 30)
-                            .background(category.color, in: RoundedRectangle(cornerRadius: 7))
-                        Text(category.localizedTitle)
-                        Spacer()
-                        if isOn {
-                            Image(systemName: "checkmark")
-                                .foregroundStyle(.blue)
-                                .fontWeight(.semibold)
+                    Button {
+                        toggle(category)
+                    } label: {
+                        HStack(spacing: 12) {
+                            settingsGlyph(category.symbol, color: category.color)
+                            Text(category.localizedTitle)
+                            Spacer(minLength: 0)
+                            if isOn {
+                                Image(systemName: "checkmark").foregroundStyle(CompanionHomeStyle.accent)
+                                    .fontWeight(.semibold).accessibilityHidden(true)
+                            }
                         }
+                        .frame(minHeight: 36)
+                        .contentShape(Rectangle())
                     }
-                    .contentShape(Rectangle())
-                    .onTapGesture { toggle(category) }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(category.localizedTitle))
+                    .accessibilityAddTraits(isOn ? .isSelected : [])
                 }
             } footer: {
                 Text(NSLocalizedString(

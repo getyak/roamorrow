@@ -27,6 +27,7 @@ export function ShareButton({ title, text, labels, className = "" }: ShareButton
   const [status, setStatus] = useState<string | null>(null);
 
   async function handleShare() {
+    setStatus(null);
     const url = typeof window === "undefined" ? "" : window.location.href;
     if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
       try {
@@ -52,22 +53,12 @@ export function ShareButton({ title, text, labels, className = "" }: ShareButton
       <button
         type="button"
         onClick={handleShare}
-        className={`min-h-[44px] ${className}`}
-        style={{
-          padding: "4px 10px",
-          borderRadius: 4,
-          background: "transparent",
-          border: "0.5px solid #D6CEC0",
-          fontFamily: "inherit",
-          fontSize: 11,
-          color: "var(--accent)",
-          cursor: "pointer",
-        }}
+        className={`min-h-11 rounded-full border border-border-default px-4 text-sm font-medium text-accent hover:bg-accent-soft ${className}`}
       >
-        ↗ {labels.idle}
+        {labels.idle}
       </button>
       {status && (
-        <span role="status" style={{ fontSize: 10, color: "#8A7860" }}>
+        <span role="status" className="text-sm text-fg-muted">
           {status}
         </span>
       )}

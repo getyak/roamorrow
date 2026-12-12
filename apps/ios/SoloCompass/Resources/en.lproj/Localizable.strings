@@ -2820,12 +2820,11 @@
 "companion.stream.title" = "Along the way";
 "companion.working" = "Let me think this through…";
 "companion.new_reply" = "New reply";
-"companion.welcome.title" = "I am here.\nTake your time.";
-"companion.welcome.body" = "The places you want to go,\nand the things on your mind. All here.";
-"companion.example.care" = "Help me look after these days in Siem Reap";
+"companion.welcome.title" = "Where to today?";
+"companion.example.care" = "Plan a walk nearby";
 "companion.example.coffee" = "Find a quiet café to sit for a while";
-"companion.example.plan" = "Help me untangle a few things";
-"companion.welcome.hint" = "Tap a thought to start a draft, or say your own.";
+"companion.example.plan" = "Help me plan tomorrow";
+"companion.welcome.hint" = "Choose a suggestion to edit before sending.";
 "companion.you" = "You";
 "companion.place.open" = "See this place";
 "companion.sources.open" = "References";
@@ -2952,6 +2951,7 @@
 "companion.panel.collapse" = "Collapse panel";
 "companion.panel.prompt" = "Where would you like to go…";
 "companion.panel.filters" = "Show filters";
+"companion.panel.hide_filters" = "Hide filters";
 "companion.panel.detail" = "Place details";
 "companion.place.favorited" = "Saved";
 "companion.route.finishFirst" = "Finish the current route before starting another.";
@@ -4276,3 +4276,33 @@
 "footprints.place.icon.bakery" = "Bakery";
 "footprints.place.icon.bar" = "Bar";
 "footprints.place.icon.transit" = "Transit";
+/* settingsRefinement */
+"settingsRefinement.moderation.unavailable" = "Reports unavailable";
+"settingsRefinement.moderation.reload" = "Reload reports";
+"settingsRefinement.moderation.updateFailed" = "Couldn’t update reports. Reload to check the latest status.";
+"settingsRefinement.moderation.confirmBan" = "Ban %@?";
+
+/* chatRefinement */
+"chat.history.searchRecent" = "Search recent chat titles";
+
+/* journeyRefinement */
+"journeyRefinement.memories" = "Travel memories";
+"journeyRefinement.ready" = "Ready to open";
+"journeyRefinement.waiting" = "Still sealed";
+"journeyRefinement.opened" = "Opened";
+"journeyRefinement.empty" = "Recorded visits appear here by city, with the most recent first.";
+"journeyRefinement.year" = "Year";
+"journeyRefinement.chapters" = "Weekly chapters";
+"journeyRefinement.pages" = "Estimated pages";
+"journeyRefinement.cover" = "Cover";
+"journeyRefinement.visits" = "Visits";
+"journeyRefinement.experiences" = "Experiences";
+"journeyRefinement.cities" = "Cities";
+"journeyRefinement.soundtrack" = "Tracks: %1$d · Visits: %2$d";
+"journeyRefinement.newStyle" = "Change style";
+
+"settingsRefinement.aiProvider.resetDetail" = "This clears the saved API key, server address and model name on this device.";
+
+"dailyBrief.destinationTooLong" = "Shorten the city name to 120 characters or fewer.";
+"calendarCoordination.invalidAddress" = "Paste the full calendar address the other person shared.";
+"calendarCoordination.invalidRange" = "Choose a window of 30 minutes to 14 days, starting within the next 14 days.";

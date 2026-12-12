@@ -150,16 +150,18 @@ struct MeSheet: View {
 
     @ViewBuilder private var savedChatEntry: some View {
         if let onOpenSavedChats, hasSavedChats {
+            separator
             Button(action: onOpenSavedChats) {
                 MeHubRow(symbol: "bubble.left.and.text.bubble.right", title: text("me.archive.savedChats"))
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("me.savedChats")
         }
     }
 
     private var mobileHub: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 30) {
+            VStack(alignment: .leading, spacing: 24) {
                 NavigationLink {
                     MyProfileEditView()
                 } label: {
@@ -167,9 +169,7 @@ struct MeSheet: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("me.profile.edit")
-                travelCounts
-                archiveEntry
-                savedChatEntry
+                travelRecords
                 if workspace != nil {
                     MeHubSection(title: text("me.desktop.activity")) {
                         agentActivityEntry
@@ -179,12 +179,11 @@ struct MeSheet: View {
                         }
                     }
                 }
-                if preferences.favoritedExperiences.isEmpty { emptyGuidance }
                 if !Secrets.usesFirstPartyAccountAuth { peopleSection }
                 settingsSection
                 moderationSection
             }
-            .padding(.horizontal, 22).padding(.vertical, 24)
+            .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 24)
             .frame(maxWidth: 640).frame(maxWidth: .infinity)
         }
         .background(CompanionHomeStyle.paper.ignoresSafeArea())
@@ -252,10 +251,12 @@ struct MeSheet: View {
                 Text(name.flatMap { $0.isEmpty ? nil : $0 } ?? email ?? text("me.desktop.guest"))
                     .font(.title2.weight(.semibold))
                     .foregroundStyle(CompanionHomeStyle.ink)
-                    .lineLimit(2)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                    .privacySensitive()
                     .accessibilityIdentifier("me.desktop.identity")
                 if name?.isEmpty == false, let email {
                     Text(email).font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                        .privacySensitive()
                 }
                 Label(text(accountStatusKey), systemImage: accountStatusSymbol)
                     .font(.subheadline)
@@ -313,11 +314,7 @@ struct MeSheet: View {
                     .buttonStyle(.plain).accessibilityIdentifier("me.desktop.footprintsMap")
                 }
             }
-            MeHubSection(title: text("me.desktop.onThisMac")) {
-                travelCounts.padding(.horizontal, 20).padding(.vertical, 16)
-            }
-            archiveEntry
-            savedChatEntry
+            travelRecords
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -329,6 +326,34 @@ struct MeSheet: View {
             moderationSection
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var travelRecords: some View {
+        MeHubSection(title: desktop ? text("me.desktop.onThisMac") : nil) {
+            travelCounts
+                .padding(.horizontal, 20).padding(.vertical, 14)
+                .background(CompanionHomeStyle.outgoing.opacity(0.65))
+            if !desktop {
+                NavigationLink(value: MeDestination.footprints) {
+                    MeHubRow(symbol: "point.topleft.down.to.point.bottomright.curvepath",
+                        title: text("footprints.mapJournal"),
+                        subtitle: footprints.hasStarted ? footprints.recordingStatus : text("footprints.setupTitle"))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("me.footprints")
+                separator
+            }
+            NavigationLink(value: MeDestination.archive) {
+                MeHubRow(symbol: "book.closed", title: text("me.archive.title"), subtitle: text("me.archive.detail"))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("me.archive")
+            savedChatEntry
+            if !desktop && preferences.favoritedExperiences.isEmpty {
+                separator
+                emptyGuidance
+            }
+        }
     }
 
     private var travelCounts: some View {
@@ -445,28 +470,6 @@ struct MeSheet: View {
         return workspace.turns.flatMap(\.places).filter { seen.insert($0.id).inserted }
     }
 
-    private var archiveEntry: some View {
-        NavigationLink(value: MeDestination.archive) {
-            HStack(spacing: 18) {
-                Image(systemName: "book.closed")
-                    .font(.title2.weight(.light)).frame(width: 28).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(text("me.archive.title")).font(.title3.weight(.medium))
-                    Text(text("me.archive.detail")).font(.subheadline)
-                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
-                }.frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "arrow.up.right").font(.body).accessibilityHidden(true)
-            }
-            .foregroundStyle(CompanionHomeStyle.ink)
-            .padding(21).frame(minHeight: 96)
-            .background(CompanionHomeStyle.outgoing.opacity(0.65),
-                        in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("me.archive")
-    }
-
     private var peopleSection: some View {
         MeHubSection(title: text("me.section.people")) {
             NavigationLink { FriendsHubView() } label: {
@@ -487,23 +490,27 @@ struct MeSheet: View {
     }
 
     private var emptyGuidance: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(text("me.empty.note"))
-                .font(.subheadline).lineSpacing(3)
-                .foregroundStyle(CompanionHomeStyle.secondaryInk)
-            Button {
-                if let onExplore { onExplore() } else { dismiss() }
-            } label: {
-                HStack(spacing: 7) {
-                    Text(text("me.empty.explore"))
-                    Image(systemName: "arrow.up.right").font(.caption.weight(.medium))
+        Button {
+            if let onExplore { onExplore() } else { dismiss() }
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: "map")
+                    .font(.title3).frame(width: 26)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(text("me.empty.explore")).font(.body.weight(.medium))
+                    Text(text("me.empty.note"))
+                        .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
                 }
-                .font(.subheadline.weight(.medium)).frame(minHeight: 44)
-                .contentShape(Rectangle())
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "arrow.up.right").font(.caption.weight(.medium))
+                    .accessibilityHidden(true)
             }
-            .buttonStyle(.plain).foregroundStyle(CompanionHomeStyle.accent)
-            .accessibilityIdentifier("me.explore")
+            .padding(.horizontal, 18).padding(.vertical, 14)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain).foregroundStyle(CompanionHomeStyle.accent)
+        .accessibilityIdentifier("me.explore")
     }
 
     private var separator: some View {

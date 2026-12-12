@@ -146,7 +146,7 @@ export function Section({
   children: ReactNode;
 }) {
   return (
-    <section id={id} className={`py-section-y-sm md:py-section-y ${className}`} style={style}>
+    <section id={id} className={`py-14 md:py-24 ${className}`} style={style}>
       {children}
     </section>
   );

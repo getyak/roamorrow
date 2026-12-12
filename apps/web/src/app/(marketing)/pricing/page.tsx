@@ -59,30 +59,19 @@ export default function PricingPage() {
     copy: copy.en,
     locale: "en" as const,
     homePath: "/",
-    altPath: "/zh",
+    altPath: "/zh/pricing",
   };
   return (
     <>
       <HomeJsonLd locale="en" />
       <MarketingNav {...props} />
       <main id="main">
-        <Section className="pt-24 md:pt-32 pb-8">
-          <Container width="narrow" className="text-center">
-            <Eyebrow dot="accent" className="justify-center">
-              {copy.en.pricing.eyebrow}
-            </Eyebrow>
-            <h1 className="ds-display-xl mt-6 font-display">{copy.en.pricing.title}</h1>
-            <p className="ds-body-xl mt-6">{copy.en.pricing.sub}</p>
-          </Container>
-        </Section>
-        <Pricing {...props} />
+        <Pricing {...props} standalone />
 
         <Section className="border-t border-border-subtle">
           <Container width="narrow">
             <Eyebrow dot="sun">Frequently asked</Eyebrow>
-            <h2 className="ds-display-md mt-6 font-display">
-              Honest answers to what people actually ask.
-            </h2>
+            <h2 className="ds-display-md mt-6 font-display">Subscriptions and trials</h2>
             <dl className="mt-12 divide-y divide-border-subtle">
               {FAQ_EN.map((item, i) => (
                 <div key={i} className="py-8">

@@ -70,18 +70,11 @@ struct DataSourceSettingsView: View {
             Stepper(value: $fetchLimit,
                     in: DataSourceSettings.poiFetchLimitRange,
                     step: 5) {
-                HStack {
-                    Image(systemName: "dial.medium")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(.white)
-                        .frame(width: 30, height: 30)
-                        .background(.indigo, in: RoundedRectangle(cornerRadius: 7))
-                    Text(NSLocalizedString("dev.dataSource.fetchCount.label", comment: "POIs per source"))
-                    Spacer()
-                    Text("\(fetchLimit)")
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
+                settingsIconRow(
+                    icon: "dial.medium", color: .indigo,
+                    label: NSLocalizedString("dev.dataSource.fetchCount.label", comment: "POIs per source"),
+                    value: "\(fetchLimit)"
+                )
             }
             .onChange(of: fetchLimit) { _, newValue in
                 DataSourceSettings.poiFetchLimit = newValue
@@ -141,12 +134,15 @@ struct DataSourceSettingsView: View {
     private func testButton(kind: DataSourceKind, state: ProbeState) -> some View {
         if state == .running {
             ProgressView()
+                .accessibilityLabel(NSLocalizedString(kind.titleKey, comment: "Data source"))
+                .accessibilityValue(NSLocalizedString("skeleton.loading", comment: "Testing"))
         } else {
             Button(NSLocalizedString("dev.dataSource.probe.test", comment: "Test")) {
                 runProbe(kind)
             }
             .buttonStyle(.bordered)
-            .controlSize(.small)
+            .controlSize(.regular)
+            .accessibilityHint(NSLocalizedString(kind.titleKey, comment: "Data source"))
         }
     }
 
@@ -162,9 +158,9 @@ struct DataSourceSettingsView: View {
                 if let ms = result.latencyMs {
                     Spacer()
                     Text("\(ms) ms")
-                        .font(.caption2)
+                        .font(.caption)
                         .monospacedDigit()
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                 }
             }
             .padding(.leading, 40)

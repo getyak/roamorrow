@@ -13,27 +13,38 @@ func tripDateLabel(_ day: TripDay, _ template: String = "MMMd") -> String {
     return format.string(from: date)
 }
 
+private func tripDateRange(_ start: TripDay, _ end: TripDay) -> String {
+    if start.date == end.date { return tripDateLabel(start, "yMMMd") }
+    return "\(tripDateLabel(start)) – \(tripDateLabel(end, "yMMMd"))"
+}
+
 struct TripListRow: View {
     let record: TripRecord
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
         HStack(spacing: 13) {
-            Image(systemName: "suitcase.rolling")
-                .foregroundStyle(CompanionHomeStyle.accent)
-                .frame(width: 46, height: 50)
-                .background(CompanionHomeStyle.incoming, in: RoundedRectangle(cornerRadius: 15))
-                .accessibilityHidden(true)
+            if !dynamicTypeSize.isAccessibilitySize {
+                Image(systemName: "suitcase.rolling")
+                    .foregroundStyle(CompanionHomeStyle.accent)
+                    .frame(width: 46, height: 50)
+                    .background(CompanionHomeStyle.incoming, in: RoundedRectangle(cornerRadius: 15))
+                    .accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 4) {
+                if record.isExample {
+                    Text(tripText("example", "Sample")).font(.caption.weight(.semibold))
+                }
                 Text(record.plan.title).font(.headline).foregroundStyle(CompanionHomeStyle.ink)
                 Text(record.plan.cityRoute.joined(separator: " → ")).font(.subheadline)
                 if let start = record.plan.days.first, let end = record.plan.days.last {
-                    Text("\(tripDateLabel(start)) – \(tripDateLabel(end, "yMMMd"))")
+                    Text(tripDateRange(start, end))
                         .font(.caption)
                 }
             }
             .foregroundStyle(CompanionHomeStyle.secondaryInk)
             Spacer(minLength: 0)
-            if record.isExample { Text(tripText("example", "Sample")).font(.caption2).foregroundStyle(.secondary) }
         }
         .padding(.vertical, 6)
         .accessibilityElement(children: .combine)
@@ -45,6 +56,7 @@ struct TripDetailView: View {
     let id: String
     private let previewRecord: TripRecord?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var selection: String?
     @State private var handbook = false
     @State private var sheet: Sheet?
@@ -125,7 +137,9 @@ struct TripDetailView: View {
                         }
                         if handbook { guide(record, day: day) } else { schedule(record, day: day) }
                     }
+                    .frame(maxWidth: 700, alignment: .leading)
                     .padding(.horizontal, 19)
+                    .frame(maxWidth: .infinity)
                     .padding(.top, 8)
                     .padding(.bottom, 28)
                 }
@@ -207,7 +221,7 @@ struct TripDetailView: View {
     private func cover(_ record: TripRecord) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if let start = record.plan.days.first, let end = record.plan.days.last {
-                Text("\(tripDateLabel(start)) – \(tripDateLabel(end, "yMMMd"))")
+                Text(tripDateRange(start, end))
                     .font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.92))
             }
             Text(record.plan.title).font(.system(.largeTitle, design: .serif, weight: .semibold))
@@ -227,7 +241,7 @@ struct TripDetailView: View {
                     if record.id == "example-japan", let image = Self.kyotoCover {
                         Image(uiImage: image).resizable().scaledToFill()
                             .frame(width: geo.size.width, height: geo.size.height)
-                        LinearGradient(colors: [.black.opacity(0.07), .black.opacity(0.83)], startPoint: .top, endPoint: .bottom)
+                        LinearGradient(colors: [.black.opacity(0.45), .black.opacity(0.83)], startPoint: .top, endPoint: .bottom)
                     }
                 }
                 .accessibilityHidden(true)
@@ -240,11 +254,17 @@ struct TripDetailView: View {
         .flatMap { UIImage(contentsOfFile: $0.path) }
 
     private var controls: some View {
-        HStack(spacing: 8) {
-            sectionButton(tripText("schedule", "Schedule"), guide: false)
-            sectionButton(tripText("handbook", "Handbook"), guide: true)
-            Spacer(minLength: 0)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) { sectionButtons }
+            VStack(spacing: 4) { sectionButtons }
         }
+        .padding(4)
+        .background(CompanionHomeStyle.incoming, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    @ViewBuilder private var sectionButtons: some View {
+        sectionButton(tripText("schedule", "Schedule"), guide: false)
+        sectionButton(tripText("handbook", "Handbook"), guide: true)
     }
 
     private func sectionButton(_ title: String, guide: Bool) -> some View {
@@ -253,8 +273,11 @@ struct TripDetailView: View {
         } label: {
             Text(title).font(.subheadline.weight(handbook == guide ? .bold : .medium))
                 .padding(.horizontal, 13)
-                .frame(minHeight: 44)
-                .background(handbook == guide ? CompanionHomeStyle.outgoing : .clear, in: Capsule())
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .foregroundStyle(handbook == guide ? CompanionHomeStyle.ink : CompanionHomeStyle.secondaryInk)
+                .background(handbook == guide ? CompanionHomeStyle.composerSurface : .clear, in: RoundedRectangle(cornerRadius: 12))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(handbook == guide ? .isSelected : [])
@@ -303,7 +326,17 @@ struct TripDetailView: View {
             .padding(.bottom, 5)
             if day.stops.isEmpty {
                 Text(tripText("day.empty", "Room for something good. Add a place from your handbook."))
-                    .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk).padding(.vertical, 18)
+                    .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk).padding(.top, 12)
+                if record.plan.handbook.contains(where: { $0.cityCode == day.city.code }) {
+                    Button {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { handbook = true }
+                    } label: {
+                        Label(tripText("handbook", "Handbook"), systemImage: "book")
+                            .frame(minHeight: 44)
+                    }
+                    .foregroundStyle(CompanionHomeStyle.accent)
+                    .accessibilityIdentifier("trip.day.empty.handbook")
+                }
             }
             ForEach(day.stops.sorted(by: { $0.time < $1.time })) { stop in
                 Button {
@@ -369,22 +402,33 @@ struct TripDetailView: View {
 
     private func item(symbol: String, title: String, subtitle: String, time: String?) -> some View {
         HStack(spacing: 12) {
-            if let time { Text(time).font(.footnote.monospacedDigit()).frame(minWidth: 42, alignment: .leading) }
-            Image(systemName: symbol)
-                .font(.subheadline.weight(.medium))
-                .frame(width: 32, height: 32)
-                .background(CompanionHomeStyle.incoming, in: Circle())
-                .accessibilityHidden(true)
+            if !dynamicTypeSize.isAccessibilitySize {
+                if let time {
+                    Text(time)
+                        .font(.subheadline.weight(.medium).monospacedDigit())
+                        .fixedSize(horizontal: true, vertical: false)
+                        .frame(minWidth: 44, alignment: .leading)
+                }
+                Image(systemName: symbol)
+                    .font(.subheadline.weight(.medium))
+                    .frame(width: 34, height: 34)
+                    .background(CompanionHomeStyle.incoming, in: Circle())
+                    .accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.subheadline.weight(.semibold))
+                if dynamicTypeSize.isAccessibilitySize, let time {
+                    Text(time).font(.footnote.weight(.semibold).monospacedDigit())
+                }
+                Text(title).font(.body.weight(.medium))
                 Text(subtitle).font(.caption).foregroundStyle(CompanionHomeStyle.secondaryInk)
             }
             Spacer()
             Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
                 .foregroundStyle(CompanionHomeStyle.secondaryInk).accessibilityHidden(true)
         }
-        .padding(.vertical, 9)
-        .frame(minHeight: 53)
+        .multilineTextAlignment(.leading)
+        .padding(.vertical, 12)
+        .frame(minHeight: 56)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }

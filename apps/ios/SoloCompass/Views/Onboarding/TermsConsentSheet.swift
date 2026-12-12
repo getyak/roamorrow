@@ -12,22 +12,36 @@ struct LegalDocumentLinks: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let url = LegalDocuments.privacyPolicy {
-                Link(destination: url) {
-                    Text(NSLocalizedString("terms.links.privacy", comment: "Privacy policy"))
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
+                document(NSLocalizedString("terms.links.privacy", comment: "Privacy policy"), url: url)
             }
             if let url = LegalDocuments.termsOfService {
-                Link(destination: url) {
-                    Text(NSLocalizedString("terms.links.tos", comment: "Terms of service"))
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
+                document(NSLocalizedString("terms.links.tos", comment: "Terms of service"), url: url)
             }
         }
-        .font(.footnote)
-        .tint(CT.actionTintAdaptive)
+        .font(.subheadline.weight(.medium))
+        .tint(CompanionHomeStyle.accent)
+    }
+
+    private func document(_ title: String, url: URL) -> some View {
+        Link(destination: url) {
+            HStack {
+                Text(title)
+                Spacer(minLength: 8)
+                Image(systemName: "arrow.up.right")
+                    .font(.footnote.weight(.semibold))
+                    .accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+    }
+}
+
+/// Keep a fixed action area only when there is enough room left for the
+/// disclosure or profile form. Otherwise actions scroll with the content.
+enum OnboardingLayout {
+    static func pinsActions(verticalSizeClass: UserInterfaceSizeClass?, typeSize: DynamicTypeSize) -> Bool {
+        verticalSizeClass != .compact && !typeSize.isAccessibilitySize
     }
 }
 
@@ -61,6 +75,8 @@ public struct TermsConsentSheet: View {
     /// no map / AI / Supabase bootstrap runs (App Store 5.1.1 / PIPL: refusal
     /// must NOT silently grant access). User can tap "Review again" to return.
     @State private var declined: Bool = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     public init(onAccept: @escaping () -> Void, onDecline: @escaping () -> Void = {}) {
         self.onAccept = onAccept
@@ -75,110 +91,145 @@ public struct TermsConsentSheet: View {
                 consentScreen
             }
         }
-        .interactiveDismissDisabled() // Force user to choose; PIPL requires affirmative consent.
+        .foregroundStyle(CompanionHomeStyle.ink)
+        .tint(CompanionHomeStyle.accent)
+        .background(CompanionHomeStyle.paper.ignoresSafeArea())
+        .interactiveDismissDisabled()
+    }
+
+    private var pinsActions: Bool {
+        OnboardingLayout.pinsActions(verticalSizeClass: verticalSizeClass, typeSize: dynamicTypeSize)
     }
 
     private var consentScreen: some View {
-        VStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Image(systemName: "hand.raised.fill")
+                        .font(.title)
+                        .foregroundStyle(CompanionHomeStyle.accent)
+                        .accessibilityHidden(true)
                     Text(NSLocalizedString("terms.title", comment: "Sheet title"))
-                        .font(.title2.weight(.bold))
-                        .padding(.top, 24)
-
+                        .font(.system(.largeTitle, design: .serif))
+                        .accessibilityAddTraits(.isHeader)
                     Text(NSLocalizedString("terms.intro", comment: "One-paragraph intro"))
                         .font(.body)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                        .lineSpacing(3)
+                }
 
-                    Divider()
-
-                    // Data-use summary (subsumes #63 — telling the user what
-                    // we collect + where it goes without making them read the
-                    // full Privacy Policy).
+                VStack(alignment: .leading, spacing: 16) {
                     Text(NSLocalizedString("terms.dataUse.title", comment: "Data use header"))
                         .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                    disclosure("terms.dataUse.location", icon: "location")
+                    disclosure("terms.dataUse.chat", icon: "bubble.left.and.bubble.right")
+                    disclosure("terms.dataUse.noContacts", icon: "camera")
+                    disclosure("terms.dataUse.noTrackers", icon: "lock.icloud")
+                }
 
-                    bullet("terms.dataUse.location")
-                    bullet("terms.dataUse.chat")
-                    bullet("terms.dataUse.noContacts")
-                    bullet("terms.dataUse.noTrackers")
-
+                VStack(alignment: .leading, spacing: 8) {
                     Divider()
-
                     Text(NSLocalizedString("terms.links.title", comment: "Documents header"))
                         .font(.headline)
-
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.top, 8)
                     LegalDocumentLinks()
                 }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 24)
-                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if !pinsActions { consentActions }
             }
-
-            Divider()
-
-            VStack(spacing: 12) {
-                Button {
-                    UserDefaults.standard.set(true, forKey: Self.acceptedKey)
-                    onAccept()
-                } label: {
-                    Text(NSLocalizedString("terms.button.accept", comment: "Accept all"))
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
+            .padding(24)
+            .frame(maxWidth: 600, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if pinsActions {
+                VStack(spacing: 0) {
+                    Divider()
+                    consentActions
+                        .padding(.horizontal, 24)
+                        .padding(.top, 12)
+                        .padding(.bottom, 4)
+                        .frame(maxWidth: 600)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-
-                Button(role: .cancel) {
-                    declined = true
-                    onDecline()
-                } label: {
-                    Text(NSLocalizedString("terms.button.decline", comment: "Decline"))
-                        .font(.subheadline)
-                        .frame(maxWidth: .infinity)
-                }
-                .controlSize(.regular)
+                .background(CompanionHomeStyle.paper)
             }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 16)
         }
     }
 
-    private var declinedScreen: some View {
-        VStack(spacing: 24) {
-            Spacer()
-            Image(systemName: "hand.raised.fill")
-                .font(.system(size: 48, weight: .regular))
-                .foregroundStyle(.secondary)
-            Text(NSLocalizedString("terms.declined.title", comment: "Refused gate title"))
-                .font(.title3.weight(.semibold))
-                .multilineTextAlignment(.center)
-            Text(NSLocalizedString("terms.declined.body", comment: "Refused gate body"))
-                .font(.body)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 32)
-            Spacer()
+    private var consentActions: some View {
+        VStack(spacing: 6) {
             Button {
-                declined = false
+                UserDefaults.standard.set(true, forKey: Self.acceptedKey)
+                onAccept()
             } label: {
-                Text(NSLocalizedString("terms.declined.review", comment: "Return to consent"))
+                Text(NSLocalizedString("terms.button.accept", comment: "Accept all"))
                     .font(.headline)
+                    .foregroundStyle(CompanionHomeStyle.paper)
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
-            .padding(.horizontal, 24)
-            .padding(.bottom, 24)
+
+            Button(role: .cancel) {
+                declined = true
+                onDecline()
+            } label: {
+                Text(NSLocalizedString("terms.button.decline", comment: "Decline"))
+                    .font(.body)
+                    .foregroundStyle(CompanionHomeStyle.accent)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+        }
+        .multilineTextAlignment(.center)
+    }
+
+    private var declinedScreen: some View {
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(spacing: 20) {
+                    Image(systemName: "hand.raised.fill")
+                        .font(.largeTitle)
+                        .foregroundStyle(CompanionHomeStyle.accent)
+                        .accessibilityHidden(true)
+                    Text(NSLocalizedString("terms.declined.title", comment: "Refused gate title"))
+                        .font(.title2.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    Text(NSLocalizedString("terms.declined.body", comment: "Refused gate body"))
+                        .font(.body)
+                        .lineSpacing(3)
+                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    Button {
+                        declined = false
+                    } label: {
+                        Text(NSLocalizedString("terms.declined.review", comment: "Return to consent"))
+                            .font(.headline)
+                            .foregroundStyle(CompanionHomeStyle.paper)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                }
+                .multilineTextAlignment(.center)
+                .padding(24)
+                .frame(maxWidth: 480)
+                .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+            }
         }
     }
 
-    @ViewBuilder
-    private func bullet(_ key: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Text("•").foregroundStyle(.secondary)
-            Text(NSLocalizedString(key, comment: ""))
-                .font(.body)
+    private func disclosure(_ key: String, icon: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Image(systemName: icon)
+                .font(.body.weight(.medium))
+                .foregroundStyle(CompanionHomeStyle.accent)
+                .frame(minWidth: 24)
+                .accessibilityHidden(true)
+            Text(NSLocalizedString(key, comment: "Data use summary"))
+                .font(.subheadline)
+                .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }

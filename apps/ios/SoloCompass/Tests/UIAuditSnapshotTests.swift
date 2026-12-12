@@ -37,10 +37,12 @@ final class UIAuditSnapshotTests: XCTestCase {
     /// Full-page path: hosts the view at device size and draws the layer tree,
     /// so ScrollView/Lazy content expands. Pumps the run loop briefly so
     /// `onAppear`-driven content settles before the snapshot.
-    private func renderPage(_ view: some View, settle: TimeInterval = 0.3) -> UIImage {
+    private func renderPage(_ view: some View, settle: TimeInterval = 0.3,
+                            size: CGSize = CGSize(width: 402, height: 874),
+                            appearance: UIUserInterfaceStyle = .light) -> UIImage {
         let host = UIHostingController(rootView: view)
-        host.overrideUserInterfaceStyle = .light
-        host.view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        host.overrideUserInterfaceStyle = appearance
+        host.view.frame = CGRect(origin: .zero, size: size)
 
         let window = UIWindow(frame: host.view.frame)
         window.rootViewController = host
@@ -199,6 +201,14 @@ final class UIAuditSnapshotTests: XCTestCase {
     }
 
     // MARK: - 4. Account setup
+
+    func testTermsAndCompactDarkAppearance() throws {
+        let consent = TermsConsentSheet(onAccept: {})
+        try write(renderPage(consent), "consent")
+        let compact = consent.environment(\.dynamicTypeSize, .accessibility1)
+        try write(renderPage(compact, size: CGSize(width: 320, height: 568), appearance: .dark),
+                  "consent-compact-dark")
+    }
 
     func testOnboardingPage() throws {
         try write(renderPage(AccountSetupView()), "onboarding")

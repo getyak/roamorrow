@@ -86,19 +86,19 @@ struct DeveloperOptionsView: View {
 
     private var statusSection: some View {
         Section {
-            infoRow(icon: "hammer", color: .gray,
+            settingsIconRow(icon: "hammer", color: .gray,
                     label: NSLocalizedString("dev.status.build", comment: "Build configuration"),
                     value: buildConfiguration)
-            infoRow(icon: "number", color: .gray,
+            settingsIconRow(icon: "number", color: .gray,
                     label: NSLocalizedString("dev.status.version", comment: "App version"),
                     value: AppBuildInfo.display)
-            infoRow(icon: "crown", color: .yellow,
+            settingsIconRow(icon: "crown", color: .yellow,
                     label: NSLocalizedString("dev.status.entitlement", comment: "Entitlement"),
                     value: subscriptionService.entitlement.rawValue)
-            infoRow(icon: "brain", color: .blue,
+            settingsIconRow(icon: "brain", color: .blue,
                     label: NSLocalizedString("dev.status.aiModel", comment: "Resolved AI model"),
                     value: resolvedAIModel)
-            infoRow(icon: "icloud", color: .teal,
+            settingsIconRow(icon: "icloud", color: .teal,
                     label: NSLocalizedString("dev.status.backendSync", comment: "Backend sync"),
                     value: onOff(FeatureFlags.backendSync))
         } header: {
@@ -292,24 +292,6 @@ struct DeveloperOptionsView: View {
             .foregroundStyle(.secondary)
     }
 
-    private func infoRow(icon: String, color: Color, label: String, value: String) -> some View {
-        HStack {
-            Image(systemName: icon)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(.white)
-                .frame(width: 30, height: 30)
-                .background(color, in: RoundedRectangle(cornerRadius: 7))
-            Text(label)
-            Spacer()
-            Text(value)
-                .foregroundStyle(.secondary)
-                .font(.callout)
-                .monospaced()
-                .lineLimit(1)
-                .truncationMode(.middle)
-        }
-    }
-
     private func latencyRow(_ summary: InteractionTracker.LatencySummary) -> some View {
         let passPercent = Int((summary.withinBudgetRate * 100).rounded())
         let title: String
@@ -394,9 +376,12 @@ private struct APIKeyOverrideField: View {
                         Haptics.selection()
                     } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(NSLocalizedString("dev.api.clear", comment: "Clear override"))
+                    .accessibilityHint(title)
                 }
             }
             SecureField(
@@ -407,6 +392,7 @@ private struct APIKeyOverrideField: View {
             .autocorrectionDisabled()
             .monospaced()
             .font(.callout)
+            .accessibilityLabel(title)
             .onChange(of: value) { _, newValue in
                 let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
                 if trimmed.isEmpty {
@@ -442,12 +428,13 @@ private struct FeatureFlagRow: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Picker("", selection: $selection) {
+            Picker(NSLocalizedString(flag.titleKey, comment: "Feature flag title"), selection: $selection) {
                 Text(defaultLabel).tag(State3.defaultValue)
                 Text(NSLocalizedString("dev.value.on", comment: "On")).tag(State3.on)
                 Text(NSLocalizedString("dev.value.off", comment: "Off")).tag(State3.off)
             }
             .pickerStyle(.segmented)
+            .labelsHidden()
             .onChange(of: selection) { _, newValue in
                 switch newValue {
                 case .defaultValue: FeatureFlags.setOverride(nil, for: flag.key)

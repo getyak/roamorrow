@@ -66,36 +66,10 @@ struct CompanionPlaceSheet: View {
   private var placeContent: some View {
     NavigationStack {
       ScrollView {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: 16) {
+          placeOverview
           hero
-          VStack(alignment: .leading, spacing: 12) {
-            Text(experience.shortName)
-              .font(.system(.title, design: .serif).weight(.medium))
-              .foregroundStyle(CompanionHomeStyle.ink)
-              .fixedSize(horizontal: false, vertical: true)
-            Text(companionMapText("companion.place.why", "为何值得去")).companionMetadata().foregroundStyle(CompanionHomeStyle.secondaryInk)
-            Text(experience.isUserCreated ? experience.oneLiner : summary).font(.body)
-              .foregroundStyle(CompanionHomeStyle.secondaryInk)
-              .fixedSize(horizontal: false, vertical: true)
-            Text(companionMapText("companion.place.sourceUnverified", "收录资料 · 出发前请核实"))
-              .companionMetadata().foregroundStyle(CompanionHomeStyle.secondaryInk)
-              .fixedSize(horizontal: false, vertical: true)
-            if let distance = CompanionPlacePresentation.distance(
-              to: experience.coordinate, from: distanceOrigin, usesGPS: distanceUsesGPS)
-            {
-              Label(distance, systemImage: "location").companionMetadata().foregroundStyle(CompanionHomeStyle.secondaryInk)
-            }
-            Button(action: openDirections) {
-              Label(
-                companionMapText("companion.place.directions", "步行导航"),
-                systemImage: "arrow.triangle.turn.up.right.diamond"
-              )
-              .frame(maxWidth: .infinity, minHeight: 44)
-            }
-            .buttonStyle(CompanionPlaceNavigationButtonStyle(isPrimary: !invitationExpanded))
-            .disabled(navigationCoordinate == nil || launchingDirections)
-            .accessibilityIdentifier("companion.place.directions")
-          }
+          directions
           DisclosureGroup(isExpanded: $invitationExpanded) {
             VStack(alignment: .leading, spacing: 18) {
               Button {
@@ -133,6 +107,8 @@ struct CompanionPlaceSheet: View {
               TextField(
                 companionMapText("companion.place.note", "想一起做什么"), text: $note, axis: .vertical
               )
+              .padding(12)
+              .background(CompanionHomeStyle.composerSurface, in: RoundedRectangle(cornerRadius: 12))
               .accessibilityIdentifier("companion.place.inviteNote")
               .lineLimit(2...5).onChange(of: note) { _, _ in
                 saved = false
@@ -142,7 +118,7 @@ struct CompanionPlaceSheet: View {
                   companionMapText("companion.place.past", "这个时间已经过去，请手动修改后再保存。"),
                   systemImage: "clock.badge.exclamationmark"
                 )
-                .foregroundStyle(.orange).companionMetadata()
+                .foregroundStyle(CompanionHomeStyle.issue).companionMetadata()
               }
               Button {
                 Task {
@@ -183,6 +159,7 @@ struct CompanionPlaceSheet: View {
           }
           Divider()
           placeFacts
+          Divider()
           DisclosureGroup(isExpanded: $sourcesExpanded) {
             VStack(alignment: .leading, spacing: 14) {
               Text(
@@ -195,8 +172,11 @@ struct CompanionPlaceSheet: View {
               }
               ForEach(Array(experience.sources.enumerated()), id: \.offset) { _, source in
                 VStack(alignment: .leading, spacing: 4) {
-                  if let url = source.url, ["https", "http"].contains(url.scheme ?? "") {
-                    Link(CompanionPlacePresentation.sourceName(source), destination: url)
+                  if let url = CompanionPlacePresentation.sourceURL(source) {
+                    Link(destination: url) {
+                      Label(CompanionPlacePresentation.sourceName(source), systemImage: "arrow.up.right.square")
+                        .frame(minHeight: 44, alignment: .leading)
+                    }
                   } else {
                     Text(CompanionPlacePresentation.sourceName(source))
                   }
@@ -234,7 +214,9 @@ struct CompanionPlaceSheet: View {
             .frame(minHeight: 44)
           }
         }
-        .padding(CompanionHomeStyle.inset)
+        .frame(maxWidth: 620, alignment: .leading)
+        .padding(.horizontal, 20).padding(.vertical, CompanionHomeStyle.inset)
+        .frame(maxWidth: .infinity)
       }
       .background(CompanionHomeStyle.paper)
       .scrollDismissesKeyboard(.interactively)
@@ -245,33 +227,23 @@ struct CompanionPlaceSheet: View {
           saved = false
         }
       }
-      .navigationTitle(experience.shortName).navigationBarTitleDisplayMode(.inline)
-      .safeAreaInset(edge: .bottom, spacing: 0) {
-        HStack {
-          Spacer()
-          Button {
+      .navigationTitle(companionMapText("companion.panel.detail", "查看地点")).navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .confirmationAction) {
+          Button(companionMapText("companion.common.done", "完成")) {
             guard hasEdited else { dismiss(); return }
             showingCloseOptions = true
-          } label: {
-            Text(companionMapText("companion.common.done", "完成"))
-              .font(.body.weight(.semibold))
-              .frame(minWidth: 44, minHeight: 44)
-              .contentShape(Rectangle())
-              .padding(.horizontal, 12)
           }
-          .buttonStyle(.plain)
-          .disabled(saving).accessibilityIdentifier("companion.place.close")
+          .disabled(saving)
+          .accessibilityIdentifier("companion.place.close")
         }
-        .padding(.horizontal, CompanionHomeStyle.inset).padding(.vertical, 4)
-        .foregroundStyle(CompanionHomeStyle.ink)
-        .background(CompanionHomeStyle.paper)
-      }
-      .toolbar {
         ToolbarItem(placement: .topBarLeading) {
           Button {
             preferences.toggleFavorite(experience.id)
           } label: {
             Image(systemName: preferences.favoritedExperiences.contains(experience.id) ? "heart.fill" : "heart")
+              .foregroundStyle(preferences.favoritedExperiences.contains(experience.id)
+                ? CompanionHomeStyle.reactionHeart : CompanionHomeStyle.ink)
               .frame(minWidth: 44, minHeight: 44)
           }
           .accessibilityLabel(
@@ -279,10 +251,56 @@ struct CompanionPlaceSheet: View {
               ? companionMapText("companion.place.unsave", "取消收藏")
               : companionMapText("companion.place.favorite", "收藏地点")
           )
+          .accessibilityAddTraits(preferences.favoritedExperiences.contains(experience.id) ? .isSelected : [])
           .accessibilityIdentifier("companion.place.favorite")
         }
       }
     }
+  }
+
+  private var placeOverview: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Label(experience.category.localizedTitle, systemImage: experience.category.symbol)
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(CompanionHomeStyle.accent)
+      Text(experience.shortName)
+        .font(.system(.title, design: .serif).weight(.semibold))
+        .foregroundStyle(CompanionHomeStyle.ink)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityAddTraits(.isHeader)
+        .textSelection(.enabled)
+      if let distance = CompanionPlacePresentation.distance(
+        to: experience.coordinate, from: distanceOrigin, usesGPS: distanceUsesGPS)
+      {
+        Label(distance, systemImage: "location")
+          .companionMetadata()
+          .foregroundStyle(CompanionHomeStyle.secondaryInk)
+      }
+      Text(experience.isUserCreated ? experience.oneLiner : summary)
+        .font(.body).lineSpacing(3)
+        .foregroundStyle(CompanionHomeStyle.ink)
+        .fixedSize(horizontal: false, vertical: true)
+      Text(companionMapText("companion.place.sourceUnverified", "收录资料 · 出发前请核实"))
+        .font(.footnote)
+        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+  }
+
+  private var directions: some View {
+    Button(action: openDirections) {
+      HStack(spacing: 8) {
+        if launchingDirections { ProgressView().tint(CompanionHomeStyle.paper) }
+        Label(
+          companionMapText("companion.place.directions", "步行导航"),
+          systemImage: "arrow.triangle.turn.up.right.diamond"
+        )
+      }
+      .frame(maxWidth: .infinity, minHeight: 44)
+    }
+    .buttonStyle(CompanionPlaceNavigationButtonStyle(isPrimary: !invitationExpanded))
+    .disabled(navigationCoordinate == nil || launchingDirections)
+    .accessibilityIdentifier("companion.place.directions")
   }
 
   private var placeFacts: some View {
@@ -291,6 +309,7 @@ struct CompanionPlaceSheet: View {
         if let address = experience.location.addressHint, !address.isEmpty {
           LabeledContent(
             companionMapText("companion.place.addressOriginal", "地址（保留原文便于导航）"), value: address)
+            .textSelection(.enabled)
         } else {
           Text(companionMapText("companion.place.addressMissing", "详细地址待补充，可先查看地图落点。"))
         }
@@ -334,29 +353,33 @@ struct CompanionPlaceSheet: View {
       let url = URL(string: raw), ["https", "http"].contains(url.scheme ?? ""),
       !isAtmospherePhoto(url)
     {
-      VStack(alignment: .leading, spacing: 7) {
-        AsyncImage(url: url) { phase in
-          if let image = phase.image {
+      AsyncImage(url: url) { phase in
+        switch phase {
+        case .success(let image):
+          VStack(alignment: .leading, spacing: 7) {
             image.resizable().scaledToFill()
-          } else {
-            categoryPlaceholder
+              .frame(maxWidth: .infinity).frame(height: 210).clipped()
+              .clipShape(RoundedRectangle(cornerRadius: 22))
+              .accessibilityHidden(true)
+            Text(photoCredit(url)).font(.footnote).foregroundStyle(CompanionHomeStyle.secondaryInk)
           }
+        case .empty:
+          categoryPlaceholder
+            .frame(maxWidth: .infinity).frame(height: 210)
+            .clipShape(RoundedRectangle(cornerRadius: 22))
+            .accessibilityHidden(true)
+        default:
+          unavailablePhoto
         }
-        .frame(maxWidth: .infinity).frame(height: 210).clipped()
-        .clipShape(RoundedRectangle(cornerRadius: 22))
-        .accessibilityHidden(true)
-        Text(photoCredit(url)).companionMetadata().foregroundStyle(CompanionHomeStyle.secondaryInk)
       }
     } else {
-      HStack(spacing: 10) {
-        Image(systemName: experience.category.symbol)
-          .font(.body).foregroundStyle(CompanionHomeStyle.accent)
-          .accessibilityHidden(true)
-        Text(companionMapText("companion.place.noVerifiedPhoto", "暂无可核实的地点照片"))
-          .companionMetadata().foregroundStyle(CompanionHomeStyle.secondaryInk)
-      }
-      .padding(.vertical, 4)
+      unavailablePhoto
     }
+  }
+
+  private var unavailablePhoto: some View {
+    Label(companionMapText("companion.place.noVerifiedPhoto", "暂无可核实的地点照片"), systemImage: "photo")
+      .font(.footnote).foregroundStyle(CompanionHomeStyle.secondaryInk)
   }
 
   private func isAtmospherePhoto(_ url: URL) -> Bool {
@@ -432,6 +455,7 @@ struct CompanionPlaceSheet: View {
 
 private struct CompanionPlaceNavigationButtonStyle: ButtonStyle {
   let isPrimary: Bool
+  @Environment(\.isEnabled) private var isEnabled
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .font(.body.weight(.medium))
@@ -441,6 +465,6 @@ private struct CompanionPlaceNavigationButtonStyle: ButtonStyle {
         isPrimary ? CompanionHomeStyle.ink : CompanionHomeStyle.accent.opacity(0.08),
         in: RoundedRectangle(cornerRadius: 16)
       )
-      .opacity(configuration.isPressed ? 0.72 : 1)
+      .opacity(!isEnabled ? 0.55 : configuration.isPressed ? 0.72 : 1)
   }
 }

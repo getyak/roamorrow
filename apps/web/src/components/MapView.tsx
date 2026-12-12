@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import mapboxgl, { type Map as MapboxMap, Marker } from "mapbox-gl";
 import "mapbox-gl/dist/mapbox-gl.css";
 import { distanceMeters } from "@solo-compass/core";
+import { HeroMotif } from "./marketing/HeroMotif";
 import type { NearbyResult } from "@/app/api/experiences/nearby/route";
 import { healthColor, healthLabel } from "@/lib/health";
 import { paperCreamStyle, paperPaint } from "@/lib/map-style";
@@ -20,6 +21,10 @@ interface MapViewProps {
   readonly results: readonly NearbyResult[];
   readonly onSelect: (id: string | null) => void;
   readonly selectedId: string | null;
+  readonly highlightedId: string | null;
+  readonly expanded: boolean;
+  readonly askVisible: boolean;
+  readonly onExplore: () => void;
   /** Called once on map ready and again whenever the user pans >500m. */
   readonly onCenterChange: (center: [number, number]) => void;
   /** Explains what data the list is showing when the basemap is unavailable. */
@@ -30,6 +35,10 @@ export function MapView({
   results,
   onSelect,
   selectedId,
+  highlightedId,
+  expanded,
+  askVisible,
+  onExplore,
   onCenterChange,
   sampleMode,
 }: MapViewProps) {
@@ -79,13 +88,26 @@ export function MapView({
 
     mapboxgl.accessToken = clientEnv.NEXT_PUBLIC_MAPBOX_TOKEN;
 
-    const map = new mapboxgl.Map({
-      container: containerRef.current,
-      style: paperCreamStyle,
-      center: CHIANG_MAI_CENTER,
-      zoom: DEFAULT_ZOOM,
-      attributionControl: true,
-    });
+    const showList = () => {
+      reportCenter(lastReportedCenterRef.current ?? CHIANG_MAI_CENTER);
+      setMapReady(false);
+      setMapUnavailable(true);
+    };
+
+    let map: MapboxMap;
+    try {
+      map = new mapboxgl.Map({
+        container: containerRef.current,
+        style: paperCreamStyle,
+        center: lastReportedCenterRef.current ?? CHIANG_MAI_CENTER,
+        zoom: DEFAULT_ZOOM,
+        attributionControl: true,
+      });
+    } catch {
+      // WebGL initialization can fail before Mapbox registers any listeners.
+      showList();
+      return;
+    }
 
     map.addControl(new mapboxgl.NavigationControl({ showCompass: false }), "top-right");
 
@@ -105,16 +127,8 @@ export function MapView({
       const c = map.getCenter();
       reportCenter([c.lng, c.lat]);
     });
-    // Runtime failures (bad style fetch, revoked token) must degrade to the
-    // same honest fallback instead of leaving a permanent blank canvas — and
-    // must still report the sample centre so the list keeps loading.
-    map.on("error", (e) => {
-      // eslint-disable-next-line no-console
-      console.warn("mapbox runtime error:", e?.error?.message ?? e);
-      reportCenter(CHIANG_MAI_CENTER);
-      setMapReady(false);
-      setMapUnavailable(true);
-    });
+    // Keep the last explored area if imagery drops after a pan or location fix.
+    map.on("error", showList);
 
     mapRef.current = map;
 
@@ -137,19 +151,6 @@ export function MapView({
       locateTokenRef.current += 1;
     };
   }, []);
-
-  // When the basemap fails at runtime, tear the map down so the fallback
-  // replaces it cleanly and "Try again" can re-initialise from scratch.
-  useEffect(() => {
-    if (!mapUnavailable) return;
-    const map = mapRef.current;
-    if (!map) return;
-    markersRef.current.forEach((m) => m.remove());
-    markersRef.current.clear();
-    map.remove();
-    mapRef.current = null;
-    setMapReady(false);
-  }, [mapUnavailable]);
 
   // ─── Explicit locate action only — never on mount ────────────────────────
   const handleLocate = useCallback(() => {
@@ -194,7 +195,6 @@ export function MapView({
 
     for (const result of results) {
       const { experience: exp, health } = result;
-      const isSelected = exp.id === selectedId;
       const score = knownSoloScore(exp.soloScore);
 
       const el = document.createElement("button");
@@ -208,7 +208,7 @@ export function MapView({
         "bg-paper-cream/95 shadow-md ring-1 ring-ink-warm/15",
         "text-deep-teal",
         "cursor-pointer focus:outline-none focus:ring-2 focus:ring-deep-teal",
-        isSelected ? "scale-125 ring-2 ring-warm-amber" : "",
+        "experience-pin",
       ].join(" ");
 
       // An authored map pin keeps the cartography quiet; the accessible name
@@ -257,7 +257,16 @@ export function MapView({
       const marker = new mapboxgl.Marker({ element: el }).setLngLat([lon, lat]).addTo(map);
       markersRef.current.set(exp.id, marker);
     }
-  }, [results, mapReady, selectedId]);
+  }, [results, mapReady]);
+
+  // Preserve the button that opened the sheet so keyboard focus can return to it.
+  useEffect(() => {
+    markersRef.current.forEach((marker, id) => {
+      marker
+        .getElement()
+        .classList.toggle("experience-pin-active", id === (selectedId ?? highlightedId));
+    });
+  }, [results, mapReady, selectedId, highlightedId]);
 
   // ─── Click on empty map dismisses ─────────────────────────────────────────
   useEffect(() => {
@@ -303,7 +312,10 @@ export function MapView({
           role="status"
           className="absolute right-3 top-28 z-10 max-w-[260px] rounded-xl bg-paper-cream/95 p-3 text-base text-ink-warm shadow-md"
         >
-          Location permission was declined. Move the map to explore another area.
+          Location permission was declined.{" "}
+          {usableToken && !mapUnavailable
+            ? "Move the map to explore another area."
+            : "You can still browse the list."}
         </p>
       )}
 
@@ -313,6 +325,9 @@ export function MapView({
         <MapUnavailableFallback
           sampleMode={sampleMode}
           resultCount={results.length}
+          expanded={expanded}
+          askVisible={askVisible}
+          onExplore={onExplore}
           onRetry={
             usableToken
               ? () => {
@@ -331,37 +346,59 @@ export function MapView({
 function MapUnavailableFallback({
   sampleMode,
   resultCount,
+  expanded,
+  askVisible,
+  onExplore,
   onRetry,
 }: {
   readonly sampleMode: boolean;
   readonly resultCount: number;
+  readonly expanded: boolean;
+  readonly askVisible: boolean;
+  readonly onExplore: () => void;
   /** Present only when the failure is recoverable (token configured). */
   readonly onRetry?: () => void;
 }) {
   return (
-    <div className="absolute inset-x-0 top-[18dvh] flex flex-col items-center justify-center gap-3 bg-paper-cream px-6 text-center md:left-[404px] md:top-[30dvh]">
-      {/* Quiet compass motif — decorative, hidden from assistive tech. */}
-      <svg width="48" height="48" viewBox="0 0 96 96" fill="none" aria-hidden="true">
-        <circle cx="48" cy="48" r="40" stroke="#C68E3F" strokeWidth="1.5" opacity="0.5" />
-        <circle cx="48" cy="48" r="28" stroke="#C68E3F" strokeWidth="1" opacity="0.3" />
-        <path d="M48 14 L54 48 L48 82 L42 48 Z" fill="#5D3000" opacity="0.6" />
-      </svg>
-      <h2 className="text-lg font-semibold text-ink-warm">Map imagery unavailable</h2>
-      <p className="max-w-sm text-sm text-ink-warm/70">
-        {sampleMode
-          ? `The map background is unavailable. You can still explore ${resultCount} sample experiences in the list below.`
-          : "The map background is unavailable. You can still use the experience cards."}
-      </p>
-
-      {onRetry && (
-        <button
-          type="button"
-          onClick={onRetry}
-          className="min-h-[44px] rounded-full bg-accent-interactive px-5 py-2 text-base font-medium text-on-accent shadow hover:bg-accent-interactive-hover"
-        >
-          Try loading the map again
-        </button>
-      )}
+    <div className="absolute inset-0 bg-surface-sunken">
+      <HeroMotif />
+      <div
+        className={`map-fallback ${expanded ? "map-fallback-expanded" : ""} ${askVisible ? "map-fallback-ask" : ""}`}
+      >
+        <div className="my-auto max-w-lg">
+          <p className="text-sm font-medium text-fg-muted">Map imagery unavailable</p>
+          <h2 className="mt-2 font-serif text-3xl leading-tight text-ink-warm md:text-4xl">
+            {resultCount > 0 ? "Explore by list" : "Browse without a map"}
+          </h2>
+          <p className="mx-auto mt-3 max-w-sm text-base text-ink-warm/80">
+            {resultCount > 0
+              ? "Choose an experience to see when to go, what to expect and how to get there."
+              : "Experience details and walking directions don’t need a map background."}
+          </p>
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
+            {!expanded && resultCount > 0 && (
+              <button
+                type="button"
+                aria-controls="nearby-panel-content"
+                onClick={onExplore}
+                className="min-h-11 rounded-full bg-accent-interactive px-5 py-2 font-medium text-on-accent hover:bg-accent-interactive-hover"
+              >
+                View {resultCount} {sampleMode ? "sample " : ""}
+                {resultCount === 1 ? "experience" : "experiences"}
+              </button>
+            )}
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="min-h-11 px-2 text-base font-medium text-deep-teal underline underline-offset-4"
+              >
+                Try loading the map again
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

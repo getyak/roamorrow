@@ -58,6 +58,19 @@ final class FriendsHubCodeTests: XCTestCase {
         }
     }
 
+    func testScanAcceptsOnlyOneCompleteFriendCode() {
+        let code = "SOLO-7K2F-9XQR"
+        XCTAssertEqual(FriendCodeScan.parse("  solo-7k2f-9xqr  ")?.rawValue, code)
+        XCTAssertEqual(FriendCodeScan.parse("roamorrow://friends?code=SOLO-7K2F-9XQR")?.rawValue, code)
+        for malformed in [
+            "SOLO-7K2F-9XQRZ", "SOLO-7K2F-9XQ0", "SOLO-7K2F-9!XQR",
+            "OTHER-SOLO-7K2F-9XQR", "SOLO-7K2F-9XQR SOLO-ABCD-2345",
+            "https://example.com/?q=unrelated"
+        ] {
+            XCTAssertNil(FriendCodeScan.parse(malformed))
+        }
+    }
+
     // MARK: - Render
 
     func testFriendsHubExpandedCodeRendersCodeAndQR() throws {

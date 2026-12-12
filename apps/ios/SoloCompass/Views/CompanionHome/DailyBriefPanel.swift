@@ -117,37 +117,58 @@ struct DailyBriefPanel: View {
                         Button(dailyBriefText("retry")) { Task { await load() } }
                     }
                 } else if !hasLoaded {
-                    ProgressView()
+                    ProgressView().frame(maxWidth: .infinity)
                 }
                 Section(dailyBriefText("schedules")) {
                     ForEach(schedules) { schedule in
                         NavigationLink(value: Screen.schedule(.init(schedule: schedule))) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(schedule.localTime + " · " + schedule.timeZone)
-                                Text(schedule.enabled
-                                     ? (schedule.destination.isEmpty ? dailyBriefText("noDestination") : schedule.destination)
-                                     : dailyBriefText("paused"))
-                                .font(.footnote).foregroundStyle(.secondary)
+                            Label {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(schedule.localTime).font(.headline).monospacedDigit()
+                                    Text(schedule.destination.isEmpty ? dailyBriefText("noDestination") : schedule.destination)
+                                        .font(.subheadline)
+                                    Text(schedule.timeZone)
+                                        .font(.footnote).foregroundStyle(.secondary)
+                                    if !schedule.enabled {
+                                        Text(dailyBriefText("paused")).font(.footnote.weight(.medium))
+                                            .foregroundStyle(CompanionHomeStyle.issue)
+                                    }
+                                }
+                            } icon: {
+                                Image(systemName: schedule.enabled ? "clock" : "pause.circle")
+                                    .foregroundStyle(schedule.enabled ? CompanionHomeStyle.accent : CompanionHomeStyle.issue)
+                                    .accessibilityHidden(true)
                             }
+                            .padding(.vertical, 3)
+                            .accessibilityElement(children: .combine)
                         }
                         .accessibilityIdentifier("dailyBrief.schedule")
                     }
-                    if schedules.isEmpty && hasLoaded {
+                    if schedules.isEmpty && hasLoaded && error == nil {
                         Text(dailyBriefText("noSchedules")).foregroundStyle(.secondary)
                     }
                 }
                 Section(dailyBriefText("history")) {
                     ForEach(reports) { report in
                         NavigationLink(value: Screen.report(report.id)) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(report.localDate)
-                                Text(report.destination.isEmpty ? report.timeZone : report.destination)
-                                    .font(.footnote).foregroundStyle(.secondary)
+                            Label {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(report.destination.isEmpty ? report.timeZone : report.destination)
+                                        .font(.headline)
+                                    Text(report.localDate)
+                                        .font(.subheadline).foregroundStyle(.secondary)
+                                }
+                            } icon: {
+                                Image(systemName: "doc.text")
+                                    .foregroundStyle(CompanionHomeStyle.accent)
+                                    .accessibilityHidden(true)
                             }
+                            .padding(.vertical, 3)
+                            .accessibilityElement(children: .combine)
                         }
                         .accessibilityIdentifier("dailyBrief.historyReport")
                     }
-                    if reports.isEmpty && hasLoaded {
+                    if reports.isEmpty && hasLoaded && error == nil {
                         Text(dailyBriefText("noReports")).foregroundStyle(.secondary)
                     }
                 }
@@ -224,8 +245,7 @@ private struct DailyBriefEditor: View {
                 Button(dailyBriefText(mode == .generate ? "generate" : "confirm")) {
                     Task { await submit() }
                 }
-                .disabled(working || capabilities?.available != true ||
-                          draft.destination.trimmingCharacters(in: .whitespacesAndNewlines).count > 120)
+                .disabled(working || capabilities?.available != true || destinationTooLong)
                 .accessibilityIdentifier("dailyBrief.confirm")
                 if working { ProgressView() }
                 if let error {
@@ -273,6 +293,10 @@ private struct DailyBriefEditor: View {
         .disabled(working)
     }
 
+    private var destinationTooLong: Bool {
+        draft.destination.trimmingCharacters(in: .whitespacesAndNewlines).count > 120
+    }
+
     private var reportFields: some View {
         Section {
             Picker(dailyBriefText("timeZone"), selection: $draft.timeZone) {
@@ -283,6 +307,10 @@ private struct DailyBriefEditor: View {
             TextField(dailyBriefText("destination"), text: $draft.destination)
                 .textContentType(.addressCity)
                 .accessibilityIdentifier("dailyBrief.destination")
+            if destinationTooLong {
+                Label(dailyBriefText("destinationTooLong"), systemImage: "exclamationmark.circle")
+                    .font(.footnote).foregroundStyle(CompanionHomeStyle.issue)
+            }
             Toggle(dailyBriefText("includeFootprints"), isOn: $draft.includeFootprints)
                 .accessibilityIdentifier("dailyBrief.includeFootprints")
         } header: {
@@ -454,9 +482,16 @@ private struct DailyBriefReportScreen: View {
     @ViewBuilder
     private func reportSections(_ report: DailyBriefReport) -> some View {
         Section {
-            Text(report.localDate).font(.headline)
-            Text(report.timeZone).font(.footnote).foregroundStyle(.secondary)
-            if !report.destination.isEmpty { Text(report.destination) }
+            VStack(alignment: .leading, spacing: 5) {
+                if !report.destination.isEmpty {
+                    Text(report.destination).font(.title2.weight(.semibold))
+                }
+                Text(report.localDate).font(.headline)
+                Text(report.timeZone).font(.subheadline).foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 4)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
         }
         Section(replyText("yesterday") + " " + report.content.yesterday.date) {
             ForEach(report.content.footprintCoverageKeys, id: \.self) { key in
@@ -478,20 +513,26 @@ private struct DailyBriefReportScreen: View {
         }
         Section(replyText("cafes")) {
             ForEach(report.content.cafes) { cafe in
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 6) {
                     if let url = cafe.safeMapsURL {
-                        Link(cafe.name, destination: url)
+                        Link(destination: url) {
+                            Label(cafe.name, systemImage: "map").font(.headline)
+                        }
                     } else {
-                        Text(cafe.name)
+                        Text(cafe.name).font(.headline)
                     }
                     if let address = cafe.address, !address.isEmpty { Text(address).font(.subheadline) }
                     if let attribution = cafe.attributionURL.flatMap(DailyBriefReport.Cafe.safeMapsURL) {
-                        Link(cafe.source, destination: attribution)
-                            .font(.footnote)
+                        Link(destination: attribution) {
+                            Label(cafe.source, systemImage: "arrow.up.right")
+                                .font(.footnote)
+                        }
                     } else {
                         Text(cafe.source).font(.footnote).foregroundStyle(.secondary)
                     }
                 }
+                .buttonStyle(.borderless)
+                .padding(.vertical, 4)
             }
             if report.content.cafes.isEmpty {
                 Text(replyText(cafeStatusKey(report.content.missing))).foregroundStyle(.secondary)

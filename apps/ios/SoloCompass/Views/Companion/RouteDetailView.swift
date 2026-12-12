@@ -6,7 +6,7 @@ import SwiftUI
 /// Pure-content route detail screen.
 ///
 /// Layout (top → bottom):
-///   1. Hero: gradient + category emoji + title + romanized + region badge
+///   1. Hero: region + title + summary
 ///   2. Mono baseline: duration · distance · pace · bestNow
 ///   3. VerifiedBadge
 ///   4. RecruitingModule (when companionEnabled && route.companion != nil)
@@ -30,6 +30,7 @@ public struct RouteDetailView: View {
     @Environment(UserPreferences.self) private var preferences
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var heartBurstTrigger = 0
     @State private var showCompletionMoment = false
     @State private var showApprovalQueue = false
@@ -133,10 +134,12 @@ public struct RouteDetailView: View {
             VStack(alignment: .leading, spacing: 0) {
                 heroBlock
                 contentStack
-                Spacer(minLength: 100) // room for bottom dock
             }
+            .padding(.bottom, 24)
+            .frame(maxWidth: 700, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
-        .background(Color(.systemGroupedBackground))
+        .background(CT.pageAdaptive)
         .safeAreaInset(edge: .bottom) { bottomDock }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { shareButton }
@@ -202,55 +205,37 @@ public struct RouteDetailView: View {
     // MARK: - Hero
 
     private var heroBlock: some View {
-        ZStack(alignment: .bottomLeading) {
-            CategoryVisual.gradient(for: primaryCategory)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 200)
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text(CategoryVisual.emoji(for: primaryCategory))
-                    .font(.system(size: 40))
-
-                Text(liveRoute.title)
-                    .ctDisplay(26, .bold)
-                    .foregroundStyle(.white)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                if !liveRoute.summary.isEmpty {
-                    Text(liveRoute.summary)
-                        .font(.system(size: 13))
-                        .foregroundStyle(.white.opacity(0.85))
-                        .lineLimit(2)
-                }
-
-                HStack(spacing: 6) {
-                    regionBadge
-                }
+        let category = primaryCategory
+        return VStack(alignment: .leading, spacing: 10) {
+            if !liveRoute.region.isEmpty {
+                Label(liveRoute.region, systemImage: category.symbol)
+                    .font(.subheadline.weight(.semibold))
             }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 20)
-            .padding(.top, 60)
+            Text(liveRoute.title)
+                .font(.system(.title, design: .serif, weight: .bold))
+                .accessibilityAddTraits(.isHeader)
+            if !liveRoute.summary.isEmpty {
+                Text(liveRoute.summary)
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
-    }
-
-    private var regionBadge: some View {
-        Text(liveRoute.region)
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(
-                Capsule()
-                    .fill(.white.opacity(0.25))
-            )
+        .foregroundStyle(.white)
+        .padding(20)
+        .frame(maxWidth: .infinity, minHeight: 154, alignment: .bottomLeading)
+        .background {
+            CategoryVisual.gradient(for: category)
+                .overlay(.black.opacity(0.56))
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
     }
 
     // MARK: - Content stack
 
     private var contentStack: some View {
         VStack(alignment: .leading, spacing: 16) {
-            // Mono baseline — quiet JetBrains-Mono line with a bottom hairline
-            // (border-subtle), per .sc-meta-row.
             metaRow
 
             // VerifiedBadge
@@ -316,15 +301,15 @@ public struct RouteDetailView: View {
     private var metaRow: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(monoBaseline)
-                .ctMono(12)
-                .foregroundStyle(CT.fgMuted)
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(CT.textMutedAdaptive)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.vertical, 14)
             Rectangle()
-                .fill(CT.borderSubtle)
+                .fill(CT.borderAdaptive)
                 .frame(height: 0.5)
         }
         .padding(.horizontal, 20)
-        .padding(.top, 4)
     }
 
     // MARK: - Compiled workday schedule
@@ -457,42 +442,17 @@ public struct RouteDetailView: View {
     // with no implementation behind it. This card states the actual status:
     // nothing is for sale here and no benefit is invented.
     private var aiInsightUnavailable: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(NSLocalizedString("route.detail.aiInsight.title", comment: "AI insight section title"))
-                .ctDisplay(12, .bold)
-                .tracking(0.8)
-                .textCase(.uppercase)
-                .foregroundStyle(CT.fgMuted)
-
-            HStack(spacing: 10) {
-                ZStack {
-                    Circle()
-                        .fill(CT.surfaceWhite)
-                        .frame(width: 28, height: 28)
-                    Image(systemName: "info")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(CT.fgMuted)
-                }
-                Text(NSLocalizedString(
-                    "route.detail.aiInsight.unavailable",
-                    comment: "Weather/crowd/season analysis is not available for this route yet"
-                ))
-                .ctBody(12)
-                .foregroundStyle(CT.fgMuted)
-                .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 4)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(CT.surfaceSunken)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(CT.borderSubtle, lineWidth: 0.5)
-            )
+        Label {
+            Text(NSLocalizedString(
+                "route.detail.aiInsight.unavailable",
+                comment: "Weather/crowd/season analysis is not available for this route yet"
+            ))
+            .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "info.circle")
         }
+        .font(.footnote)
+        .foregroundStyle(CT.textMutedAdaptive)
         .accessibilityElement(children: .combine)
     }
 
@@ -501,20 +461,18 @@ public struct RouteDetailView: View {
     private var tagRow: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(NSLocalizedString("route.detail.tags.title", comment: "Route tags section title"))
-                .ctDisplay(12, .bold)
-                .tracking(0.8)
-                .textCase(.uppercase)
-                .foregroundStyle(CT.fgMuted)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(CT.textPrimaryAdaptive)
+                .accessibilityAddTraits(.isHeader)
 
             FlowLayout(spacing: 6) {
                 ForEach(liveRoute.tags, id: \.self) { tag in
                     Text(tag)
-                        .ctBody(12)
-                        .foregroundStyle(CT.accent)
+                        .font(.footnote)
+                        .foregroundStyle(CT.actionTintAdaptive)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
-                        .background(Capsule().fill(CT.accentSoft))
-                        .overlay(Capsule().strokeBorder(CT.accentBorder, lineWidth: 1))
+                        .background(CT.actionTintAdaptive.opacity(0.09), in: Capsule())
                 }
             }
         }
@@ -669,7 +627,7 @@ public struct RouteDetailView: View {
     private var bottomDock: some View {
         let cta = primaryCTA
         return VStack(spacing: 0) {
-            Rectangle().fill(CT.borderSubtle).frame(height: 0.5)
+            Rectangle().fill(CT.borderAdaptive).frame(height: 0.5)
             // Adaptive dock (review closure 4): the horizontal dock is the
             // quiet default; the single-line label reports its full ideal
             // width to ViewThatFits, so at large Dynamic Type (or a long CTA
@@ -691,8 +649,10 @@ public struct RouteDetailView: View {
                     }
                 }
             }
+            .frame(maxWidth: 700)
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
             .background(.bar)
         }
     }
@@ -705,8 +665,8 @@ public struct RouteDetailView: View {
     private var favoriteButton: some View {
         Button {
             let nowFavorited = preferences.toggleRouteFavorite(liveRoute.id.rawValue)
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
-                if nowFavorited { heartBurstTrigger += 1 }
+            if nowFavorited && !reduceMotion {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { heartBurstTrigger += 1 }
             }
             if nowFavorited {
                 Haptics.notify(.success)
@@ -716,15 +676,15 @@ public struct RouteDetailView: View {
         } label: {
             Image(systemName: isFavorited ? "heart.fill" : "heart")
                 .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(isFavorited ? CT.toneClosed : CT.fgMuted)
-                .symbolEffect(.bounce, value: isFavorited)
-                .scaleEffect(isFavorited ? 1.12 : 1.0)
-                .animation(.spring(response: 0.3, dampingFraction: 0.7), value: isFavorited)
+                .foregroundStyle(isFavorited ? CompanionHomeStyle.reactionHeart : CT.textMutedAdaptive)
+                .symbolEffect(.bounce, value: reduceMotion ? false : isFavorited)
                 .frame(width: 44, height: 44)
-                .background(Circle().fill(CT.surfaceSunken))
+                .background(Circle().fill(CT.cardAdaptive))
                 .overlay { HeartBurstView(trigger: heartBurstTrigger) }
         }
-        .accessibilityLabel(Text(NSLocalizedString("route.detail.favorite", comment: "")))
+        .accessibilityLabel(Text(isFavorited
+            ? NSLocalizedString("action.unfavorite", comment: "Remove from favorites")
+            : NSLocalizedString("route.detail.favorite", comment: "Add to favorites")))
         .accessibilityValue(Text(isFavorited
             ? NSLocalizedString("action.favorited", comment: "Favorited accessibility value")
             : NSLocalizedString("action.notFavorited", comment: "Not favorited accessibility value")))
@@ -738,9 +698,9 @@ public struct RouteDetailView: View {
         } label: {
             Image(systemName: savedItineraryTitle != nil ? "calendar.badge.checkmark" : "calendar.badge.plus")
                 .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(savedItineraryTitle != nil ? CT.accent : CT.fgMuted)
+                .foregroundStyle(savedItineraryTitle != nil ? CT.actionTintAdaptive : CT.textMutedAdaptive)
                 .frame(width: 44, height: 44)
-                .background(Circle().fill(CT.surfaceSunken))
+                .background(Circle().fill(CT.cardAdaptive))
         }
         .accessibilityLabel(Text(NSLocalizedString("route.detail.save", comment: "")))
         .accessibilityValue(Text(savedItineraryTitle.map {
@@ -756,16 +716,17 @@ public struct RouteDetailView: View {
         Button(action: cta.action) {
             HStack(spacing: 6) {
                 Image(systemName: cta.systemImage)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.body.weight(.semibold))
+                    .accessibilityHidden(true)
                 if wrapsLabel {
                     Text(cta.label)
-                        .ctBody(15, .semibold)
+                        .font(.body.weight(.semibold))
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
                     // Single-line ideal width drives the ViewThatFits choice.
                     Text(cta.label)
-                        .ctBody(15, .semibold)
+                        .font(.body.weight(.semibold))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
@@ -773,9 +734,9 @@ public struct RouteDetailView: View {
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity)
             .frame(minHeight: HitTargetMetrics.minimum)
-            .foregroundStyle(cta.isDisabled ? CT.fgMuted : CT.surfaceWhite)
+            .foregroundStyle(cta.isDisabled ? CT.textMutedAdaptive : CT.cardAdaptive)
             .background(
-                Capsule().fill(cta.isDisabled ? CT.surfaceSunken : CT.accent)
+                RoundedRectangle(cornerRadius: 16).fill(cta.isDisabled ? CT.cardAdaptive : CT.actionTintAdaptive)
             )
         }
         .disabled(cta.isDisabled)

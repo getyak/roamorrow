@@ -82,7 +82,7 @@ export function ExperienceSheet({
             <button
               type="button"
               aria-label="Close experience"
-              className="absolute right-2 top-2 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-paper-cream text-xl text-ink-warm hover:bg-ink-warm/10"
+              className="absolute right-2 top-2 z-10 flex h-11 w-11 items-center justify-center rounded-full border border-border-subtle bg-paper-cream text-2xl text-ink-warm hover:bg-surface-sunken"
             >
               ×
             </button>
@@ -128,8 +128,7 @@ function SheetBody({
   const verifiedDate = new Date(exp.confidence.lastVerifiedAt);
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-6 pt-3">
-      <Drawer.Title className="sr-only">{exp.title}</Drawer.Title>
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-6 pt-3 md:px-7">
       {sampleMode && (
         <p className="mb-2 pr-10 text-sm font-medium text-deep-teal">
           Preview sample · not live data
@@ -147,17 +146,17 @@ function SheetBody({
         )}
       </div>
 
-      <h2 className="mb-3 pr-10 font-serif text-3xl font-medium leading-tight text-ink-warm">
+      <Drawer.Title className="mb-3 pr-10 font-serif text-3xl font-medium leading-tight text-ink-warm">
         {exp.title}
-      </h2>
-      <p className="mb-2 text-base text-ink-warm">
+      </Drawer.Title>
+      <p className="text-base font-medium text-ink-warm">
         {exp.location.placeNameRomanized ||
           exp.location.placeNameLocal ||
           exp.location.addressHint ||
           exp.location.cityCode}
       </p>
-      <p className="mb-2 text-sm text-ink-warm/80">{walkEstimate(result.walkingMinutes)}</p>
-      <p className="mb-4 text-base leading-relaxed text-ink-warm/80">{exp.oneLiner}</p>
+      <p className="mb-4 mt-1 text-sm text-ink-warm/80">{walkEstimate(result.walkingMinutes)}</p>
+      <p className="mb-5 text-base leading-relaxed text-ink-warm">{exp.oneLiner}</p>
 
       {result.reason && (
         <div className="mb-6 border-y border-ink-warm/15 py-4">
@@ -167,40 +166,9 @@ function SheetBody({
         </div>
       )}
 
-      <Section title="Why it matters">
-        <p className="text-sm leading-relaxed text-ink-warm/80">{exp.whyItMatters}</p>
-      </Section>
-
-      <Section title="How to">
-        <ol className="space-y-1.5 text-sm leading-relaxed text-ink-warm/80">
-          {exp.howTo.map((step) => (
-            <li key={step.order} className="flex gap-2">
-              <span className="flex-shrink-0 font-mono text-ink-warm/50">{step.order}.</span>
-              <span>{step.text}</span>
-            </li>
-          ))}
-        </ol>
-      </Section>
-
-      {exp.realInconveniences.length > 0 && (
-        <Section title="Real inconveniences">
-          <ul className="space-y-1.5 text-sm leading-relaxed text-ink-warm/80">
-            {exp.realInconveniences.map((r, i) => (
-              <li key={i} className="flex gap-2">
-                <span className="text-ink-warm/50">•</span>
-                <span>
-                  <span className="text-sm font-medium text-ink-warm/80">{r.category}</span>{" "}
-                  {r.text}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </Section>
-      )}
-
       {exp.bestTimes.length > 0 && (
         <Section title="Best times">
-          <ul className="space-y-1 text-sm text-ink-warm/80">
+          <ul className="space-y-1 text-base tabular-nums text-ink-warm/80">
             {exp.bestTimes.map((t, i) => (
               <li key={i}>
                 {formatTimeWindow(t)}
@@ -209,6 +177,37 @@ function SheetBody({
                     · {t.dayOfWeek.map((d) => DAY_NAMES[d]).join(", ")}
                   </span>
                 )}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
+
+      <Section title="Why it matters">
+        <p className="text-base leading-relaxed text-ink-warm/80">{exp.whyItMatters}</p>
+      </Section>
+
+      <Section title="How to">
+        <ol className="space-y-2 text-base leading-relaxed text-ink-warm/80">
+          {exp.howTo.map((step) => (
+            <li key={step.order} className="flex gap-2">
+              <span className="flex-shrink-0 font-mono text-deep-teal">{step.order}.</span>
+              <span>{step.text}</span>
+            </li>
+          ))}
+        </ol>
+      </Section>
+
+      {exp.realInconveniences.length > 0 && (
+        <Section title="Real inconveniences">
+          <ul className="space-y-2 text-base leading-relaxed text-ink-warm/80">
+            {exp.realInconveniences.map((r, i) => (
+              <li key={i} className="flex gap-2">
+                <span className="text-ink-warm/50">•</span>
+                <span>
+                  <span className="text-sm font-medium text-ink-warm/80">{r.category}</span>{" "}
+                  {r.text}
+                </span>
               </li>
             ))}
           </ul>
@@ -234,7 +233,7 @@ function SheetBody({
       </Section>
 
       <Section title="Confidence">
-        <div className="flex items-center gap-2 text-sm text-ink-warm/80">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink-warm/80">
           {result.health ? (
             <>
               <span
@@ -247,31 +246,37 @@ function SheetBody({
           ) : (
             <span>From your saved footprint — no live confidence refresh.</span>
           )}
-          <span className="text-ink-warm/50">·</span>
-          <span className="text-ink-warm/60">
-            verified {verifiedDate.toISOString().slice(0, 10)}
-          </span>
+          {Number.isFinite(verifiedDate.getTime()) ? (
+            <time dateTime={exp.confidence.lastVerifiedAt} className="text-ink-warm/80">
+              Last verified {verifiedDate.toLocaleDateString(undefined, { dateStyle: "medium" })}
+            </time>
+          ) : (
+            <span>Verification date unknown</span>
+          )}
         </div>
-        <p className="mt-1 text-xs text-ink-warm/60">{exp.confidence.reason}</p>
+        <p className="mt-2 text-sm leading-relaxed text-ink-warm/80">{exp.confidence.reason}</p>
       </Section>
 
       {exp.sources.length > 0 && (
         <Section title="Sources">
-          <ul className="space-y-0.5 text-xs text-ink-warm/60">
+          <ul className="space-y-1.5 text-sm text-ink-warm/80">
             {exp.sources.map((s, i) => (
               <li key={i}>
-                <span className="font-medium text-ink-warm/80">{s.type}</span>
+                <span className="font-medium capitalize text-ink-warm">
+                  {s.type.replaceAll("_", " ")}
+                </span>
                 {s.attribution && <> · {s.attribution}</>}
                 {s.url && (
                   <>
                     {" · "}
                     <a
-                      className="inline-flex min-h-[44px] items-center text-deep-teal hover:underline"
+                      className="inline-flex min-h-11 items-center text-deep-teal underline underline-offset-4"
+                      aria-label={`Open source ${i + 1}: ${s.attribution || s.type.replaceAll("_", " ")} (new tab)`}
                       href={s.url}
                       target="_blank"
                       rel="noopener noreferrer"
                     >
-                      link
+                      Open source
                     </a>
                   </>
                 )}
@@ -289,7 +294,7 @@ function SheetBody({
 function Directions({ experience }: { readonly experience: Experience }) {
   const href = directionsUrl(experience.location.coordinates);
   return (
-    <div className="shrink-0 border-t border-ink-warm/15 bg-paper-cream px-5 py-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+    <div className="max-h-[45dvh] shrink-0 overflow-y-auto border-t border-ink-warm/15 bg-paper-cream px-5 py-3 pb-[max(12px,env(safe-area-inset-bottom))] md:px-7">
       {href ? (
         <a
           href={href}
@@ -304,10 +309,11 @@ function Directions({ experience }: { readonly experience: Experience }) {
           Directions unavailable: this experience has no valid map coordinates.
         </p>
       )}
-      <p className="mt-2 text-sm leading-snug text-ink-warm/80">
-        Opens Google Maps in a new tab. Choose your starting point there; check the route and
-        opening hours before leaving.
-      </p>
+      {href && (
+        <p className="mt-2 text-sm leading-snug text-ink-warm/80">
+          Opens Google Maps in a new tab. Choose your start and check the route and opening hours.
+        </p>
+      )}
     </div>
   );
 }
@@ -320,8 +326,8 @@ function Section({
   readonly children: React.ReactNode;
 }) {
   return (
-    <section className="mb-4">
-      <h3 className="mb-1 text-base font-semibold text-ink-warm/80">{title}</h3>
+    <section className="mb-5 border-t border-ink-warm/10 pt-4">
+      <h3 className="mb-2 text-base font-semibold text-ink-warm">{title}</h3>
       {children}
     </section>
   );
@@ -342,9 +348,12 @@ function CheckinControl({
 
   if (checkin.status === "success") {
     return (
-      <div className="mt-2 rounded-xl bg-soft-green/30 px-4 py-3 text-center text-sm text-ink-warm">
-        Marked as done{checkin.rating ? ` · ${checkin.rating}/5` : ""}. Thanks — this lifts the
-        confidence dot.
+      <div
+        role="status"
+        className="mt-2 rounded-xl bg-accent-soft px-4 py-3 text-center text-base text-ink-warm"
+      >
+        Marked as done{checkin.rating ? ` · ${checkin.rating}/5` : ""}. Find this visit in My
+        footprint.
       </div>
     );
   }
@@ -353,10 +362,10 @@ function CheckinControl({
     <div className="mt-2 flex flex-col gap-3">
       {/* Rating is a selection (W06): 44px targets, explicit commit below. */}
       <fieldset className="flex flex-col gap-2">
-        <legend className="text-xs text-ink-warm/60">
+        <legend className="text-sm text-ink-warm/80">
           Optional rating — pick one, then mark done:
         </legend>
-        <div className="flex items-center justify-center gap-2">
+        <div className="flex flex-wrap items-center justify-center gap-2">
           {[1, 2, 3, 4, 5].map((r) => (
             <button
               key={r}
@@ -366,7 +375,7 @@ function CheckinControl({
               disabled={busy}
               aria-label={`Rate ${r} out of 5`}
               className={[
-                "flex h-11 w-11 items-center justify-center rounded-full text-base",
+                "flex min-h-11 min-w-11 items-center justify-center rounded-full border border-border-default text-base",
                 "focus:outline-none focus:ring-2 focus:ring-deep-teal",
                 checkin.rating === r
                   ? "bg-deep-teal text-on-accent"
@@ -399,7 +408,7 @@ function CheckinControl({
         onClick={onCheckin}
         disabled={busy}
         aria-busy={busy}
-        className="w-full min-h-[44px] rounded-xl bg-deep-teal py-3 text-sm font-semibold text-on-accent transition hover:bg-deep-teal/90 disabled:opacity-60"
+        className="min-h-11 w-full rounded-full border border-accent py-3 text-base font-semibold text-deep-teal hover:bg-accent-soft disabled:opacity-60"
       >
         {busy ? "Saving…" : checkin.rating ? `I did this · ${checkin.rating}/5` : "I did this"}
       </button>

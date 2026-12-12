@@ -147,9 +147,25 @@ func testCoordinationJourney(t *testing.T, store *PostgresStore, scenario string
 		base     = "/v1/travel/calendar/coordination"
 	)
 	owners := map[string]string{"token-a": a, "token-b": b}
-	now := time.Date(2026, 12, 3, 16, 0, 0, 0, time.UTC)
-	window := CalendarRange{Start: "2026-12-07T09:00:00+08:00", End: "2026-12-07T11:00:00+08:00", Timezone: "Asia/Singapore"}
-	want := BusyWindow{Start: "2026-12-07T01:45:00Z", End: "2026-12-07T02:15:00Z"}
+	// A competing request runs expiry cleanup against PostgreSQL NOW().
+	// Freeze the fixture relative to that clock so the original request survives.
+	var now time.Time
+	if err := store.db.QueryRowContext(t.Context(), "SELECT NOW()").Scan(&now); err != nil {
+		t.Fatal(err)
+	}
+	zone, err := time.LoadLocation("Asia/Singapore")
+	if err != nil {
+		t.Fatal(err)
+	}
+	year, month, day := now.In(zone).Date()
+	now = time.Date(year, month, day, 0, 0, 0, 0, zone).UTC()
+	start := time.Date(year, month, day+3, 9, 0, 0, 0, zone)
+	end := start.Add(2 * time.Hour)
+	window := CalendarRange{Start: start.Format(time.RFC3339), End: end.Format(time.RFC3339), Timezone: zone.String()}
+	want := BusyWindow{
+		Start: start.Add(45 * time.Minute).UTC().Format(time.RFC3339),
+		End:   start.Add(75 * time.Minute).UTC().Format(time.RFC3339),
+	}
 	var mu sync.Mutex
 	reads, writes := map[string]int{}, map[string]int{}
 	events := map[string]googleEvent{}
@@ -181,7 +197,7 @@ func testCoordinationJourney(t *testing.T, store *PostgresStore, scenario string
 			}
 			reads[owner]++
 			busy := []map[string]string{}
-			if req.Start == "2026-12-07T01:00:00Z" && req.End == "2026-12-07T03:00:00Z" {
+			if req.Start == start.UTC().Format(time.RFC3339) && req.End == end.UTC().Format(time.RFC3339) {
 				if owner == a {
 					busy = append(busy, map[string]string{"start": req.Start, "end": want.Start, "summary": privateA})
 				} else {

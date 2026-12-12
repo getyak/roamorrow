@@ -9,6 +9,7 @@ struct CompanionMessageRow: View {
     var desktop = false
     var replyNotice: String? = nil
     var showsRetry = true
+    var retryBusy = false
     let onRetry: () -> Void
     let onSources: () -> Void
     let onPlace: (String) -> Void
@@ -99,8 +100,11 @@ struct CompanionMessageRow: View {
                     }
                 }
                 if offersRetry {
-                    if desktop { desktopRetry }
-                    else { mobileRetry.transition(.opacity) }
+                    retryButton.transition(.opacity)
+                } else if let replyNotice {
+                    statusLabel(replyNotice)
+                        .padding(.vertical, 6)
+                        .accessibilityIdentifier("companion.notice.\(entry.id)")
                 } else if !desktop && isUser && entry.status == .delivered {
                     Text(entry.createdAt, style: .time)
                         .font(.caption2.monospacedDigit())
@@ -248,48 +252,44 @@ struct CompanionMessageRow: View {
         }
     }
 
-    private var mobileRetry: some View {
-        let status = entry.status == .queued
+    private func statusLabel(_ message: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: entry.status == .queued ? "clock" : "exclamationmark.circle")
+                .foregroundStyle(CompanionHomeStyle.issue)
+                .accessibilityHidden(true)
+            Text(message)
+                .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.footnote)
+    }
+
+    private var retryButton: some View {
+        let status = replyNotice ?? (entry.status == .queued
             ? companionText("companion.reply.queued", "等待回应")
-            : companionText("companion.reply.unavailable", "旅伴暂时没能回复")
+            : companionText("companion.reply.unavailable", "旅伴暂时没能回复"))
         let retry = companionText("companion.desktop.retry", "重试")
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
         return Button(action: onRetry) {
-            HStack(spacing: 6) {
-                Image(systemName: entry.status == .queued ? "clock" : "exclamationmark.circle")
-                    .foregroundStyle(CompanionHomeStyle.issue)
-                    .accessibilityHidden(true)
-                Text(status).foregroundStyle(CompanionHomeStyle.secondaryInk)
-                Text(retry).fontWeight(.semibold).foregroundStyle(CompanionHomeStyle.accent)
+            layout {
+                statusLabel(status)
+                Label(retry, systemImage: "arrow.clockwise")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(CompanionHomeStyle.accent)
+                    .fixedSize()
             }
-            .font(.caption)
-            .multilineTextAlignment(.leading)
             .padding(.horizontal, 4)
-            .frame(minHeight: 44)
+            .padding(.vertical, 4)
+            .frame(minHeight: desktop && !typeSize.isAccessibilitySize ? 30 : 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(!isActive)
-        .accessibilityLabel("\(status). \(retry)")
-        .accessibilityHint(replyNotice ?? "")
-        .accessibilityIdentifier("companion.retry.\(entry.id)")
-    }
-
-    private var desktopRetry: some View {
-        let status = companionText("companion.im.retry", "尚未完成 · 重试")
-        let title = replyNotice == nil ? companionText("companion.desktop.retry", "重试") : status
-        return Button(action: onRetry) {
-            Label(title, systemImage: "arrow.clockwise")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(CompanionHomeStyle.secondaryInk)
-                .padding(.horizontal, 8)
-                .frame(minHeight: typeSize.isAccessibilitySize ? 44 : 28)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!isActive)
-        .help(replyNotice ?? status)
+        .disabled(!isActive || retryBusy)
         .accessibilityLabel(status)
-        .accessibilityValue(replyNotice ?? "")
+        .accessibilityValue(retry)
         .accessibilityIdentifier("companion.retry.\(entry.id)")
     }
 

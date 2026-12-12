@@ -41,6 +41,9 @@ struct CompanionMapFilters: View {
             category(.coffee, title: companionText("companion.nearby.coffee", "咖啡"), symbol: "cup.and.saucer")
             category(.food, title: companionText("companion.nearby.food", "吃点"), symbol: "fork.knife")
             category(.nature, title: companionText("companion.nearby.walk", "走走"), symbol: "leaf")
+            ForEach([ExperienceCategory.culture, .work, .wellness, .nightlife, .hidden]) { value in
+                category(value, title: value.localizedTitle, symbol: value.symbol)
+            }
         }
         .padding(.horizontal, 5)
         .companionGlass(in: Capsule())
@@ -50,12 +53,13 @@ struct CompanionMapFilters: View {
     private func category(_ category: ExperienceCategory, title: String, symbol: String) -> some View {
         let active = selected == category && !isFavoriteFilter
         return Button { onSelect(category) } label: {
-            Label(title, systemImage: symbol)
+            Label(title, systemImage: active ? "checkmark" : symbol)
                 .font(.subheadline.weight(active ? .semibold : .medium))
                 .labelStyle(.titleAndIcon)
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .foregroundStyle(CompanionHomeStyle.ink)
-                .background(active ? CompanionHomeStyle.accent.opacity(0.15) : .clear, in: Capsule())
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .foregroundStyle(active ? CompanionHomeStyle.paper : CompanionHomeStyle.ink)
+                .background(active ? CompanionHomeStyle.accent : .clear, in: Capsule())
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }

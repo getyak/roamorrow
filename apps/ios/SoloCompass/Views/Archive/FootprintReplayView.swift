@@ -25,6 +25,7 @@ struct FootprintReplayView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var recorder = FootprintRecorder.shared
     @State private var replay: FootprintReplay
     @State private var elapsed = 0.0
@@ -142,6 +143,9 @@ struct FootprintReplayView: View {
 
     private func player(selection: FootprintReplay.Event?) -> some View {
         let accent = FootprintReplayStyle.mapInk(selection?.activity)
+        let readout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 12) {
                 Button {
@@ -163,10 +167,10 @@ struct FootprintReplayView: View {
                 .accessibilityIdentifier("footprints.replay.play")
 
                 VStack(alignment: .leading, spacing: 0) {
-                    HStack {
+                    readout {
                         Text(FootprintReplayText.time(instant)).fontWeight(.semibold)
                             .accessibilityIdentifier("footprints.replay.time")
-                        Spacer()
+                        if !typeSize.isAccessibilitySize { Spacer() }
                         Text(FootprintReplayText.time(replay.end)).foregroundStyle(FootprintPaperMap.paper.opacity(0.74))
                     }
                     .font(.caption.monospacedDigit())
@@ -184,7 +188,7 @@ struct FootprintReplayView: View {
                 }
             }
             if let selection {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                readout {
                     Text(FootprintReplayText.detail(selection))
                         .foregroundStyle(FootprintPaperMap.paper.opacity(0.82))
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -262,6 +266,13 @@ struct FootprintReplayView: View {
                 }
                 .background(active ? FootprintReplayStyle.tint(event.activity).opacity(0.11) : Color.clear,
                             in: .rect(cornerRadius: 14))
+                .overlay {
+                    if active {
+                        RoundedRectangle(cornerRadius: 14)
+                            .strokeBorder(FootprintReplayStyle.tint(event.activity), lineWidth: 1.5)
+                            .allowsHitTesting(false)
+                    }
+                }
                 if event.id != replay.events.last?.id {
                     Rectangle().fill(CompanionHomeStyle.line)
                         .frame(height: 1)
@@ -273,7 +284,11 @@ struct FootprintReplayView: View {
 
     private func eventLabel(_ event: FootprintReplay.Event) -> some View {
         let tint = FootprintReplayStyle.tint(event.activity)
-        return HStack(alignment: .center, spacing: 10) {
+        let stacked = typeSize >= .xxLarge
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 10))
+        return layout {
             FootprintActivityStamp(symbol: event.activity?.symbol ?? event.kind.symbol, tint: tint)
             VStack(alignment: .leading, spacing: 3) {
                 Text(FootprintReplayText.title(event))
@@ -283,8 +298,8 @@ struct FootprintReplayView: View {
                     .font(.caption)
                     .foregroundStyle(CompanionHomeStyle.secondaryInk)
             }
-            Spacer(minLength: 4)
-            VStack(alignment: .trailing, spacing: 3) {
+            if !stacked { Spacer(minLength: 4) }
+            VStack(alignment: stacked ? .leading : .trailing, spacing: 3) {
                 Text(FootprintReplayText.time(event.start))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(CompanionHomeStyle.secondaryInk)
@@ -298,7 +313,8 @@ struct FootprintReplayView: View {
         .padding(.vertical, 6)
         .padding(.leading, 8)
         .padding(.trailing, 7)
-        .frame(minHeight: 50)
+        .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+        .multilineTextAlignment(.leading)
         .contentShape(Rectangle())
     }
 

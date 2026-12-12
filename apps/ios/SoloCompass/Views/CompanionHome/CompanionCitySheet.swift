@@ -8,38 +8,57 @@ struct CompanionCitySheet: View {
   @State private var query = ""
 
   var body: some View {
+    let cities = model.availableCities.filter {
+      CompanionPlacePresentation.matchesCity(query: query, name: $0.name, code: $0.code)
+    }
     NavigationStack {
       List {
         Section {
-          ForEach(
-            model.availableCities.filter { city in
-              query.isEmpty || city.name.localizedCaseInsensitiveContains(query)
-                || city.code.localizedCaseInsensitiveContains(query)
-                || CompanionPlacePresentation.cityName(code: city.code, fallback: city.name)
-                  .localizedCaseInsensitiveContains(query)
-            }, id: \.code
-          ) { city in
+          ForEach(cities, id: \.code) { city in
+            let selected = model.selectedCity.map { MapViewModel.cityCodeMatches(city.code, selected: $0) } ?? false
             Button {
               onSelectCity?()
               model.selectCity(city.code)
               dismiss()
             } label: {
-              HStack {
+              HStack(spacing: 12) {
+                Image(systemName: selected ? "mappin.circle.fill" : "mappin.circle")
+                  .font(.title2)
+                  .foregroundStyle(selected ? CompanionHomeStyle.accent : CompanionHomeStyle.secondaryInk)
+                  .accessibilityHidden(true)
                 Text(CompanionPlacePresentation.cityName(code: city.code, fallback: city.name))
-                Spacer()
-                if model.selectedCity == city.code { Image(systemName: "checkmark") }
-              }.frame(minHeight: 44)
-            }.foregroundStyle(CompanionHomeStyle.ink)
-              .accessibilityIdentifier("companion.city.option.\(city.code)")
-              .accessibilityAddTraits(model.selectedCity == city.code ? .isSelected : [])
+                  .font(.body.weight(selected ? .semibold : .regular))
+                Spacer(minLength: 0)
+                if selected {
+                  Image(systemName: "checkmark")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(CompanionHomeStyle.accent)
+                    .accessibilityHidden(true)
+                }
+              }
+              .frame(minHeight: 44)
+              .contentShape(Rectangle())
+            }
+            .foregroundStyle(CompanionHomeStyle.ink)
+            .accessibilityIdentifier("companion.city.option.\(city.code)")
+            .accessibilityAddTraits(selected ? .isSelected : [])
           }
         } footer: {
-          Text(companionMapText("companion.city.scope", "搜索已收录的城市。切换后地图移至该城市，你的原话和邀约草稿会保留。"))
+          if !cities.isEmpty {
+            Text(companionMapText("companion.city.scope", "搜索已收录的城市。切换后地图移至该城市，你的原话和邀约草稿会保留。"))
+          }
+        }
+      }
+      .scrollDismissesKeyboard(.interactively)
+      .overlay {
+        if cities.isEmpty {
+          ContentUnavailableView.search(text: query.trimmingCharacters(in: .whitespacesAndNewlines))
         }
       }
       .safeAreaInset(edge: .top) {
         HStack(spacing: 10) {
-          Image(systemName: "magnifyingglass").foregroundStyle(CompanionHomeStyle.secondaryInk)
+          Image(systemName: "magnifyingglass")
+            .foregroundStyle(CompanionHomeStyle.secondaryInk).accessibilityHidden(true)
           TextField(companionMapText("companion.city.search", "搜索已收录城市"), text: $query)
             .textInputAutocapitalization(.never).autocorrectionDisabled()
             .submitLabel(.search).accessibilityIdentifier("companion.city.search")
@@ -48,8 +67,10 @@ struct CompanionCitySheet: View {
               query = ""
             } label: {
               Image(systemName: "xmark.circle.fill")
+                .frame(width: 44, height: 44).contentShape(Rectangle())
             }
-            .frame(width: 44, height: 44)
+            .buttonStyle(.plain)
+            .foregroundStyle(CompanionHomeStyle.secondaryInk)
             .accessibilityLabel(companionMapText("companion.city.clear", "清除搜索"))
           }
         }
@@ -59,18 +80,6 @@ struct CompanionCitySheet: View {
         )
         .padding(.horizontal, 16).padding(.vertical, 8)
         .background(CompanionHomeStyle.paper)
-      }
-      .overlay {
-        if !query.isEmpty
-          && !model.availableCities.contains(where: {
-            $0.name.localizedCaseInsensitiveContains(query)
-              || $0.code.localizedCaseInsensitiveContains(query)
-              || CompanionPlacePresentation.cityName(code: $0.code, fallback: $0.name)
-                .localizedCaseInsensitiveContains(query)
-          })
-        {
-          ContentUnavailableView.search(text: query)
-        }
       }
       .navigationTitle(companionMapText("companion.city.title", "选择城市"))
       .navigationBarTitleDisplayMode(.inline)
