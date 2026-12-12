@@ -107,6 +107,29 @@ test.describe("Map-first experience handoff", () => {
     });
   }
 
+  test("an empty search can expand to 5 km and return to its original radius", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 690 });
+    await setup(page);
+    const radii: string[] = [];
+    await page.route("**/api/experiences/nearby?**", async (route) => {
+      const radius = new URL(route.request().url()).searchParams.get("radius") ?? "";
+      radii.push(radius);
+      await route.fulfill({ json: radius === "5000" ? sample : { results: [] } });
+    });
+    await page.goto(origin + "/app");
+    const expand = page.getByRole("button", { name: "Search within 5 km" });
+    await expect(expand).toBeVisible();
+    await noOverflow(page);
+    await expand.click();
+    await expect(page.locator("[data-experience-card]")).toHaveCount(5);
+    expect(radii[0]).toBe("1500");
+    expect(radii).toContain("5000");
+    await page.getByRole("button", { name: "Back to 1.5 km" }).click();
+    await expect(expand).toBeVisible();
+    await expect(page.locator("[data-experience-card]")).toHaveCount(0);
+    await noOverflow(page);
+  });
+
   test("loading, error, retry, empty and reload remain usable without expanding", async ({
     page,
   }) => {
@@ -335,6 +358,23 @@ test.describe("Map-first experience handoff", () => {
 });
 
 test.describe("Travel guide navigation", () => {
+  test("a browser without WebGL can still open a nearby experience", async ({ page }) => {
+    await setup(page);
+    await page.addInitScript(() => {
+      const original = HTMLCanvasElement.prototype.getContext;
+      Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
+        value(this: HTMLCanvasElement, kind: string, ...args: unknown[]) {
+          if (kind.includes("webgl")) return null;
+          return Reflect.apply(original, this, [kind, ...args]);
+        },
+      });
+    });
+    await page.goto(origin + "/app");
+    await expect(page.getByRole("heading", { name: "Explore by list" })).toBeVisible();
+    await page.locator("[data-experience-card]").first().click();
+    await expect(page.getByRole("link", { name: "Get walking directions" })).toBeVisible();
+  });
+
   test("offline map fallback leads to the expanded list, and arrows follow its layout", async ({
     page,
   }) => {

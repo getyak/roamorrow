@@ -88,13 +88,26 @@ export function MapView({
 
     mapboxgl.accessToken = clientEnv.NEXT_PUBLIC_MAPBOX_TOKEN;
 
-    const map = new mapboxgl.Map({
-      container: containerRef.current,
-      style: paperCreamStyle,
-      center: CHIANG_MAI_CENTER,
-      zoom: DEFAULT_ZOOM,
-      attributionControl: true,
-    });
+    const showList = () => {
+      reportCenter(lastReportedCenterRef.current ?? CHIANG_MAI_CENTER);
+      setMapReady(false);
+      setMapUnavailable(true);
+    };
+
+    let map: MapboxMap;
+    try {
+      map = new mapboxgl.Map({
+        container: containerRef.current,
+        style: paperCreamStyle,
+        center: lastReportedCenterRef.current ?? CHIANG_MAI_CENTER,
+        zoom: DEFAULT_ZOOM,
+        attributionControl: true,
+      });
+    } catch {
+      // WebGL initialization can fail before Mapbox registers any listeners.
+      showList();
+      return;
+    }
 
     map.addControl(new mapboxgl.NavigationControl({ showCompass: false }), "top-right");
 
@@ -114,16 +127,8 @@ export function MapView({
       const c = map.getCenter();
       reportCenter([c.lng, c.lat]);
     });
-    // Runtime failures (bad style fetch, revoked token) must degrade to the
-    // same honest fallback instead of leaving a permanent blank canvas — and
-    // must still report the sample centre so the list keeps loading.
-    map.on("error", (e) => {
-      // eslint-disable-next-line no-console
-      console.warn("mapbox runtime error:", e?.error?.message ?? e);
-      reportCenter(CHIANG_MAI_CENTER);
-      setMapReady(false);
-      setMapUnavailable(true);
-    });
+    // Keep the last explored area if imagery drops after a pan or location fix.
+    map.on("error", showList);
 
     mapRef.current = map;
 
@@ -146,19 +151,6 @@ export function MapView({
       locateTokenRef.current += 1;
     };
   }, []);
-
-  // When the basemap fails at runtime, tear the map down so the fallback
-  // replaces it cleanly and "Try again" can re-initialise from scratch.
-  useEffect(() => {
-    if (!mapUnavailable) return;
-    const map = mapRef.current;
-    if (!map) return;
-    markersRef.current.forEach((m) => m.remove());
-    markersRef.current.clear();
-    map.remove();
-    mapRef.current = null;
-    setMapReady(false);
-  }, [mapUnavailable]);
 
   // ─── Explicit locate action only — never on mount ────────────────────────
   const handleLocate = useCallback(() => {

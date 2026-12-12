@@ -176,6 +176,10 @@
 .map-workspace .mapboxgl-ctrl-top-right {
   top: 60px;
 }
+/* The map controls need their own lane beside Ask, including at phone widths. */
+.map-workspace:has(.mapboxgl-map) #map-ask {
+  right: 64px;
+}
 .map-workspace .mapboxgl-ctrl-group > button {
   width: 44px;
   height: 44px;
@@ -246,14 +250,14 @@
 
 @media (min-width: 768px) {
   .nearby-panel {
-    inset: auto auto 16px 12px;
+    inset: auto auto 36px 12px;
     width: min(960px, calc(100vw - 32px));
     max-height: 36dvh;
     border-radius: 16px;
   }
   .nearby-panel-expanded {
     width: 380px;
-    max-height: calc(100dvh - 88px);
+    max-height: calc(100dvh - 108px);
   }
 }
 

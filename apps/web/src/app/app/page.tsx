@@ -28,6 +28,11 @@ type Selection =
 
 function HomeInner() {
   const [center, setCenter] = useState<[number, number] | null>(null);
+  const [widerArea, setWiderArea] = useState(false);
+  const handleCenterChange = useCallback((next: [number, number]) => {
+    setCenter(next);
+    setWiderArea(false);
+  }, []);
   const [panel, setPanel] = useState<NearbyMode | "ask">("map");
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const askToggle = useRef<HTMLButtonElement>(null);
@@ -52,7 +57,11 @@ function HomeInner() {
   const queryClient = useQueryClient();
   const searchParams = useSearchParams();
 
-  const { data, isLoading, isError, refetch } = useNearby({ center, intent: intent ?? undefined });
+  const { data, isLoading, isError, refetch } = useNearby({
+    center,
+    intent: intent ?? undefined,
+    radius: widerArea ? 5000 : 1500,
+  });
   const { data: completions } = useCompletions();
   const results = data?.results ?? [];
   const sampleMode = data?.source === "sample";
@@ -154,7 +163,7 @@ function HomeInner() {
         onSelect={handleSelect}
         selectedId={selection?.kind === "nearby" ? selection.experienceId : null}
         highlightedId={highlightedId}
-        onCenterChange={setCenter}
+        onCenterChange={handleCenterChange}
         expanded={panel === "list" || panel === "footprint"}
         askVisible={askVisible}
         onExplore={() => {
@@ -260,6 +269,8 @@ function HomeInner() {
         error={
           isError ? "Could not load experiences. Check your connection and try again." : undefined
         }
+        widerArea={widerArea}
+        onWiderAreaChange={setWiderArea}
         onRetry={() => {
           void refetch();
         }}
