@@ -61,6 +61,11 @@ func (p footprint) valid(now time.Time) bool {
 	if p.Accuracy != nil && (*p.Accuracy < 0 || *p.Accuracy > 100000) {
 		return false
 	}
+	if p.Deleted && (p.Kind == "point" || p.Kind == "visit") {
+		return !hasLocation && p.Accuracy == nil && p.Label == "" && p.City == "" && p.District == "" &&
+			p.End == nil && len(p.Preview) == 0 &&
+			(p.Segment == "" || p.Kind == "point" && footprintUUID.MatchString(p.Segment))
+	}
 	switch p.Kind {
 	case "point":
 		return hasLocation && footprintUUID.MatchString(p.Segment) && p.End == nil && len(p.Preview) == 0 && !p.Deleted
@@ -115,8 +120,8 @@ func (s *Server) footprintStatus(c *gin.Context) {
 	var latest sql.NullTime
 	var agentAccess, oauthConnected bool
 	err := db.QueryRowContext(c.Request.Context(), `SELECT
-		count(*) FILTER (WHERE kind='point'),
-		count(*) FILTER (WHERE kind='visit'),
+		count(*) FILTER (WHERE kind='point' AND NOT (payload ? 'deleted')),
+		count(*) FILTER (WHERE kind='visit' AND NOT (payload ? 'deleted')),
 		count(*) FILTER (WHERE kind='photo' AND NOT (payload ? 'deleted')),
 		max(received_at),
 		EXISTS (SELECT 1 FROM harness.footprint_grants WHERE user_id=$1 AND (expires_at IS NULL OR expires_at>$2)),
@@ -186,9 +191,15 @@ func (s *Server) syncFootprints(c *gin.Context) {
 		_, err = tx.ExecContext(ctx, `INSERT INTO harness.footprints AS f
 			(user_id,id,kind,captured_at,version,payload,change_id)
 			VALUES ($1,$2,$3,$4,$5,$6::jsonb,nextval('harness.footprint_change_seq'))
-			ON CONFLICT (user_id,id) DO UPDATE SET payload=EXCLUDED.payload,
-			version=EXCLUDED.version,captured_at=EXCLUDED.captured_at,received_at=clock_timestamp(),change_id=EXCLUDED.change_id
-			WHERE f.kind=EXCLUDED.kind AND EXCLUDED.version>f.version`,
+			ON CONFLICT (user_id,id) DO UPDATE SET
+			payload=jsonb_set(EXCLUDED.payload,'{version}',to_jsonb(GREATEST(EXCLUDED.version,f.version))),
+			version=GREATEST(EXCLUDED.version,f.version),captured_at=EXCLUDED.captured_at,
+			received_at=clock_timestamp(),change_id=EXCLUDED.change_id
+			WHERE f.kind=EXCLUDED.kind AND (
+				(f.kind='photo' AND EXCLUDED.version>f.version) OR
+				(f.kind<>'photo' AND NOT (f.payload ? 'deleted') AND
+					(EXCLUDED.payload ? 'deleted' OR EXCLUDED.version>f.version))
+			)`,
 			owner.ID, p.ID, p.Kind, time.UnixMilli(p.At), p.Version, string(data))
 		if err != nil {
 			failJSON(c, 503, "sync unavailable")

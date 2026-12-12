@@ -208,12 +208,50 @@ func TestFootprintsLiveChain(t *testing.T) {
 	if len(isolated["records"].([]any)) != 0 {
 		t.Fatal("owner history crossed the account boundary")
 	}
+
+	removed := []footprint{
+		{ID: point.ID, Kind: point.Kind, At: point.At, Segment: point.Segment, Version: point.Version, Deleted: true},
+		{ID: firstVisit.ID, Kind: firstVisit.Kind, At: firstVisit.At, Version: firstVisit.Version, Deleted: true},
+	}
+	post("POST", "/v1/footprints/sync", "owner", gin.H{"records": removed}, 200)
+	point.Version++
+	firstVisit.Version++
+	post("POST", "/v1/footprints/sync", "owner", gin.H{"records": []footprint{point, firstVisit}}, 200)
+	status = post("GET", "/v1/footprints/status", "owner", nil, 200)
+	if status["track_points"] != float64(0) || status["visits"] != float64(1) {
+		t.Fatalf("removed entries returned or the other visit was lost: %v", status)
+	}
+	if points := rpc(second, "list_track_points", read)["structuredContent"].(map[string]any)["records"].([]any); len(points) != 0 {
+		t.Fatal("deleted track point is still visible")
+	}
 	post("POST", "/mcp/footprints", first, gin.H{"jsonrpc": "2.0", "id": 1, "method": "ping"}, 401)
 	post("DELETE", "/v1/footprints/grant", "owner", nil, 200)
 	if post("GET", "/v1/footprints/status", "owner", nil, 200)["agent_access"] != false {
 		t.Fatal("status retained a revoked grant")
 	}
 	post("POST", "/mcp/footprints", second, gin.H{"jsonrpc": "2.0", "id": 1, "method": "ping"}, 401)
+}
+
+func TestFootprintMovementDeletionValidation(t *testing.T) {
+	now := time.Now().UTC()
+	point := footprint{
+		ID: "d8209ac2-336a-46c2-a741-06c1dee02322", Segment: "0a9873c2-cc3a-4604-874a-7eccd2ab47c5",
+		Kind: "point", At: now.UnixMilli(), Version: 2, Deleted: true,
+	}
+	visit := point
+	visit.Kind, visit.Segment = "visit", ""
+	if !point.valid(now) || !visit.valid(now) {
+		t.Fatal("valid movement deletions must be accepted")
+	}
+	latitude := 18.79
+	visit.Latitude, visit.Longitude = &latitude, &latitude
+	if visit.valid(now) {
+		t.Fatal("deleted visits must not carry coordinates")
+	}
+	point.Segment = "not-a-uuid"
+	if point.valid(now) {
+		t.Fatal("malformed route segment must be rejected")
+	}
 }
 
 func TestClearFootprintRoutesRequiresAuthentication(t *testing.T) {
