@@ -1270,6 +1270,7 @@ final class FootprintRecorder: NSObject {
     private(set) var authorization = CLAuthorizationStatus.notDetermined
     private(set) var photosAuthorization = PHAuthorizationStatus.notDetermined
     private(set) var isSyncing = false
+    private(set) var receivedThisSync = 0
     private(set) var isClearingRoutes = false
     private(set) var syncFailed = false
     private(set) var storageFailed = false
@@ -1540,19 +1541,20 @@ final class FootprintRecorder: NSObject {
         cancelPhotoScan()
     }
 
-    // A fresh Mac can read its account journal without opting local recordings into upload.
+    // Reading the account journal does not grant permission to upload local recordings.
     private func loadCloudPreference() {
         let defaults = UserDefaults.standard
         let preference = defaults.object(forKey: pref + ".cloud") as? Bool
         cloudEnabled = !Secrets.usesLocalOnlyRuntime && hasAccount && preference == true
         let readPreference = defaults.object(forKey: pref + ".cloudRead") as? Bool
-        automaticallyReadsCloud = !Secrets.usesLocalOnlyRuntime && hasAccount && !cloudEnabled && ProcessInfo.processInfo.isMac
-            && (readPreference ?? (preference == nil))
+        automaticallyReadsCloud = !Secrets.usesLocalOnlyRuntime && hasAccount && !cloudEnabled
+            && (readPreference ?? true)
     }
 
     func setCloudReading(_ enabled: Bool) {
-        guard !Secrets.usesLocalOnlyRuntime, isAccountReady, !cloudEnabled, ProcessInfo.processInfo.isMac else { return }
+        guard !Secrets.usesLocalOnlyRuntime, isAccountReady, !cloudEnabled else { return }
         UserDefaults.standard.set(enabled, forKey: pref + ".cloudRead")
+        PersonalSync.shared.changed()
         loadCloudPreference()
         if enabled {
             syncNow()
@@ -1573,6 +1575,7 @@ final class FootprintRecorder: NSObject {
         cloudEnabled = enabled && hasAccount
         automaticallyReadsCloud = false
         UserDefaults.standard.set(cloudEnabled, forKey: pref + ".cloud")
+        PersonalSync.shared.changed()
         if !cloudEnabled { UserDefaults.standard.set(false, forKey: pref + ".cloudRead") }
         retryAfter = nil
         if cloudEnabled {
@@ -2097,7 +2100,7 @@ final class FootprintRecorder: NSObject {
             favoritesEnabled = defaults.bool(forKey: pref + ".favorites")
             photoAlbumID = defaults.string(forKey: pref + ".photoAlbum")
             loadCloudPreference()
-            scopeNeedsSetup = !hasAccount && !defaults.bool(forKey: pref + ".setup")
+            scopeNeedsSetup = !isEnabled && !defaults.bool(forKey: pref + ".setup")
             lastSync = defaults.object(forKey: pref + ".sync") as? Date
             lastUpload = defaults.object(forKey: pref + ".upload") as? Date
             hasRejectedUploads = try disk?.hasRejectedUploads() ?? false
@@ -2379,6 +2382,7 @@ final class FootprintRecorder: NSObject {
             try disk.saveStopMemory(memory, visit: visit, otherVisits: otherVisits,
                                     pending: !Secrets.usesLocalOnlyRuntime)
             stopMemory = memory
+            PersonalSync.shared.changed()
             cachedStopSuggestions.removeAll()
             postcardPrivacySnapshot = try? disk.postcardPrivacy()
             revision += 1
@@ -2912,6 +2916,7 @@ final class FootprintRecorder: NSObject {
                 self?.cancelSync()
             }
         }
+        receivedThisSync = 0
         isSyncing = true
         syncing = Task { [weak self] in
             guard let self else { return }
@@ -3049,12 +3054,22 @@ final class FootprintRecorder: NSObject {
 
     private func restoreCloud(_ disk: FootprintDisk, syncID id: UUID) async throws {
         var cursor = try disk.cloudCursor()
+        // Use the history endpoint's full page for track points. Limit consecutive
+        // preview-heavy responses on slower connections.
+        var limit = 100
         while true {
-            let data = try await request("history", method: "GET", query: [
-                .init(name: "cursor", value: cursor), .init(name: "limit", value: "32")
-            ])
+            let data: Data
+            do {
+                data = try await request("history", method: "GET", query: [
+                    .init(name: "cursor", value: cursor), .init(name: "limit", value: String(limit))
+                ])
+            } catch let error as URLError where error.code == .timedOut && limit > 32 {
+                try checkSync(id)
+                limit = 32
+                continue
+            }
             let page = try JSONDecoder().decode(CloudPage.self, from: data)
-            guard page.records.count <= 32, let previous = Int64(cursor), let next = Int64(page.next_cursor),
+            guard page.records.count <= limit, let previous = Int64(cursor), let next = Int64(page.next_cursor),
                   next >= previous, !page.has_more || next > previous else {
                 throw URLError(.badServerResponse)
             }
@@ -3062,6 +3077,8 @@ final class FootprintRecorder: NSObject {
             if try disk.mergeCloud(page.records, cursor: page.next_cursor, routesClearedThrough: page.routes_cleared_through_ms) {
                 routesDidClear()
             }
+            receivedThisSync += page.records.count
+            limit = data.count > 1_500_000 ? 32 : 100
             if !page.records.isEmpty {
                 if page.records.contains(where: { $0.kind == .photo }) { photoAccessRevision &+= 1 }
                 if page.records.contains(where: { postcardPrivacySnapshot?.protects($0.id) == true }) {
@@ -3176,5 +3193,49 @@ extension ProcessInfo {
         #else
         isiOSAppOnMac
         #endif
+    }
+}
+
+extension FootprintRecorder {
+    // A fresh Mac reads the journal without uploading new recordings. Its
+    // explicit place edits can still sync unless the owner paused sync.
+    var canUploadPersonalPlaces: Bool {
+        cloudEnabled || (automaticallyReadsCloud && UserDefaults.standard.object(forKey: pref + ".cloud") == nil)
+    }
+
+    func personalPlaces() throws -> PersonalRecords {
+        guard isAccountReady, let memory = stopMemory else { throw CocoaError(.fileReadUnknown) }
+        var records = PersonalRecords()
+        for anchor in memory.anchors {
+            let key = anchor.privatePlace.map { "private." + $0.rawValue } ?? "visit." + anchor.sourceVisit.uuidString
+            try records.put(key, anchor)
+        }
+        for (id, icon) in memory.icons ?? [:] { try records.put("icon." + id.uuidString, icon) }
+        for id in memory.skipped { try records.put("skip." + id.uuidString, true) }
+        return records
+    }
+
+    func applyPersonalPlaces(_ records: PersonalRecords) throws {
+        var memory = FootprintStopMemory()
+        for key in records.keys.sorted() {
+            guard let data = records[key] else { continue }
+            if key.hasPrefix("private.") || key.hasPrefix("visit.") {
+                let anchor = try JSONDecoder().decode(FootprintStopAnchor.self, from: data)
+                let expected = anchor.privatePlace.map { "private." + $0.rawValue } ?? "visit." + anchor.sourceVisit.uuidString
+                guard key == expected, CLLocationCoordinate2DIsValid(anchor.coordinate) else { throw CocoaError(.fileReadCorruptFile) }
+                memory.remember(anchor)
+            } else if key.hasPrefix("icon."), let id = UUID(uuidString: String(key.dropFirst(5))) {
+                memory.icons = memory.icons ?? [:]
+                memory.icons?[id] = try JSONDecoder().decode(FootprintStopIcon.self, from: data)
+            } else if key.hasPrefix("skip."), let id = UUID(uuidString: String(key.dropFirst(5))) {
+                memory.skip(id)
+            }
+        }
+        guard isAccountReady, commitStopMemory(memory) else { throw CocoaError(.fileWriteUnknown) }
+        if let activeStop, memory.protects(activeStop) {
+            activeStopSuggestion = nil
+            activeStopLookup?.cancel()
+        }
+        publishActiveStop()
     }
 }

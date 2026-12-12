@@ -8,7 +8,7 @@ import SwiftData
 /// dead quiet") or a `correction` proposal folded into the feed. Kept as a plain
 /// value so views never touch the `@Model` directly; the store maps both ways
 /// (`TravelerNoteRecord.asValue` / `.init(from:)`).
-public struct TravelerNote: Identifiable, Hashable, Sendable {
+public struct TravelerNote: Identifiable, Hashable, Sendable, Codable {
     /// What kind of contribution this is. Drives the small tag next to the author.
     public enum Kind: String, Codable, Hashable, Sendable {
         case experience  // a lived observation

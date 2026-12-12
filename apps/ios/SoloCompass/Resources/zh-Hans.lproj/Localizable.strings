@@ -1944,7 +1944,7 @@
 "notes.confirm" = "我也确认";
 "notes.confirmed" = "已确认";
 "notes.addPrompt" = "记下亲身体验";
-"notes.addHint" = "仅保存在本机";
+"notes.addHint" = "登录后创建的笔记可随个人数据同步。";
 "notes.input.placeholder" = "比如：周二下午很安静…";
 "notes.input.placeholderWithMood" = "加一句话（可选）…";
 "notes.submit" = "发送笔记";
@@ -3961,12 +3961,13 @@
 
 "account.footprints.mac" = "登录 iPhone 上使用的同一个账号，即可在这里查看轨迹。";
 "account.footprints.sync" = "在设备间同步我的足迹";
-"account.footprints.upload" = "将定位记录和已导入的照片缩略图上传至你的 Roamorrow 私有账号。";
+"account.footprints.upload" = "已有足迹可自动下载。开启后还会上传定位记录、私人地点标记和个人收藏照片的缩略图。";
 "footprints.thisMac" = "这台 Mac";
 "footprints.syncSignInDetail" = "在 iPhone 和 Mac 上登录同一个 Roamorrow 账号，即可跨设备查看轨迹。";
-"footprints.syncReadOnlyDetail" = "这台 Mac 会自动更新你账号里的足迹。";
+"footprints.syncReadOnlyDetail" = "这台设备会自动下载账号里的足迹，不会上传本地记录。";
+"footprints.receivedThisSync" = "本次已接收 %ld 条记录";
 "footprints.syncReadingDetail" = "正在查看 Roamorrow 账号里的新足迹。";
-"footprints.cloudReadMac" = "自动显示 iPhone 足迹";
+"footprints.cloudRead" = "自动下载账号里的足迹";
 "footprints.macJournalSyncDetail" = "在 iPhone 上开启足迹同步，记录的轨迹便会自动出现在这里。";
 "footprints.filterPreset.week" = "7 天";
 "footprints.filterPreset.month" = "30 天";
@@ -4250,7 +4251,14 @@
 "footprints.recognition.privateQuestion" = "这里是你的%@吗？";
 "footprints.recognition.privateConfirm" = "记住这个私人地点？";
 "footprints.recognition.removePrivate" = "移除私人标签";
-"footprints.recognition.privateDetail" = "家和公司的标签只留在这台设备上，实时活动和足迹明信片会隐藏这些地点。";
+"personalSync.title" = "同步个人数据";
+"personalSync.detail" = "个人资料、偏好、收藏、已探索地点、行程和笔记会在服务器上加密保存。地点标记也受足迹同步设置控制。";
+"personalSync.waiting" = "检查更新";
+"personalSync.running" = "正在同步个人数据…";
+"personalSync.done" = "个人数据已同步，点击检查更新";
+"personalSync.network" = "连接中断，点击重试";
+"personalSync.retry" = "尚未同步，点击重试";
+"footprints.recognition.privateDetail" = "开启个人数据和足迹同步后，家和公司的位置会加密保存在服务器上，其他设备登录后可以恢复。实时活动和足迹明信片会隐藏这些地点。";
 "footprints.recognition.placeQuestion" = "刚刚在%@停留了吗？";
 "footprints.recognition.placeDurationQuestion" = "刚刚在%1$@停留了%2$@吗？";
 "footprints.recognition.severalPlaces" = "刚刚在哪个地点停留？";
@@ -4317,3 +4325,5 @@
 "dailyBrief.destinationTooLong" = "请把城市名称缩短到 120 个字符以内。";
 "calendarCoordination.invalidAddress" = "请粘贴对方分享的完整日历地址。";
 "calendarCoordination.invalidRange" = "请选择 30 分钟到 14 天的时间段，开始时间最晚为 14 天后。";
+
+"personalSync.signIn" = "登录后会自动同步个人资料、偏好、收藏、行程和笔记。可在设置中关闭。";

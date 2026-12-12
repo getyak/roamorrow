@@ -162,7 +162,10 @@ struct AccountSetupView: View {
     }
 
     private var footprintSignInContext: some View {
-        Group {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(NSLocalizedString("personalSync.signIn", comment: ""))
+                .font(.footnote).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
             if ProcessInfo.processInfo.isMac {
                 Label(accountText("account.footprints.mac"), systemImage: "map")
                     .font(.subheadline)

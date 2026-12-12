@@ -72,6 +72,22 @@ public struct SettingsView: View {
                         accountRow
                     }
                     .accessibilityIdentifier("settings.emailAccount")
+                    if account.identity != nil && !Secrets.usesLocalOnlyRuntime {
+                        let sync = PersonalSync.shared
+                        Toggle(isOn: Binding(get: { sync.enabled }, set: sync.setEnabled)) {
+                            Text(NSLocalizedString("personalSync.title", comment: ""))
+                        }
+                        .accessibilityIdentifier("settings.personalSync")
+                        Text(NSLocalizedString("personalSync.detail", comment: ""))
+                            .font(.footnote).foregroundStyle(.secondary)
+                        if sync.enabled {
+                            Button { sync.refresh() } label: {
+                                Label(NSLocalizedString(sync.status, comment: ""), systemImage: "arrow.triangle.2.circlepath")
+                            }
+                            .disabled(sync.status == "personalSync.running")
+                            .accessibilityIdentifier("settings.personalSync.status")
+                        }
+                    }
                 }
 
                 Section {
@@ -434,25 +450,7 @@ public struct SettingsView: View {
                     )
                 }
 
-                let reminders = ProactiveNudgeScheduler.shared
-                Toggle(isOn: Binding(
-                    get: { reminders.companionEventsEnabled },
-                    set: { enabled in
-                        reminders.setCompanionEventsEnabled(enabled)
-                        if enabled { Task { await notificationService.requestAuthorization() } }
-                    }
-                )) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        settingsIconLabel(
-                            icon: "figure.walk.motion", color: .orange,
-                            label: NSLocalizedString("settings.companionEvents", comment: "Companion event reminders toggle")
-                        )
-                        Text(NSLocalizedString("settings.companionEvents.detail", comment: "Journey reminder data sharing"))
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-                .disabled(!reminders.companionEventsEnabled && (!footprints.isAccountReady || !footprints.cloudEnabled))
-                .accessibilityIdentifier("settings.companionEvents")
+                FootprintReminderToggle(recorder: footprints)
             }
         } header: {
             settingsSectionHeader(

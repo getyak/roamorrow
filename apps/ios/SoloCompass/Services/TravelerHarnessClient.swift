@@ -88,6 +88,11 @@ final class TravelerHarnessClient {
         return components.url
     }
 
+    func personalSync(_ request: PersonalSyncRequest) async throws -> PersonalSyncReply {
+        try await call("personal/sync", method: "POST", body: JSONEncoder().encode(request),
+                       maxResponseBytes: 10 * 1_024 * 1_024)
+    }
+
     func capabilities() async throws -> Capabilities { try await call("capabilities", authenticated: false) }
     func profile() async throws -> Profile { try await call("profile") }
 
@@ -221,7 +226,7 @@ final class TravelerHarnessClient {
     private func request(_ path: String, method: String, body: Data?, authenticated: Bool,
                          maxResponseBytes: Int) async throws -> Data {
         guard let baseURL else { throw Failure.unconfigured }
-        var request = URLRequest(url: baseURL.appendingPathComponent(path), timeoutInterval: path == "v1/harness/chat" ? 60 : 15)
+        var request = URLRequest(url: baseURL.appendingPathComponent(path), timeoutInterval: ["v1/harness/chat", "v1/harness/personal/sync"].contains(path) ? 60 : 15)
         request.httpMethod = method
         request.httpBody = body
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

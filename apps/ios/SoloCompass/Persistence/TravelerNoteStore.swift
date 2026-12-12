@@ -77,7 +77,7 @@ public final class TravelerNoteStore {
         // confirm/date order (Swift's `sorted` isn't guaranteed stable).
         let adopted = records.filter { $0.aiAdopted }
         let rest = records.filter { !$0.aiAdopted }
-        return (adopted + rest).map(\.asValue)
+        return (adopted + rest).filter { !$0.isMine || $0.authorAccountID == activeNoteOwner() }.map(\.asValue)
     }
 
     /// Recall uses the current account's proven authorship. Legacy notes with
@@ -210,6 +210,7 @@ public final class TravelerNoteStore {
 
     private func commit() throws {
         try saveContext()
+        PersonalSync.shared.changed()
         NotificationCenter.default.post(name: TravelerNoteStore.didChange, object: self)
     }
 
@@ -355,4 +356,47 @@ public final class TravelerNoteStore {
             corrections: []
         ),
     ]
+}
+
+extension TravelerNoteStore {
+    func personalNotes() throws -> PersonalRecords {
+        guard activeNoteOwner() != nil else { throw CancellationError() }
+        var records = PersonalRecords()
+        for note in try authoredNotesForRecall(limit: 50_001) {
+            try records.put(note.id, note)
+        }
+        return records
+    }
+
+    func applyPersonalNotes(_ records: PersonalRecords) throws {
+        guard let owner = activeNoteOwner() else { throw CancellationError() }
+        // A separate context lets a failed reconciliation roll back without
+        // losing edits in the UI context. Never adopt another owner's row.
+        let db = ModelContext(context.container)
+        let existing = try db.fetch(FetchDescriptor<TravelerNoteRecord>())
+        var incoming = try records.group("", as: TravelerNote.self)
+        for (key, note) in incoming {
+            guard key == note.id, note.isMine, key.hasPrefix("nu_"),
+                  UUID(uuidString: String(key.dropFirst(3))) != nil else { throw CocoaError(.fileReadCorruptFile) }
+        }
+        for row in existing {
+            guard row.isMine, row.authorAccountID == owner, !Self.demonstrationNoteIDs.contains(row.id) else {
+                if incoming[row.id] != nil { throw CocoaError(.fileReadCorruptFile) }
+                continue
+            }
+            guard let note = incoming.removeValue(forKey: row.id) else { db.delete(row); continue }
+            row.text = note.text
+            row.experienceId = note.experienceId
+            row.kind = note.kind.rawValue
+            row.confirms = note.confirms
+            row.aiAdopted = note.aiAdopted
+        }
+        for note in incoming.values {
+            let row = TravelerNoteRecord(from: note)
+            row.authorAccountID = owner
+            db.insert(row)
+        }
+        try db.save()
+        NotificationCenter.default.post(name: Self.didChange, object: nil)
+    }
 }

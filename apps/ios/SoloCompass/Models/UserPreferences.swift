@@ -52,7 +52,7 @@ public final class UserPreferences {
         var completedExperiences: Set<String> = []
         var favoritedExperiences: Set<String> = []
         var favoritedAt: [String: Date] = [:]
-        // R2-01: route favorites are a LOCAL user preference, deliberately kept
+        // R2-01: route favorites are an account preference, deliberately kept
         // separate from the experience-id sets (routes have their own id space
         // and are not Experience rows). Absent in older blobs → defaults.
         var favoritedRouteIds: Set<String> = []
@@ -561,7 +561,11 @@ public final class UserPreferences {
         }
     }
 
+    @ObservationIgnored private var applyingPersonalRecords = false
+    @ObservationIgnored private var boundPersonalOwner: String?
+
     private func persist() {
+        guard !applyingPersonalRecords else { return }
         let snapshot = Snapshot(
             preferredCategories: preferredCategories,
             dislikedCategories: dislikedCategories,
@@ -616,6 +620,9 @@ public final class UserPreferences {
         do {
             let data = try JSONEncoder.iso8601Encoder.encode(snapshot)
             defaults.set(data, forKey: Self.storageKey)
+            if boundPersonalOwner != nil {
+                Task { @MainActor in PersonalSync.shared.changed() }
+            }
         } catch {
             Self.logger.error("encode error: \(String(describing: error), privacy: .public)")
         }
@@ -737,7 +744,7 @@ public final class UserPreferences {
         }
     }
 
-    /// Adds or removes a ROUTE from the traveler's local favorites.
+    /// Adds or removes a ROUTE from the traveler's route favorites.
     /// Deliberately independent of `toggleFavorite(_:)`: routes never write
     /// through to the experience repository. Returns the new favorited state.
     @discardableResult
@@ -822,7 +829,7 @@ public final class UserPreferences {
     /// to the in-memory set for previews and tests that skip `attachRepository`.
     @MainActor
     public func isFavorited(_ id: String) -> Bool {
-        if let repo = experienceRepository { return repo.isFavorited(experienceId: id) }
+        if boundPersonalOwner == nil, let repo = experienceRepository { return repo.isFavorited(experienceId: id) }
         return favoritedExperiences.contains(id)
     }
 
@@ -830,7 +837,7 @@ public final class UserPreferences {
     /// to the in-memory set for previews and tests that skip `attachRepository`.
     @MainActor
     public func isCompleted(_ id: String) -> Bool {
-        if let repo = experienceRepository { return repo.isCompleted(experienceId: id) }
+        if boundPersonalOwner == nil, let repo = experienceRepository { return repo.isCompleted(experienceId: id) }
         return completedExperiences.contains(id)
     }
 
@@ -861,4 +868,138 @@ extension JSONEncoder {
         encoder.dateEncodingStrategy = .iso8601
         return encoder
     }()
+}
+
+extension UserPreferences {
+    // Keep the old device snapshot intact when another account signs in.
+    // Never include API credentials, device permission flags or consent receipts.
+    @MainActor
+    func bindPersonalScope(_ scope: TravelScope) -> Bool {
+        let marker = "personalSync.currentOwner"
+        let key = "personalSync.local."
+        let next = scope.reference
+        if let old = defaults.string(forKey: marker), old != next {
+            do {
+                let cached = try JSONEncoder().encode(personalRecords())
+                defaults.set(cached, forKey: key + old)
+                let incoming = try defaults.data(forKey: key + next).map {
+                    try JSONDecoder().decode(PersonalRecords.self, from: $0)
+                } ?? [:]
+                try applyPersonalRecords(incoming)
+            } catch {
+                boundPersonalOwner = nil
+                return false
+            }
+        }
+        defaults.set(next, forKey: marker)
+        boundPersonalOwner = next
+        return true
+    }
+
+    @MainActor
+    func personalRecords() throws -> PersonalRecords {
+        let initial = Snapshot()
+        var records = PersonalRecords()
+        if preferredCategories != initial.preferredCategories { try records.put("preferredCategories", preferredCategories) }
+        if dislikedCategories != initial.dislikedCategories { try records.put("dislikedCategories", dislikedCategories) }
+        if soloTravelStyle != initial.soloTravelStyle { try records.put("soloTravelStyle", soloTravelStyle) }
+        if nomadCohortRaw != initial.nomadCohortRaw { try records.put("nomadCohortRaw", nomadCohortRaw) }
+        if maxDistanceKm != initial.maxDistanceKm { try records.put("maxDistanceKm", maxDistanceKm) }
+        if lastSelectedCity != initial.lastSelectedCity { try records.put("lastSelectedCity", lastSelectedCity) }
+        if quietHoursStart != initial.quietHoursStart { try records.put("quietHoursStart", quietHoursStart) }
+        if quietHoursEnd != initial.quietHoursEnd { try records.put("quietHoursEnd", quietHoursEnd) }
+        if customTags != initial.customTags { try records.put("customTags", customTags) }
+        if agentIdentity != initial.agentIdentity { try records.put("agentIdentity", agentIdentity) }
+        if companionAvatarEmoji != initial.companionAvatarEmoji { try records.put("companionAvatarEmoji", companionAvatarEmoji) }
+        if companionBio != initial.companionBio { try records.put("companionBio", companionBio) }
+        if companionLanguages != initial.companionLanguages { try records.put("companionLanguages", companionLanguages) }
+        if displayHandle != initial.displayHandle { try records.put("displayHandle", displayHandle) }
+        if visaEntryDate != initial.visaEntryDate { try records.put("visaEntryDate", visaEntryDate) }
+        if visaLengthDays != initial.visaLengthDays { try records.put("visaLengthDays", visaLengthDays) }
+        if visibleCategories != initial.visibleCategories {
+            try records.put("visible", visibleCategories.map(\.rawValue).sorted())
+        }
+        for id in completedExperiences { try records.put("completedExperiences." + id, true) }
+        for id in favoritedExperiences { try records.put("favoritedExperiences." + id, true) }
+        for id in favoritedRouteIds { try records.put("favoritedRouteIds." + id, true) }
+        for id in kitSeenCities { try records.put("kitSeenCities." + id, true) }
+        for id in verifiedExperiences { try records.put("verifiedExperiences." + id, true) }
+        for (id, value) in visitHistory { try records.put("visitHistory." + id, value) }
+        for (id, value) in favoritedAt { try records.put("favoritedAt." + id, value) }
+        for (id, value) in favoritedRouteAt { try records.put("favoritedRouteAt." + id, value) }
+        for (id, value) in cityModesRaw { try records.put("cityModesRaw." + id, value) }
+        for (id, value) in kitTodosDoneRaw { try records.put("kitTodosDoneRaw." + id, value) }
+        for city in CustomCityStore.shared.cities { try records.put("city." + city.id, city) }
+        return records
+    }
+
+    @MainActor
+    func applyPersonalRecords(_ records: PersonalRecords) throws {
+        let initial = Snapshot()
+        var state = initial
+        state.preferredCategories = try records.read("preferredCategories", default: initial.preferredCategories)
+        state.dislikedCategories = try records.read("dislikedCategories", default: initial.dislikedCategories)
+        state.soloTravelStyle = try records.read("soloTravelStyle", default: initial.soloTravelStyle)
+        state.nomadCohortRaw = try records.read("nomadCohortRaw", default: initial.nomadCohortRaw)
+        state.maxDistanceKm = try records.read("maxDistanceKm", default: initial.maxDistanceKm)
+        state.lastSelectedCity = try records.read("lastSelectedCity", default: initial.lastSelectedCity)
+        state.quietHoursStart = try records.read("quietHoursStart", default: initial.quietHoursStart)
+        state.quietHoursEnd = try records.read("quietHoursEnd", default: initial.quietHoursEnd)
+        state.customTags = try records.read("customTags", default: initial.customTags)
+        state.agentIdentity = try records.read("agentIdentity", default: initial.agentIdentity)
+        state.companionAvatarEmoji = try records.read("companionAvatarEmoji", default: initial.companionAvatarEmoji)
+        state.companionBio = try records.read("companionBio", default: initial.companionBio)
+        state.companionLanguages = try records.read("companionLanguages", default: initial.companionLanguages)
+        state.displayHandle = try records.read("displayHandle", default: initial.displayHandle)
+        state.visaEntryDate = try records.read("visaEntryDate", default: initial.visaEntryDate)
+        state.visaLengthDays = try records.read("visaLengthDays", default: initial.visaLengthDays)
+        state.visibleCategories = Set(try records.read("visible", default: Array(initial.visibleCategories)))
+        state.completedExperiences = Set(try records.group("completedExperiences.", as: Bool.self).keys)
+        state.favoritedExperiences = Set(try records.group("favoritedExperiences.", as: Bool.self).keys)
+        state.favoritedRouteIds = Set(try records.group("favoritedRouteIds.", as: Bool.self).keys)
+        state.kitSeenCities = Set(try records.group("kitSeenCities.", as: Bool.self).keys)
+        state.verifiedExperiences = Set(try records.group("verifiedExperiences.", as: Bool.self).keys)
+        state.visitHistory = try records.group("visitHistory.", as: Date.self)
+        state.favoritedAt = try records.group("favoritedAt.", as: Date.self)
+        state.favoritedRouteAt = try records.group("favoritedRouteAt.", as: Date.self)
+        state.cityModesRaw = try records.group("cityModesRaw.", as: String.self)
+        state.kitTodosDoneRaw = try records.group("kitTodosDoneRaw.", as: [String].self)
+        let cities = try records.group("city.", as: SavedCity.self)
+        guard cities.allSatisfy({ $0.key == $0.value.id && (-90...90).contains($0.value.latitude) &&
+            (-180...180).contains($0.value.longitude) }), (0...23).contains(state.quietHoursStart),
+            (0...23).contains(state.quietHoursEnd), state.maxDistanceKm >= 0 else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        applyingPersonalRecords = true
+        preferredCategories = state.preferredCategories
+        dislikedCategories = state.dislikedCategories
+        soloTravelStyle = state.soloTravelStyle
+        nomadCohortRaw = state.nomadCohortRaw
+        maxDistanceKm = state.maxDistanceKm
+        lastSelectedCity = state.lastSelectedCity
+        quietHoursStart = state.quietHoursStart
+        quietHoursEnd = state.quietHoursEnd
+        customTags = state.customTags
+        agentIdentity = state.agentIdentity
+        companionAvatarEmoji = state.companionAvatarEmoji
+        companionBio = state.companionBio
+        companionLanguages = state.companionLanguages
+        displayHandle = state.displayHandle
+        visaEntryDate = state.visaEntryDate
+        visaLengthDays = state.visaLengthDays
+        completedExperiences = state.completedExperiences
+        favoritedExperiences = state.favoritedExperiences
+        favoritedRouteIds = state.favoritedRouteIds
+        kitSeenCities = state.kitSeenCities
+        verifiedExperiences = state.verifiedExperiences
+        visitHistory = state.visitHistory
+        favoritedAt = state.favoritedAt
+        favoritedRouteAt = state.favoritedRouteAt
+        cityModesRaw = state.cityModesRaw
+        kitTodosDoneRaw = state.kitTodosDoneRaw
+        visibleCategories = state.visibleCategories
+        CustomCityStore.shared.restore(Array(cities.values))
+        applyingPersonalRecords = false
+        persist()
+    }
 }

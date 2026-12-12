@@ -2035,7 +2035,7 @@
 "notes.confirm" = "Confirm too";
 "notes.confirmed" = "Confirmed";
 "notes.addPrompt" = "Save a personal note";
-"notes.addHint" = "Saved on this device";
+"notes.addHint" = "Personal data sync includes notes created while signed in.";
 "notes.input.placeholder" = "e.g. quiet on Tuesday afternoon…";
 "notes.input.placeholderWithMood" = "Add a line (optional)…";
 "notes.submit" = "Submit note";
@@ -3950,12 +3950,13 @@
 
 "account.footprints.mac" = "Sign in to the same account as your iPhone to see your routes here.";
 "account.footprints.sync" = "Sync my footprints across devices";
-"account.footprints.upload" = "Upload recorded locations and previews of imported photos to your private Roamorrow account.";
+"account.footprints.upload" = "Download existing footprints automatically. Turn this on to upload recorded locations, private place labels and Favorites previews.";
 "footprints.thisMac" = "This Mac";
 "footprints.syncSignInDetail" = "Sign in with the same Roamorrow account on your iPhone and Mac to see your routes across devices.";
-"footprints.syncReadOnlyDetail" = "This Mac automatically checks for footprints in your account.";
+"footprints.syncReadOnlyDetail" = "This device checks your account for new footprints without uploading local recordings.";
+"footprints.receivedThisSync" = "Records received this sync: %ld";
 "footprints.syncReadingDetail" = "Checking your Roamorrow account for new footprints.";
-"footprints.cloudReadMac" = "Automatically show iPhone footprints";
+"footprints.cloudRead" = "Show footprints from my account";
 "footprints.macJournalSyncDetail" = "Turn on footprint sync on your iPhone and its routes will appear here automatically.";
 "footprints.filterPreset.week" = "7 days";
 "footprints.filterPreset.month" = "30 days";
@@ -4239,7 +4240,14 @@
 "footprints.recognition.privateQuestion" = "Is this your %@?";
 "footprints.recognition.privateConfirm" = "Remember this private place?";
 "footprints.recognition.removePrivate" = "Remove private label";
-"footprints.recognition.privateDetail" = "Home and work labels stay on this device and are hidden in Live Activities and postcards.";
+"personalSync.title" = "Sync personal data";
+"personalSync.detail" = "Profile, preferences, favorites, explored places, trips and notes are encrypted on the server. Place labels follow footprint sync settings.";
+"personalSync.waiting" = "Check for updates";
+"personalSync.running" = "Syncing personal data…";
+"personalSync.done" = "Personal data synced · Check again";
+"personalSync.network" = "Connection interrupted · Retry";
+"personalSync.retry" = "Not synced · Retry";
+"footprints.recognition.privateDetail" = "When personal and footprint sync are active, home and work locations are encrypted on the server. Live Activities and postcards hide them.";
 "footprints.recognition.placeQuestion" = "Did you stop at %@?";
 "footprints.recognition.placeDurationQuestion" = "Did you spend %2$@ at %1$@?";
 "footprints.recognition.severalPlaces" = "Which nearby place did you stop at?";
@@ -4306,3 +4314,5 @@
 "dailyBrief.destinationTooLong" = "Shorten the city name to 120 characters or fewer.";
 "calendarCoordination.invalidAddress" = "Paste the full calendar address the other person shared.";
 "calendarCoordination.invalidRange" = "Choose a window of 30 minutes to 14 days, starting within the next 14 days.";
+
+"personalSync.signIn" = "Your profile, preferences, saved places, trips and notes sync automatically after sign-in. You can turn this off in Settings.";

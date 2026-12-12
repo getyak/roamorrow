@@ -73,6 +73,7 @@ final class TripWorkspace {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try bytes.write(to: url, options: [.atomic, .completeFileProtection])
         snapshot = next
+        PersonalSync.shared.changed()
     }
 
     var importedTrips: [ImportedTrip] {
@@ -182,4 +183,28 @@ final class TripWorkspace {
     }
     #endif
 
+}
+
+extension TripWorkspace {
+    func personalTrips() throws -> PersonalRecords {
+        var records = PersonalRecords()
+        for trip in snapshot.trips.values where !trip.isExample { try records.put("trip." + trip.id, trip) }
+        for trip in importedTrips { try records.put("import." + trip.id.uuidString, trip) }
+        return records
+    }
+
+    func applyPersonalTrips(_ records: PersonalRecords) throws {
+        var next = snapshot
+        next.trips = snapshot.trips.filter { $0.value.isExample }
+        for (key, trip) in try records.group("trip.", as: TripRecord.self) {
+            guard trip.id == key, !trip.isExample, next.trips[key] == nil else { throw CocoaError(.fileReadCorruptFile) }
+            next.trips[key] = trip
+        }
+        next.imports = [:]
+        for (key, trip) in try records.group("import.", as: ImportedTrip.self) {
+            guard trip.id.uuidString == key else { throw CocoaError(.fileReadCorruptFile) }
+            next.imports?[trip.id] = trip
+        }
+        try commit(next)
+    }
 }

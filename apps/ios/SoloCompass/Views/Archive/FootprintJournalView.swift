@@ -524,14 +524,17 @@ struct FootprintSession: ViewModifier {
             .onChange(of: phase) { _, _ in update() }
             .onChange(of: experiences.allExperiences) { _, items in recorder.useJourneyCatalog(items) }
             .onChange(of: account.identityGeneration) { _, _ in
-                guard ready else { return }
-                recorder.refresh(foreground: phase == .active)
+                showSetup = false
+                update()
+            }
+            .onChange(of: recorder.scopeNeedsSetup) { _, needed in
+                if needed { presentIfNeeded() }
             }
             .onChange(of: network.isConnected) { _, online in
                 if ready && online { recorder.networkRestored() }
             }
-            .sheet(isPresented: $showSetup, onDismiss: { recorder.deferSetup() }) {
-                FootprintJournalView()
+            .sheet(isPresented: $showSetup) {
+                FootprintRecordingWelcome(recorder: recorder)
             }
     }
 
@@ -539,7 +542,97 @@ struct FootprintSession: ViewModifier {
         guard ready else { return }
         recorder.useJourneyCatalog(experiences.allExperiences)
         recorder.refresh(foreground: phase == .active)
-        if phase == .active && recorder.scopeNeedsSetup && !ProcessInfo.processInfo.isMac { showSetup = true }
+        presentIfNeeded()
+    }
+
+    private func presentIfNeeded() {
+        guard ready, phase == .active, recorder.scopeNeedsSetup, !ProcessInfo.processInfo.isMac else { return }
+        showSetup = true
+    }
+}
+
+@MainActor
+private struct FootprintRecordingWelcome: View {
+    let recorder: FootprintRecorder
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                Image(systemName: "figure.walk.motion")
+                    .font(.largeTitle).foregroundStyle(FootprintStyle.accent)
+                Text(FootprintText.text("setupTitle")).font(.largeTitle.bold())
+                Text(FootprintText.text("setupDetail")).foregroundStyle(.secondary)
+                if recorder.isAccountReady && !Secrets.usesLocalOnlyRuntime {
+                    Toggle(isOn: Binding(get: { recorder.cloudEnabled }, set: { recorder.setCloud($0) })) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(FootprintText.text("cloud"))
+                            Text(FootprintText.text("cloudDetail")).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityIdentifier("footprints.setup.sync")
+                    FootprintCloudReadingToggle(recorder: recorder)
+                    Divider()
+                    FootprintReminderToggle(recorder: recorder)
+                }
+            }
+            .padding(24)
+        }
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 8) {
+                Button {
+                    recorder.enable(favorites: recorder.favoritesEnabled, cloud: recorder.cloudEnabled)
+                    dismiss()
+                } label: {
+                    Text(FootprintText.text("enable")).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent).controlSize(.large).tint(FootprintStyle.accent)
+                .accessibilityIdentifier("footprints.setup.enable")
+                Button(FootprintText.text("later")) { dismiss() }.frame(minHeight: 44)
+                    .accessibilityIdentifier("footprints.setup.later")
+            }
+            .padding(.horizontal, 24)
+            .background(.regularMaterial)
+        }
+        .presentationDragIndicator(.visible)
+        .onAppear { recorder.deferSetup() }
+    }
+}
+
+@MainActor
+struct FootprintReminderToggle: View {
+    let recorder: FootprintRecorder
+    @Environment(NotificationService.self) private var notifications
+    @State private var requesting = false
+    @State private var denied = false
+
+    var body: some View {
+        let reminders = ProactiveNudgeScheduler.shared
+        Toggle(isOn: Binding(get: { reminders.companionEventsEnabled }, set: { enabled in
+            denied = false
+            guard enabled else { reminders.setCompanionEventsEnabled(false); return }
+            let generation = EmailAccountService.shared.identityGeneration
+            requesting = true
+            Task {
+                defer { requesting = false }
+                await notifications.requestAuthorization()
+                guard generation == EmailAccountService.shared.identityGeneration,
+                      recorder.isAccountReady, recorder.cloudEnabled else { return }
+                denied = !notifications.isAuthorized
+                if notifications.isAuthorized { reminders.setCompanionEventsEnabled(true) }
+            }
+        })) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(NSLocalizedString("settings.companionEvents", comment: ""))
+                Text(NSLocalizedString("settings.companionEvents.detail", comment: ""))
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .disabled(requesting || (!reminders.companionEventsEnabled && (!recorder.isAccountReady || !recorder.cloudEnabled)))
+        .accessibilityIdentifier("settings.companionEvents")
+        if denied {
+            Link(FootprintText.text("settings"), destination: URL(string: UIApplication.openSettingsURLString)!)
+        }
     }
 }
 
@@ -1710,8 +1803,8 @@ private struct FootprintCloudReadingToggle: View {
     let recorder: FootprintRecorder
 
     var body: some View {
-        if ProcessInfo.processInfo.isMac && !recorder.cloudEnabled {
-            Toggle(FootprintText.text("cloudReadMac"), isOn: Binding(
+        if !recorder.cloudEnabled {
+            Toggle(FootprintText.text("cloudRead"), isOn: Binding(
                 get: { recorder.automaticallyReadsCloud },
                 set: { recorder.setCloudReading($0) }
             ))
@@ -1742,6 +1835,11 @@ private struct FootprintSyncDetail: View {
                                 .accessibilityAddTraits(.isHeader)
                             Text(t(detailKey(for: status)))
                                 .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                            if service.isSyncing && service.receivedThisSync > 0 {
+                                Text(String.localizedStringWithFormat(t("receivedThisSync"), service.receivedThisSync))
+                                    .font(.subheadline.monospacedDigit())
+                                    .accessibilityIdentifier("footprints.receivedThisSync")
+                            }
                         }
                         VStack(alignment: .leading, spacing: 13) {
                             detailRow(t("syncDevice"), value: t(ProcessInfo.processInfo.isMac ? "thisMac" : "thisiPhone"))
@@ -1958,6 +2056,7 @@ struct FootprintSettingsView: View {
                     }
                     .accessibilityIdentifier("footprints.cloudSync")
                     FootprintCloudReadingToggle(recorder: recorder)
+                    if !ProcessInfo.processInfo.isMac { FootprintReminderToggle(recorder: recorder) }
                     if recorder.cloudEnabled || recorder.automaticallyReadsCloud {
                         Button(t("syncNow")) {
                             recorder.syncNow(retryRejected: true)
