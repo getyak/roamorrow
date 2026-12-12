@@ -416,6 +416,14 @@ struct CompanionConversation: View {
             .padding(.bottom, 3)
     }
 
+    static var suggestions: [(text: String, symbol: String)] {
+        [
+            (companionText("companion.example.care", "在附近规划一条散步路线"), symbol: "figure.walk"),
+            (companionText("companion.example.coffee", "找一家能安静坐会儿的咖啡馆"), symbol: "cup.and.saucer"),
+            (companionText("companion.example.plan", "帮我理一理明天的行程"), symbol: "calendar")
+        ]
+    }
+
     private var introduction: some View {
         VStack(alignment: .leading, spacing: 22) {
             VStack(alignment: .leading, spacing: 8) {
@@ -429,11 +437,10 @@ struct CompanionConversation: View {
             }
             .padding(.horizontal, 4)
             VStack(alignment: .leading, spacing: 0) {
-                prompt(companionText("companion.example.care", "在附近规划一条散步路线"), symbol: "figure.walk")
-                Divider().padding(.leading, 42)
-                prompt(companionText("companion.example.coffee", "找一家能安静坐会儿的咖啡馆"), symbol: "cup.and.saucer")
-                Divider().padding(.leading, 42)
-                prompt(companionText("companion.example.plan", "帮我理一理明天的行程"), symbol: "calendar")
+                ForEach(Self.suggestions, id: \.symbol) { item in
+                    if item.symbol != Self.suggestions.first?.symbol { Divider().padding(.leading, 42) }
+                    prompt(item.text, symbol: item.symbol)
+                }
             }
             .padding(.horizontal, 16)
             .background(CompanionHomeStyle.composerSurface, in: .rect(cornerRadius: 22))
@@ -451,7 +458,7 @@ struct CompanionConversation: View {
     }
 
     private var promptHint: String {
-        companionText("companion.welcome.hint", "选一句填入草稿，编辑好再发送。")
+        companionText("companion.welcome.hint", "轻点一句，直接发送。")
     }
 
     private func prompt(_ value: String, symbol: String) -> some View {
@@ -466,7 +473,7 @@ struct CompanionConversation: View {
                 Text(value).font(.body).multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "arrow.down.left")
+                Image(systemName: "paperplane")
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(CompanionHomeStyle.secondaryInk)
                     .accessibilityHidden(true)
@@ -475,7 +482,7 @@ struct CompanionConversation: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(!isActive)
+        .disabled(!isActive || store.isWorking)
         .accessibilityHint(promptHint)
         .accessibilityIdentifier("companion.prompt.\(symbol)")
     }

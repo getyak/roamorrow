@@ -461,10 +461,7 @@ struct CompanionHomeView: View {
                     CompanionConversation(store: store, desktop: desktop, isActive: surface == .now && sheet == nil && scenePhase != .background, onSources: { sheet = .sources($0) },
                         onPlace: { showMessageOnMap($0, $1, inline: showsInlineMap) },
                         onCommitments: { sheet = .journey }, onMedia: openMedia,
-                        onPrompt: { prompt in
-                            store.composerDraft += (store.composerDraft.isEmpty ? "" : "\n\n") + prompt
-                            focusComposer = true
-                        },
+                        onPrompt: sendSuggestion,
                         onQuote: { quote in
                             store.setDraftQuote(quote)
                             focusComposer = true
@@ -636,6 +633,11 @@ struct CompanionHomeView: View {
         }
     }
 
+    private func sendSuggestion(_ prompt: String) {
+        guard surface == .now, sheet == nil, scenePhase == .active, !store.isWorking else { return }
+        Task { await store.sendSuggestion(prompt) }
+    }
+
     private var headerActions: some View {
         Menu {
             Button(companionText("companion.identity.edit", "我的旅伴"), systemImage: "pencil") { openIdentity() }
@@ -644,6 +646,14 @@ struct CompanionHomeView: View {
                     dismissKeyboard(reason: "menu-hide")
                 }
                 .accessibilityIdentifier("companion.keyboard.menuDismiss")
+            }
+            if surface == .now && !store.entries.isEmpty {
+                Menu(companionText("companion.prompt.menu", "发送推荐问题"), systemImage: "paperplane") {
+                    ForEach(CompanionConversation.suggestions, id: \.symbol) { item in
+                        Button(item.text, systemImage: item.symbol) { sendSuggestion(item.text) }
+                    }
+                }
+                .disabled(store.isWorking)
             }
             Button(companionText("companion.people.open", "选择这次的同行人"), systemImage: "person.2") { sheet = .people }
             if let active = routeSession.active {

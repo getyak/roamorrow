@@ -626,6 +626,11 @@ final class CompanionHomeStore: AgentExecutionJournal {
 
     func send() async { await submit(text: composerDraft, attachments: draftAttachments, quote: draftQuote, consumesDraft: true) }
 
+    func sendSuggestion(_ text: String) async {
+        guard !isWorking else { return }
+        await submit(text: text, attachments: [], quote: nil, consumesDraft: false, isSuggestion: true)
+    }
+
     func send(text: String) async {
         await submit(text: text, attachments: [], quote: nil, consumesDraft: text == composerDraft)
     }
@@ -766,7 +771,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     private func submit(text: String, attachments: [CompanionMediaAttachment], quote: CompanionQuotedMessage?,
-                        consumesDraft: Bool, retryingLocationFor original: CompanionHomeEntry? = nil) async {
+                        consumesDraft: Bool, isSuggestion: Bool = false, retryingLocationFor original: CompanionHomeEntry? = nil) async {
         guard isTranscriptAccountCurrent else { return }
         // Cards and briefs render in the language of the message being answered.
         LanguageService.shared.noteUserMessage(text)
@@ -782,17 +787,19 @@ final class CompanionHomeStore: AgentExecutionJournal {
         #else
         let loop: String? = nil
         #endif
-        if original == nil, attachments.isEmpty, quote == nil, acceptsNearbyFollowUp(text), let turnID = nearbyFollowUpTurnID {
+        // A suggestion sends only its own words. Keep any staged location and references with the draft.
+        let useNextTurnContext = original == nil && !isSuggestion
+        if useNextTurnContext, attachments.isEmpty, quote == nil, acceptsNearbyFollowUp(text), let turnID = nearbyFollowUpTurnID {
             await applyNearbyFollowUp(text, to: turnID, consumesDraft: consumesDraft)
             return
         }
         guard !isWorking, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty else { return }
         guard attachments.allSatisfy(\.isValid) else { return }
         let entry = CompanionHomeEntry(
-            role: .user, text: text, agentLoop: loop, researchReference: original == nil ? nextTurnResearchReference : nil,
-            usesCurrentLocation: original == nil ? (nextTurnUsesCurrentLocation ? true : nil) : original?.usesCurrentLocation,
-            placeScope: original == nil ? nextTurnPlace : original?.placeScope,
-            searchArea: original == nil ? nextTurnArea : original?.searchArea,
+            role: .user, text: text, agentLoop: loop, researchReference: useNextTurnContext ? nextTurnResearchReference : nil,
+            usesCurrentLocation: useNextTurnContext ? (nextTurnUsesCurrentLocation ? true : nil) : original?.usesCurrentLocation,
+            placeScope: useNextTurnContext ? nextTurnPlace : original?.placeScope,
+            searchArea: useNextTurnContext ? nextTurnArea : original?.searchArea,
             attachments: attachments.isEmpty ? nil : attachments, quotedMessage: quote,
             memoryEpoch: memory.context(for: agentSession).epoch
         )
@@ -805,7 +812,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
             composerDraft = ""; draftAttachments = []; draftQuote = nil
             draftRevision &+= 1
         }
-        if original == nil {
+        if useNextTurnContext {
             nextTurnResearchReference = nil
             nextTurnPlace = nil
             nextTurnArea = nil

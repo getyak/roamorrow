@@ -96,8 +96,21 @@ final class CompanionRunClient {
 
     private func call<T: Decodable>(_ path: String, method: String = "GET", body: Data? = nil,
                                    maxResponseBytes: Int = 512 * 1_024) async throws -> T {
-        let data = try await request("v1/harness/" + path, method: method, body: body,
-                                     maxResponseBytes: maxResponseBytes)
+        let endpoint = "v1/harness/" + path
+        let owner = account.identityGeneration
+        let data: Data
+        do {
+            data = try await request(endpoint, method: method, body: body, maxResponseBytes: maxResponseBytes)
+        } catch Failure.network {
+            // Retry only a status read or an idempotent create with the exact same run ID.
+            // Never replay a device tool receipt or switch accounts during the delay.
+            guard (method == "GET" && path.hasPrefix("companion-runs/")) ||
+                    (method == "POST" && path == "companion-runs") else { throw Failure.network }
+            try await Task.sleep(for: .milliseconds(650))
+            try Task.checkCancellation()
+            guard account.identityGeneration == owner else { throw Failure.signInRequired }
+            data = try await request(endpoint, method: method, body: body, maxResponseBytes: maxResponseBytes)
+        }
         do { return try JSONDecoder().decode(T.self, from: data) }
         catch { throw Failure.rejected }
     }
@@ -139,6 +152,7 @@ final class CompanionRunClient {
         case 401: throw Failure.signInRequired
         case 403: throw Failure.permissionRequired
         case 404: throw Failure.rejected
+        case 502, 504: throw Failure.network
         case 429, 503: throw Failure.unavailable
         default: throw Failure.rejected
         }

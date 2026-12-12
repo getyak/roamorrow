@@ -35,6 +35,10 @@ struct CompanionDesktopEditor: UIViewRepresentable {
         view.font = .preferredFont(forTextStyle: .body)
         view.adjustsFontForContentSizeCategory = true
         view.textContainerInset = UIEdgeInsets(top: 11, left: 15, bottom: 7, right: 15)
+        #if !targetEnvironment(macCatalyst)
+        view.returnKeyType = .send
+        view.textContainerInset = UIEdgeInsets(top: 9, left: 0, bottom: 9, right: 0)
+        #endif
         view.textContainer.lineFragmentPadding = 0
         view.isScrollEnabled = true
         view.alwaysBounceVertical = false
@@ -191,7 +195,7 @@ struct CompanionDesktopEditor: UIViewRepresentable {
         private func performReturnAction(_ action: CompanionDesktopReturnAction) {
             switch action {
             case .send: onSend?(self)
-            case .newline: insertText("\n")
+            case .newline: super.insertText("\n")
             case .system: break
             }
         }
@@ -205,6 +209,10 @@ struct CompanionDesktopEditor: UIViewRepresentable {
         // Reconcile before UIKit applies the next native edit.
         override func insertText(_ text: String) {
             onWillEdit?(self)
+            if text == "\n", returnKeyType == .send, canHandleReturn, !isPasting {
+                onSend?(self)
+                return
+            }
             super.insertText(text)
         }
 
@@ -213,8 +221,12 @@ struct CompanionDesktopEditor: UIViewRepresentable {
             super.deleteBackward()
         }
 
+        private var isPasting = false
+
         override func paste(_ sender: Any?) {
             onWillEdit?(self)
+            isPasting = true
+            defer { isPasting = false }
             super.paste(sender)
         }
 

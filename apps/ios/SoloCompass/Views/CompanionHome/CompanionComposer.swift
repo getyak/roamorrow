@@ -27,17 +27,8 @@ struct CompanionComposer: View {
     @State private var transcribingID: UUID?
     @State private var transcriptionToken = UUID()
     @State private var notice: String?
-    @FocusState private var mobileFocused: Bool
-    @State private var desktopFocused = false
+    @State private var isFocused = false
     @State private var isComposing = false
-
-    private var isFocused: Bool {
-        get { desktop ? desktopFocused : mobileFocused }
-        nonmutating set {
-            if desktop { desktopFocused = newValue }
-            else { mobileFocused = newValue }
-        }
-    }
 
     private var hasContent: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !(store?.draftAttachments.isEmpty ?? true)
@@ -292,7 +283,7 @@ struct CompanionComposer: View {
     private var desktopInput: some View {
         let placeholder = companionText("companion.im.placeholder", "写消息…")
         return VStack(spacing: 2) {
-            CompanionDesktopEditor(text: $text, isFocused: $desktopFocused, isComposing: $isComposing,
+            CompanionDesktopEditor(text: $text, isFocused: $isFocused, isComposing: $isComposing,
                 isActive: isActive, maximumLines: typeSize.isAccessibilitySize ? 3 : 6,
                 label: placeholder, keyboardHint: keyboardHint, onSend: sendText)
                 .overlay(alignment: .topLeading) {
@@ -315,7 +306,7 @@ struct CompanionComposer: View {
                 }
                 #endif
                 Spacer(minLength: 8)
-                if desktopFocused && !isWorking && !typeSize.isAccessibilitySize {
+                if isFocused && !isWorking && !typeSize.isAccessibilitySize {
                     ViewThatFits(in: .horizontal) {
                         Text(keyboardHint).font(.caption2).foregroundStyle(CompanionHomeStyle.secondaryInk)
                             .fixedSize().padding(.trailing, 6)
@@ -449,14 +440,10 @@ struct CompanionComposer: View {
     private var messageField: some View {
         let placeholder = companionText("companion.im.placeholder", "写消息…")
         return ZStack(alignment: .leading) {
-            TextField("", text: $text, axis: .vertical)
-                .font(.body)
-                .lineLimit(1...(typeSize.isAccessibilitySize ? 1 : 5))
+            CompanionDesktopEditor(text: $text, isFocused: $isFocused, isComposing: $isComposing,
+                isActive: isActive, maximumLines: typeSize.isAccessibilitySize ? 1 : 5,
+                label: placeholder, keyboardHint: companionText("companion.send", "发送"), onSend: sendText)
                 .fixedSize(horizontal: false, vertical: true)
-                .focused($mobileFocused)
-                .submitLabel(.return)
-                .accessibilityLabel(placeholder)
-                .accessibilityIdentifier("companion.composer")
             if !isFocused && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text(placeholder)
                     .font(.body)
@@ -466,7 +453,6 @@ struct CompanionComposer: View {
                     .accessibilityHidden(true)
             }
         }
-        .padding(.vertical, 9)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
         .simultaneousGesture(TapGesture().onEnded {

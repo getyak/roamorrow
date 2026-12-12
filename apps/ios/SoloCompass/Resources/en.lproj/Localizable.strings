@@ -2824,7 +2824,8 @@
 "companion.example.care" = "Plan a walk nearby";
 "companion.example.coffee" = "Find a quiet café to sit for a while";
 "companion.example.plan" = "Help me plan tomorrow";
-"companion.welcome.hint" = "Choose a suggestion to edit before sending.";
+"companion.prompt.menu" = "Send a suggestion";
+"companion.welcome.hint" = "Tap a suggestion to send it.";
 "companion.you" = "You";
 "companion.place.open" = "See this place";
 "companion.sources.open" = "References";

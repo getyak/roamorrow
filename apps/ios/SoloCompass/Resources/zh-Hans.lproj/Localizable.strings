@@ -2835,7 +2835,8 @@
 "companion.example.care" = "在附近规划一条散步路线";
 "companion.example.coffee" = "找一家能安静坐会儿的咖啡馆";
 "companion.example.plan" = "帮我理一理明天的行程";
-"companion.welcome.hint" = "选一句填入草稿，编辑好再发送。";
+"companion.prompt.menu" = "发送推荐问题";
+"companion.welcome.hint" = "轻点一句，直接发送。";
 "companion.you" = "你";
 "companion.place.open" = "看看这个地方";
 "companion.sources.open" = "参考资料";
