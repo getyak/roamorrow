@@ -18,9 +18,7 @@ struct FootprintMapState {
     var drawingBounds = MKMapRect.world
     var drawing = ProjectedFootprintDrawing.empty
     var routePreview: FootprintRoutePreviewData?
-    var previewReset = 0
-    var previewInteracted = false
-    var showsPreview = false
+    var presentedRoutePreview: FootprintRoutePreviewData?
     var centeredOnRequest = false
     var fitFrame: FootprintMapDay.CameraFrame?
     var recentFrame: FootprintMapDay.CameraFrame?
@@ -57,8 +55,7 @@ struct FootprintMapState {
         day = FootprintMapDay()
         drawing = .empty
         routePreview = nil
-        showsPreview = false
-        previewInteracted = false
+        presentedRoutePreview = nil
         centeredOnRequest = false
         fitFrame = nil
         recentFrame = nil

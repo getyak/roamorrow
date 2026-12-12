@@ -350,14 +350,12 @@ final class MapKitCoordinateSpaceTests: XCTestCase {
         XCTAssertEqual(zoomed.applying(magnification: 0.0001).zoom, FootprintPreviewViewport.minimumZoom)
     }
 
-    func testRoutePreviewFitsBetweenChromeAndKeepsScaleWhilePanning() {
+    func testRoutePreviewCentersInItsCanvasAndKeepsScaleWhilePanning() {
         let point = CLLocationCoordinate2D(latitude: 32.14, longitude: 114.09)
         let projected = MKMapPoint(point)
         let data = FootprintRoutePreviewData(trails: [], bounds: .init(
             x: projected.x - 2_000, y: projected.y - 2_000, width: 4_000, height: 4_000))
-        let plot = FootprintRoutePreview.plotRect(in: CGSize(width: 320, height: 600), top: 110, bottom: 160)
-        XCTAssertEqual(plot.minY, 110)
-        XCTAssertEqual(plot.maxY, 440)
+        let plot = CGRect(x: 0, y: 0, width: 320, height: 600)
         let center = data.position(for: point, in: plot, viewport: .init())
         XCTAssertEqual(center.x, plot.midX, accuracy: 0.0001)
         XCTAssertEqual(center.y, plot.midY, accuracy: 0.0001)

@@ -600,14 +600,14 @@ final class FootprintMapCameraUITests: XCTestCase {
             return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: routesVisible, object: nil)], timeout: timeout)
         }
         XCTAssertEqual(waitForVisibleRoutes(2, on: basemap, timeout: 55), .completed)
-        XCTAssertFalse(item("footprints.preview.toggle").exists)
+        XCTAssertFalse(item("footprints.preview.open").exists)
         XCTAssertFalse(item("footprints.routePreview").exists)
 
         let recent = item("companion.map.footprints.recent")
         XCTAssertTrue(recent.waitForExistence(timeout: 5))
         recent.tap()
         XCTAssertEqual(waitForVisibleRoutes(1, on: basemap, timeout: 12), .completed)
-        XCTAssertFalse(item("footprints.preview.toggle").exists)
+        XCTAssertFalse(item("footprints.preview.open").exists)
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "mainland-footprint-overview-recent-route-on-standard-basemap"
         attachment.lifetime = .keepAlways
@@ -625,7 +625,7 @@ final class FootprintMapCameraUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["足迹"].waitForExistence(timeout: 8))
         let dailyMap = item("footprints.journal.basemap")
         XCTAssertEqual(waitForVisibleRoutes(1, on: dailyMap, timeout: 20), .completed)
-        XCTAssertFalse(item("footprints.journal.preview.toggle").exists)
+        XCTAssertFalse(item("footprints.journal.preview.open").exists)
         XCTAssertFalse(item("footprints.journal.routePreview").exists)
         let dayAttachment = XCTAttachment(screenshot: app.screenshot())
         dayAttachment.name = "mainland-footprint-single-day-route-on-standard-basemap"
@@ -707,8 +707,10 @@ final class FootprintMapCameraUITests: XCTestCase {
         let journal = item("companion.map.footprints.journal")
         let all = item("companion.map.footprints.fullDay")
         let basemap = item("companion.map.footprintLayer")
-        let switchLayer = item("footprints.preview.toggle")
-        XCTAssertTrue(switchLayer.waitForExistence(timeout: 12))
+        let openSketch = app.buttons["footprints.preview.open"]
+        let closeSketch = app.buttons["footprints.preview.close"]
+        XCTAssertTrue(openSketch.waitForExistence(timeout: 12))
+        XCTAssertEqual(openSketch.label, "查看示意图")
         XCTAssertTrue(basemap.isHittable)
         XCTAssertFalse(preview.exists)
         XCTAssertTrue(all.isHittable)
@@ -723,18 +725,18 @@ final class FootprintMapCameraUITests: XCTestCase {
         mapScreenshot.name = "multi-day-footprints-basemap"
         mapScreenshot.lifetime = .keepAlways
         add(mapScreenshot)
-        switchLayer.tap()
+        openSketch.tap()
         XCTAssertTrue(preview.waitForExistence(timeout: 10))
-        XCTAssertTrue(journal.isHittable)
-        XCTAssertEqual(journal.label, "足迹日志")
-        XCTAssertLessThanOrEqual(journal.frame.height, 48)
-        XCTAssertLessThan(journal.frame.width, 160)
+        let sketchHeader = app.navigationBars["路线示意图"]
+        XCTAssertTrue(sketchHeader.exists)
+        XCTAssertGreaterThan(sketchHeader.frame.minY, app.frame.height * 0.25,
+                             "The sketch should start in a sheet with the map still visible above it")
+        XCTAssertTrue(closeSketch.isHittable)
 
-        let fitHidden = NSPredicate { _, _ in !all.exists }
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: fitHidden, object: nil)], timeout: 5), .completed)
+        let fitSketch = app.buttons["footprints.preview.fit"]
+        XCTAssertTrue(fitSketch.isHittable)
         let center = preview.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.48))
         center.press(forDuration: 0.10, thenDragTo: center.withOffset(CGVector(dx: 70, dy: -35)))
-        XCTAssertTrue(all.waitForExistence(timeout: 5), "Dragging should move the preview and make refitting available")
 
         let zoomBefore = try XCTUnwrap(preview.value as? String)
         preview.pinch(withScale: 1.9, velocity: 1)
@@ -743,19 +745,19 @@ final class FootprintMapCameraUITests: XCTestCase {
             return value != zoomBefore
         }
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: zoomed, object: nil)], timeout: 5), .completed)
-        all.tap()
+        fitSketch.tap()
         let restored = NSPredicate { _, _ in preview.value as? String == zoomBefore }
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: restored, object: nil)], timeout: 5), .completed)
 
         let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = "compact-footprint-journal-and-interactive-preview"
+        screenshot.name = "footprint-route-sketch-sheet"
         screenshot.lifetime = .keepAlways
         add(screenshot)
 
-        XCTAssertTrue(switchLayer.isHittable)
-        switchLayer.tap()
-        XCTAssertTrue(basemap.waitForExistence(timeout: 5))
-        XCTAssertFalse(preview.exists)
+        closeSketch.tap()
+        XCTAssertTrue(preview.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(basemap.isHittable)
+        XCTAssertTrue(journal.isHittable)
 
         journal.tap()
         let historyBar = app.navigationBars["足迹日志"]
@@ -768,19 +770,20 @@ final class FootprintMapCameraUITests: XCTestCase {
         let dailyMap = item("footprints.journal.basemap")
         XCTAssertTrue(dailyMap.waitForExistence(timeout: 8))
         let dailyPreview = item("footprints.journal.routePreview")
-        let dailySwitch = app.buttons["footprints.journal.preview.toggle"]
+        let dailyOpenSketch = app.buttons["footprints.journal.preview.open"]
         XCTAssertFalse(dailyPreview.exists)
-        XCTAssertTrue(dailySwitch.waitForExistence(timeout: 8))
-        XCTAssertTrue(dailySwitch.isHittable)
+        XCTAssertTrue(dailyOpenSketch.waitForExistence(timeout: 8))
+        XCTAssertTrue(dailyOpenSketch.isHittable)
         let dailyScreenshot = XCTAttachment(screenshot: app.screenshot())
         dailyScreenshot.name = "daily-footprints-basemap"
         dailyScreenshot.lifetime = .keepAlways
         add(dailyScreenshot)
-        dailySwitch.tap()
+        dailyOpenSketch.tap()
         XCTAssertTrue(dailyPreview.waitForExistence(timeout: 5))
-        dailySwitch.tap()
-        XCTAssertTrue(dailyMap.waitForExistence(timeout: 5))
-        XCTAssertFalse(dailyPreview.exists)
+        XCTAssertTrue(closeSketch.isHittable)
+        closeSketch.tap()
+        XCTAssertTrue(dailyPreview.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(dailyMap.isHittable)
         dailyBar.buttons.firstMatch.tap()
         XCTAssertTrue(historyBar.waitForExistence(timeout: 5))
     }

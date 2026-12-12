@@ -17,13 +17,10 @@ struct FootprintPreviewViewport: Equatable {
     }
 }
 
-struct FootprintRoutePreviewData: Sendable {
+struct FootprintRoutePreviewData: Identifiable, Sendable {
+    let id = UUID()
     let trails: [FootprintMapDay.Drawing.Trail]
     let bounds: MKMapRect
-
-    var frameID: CGRect {
-        CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height)
-    }
 
     private func scale(in plot: CGRect, viewport: FootprintPreviewViewport) -> Double {
         min(max(1, plot.width - 32) / bounds.width, max(1, plot.height - 32) / bounds.height) * viewport.zoom
@@ -69,15 +66,11 @@ struct FootprintRoutePreviewData: Sendable {
     }
 }
 
-/// Draws saved samples without a basemap. The map workspace owns framing and
-/// the preview owns just the temporary pan and zoom within that frame.
-struct FootprintRoutePreview: View {
+/// Draws the saved samples in the sheet's independent viewport.
+private struct FootprintRoutePreview: View {
     let data: FootprintRoutePreviewData
-    var topInset: CGFloat = 0
-    var bottomInset: CGFloat = 0
-    var resetToken = 0
-    var onInteraction: (() -> Void)?
-    var accessibilityID = "footprints.routePreview"
+    let resetToken: Int
+    let accessibilityID: String
 
     private typealias PreviewGesture = SimultaneousGesture<DragGesture, MagnifyGesture>
     @State private var viewport = FootprintPreviewViewport()
@@ -86,9 +79,9 @@ struct FootprintRoutePreview: View {
     var body: some View {
         GeometryReader { geometry in
             let size = geometry.size
-            let plot = Self.plotRect(in: size, top: topInset, bottom: bottomInset)
+            let plot = CGRect(origin: .zero, size: size)
             let activeViewport = gestureValue.map { adjusted($0, in: plot, size: size) } ?? viewport
-            let canvas = Canvas { context, _ in
+            Canvas { context, _ in
                 var context = context
                 context.clip(to: Path(plot))
                 for trail in data.trails {
@@ -102,21 +95,13 @@ struct FootprintRoutePreview: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(FootprintText.text("routePreview"))
             .accessibilityIdentifier(accessibilityID)
-
-            if onInteraction != nil {
-                canvas
-                    .gesture(panAndZoom(in: plot, size: size))
-                    .accessibilityHint(FootprintText.text("routePreviewGestures"))
-                    .accessibilityValue(Double(viewport.zoom).formatted(.percent.precision(.fractionLength(0))))
-                    .accessibilityAdjustableAction(adjustZoom)
-            } else {
-                canvas
-            }
+            .gesture(panAndZoom(in: plot, size: size))
+            .accessibilityHint(FootprintText.text("routePreviewGestures"))
+            .accessibilityValue(Double(viewport.zoom).formatted(.percent.precision(.fractionLength(0))))
+            .accessibilityAdjustableAction(adjustZoom)
         }
         .clipped()
-        .onChange(of: data.frameID) { _, _ in viewport = FootprintPreviewViewport() }
         .onChange(of: resetToken) { _, _ in viewport = FootprintPreviewViewport() }
-        .onChange(of: gestureValue != nil) { _, active in if active { onInteraction?() } }
     }
 
     private func adjustZoom(_ direction: AccessibilityAdjustmentDirection) {
@@ -125,13 +110,6 @@ struct FootprintRoutePreview: View {
         case .decrement: viewport = viewport.applying(magnification: 1 / 1.5)
         @unknown default: return
         }
-        onInteraction?()
-    }
-
-    static func plotRect(in size: CGSize, top: CGFloat, bottom: CGFloat) -> CGRect {
-        let top = min(max(0, top), size.height / 3)
-        let bottom = min(max(0, bottom), size.height / 3)
-        return CGRect(x: 0, y: top, width: size.width, height: size.height - top - bottom)
     }
 
     private func panAndZoom(in plot: CGRect, size: CGSize) -> some Gesture {
@@ -148,35 +126,74 @@ struct FootprintRoutePreview: View {
     }
 }
 
-struct FootprintRoutePreviewControl: View {
-    @Binding var showPreview: Bool
-    var accessibilityID = "footprints.preview.toggle"
+struct FootprintRoutePreviewSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var resetToken = 0
+    @State private var detent: PresentationDetent = .medium
+    let data: FootprintRoutePreviewData
+    var accessibilityID = "footprints.routePreview"
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { controls }
-            VStack(alignment: .leading, spacing: 0) { controls }
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(FootprintText.text("routePreviewDetail"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                FootprintRoutePreview(data: data, resetToken: resetToken, accessibilityID: accessibilityID)
+                    .clipShape(.rect(cornerRadius: 16))
+            }
+            .padding(16)
+            .navigationTitle(FootprintText.text("routePreview"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("common.close") { dismiss() }
+                        .accessibilityIdentifier("footprints.preview.close")
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button(FootprintText.text("filterFit"), systemImage: "arrow.up.left.and.arrow.down.right") {
+                        resetToken &+= 1
+                    }
+                    .labelStyle(.iconOnly)
+                    .accessibilityIdentifier("footprints.preview.fit")
+                }
+            }
         }
-        .font(.caption)
-        .padding(.horizontal, 10)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .presentationDetents([.medium, .large], selection: $detent)
+        .presentationDragIndicator(.visible)
+    }
+}
+
+struct FootprintRoutePreviewButton: View {
+    var accessibilityID = "footprints.preview.open"
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { label }
+                VStack(alignment: .leading, spacing: 2) { label }
+            }
+                .font(.caption)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .frame(minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(FootprintText.text("showRoutePreview"))
+        .accessibilityHint(FootprintText.text("routesUnaligned"))
+        .accessibilityIdentifier(accessibilityID)
     }
 
-    @ViewBuilder private var controls: some View {
-        Label(FootprintText.text(showPreview ? "routePreview" : "routesUnaligned"),
-              systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+    @ViewBuilder private var label: some View {
+        Text(FootprintText.text("routesUnaligned"))
             .foregroundStyle(.secondary)
-        Button {
-            showPreview.toggle()
-        } label: {
-            Text(FootprintText.text(showPreview ? "showBasemap" : "showRoutePreview"))
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .fontWeight(.semibold)
-        .buttonStyle(.plain)
-        .foregroundStyle(FootprintStyle.accent)
-        .accessibilityIdentifier(accessibilityID)
+        Text(FootprintText.text("showRoutePreview"))
+            .fontWeight(.semibold)
+            .foregroundStyle(FootprintStyle.accent)
     }
 }
 
