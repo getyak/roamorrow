@@ -550,6 +550,52 @@ final class CompanionChatPerformanceTests: XCTestCase {
         XCTAssertNil(state.request.target)
     }
 
+    func testKeyboardTailLossAfterFinalResizeIsRepairedOnlyOnce() {
+        let state = CompanionScrollState(reading: .init())
+        state.consume(revision: 0)
+        let keyboardSize = CGSize(width: 390, height: 333)
+        state.updateNativeViewport(CGSize(width: 390, height: 607))
+        state.updateNativeViewport(keyboardSize)
+        XCTAssertNil(state.keyboardLayoutCompleted(showing: true, nativeSizing: true, reading: .init()))
+        XCTAssertNil(state.request.target, "Do not move a tail that is still visible")
+        state.setNearLatest(false)
+        state.updateNativeViewport(keyboardSize)
+        XCTAssertEqual(state.request.target, "stream-bottom")
+        XCTAssertEqual(state.request.kind, .following)
+        state.consume(revision: state.request.revision)
+        state.setNearLatest(true)
+        state.setNearLatest(false)
+        state.updateNativeViewport(keyboardSize)
+        XCTAssertNil(state.request.target, "Readback must not create a scroll loop")
+    }
+
+    func testKeyboardTailRepairYieldsToReadingAndPendingSend() {
+        let keyboardSize = CGSize(width: 390, height: 333)
+        let state = CompanionScrollState(reading: .init())
+        state.consume(revision: 0)
+        state.updateNativeViewport(keyboardSize)
+        XCTAssertNil(state.keyboardLayoutCompleted(showing: true, nativeSizing: true, reading: .init()))
+        state.enqueue(kind: .explicit)
+        let send = state.request
+        state.setNearLatest(false)
+        state.updateNativeViewport(keyboardSize)
+        XCTAssertEqual(state.request, send)
+        state.consume(revision: send.revision)
+        state.setNearLatest(true)
+        XCTAssertNil(state.keyboardLayoutCompleted(showing: true, nativeSizing: true, reading: .init()))
+        state.setInteraction(true)
+        state.setNearLatest(false)
+        state.setInteraction(false)
+        state.updateNativeViewport(keyboardSize)
+        XCTAssertNil(state.request.target)
+        XCTAssertFalse(state.intent.followsLatest)
+        let history = CompanionConversationReadingState(anchorID: "message:history", followsLatest: false)
+        state.restore(reading: history)
+        XCTAssertEqual(state.keyboardLayoutCompleted(showing: true, nativeSizing: true, reading: history), history.anchorID)
+        state.updateNativeViewport(keyboardSize)
+        XCTAssertEqual(state.request.target, history.anchorID)
+    }
+
     func testKeyboardCompletionRecoversOnlyUnconfirmedLatest() {
         var latest = CompanionScrollIntent(reading: .init())
         XCTAssertNil(latest.keyboardRestorationTarget(reading: .init(), nativeSizing: true))

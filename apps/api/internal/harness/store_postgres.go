@@ -57,15 +57,10 @@ func (s *PostgresStore) RequestAccountDeletion(ctx context.Context, owner Identi
 		}
 	}
 	// Serialize archived chat removal against new submissions for this owner.
-	if _, err = tx.ExecContext(ctx, `INSERT INTO harness.user_generations (user_id, generation)
-		VALUES ($1, 0) ON CONFLICT (user_id) DO NOTHING`, owner.ID); err != nil {
+	if _, err = lockOwnerGeneration(ctx, tx, owner.ID); err != nil {
 		return time.Time{}, err
 	}
-	var generation int64
-	if err = tx.QueryRowContext(ctx, `SELECT generation FROM harness.user_generations WHERE user_id=$1 FOR UPDATE`,
-		owner.ID).Scan(&generation); err != nil {
-		return time.Time{}, err
-	}
+
 	if hasFootprintIdentity {
 		if err = lockAgentMemory(ctx, tx, owner.ID); err != nil {
 			return time.Time{}, err
@@ -99,6 +94,14 @@ func (s *PostgresStore) RequestAccountDeletion(ctx context.Context, owner Identi
 	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM harness.agent_chat_runs WHERE owner_id=$1`, owner.ID); err != nil {
 		return time.Time{}, err
+	}
+	// The companion tables hold the traveler's own words, places and routes.
+	// They declare no foreign key, so nothing cascades: the deletion has to
+	// remove every companion row of this owner explicitly.
+	for _, table := range companionOwnerTables {
+		if _, err = tx.ExecContext(ctx, `DELETE FROM harness.`+table+` WHERE owner_id=$1`, owner.ID); err != nil {
+			return time.Time{}, err
+		}
 	}
 	if err = travel.DeleteCalendarCoordination(ctx, tx, owner.ID); err != nil {
 		return time.Time{}, err
@@ -206,16 +209,9 @@ func (s *PostgresStore) withOwnerLock(ctx context.Context, userID string, fn fun
 			_ = tx.Rollback()
 		}
 	}()
-	if _, err = tx.ExecContext(ctx,
-		`INSERT INTO harness.user_generations (user_id, generation) VALUES ($1, 0) ON CONFLICT (user_id) DO NOTHING`,
-		userID); err != nil {
-		return fmt.Errorf("harness: init owner: %w", err)
-	}
-	var epoch int64
-	if err = tx.QueryRowContext(ctx,
-		`SELECT generation FROM harness.user_generations WHERE user_id = $1 FOR UPDATE`,
-		userID).Scan(&epoch); err != nil {
-		return fmt.Errorf("harness: lock owner: %w", err)
+	epoch, err := lockOwnerGeneration(ctx, tx, userID)
+	if err != nil {
+		return err
 	}
 	if err = fn(tx, epoch); err != nil {
 		return err
@@ -230,6 +226,21 @@ func (s *PostgresStore) withOwnerLock(ctx context.Context, userID string, fn fun
 // Under the owner row lock the current epoch must equal the connection's
 // token generation and the UPDATE targets only that connection row (no
 // insert, no epoch change). Stale work yields ErrStaleConnection.
+func lockOwnerGeneration(ctx context.Context, tx *sql.Tx, userID string) (epoch int64, err error) {
+	if _, err = tx.ExecContext(ctx,
+		`INSERT INTO harness.user_generations (user_id, generation) VALUES ($1, 0) ON CONFLICT (user_id) DO NOTHING`,
+		userID); err != nil {
+		return 0, fmt.Errorf("harness: init owner: %w", err)
+	}
+
+	if err = tx.QueryRowContext(ctx,
+		`SELECT generation FROM harness.user_generations WHERE user_id = $1 FOR UPDATE`,
+		userID).Scan(&epoch); err != nil {
+		return 0, fmt.Errorf("harness: lock owner: %w", err)
+	}
+	return epoch, nil
+}
+
 func (s *PostgresStore) CommitTokens(ctx context.Context, userID string, generation int64, t StoredTokens) error {
 	if t.Scopes == nil {
 		t.Scopes = []string{}

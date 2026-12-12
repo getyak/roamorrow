@@ -27,6 +27,7 @@ struct CompanionHomeEntry: Identifiable, Codable, Equatable, Sendable {
     var sourceTitles: [String] = []
     /// Saved visit details are displayed only in the live device transcript.
     var containsPrivateFootprints: Bool? = nil
+    var footprintReplay: CompanionFootprintDay.Query? = nil
     var researchReference: TravelResearchReference? = nil
     var placeID: String?
     /// Frozen candidate identities returned for this reply, separate from map browsing.
@@ -52,6 +53,7 @@ struct CompanionHomeEntry: Identifiable, Codable, Equatable, Sendable {
     var redactingPrivateFootprints: Self {
         guard containsPrivateFootprints == true else { return self }
         var entry = self
+        entry.footprintReplay = nil
         entry.text = NSLocalizedString("companion.footprints.localReply",
             value: "Open Footprints to review the saved stops on this device.",
             comment: "Placeholder for a private reply in saved or exported chat history")

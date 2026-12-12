@@ -142,6 +142,7 @@ final class CompanionScrollState {
     private(set) var pinsLatestDuringLayout: Bool
     private(set) var viewport = CGRect.zero
     @ObservationIgnored private var nativeViewportSize = CGSize.zero
+    @ObservationIgnored private var awaitingKeyboardTail = false
 
     init(reading: CompanionConversationReadingState) {
         let intent = CompanionScrollIntent(reading: reading)
@@ -152,6 +153,7 @@ final class CompanionScrollState {
     }
 
     func restore(reading: CompanionConversationReadingState) {
+        awaitingKeyboardTail = false
         intent = CompanionScrollIntent(reading: reading)
         if let target = reading.anchorID { request.enqueue(target: target, kind: .restoration) }
         publishPresentation()
@@ -160,7 +162,10 @@ final class CompanionScrollState {
     func setInteraction(_ active: Bool) {
         guard intent.isInteracting != active else { return }
         intent.interactionChanged(active: active)
-        if active { request.cancelForInteraction() }
+        if active {
+            awaitingKeyboardTail = false
+            request.cancelForInteraction()
+        }
         publishPresentation()
     }
 
@@ -200,17 +205,26 @@ final class CompanionScrollState {
         }
     }
 
-    /// Native scroll bounds can shrink while the surrounding SwiftUI frame
-    /// stays unchanged. Repair the position only if native layout lost the tail.
+    /// A lazy stack can still report the pre-keyboard tail at didShow. Allow
+    /// one correction if the final geometry loses it after sizing settles.
+    func keyboardLayoutCompleted(showing: Bool, nativeSizing: Bool, reading: CompanionConversationReadingState) -> String? {
+        awaitingKeyboardTail = showing && nativeSizing && intent.followsLatest && !intent.isInteracting && intent.nearLatest
+        return intent.keyboardRestorationTarget(reading: reading, nativeSizing: nativeSizing)
+    }
+
     func updateNativeViewport(_ size: CGSize, isActive: Bool = true) {
+        if !isActive { awaitingKeyboardTail = false }
         guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else {
             nativeViewportSize = .zero
+            awaitingKeyboardTail = false
             return
         }
         let previous = nativeViewportSize
         nativeViewportSize = size
-        guard previous.width > 0, previous.height > 0, previous != size, isActive,
+        guard previous.width > 0, previous.height > 0, previous != size || awaitingKeyboardTail, isActive,
               intent.followsLatest, !intent.isInteracting, !intent.nearLatest else { return }
+        awaitingKeyboardTail = false
+        guard previous != size || request.target == nil else { return }
         request.enqueue(kind: .following)
     }
 

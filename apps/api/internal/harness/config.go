@@ -1,8 +1,10 @@
 package harness
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"log"
 	"net/netip"
 	"os"
 	"strconv"
@@ -71,6 +73,8 @@ type Config struct {
 	DailyBriefOverpassFallbackDestinations string
 	DailyBriefWorkerURL                    string
 	DailyBriefWorkerToken                  string
+	ModelProvider                          string
+	ModelServiceTokens                     map[string]string
 	DailyBriefAPNsTeam                     string
 	DailyBriefAPNsKeyID                    string
 	DailyBriefAPNsTopic                    string
@@ -119,6 +123,7 @@ func LoadConfig() (Config, error) {
 		DailyBriefOverpassFallbackDestinations: strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_OVERPASS_FALLBACK_DESTINATIONS")),
 		DailyBriefWorkerURL:                    strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_WORKER_URL")),
 		DailyBriefWorkerToken:                  strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_WORKER_TOKEN")),
+		ModelProvider:                          strings.TrimSpace(os.Getenv("HARNESS_MODEL_PROVIDER")),
 		DailyBriefAPNsTeam:                     strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_APNS_TEAM")),
 		DailyBriefAPNsKeyID:                    strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_APNS_KEY_ID")),
 		DailyBriefAPNsTopic:                    strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_APNS_TOPIC")),
@@ -134,6 +139,34 @@ func LoadConfig() (Config, error) {
 	}
 	if cfg.FirstPartyAuth && (cfg.SupabaseURL != "" || cfg.SupabaseAnonKey != "") {
 		return Config{}, fmt.Errorf("harness: first-party account auth cannot be combined with hosted auth configuration")
+	}
+	if cfg.ModelProvider != "" && cfg.ModelProvider != "openai_agents" && cfg.ModelProvider != "deepseek" {
+		return Config{}, fmt.Errorf("harness: unsupported HARNESS_MODEL_PROVIDER")
+	}
+	if cfg.ModelProvider == "openai_agents" && privateAgentWorkerOrigin(cfg.DailyBriefWorkerURL, cfg.DailyBriefWorkerToken) == "" {
+		return Config{}, fmt.Errorf("harness: OpenAI model relay requires the private agent worker configuration")
+	}
+	for _, service := range []string{"web", "bot", "city"} {
+		token := strings.TrimSpace(os.Getenv("HARNESS_MODEL_" + strings.ToUpper(service) + "_TOKEN"))
+		if token == "" {
+			continue
+		}
+		// One unusable capability must never stop the whole server: the
+		// token is dropped and the rest of the configuration keeps working.
+		if cfg.ModelProvider != "openai_agents" {
+			log.Printf("harness: model service credential for %s is ignored: the model provider is %q",
+				service, cfg.ModelProvider)
+			continue
+		}
+		if len(token) != 64 {
+			log.Printf("harness: model service credential for %s is ignored: it must be 64 characters, got %d",
+				service, len(token))
+			continue
+		}
+		if cfg.ModelServiceTokens == nil {
+			cfg.ModelServiceTokens = make(map[string]string)
+		}
+		cfg.ModelServiceTokens[service] = token
 	}
 	if raw := strings.TrimSpace(os.Getenv("HARNESS_AUTH_PROXY_IP")); raw != "" {
 		peer, err := netip.ParseAddr(raw)
@@ -173,20 +206,33 @@ func LoadConfig() (Config, error) {
 // Capabilities reports which optional sections are configured. Database
 // reflects actual store readiness, not just the presence of a DSN.
 type Capabilities struct {
-	EmailAuth bool `json:"email_auth"`
-	Google    bool `json:"google"`
-	DeepSeek  bool `json:"deepseek"`
-	Database  bool `json:"database"`
+	EmailAuth                 bool   `json:"email_auth"`
+	Google                    bool   `json:"google"`
+	DeepSeek                  bool   `json:"deepseek"`
+	Database                  bool   `json:"database"`
+	ModelProvider             string `json:"model_provider,omitempty"`
+	AccountProjectFingerprint string `json:"account_project_fingerprint,omitempty"`
 }
 
 // Capabilities returns the /v1/harness/capabilities payload. It never exposes
 // credentials or partial configuration details.
 func (c Config) Capabilities(dbReady bool) Capabilities {
+	modelProvider := ""
+	accountProjectFingerprint := ""
+	if c.ModelProvider == "openai_agents" && privateAgentWorkerOrigin(c.DailyBriefWorkerURL, c.DailyBriefWorkerToken) != "" {
+		modelProvider = c.ModelProvider
+		if !c.FirstPartyAuth && c.SupabaseURL != "" && c.SupabaseAnonKey != "" {
+			configuration := strings.TrimRight(c.SupabaseURL, "/") + "\n" + c.SupabaseAnonKey
+			accountProjectFingerprint = fmt.Sprintf("%x", sha256.Sum256([]byte(configuration)))
+		}
+	}
 	return Capabilities{
-		EmailAuth: c.FirstPartyAuth && dbReady || !c.FirstPartyAuth && c.SupabaseURL != "" && c.SupabaseAnonKey != "",
-		Google:    c.googleConfigured(),
-		DeepSeek:  c.DeepSeekAPIKey != "",
-		Database:  dbReady,
+		EmailAuth:                 c.FirstPartyAuth && dbReady || !c.FirstPartyAuth && c.SupabaseURL != "" && c.SupabaseAnonKey != "",
+		Google:                    c.googleConfigured(),
+		DeepSeek:                  c.deepseekConfigured(),
+		Database:                  dbReady,
+		ModelProvider:             modelProvider,
+		AccountProjectFingerprint: accountProjectFingerprint,
 	}
 }
 

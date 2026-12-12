@@ -21,12 +21,19 @@ protocol APIKeyResolver {
     func resolveDeepSeekAPIKey() -> String
 }
 
-/// Production resolver: UserDefaults override → build-time baked key.
+/// Production resolver: runtime override, the device Keychain, then build config.
 struct DefaultAPIKeyResolver: APIKeyResolver {
     func resolveDeepSeekAPIKey() -> String {
         if let override = UserDefaults.standard.string(forKey: Secrets.RuntimeKeys.deepSeekApiKey),
            !override.isEmpty {
             return override
+        }
+        let preferences = UserPreferences()
+        let baseURL = preferences.aiBaseURL.isEmpty ? Secrets.deepSeekBaseURL : preferences.aiBaseURL
+        if preferences.aiProvider == .deepseek,
+           baseURL.isEmpty || baseURL == AIProvider.deepseek.defaultBaseURL || baseURL == AIProvider.deepseek.defaultBaseURL + "/",
+           let key = KeychainStore.read(account: Secrets.deepSeekKeychainAccount), !key.isEmpty {
+            return key
         }
         return Secrets.deepSeekApiKey
     }
@@ -38,6 +45,8 @@ struct EmptyAPIKeyResolver: APIKeyResolver {
 }
 
 extension Secrets {
+    static let deepSeekKeychainAccount = "sc.ai-provider.deepseek"
+
     static let usesLocalOnlyRuntime: Bool = {
         #if targetEnvironment(macCatalyst)
         Bundle.main.object(forInfoDictionaryKey: "RoamorrowLocalOnly") as? Bool == true

@@ -41,7 +41,7 @@ function buildItems(lang: Lang): readonly PaletteItem[] {
       title: lang === "zh" ? "官网首页" : "Website home",
       subtitle: "/",
       hint: "Home",
-      href: "/",
+      href: lang === "zh" ? "/zh" : "/",
       accent: "#C98628",
     },
     {
@@ -184,6 +184,14 @@ export function CommandPalette({ open, onOpenChange, lang }: CommandPaletteProps
     if (open) inputRef.current?.focus();
   }, [open]);
 
+  // Keep the active result visible while typing or using arrow keys.
+  useEffect(() => {
+    if (!open || document.activeElement !== inputRef.current) return;
+    dialogRef.current
+      ?.querySelector<HTMLElement>('[data-active="true"]')
+      ?.scrollIntoView({ block: "nearest" });
+  }, [open, activeIdx, query]);
+
   // Focus trap: Tab cycles inside the dialog while it is open.
   const trapTab = useCallback((e: React.KeyboardEvent) => {
     if (e.key !== "Tab") return;
@@ -206,6 +214,7 @@ export function CommandPalette({ open, onOpenChange, lang }: CommandPaletteProps
   // Global ⌘K toggle + in-modal nav.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (e.isComposing) return;
       const isMeta = e.metaKey || e.ctrlKey;
       if (isMeta && (e.key === "k" || e.key === "K")) {
         e.preventDefault();
@@ -218,6 +227,7 @@ export function CommandPalette({ open, onOpenChange, lang }: CommandPaletteProps
         close();
         return;
       }
+      if (e.target !== inputRef.current) return;
       if (e.key === "ArrowDown") {
         e.preventDefault();
         setActiveIdx((i) => Math.min(i + 1, Math.max(0, filtered.length - 1)));
@@ -249,7 +259,7 @@ export function CommandPalette({ open, onOpenChange, lang }: CommandPaletteProps
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Command palette"
+      aria-label={lang === "zh" ? "搜索城市与体验" : "Command palette"}
       ref={dialogRef}
       onKeyDown={trapTab}
       style={{
@@ -261,7 +271,7 @@ export function CommandPalette({ open, onOpenChange, lang }: CommandPaletteProps
         display: "flex",
         alignItems: "flex-start",
         justifyContent: "center",
-        paddingTop: "12vh",
+        paddingTop: "min(12dvh, 80px)",
       }}
       onClick={() => onOpenChange(false)}
     >
@@ -269,6 +279,9 @@ export function CommandPalette({ open, onOpenChange, lang }: CommandPaletteProps
         onClick={(e) => e.stopPropagation()}
         style={{
           width: 560,
+          maxHeight: "84dvh",
+          display: "flex",
+          flexDirection: "column",
           maxWidth: "calc(100vw - 32px)",
           background: "rgba(21,17,13,0.96)",
           backdropFilter: "blur(20px) saturate(180%)",
@@ -304,32 +317,25 @@ export function CommandPalette({ open, onOpenChange, lang }: CommandPaletteProps
             }
             style={{
               flex: 1,
+              minWidth: 0,
+              minHeight: 44,
               border: "none",
-              outline: "none",
               background: "transparent",
               color: "var(--dark-fg)",
               fontFamily: fontStack,
-              fontSize: 15,
+              fontSize: 16,
               padding: 0,
             }}
           />
-          <span
-            style={{
-              fontFamily: FONT_MONO,
-              fontSize: 10,
-              color: "var(--dark-fg-faint)",
-              padding: "2px 6px",
-              border: "0.5px solid var(--dark-border-strong)",
-              borderRadius: 4,
-            }}
-          >
-            ESC
-          </span>
+          <button type="button" onClick={close} className="rounded-lg px-2 text-sm">
+            {lang === "zh" ? "取消" : "Cancel"}
+          </button>
         </div>
 
         <div className="lc-scroll" style={{ maxHeight: 380, overflow: "auto", padding: "6px 0" }}>
           {filtered.length === 0 && (
             <div
+              role="status"
               style={{
                 padding: "22px 18px",
                 fontFamily: fontStack,
@@ -346,6 +352,8 @@ export function CommandPalette({ open, onOpenChange, lang }: CommandPaletteProps
             return (
               <button
                 key={it.id}
+                data-active={active}
+                onFocus={() => setActiveIdx(i)}
                 type="button"
                 onMouseEnter={() => setActiveIdx(i)}
                 onClick={() => {
@@ -359,7 +367,7 @@ export function CommandPalette({ open, onOpenChange, lang }: CommandPaletteProps
                   display: "flex",
                   alignItems: "center",
                   gap: 12,
-                  background: active ? "var(--dark-surface-hover)" : "transparent",
+                  background: active ? "var(--dark-border)" : "transparent",
                   border: "none",
                   cursor: "pointer",
                   textAlign: "left",
@@ -379,7 +387,7 @@ export function CommandPalette({ open, onOpenChange, lang }: CommandPaletteProps
                   <div
                     style={{
                       fontFamily: fontStack,
-                      fontSize: 13.5,
+                      fontSize: 15,
                       fontWeight: 600,
                       color: "var(--dark-fg)",
                       letterSpacing: lang === "zh" ? "0.1px" : "-0.2px",
@@ -393,7 +401,7 @@ export function CommandPalette({ open, onOpenChange, lang }: CommandPaletteProps
                   <div
                     style={{
                       fontFamily: FONT_MONO,
-                      fontSize: 10.5,
+                      fontSize: 12,
                       color: "var(--dark-fg-subtle)",
                       marginTop: 2,
                       whiteSpace: "nowrap",
@@ -405,9 +413,10 @@ export function CommandPalette({ open, onOpenChange, lang }: CommandPaletteProps
                   </div>
                 </div>
                 <span
+                  className="hidden sm:inline"
                   style={{
                     fontFamily: FONT_MONO,
-                    fontSize: 9.5,
+                    fontSize: 11,
                     color: "var(--dark-fg-faint)",
                     letterSpacing: 1,
                     textTransform: "uppercase",
@@ -441,7 +450,11 @@ export function CommandPalette({ open, onOpenChange, lang }: CommandPaletteProps
           <span style={{ color: "var(--dark-border-strong)" }}>·</span>
           <span>↵ {lang === "zh" ? "跳转" : "go"}</span>
           <span style={{ flex: 1 }} />
-          <span>{CITY_ORDER.length} cities</span>
+          <span role="status">
+            {lang === "zh"
+              ? `${filtered.length} 条结果`
+              : `${filtered.length} ${filtered.length === 1 ? "result" : "results"}`}
+          </span>
         </div>
       </div>
     </div>

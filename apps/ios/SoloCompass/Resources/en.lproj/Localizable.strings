@@ -2395,6 +2395,12 @@
 "settings.discovery.footer" = "Only experiences within this radius appear on the map. Nearby nudges are quiet — no marketing, ever.";
 "settings.appearanceLanguage" = "Appearance & Language";
 "settings.companion.hub" = "Companion hub";
+"settings.companionEvents" = "Walk and stop reminders";
+"settings.companionEvents.detail" = "Requires footprint sync and notifications. For reminders, this iPhone sends walking and stop times and your time zone to Roamorrow. These reminders use no coordinates or place names.";
+"companion.event.walking" = "Been walking for a while? Find a place to rest nearby.";
+"companion.event.stay" = "Ready to explore again? See what’s nearby.";
+"companion.event.title" = "Travel companion";
+"companion.area.mapViewport" = "Map viewport";
 "settings.account" = "Account";
 "settings.dataAbout" = "Data & About";
 "settings.about.version" = "Version";
@@ -2814,12 +2820,11 @@
 "companion.stream.title" = "Along the way";
 "companion.working" = "Let me think this through…";
 "companion.new_reply" = "New reply";
-"companion.welcome.title" = "I am here.\nTake your time.";
-"companion.welcome.body" = "The places you want to go,\nand the things on your mind. All here.";
-"companion.example.care" = "Help me look after these days in Siem Reap";
+"companion.welcome.title" = "Where to today?";
+"companion.example.care" = "Plan a walk nearby";
 "companion.example.coffee" = "Find a quiet café to sit for a while";
-"companion.example.plan" = "Help me untangle a few things";
-"companion.welcome.hint" = "Tap a thought to start a draft, or say your own.";
+"companion.example.plan" = "Help me plan tomorrow";
+"companion.welcome.hint" = "Choose a suggestion to edit before sending.";
 "companion.you" = "You";
 "companion.place.open" = "See this place";
 "companion.sources.open" = "References";
@@ -2841,6 +2846,16 @@
 "companion.service_unavailable" = "I cannot reply right now. Your words are saved; try again later.";
 "companion.response_failed" = "This did not finish. Your words are saved and ready to retry.";
 "companion.reply.signInRequired" = "Sign in to continue. Your message is saved.";
+"companion.reply.runFailed" = "This reply did not finish (%@). Your words are saved and ready to retry.";
+"companion.reply.runIdentity" = "This reply could not be matched to your message. Your words are saved and ready to retry.";
+"companion.run.unavailable" = "The companion service is unavailable right now.";
+"companion.run.signInRequired" = "Sign in to continue this turn.";
+"companion.run.permissionRequired" = "This turn needs an authorization you have not granted.";
+"companion.run.rejected" = "The service could not complete this turn. Please retry.";
+"companion.run.network" = "Cannot reach the companion service. Check your connection and retry.";
+"companion.run.timedOut" = "The reply did not arrive in time. Your words are saved and ready to retry.";
+"companion.run.noResult" = "The reply came back empty. Your words are saved and ready to retry.";
+"companion.run.unknownStatus" = "The service reported a state this version cannot read. Your words are saved and ready to retry.";
 "companion.reply.guestSignIn" = "Sign in to ask. This message stays in guest history.";
 "ai.error.inputTooLarge" = "This message is too long. Send a shorter version.";
 "companion.reply.rateLimited" = "Too many requests. Try again in a moment.";
@@ -2900,10 +2915,14 @@
 "companion.source.user" = "User provided";
 "companion.source.visit" = "Visit record";
 "companion.source.amap" = "Amap";
+"companion.source.thisTurnSearch" = "This turn's search";
+"companion.source.tool" = "Tool";
 "companion.distance.meters" = "m";
 "companion.distance.km" = "km";
 "companion.distance.gps" = "Approx. straight-line distance from you";
 "companion.distance.center" = "Approx. straight-line distance from map center";
+"companion.distance.note.gps" = "Distances from you";
+"companion.distance.note.center" = "Distances from map center";
 "companion.city.scope" = "Search collected cities. Switching moves the map and preserves your messages and invitation drafts.";
 "companion.city.search" = "Search collected cities";
 "companion.city.clear" = "Clear search";
@@ -2932,6 +2951,7 @@
 "companion.panel.collapse" = "Collapse panel";
 "companion.panel.prompt" = "Where would you like to go…";
 "companion.panel.filters" = "Show filters";
+"companion.panel.hide_filters" = "Hide filters";
 "companion.panel.detail" = "Place details";
 "companion.place.favorited" = "Saved";
 "companion.route.finishFirst" = "Finish the current route before starting another.";
@@ -3125,6 +3145,7 @@
 "harness.error.signInRequired" = "Please sign in again before accessing account information.";
 "harness.error.permissionRequired" = "This source has not been authorized. Review your connection and data-sharing choices.";
 "harness.error.rejected" = "The service could not complete this request. Please retry.";
+"harness.error.forbidden" = "This account is not allowed to use this service. Check the account and try again later.";
 "harness.error.network" = "Cannot reach your account backend. Check that your device is connected to the authorized Tailscale network.";
 "account.changeEmail" = "Change email";
 "account.resendCode" = "Resend code";
@@ -3384,7 +3405,7 @@
 "footprints.setupDetail" = "Roamorrow records routes and estimated stops when you enable location access. You can pause anytime.";
 "footprints.favorites" = "Add favorite photos";
 "footprints.cloud" = "Sync across devices";
-"footprints.cloudDetail" = "Sync sends recorded locations and favorite photo thumbnails to your private Roamorrow account. Agent access is granted separately.";
+"footprints.cloudDetail" = "Sync saves location records and the previews, capture times and locations of photos from Favorites to your private Roamorrow account. Photos imported from other albums stay on this device. Agent access requires separate permission.";
 "footprints.signIn" = "Sign in or create an account";
 "footprints.enable" = "Start recording";
 "footprints.later" = "Later";
@@ -3400,7 +3421,7 @@
 "footprints.day" = "Date";
 "footprints.empty" = "No footprints for this day";
 "footprints.emptyDetail" = "Recorded routes, stops and favorite photos will appear here.";
-"footprints.photo" = "Favorite photo";
+"footprints.photo" = "Photo";
 "footprints.visit" = "Recorded stop";
 "footprints.noPhotoLocation" = "Location to confirm";
 "footprints.locate" = "Show on map";
@@ -3475,7 +3496,26 @@
 "footprints.timeRange" = "%@–%@";
 "footprints.estimatedDuration" = "About %@";
 "footprints.photosSection" = "Photos";
-"footprints.photosDetail" = "Footprints imports only photos you’ve favorited in Apple Photos.";
+"footprints.photosDetail" = "Footprints automatically imports photos from the selected source. Photos imported from other albums stay on this device. With sync on, photos from Favorites share their previews, capture times and locations with your account.";
+"footprints.photoSource" = "Import from";
+"footprints.favoriteSource" = "Favorites";
+"footprints.albumSource" = "Photo albums";
+"footprints.noPhotoAlbums" = "Create an album in Photos to select it here.";
+"footprints.albumPermissionDetail" = "Full Photos access is needed to choose an album. Favorites are limited to the photos you've shared.";
+"footprints.placeUnnamed" = "Unnamed place";
+"footprints.placeTotalStay" = "Recorded time";
+"footprints.openVisits" = "View visits";
+"footprints.oneVisit" = "1 visit";
+"footprints.placeVisitCount" = "%d visits";
+"footprints.recordedRoutes" = "Recorded routes";
+"footprints.removeRoute" = "Delete this route";
+"footprints.removeRouteConfirm" = "Delete the recorded points in this route from Footprints?";
+"footprints.removePoint" = "Delete this point";
+"footprints.removePointConfirm" = "Delete this point from the recorded route?";
+"footprints.removeVisit" = "Delete this visit";
+"footprints.removeVisitConfirm" = "Delete this visit from Footprints?";
+"footprints.removePhoto" = "Remove from Footprints";
+"footprints.removePhotoConfirm" = "Remove this import from Footprints? Your photo stays in Apple Photos.";
 "footprints.syncSection" = "Footprint sync";
 "footprints.deviceOnly" = "On this device";
 "footprints.endpoint" = "MCP server address";
@@ -3671,7 +3711,7 @@
 "footprints.cloudHistory" = "Footprints in your account";
 "footprints.cloudTrackPoints" = "Track points";
 "footprints.cloudVisits" = "Stops";
-"footprints.cloudPhotos" = "Favorite photos";
+"footprints.cloudPhotos" = "Photo previews";
 "footprints.grantActive" = "Agent access is enabled";
 "footprints.retryCloudStatus" = "Retry cloud status";
 "footprints.syncTitle" = "Footprint sync";
@@ -3799,7 +3839,7 @@
 "dailyBrief.pushUnavailable" = "Push alerts are currently unavailable. Briefs appear in history.";
 "dailyBrief.pushOff" = "Notification is off on this device.";
 "dailyBrief.pushPending" = "Waiting for this device to register.";
-"dailyBrief.pushReady" = "This device is registered for brief alerts.";
+"dailyBrief.pushRegistered" = "This device is registered for brief alerts.";
 "dailyBrief.pushDenied" = "Allow notifications in iOS Settings to receive alerts.";
 "dailyBrief.pushRegistrationUnavailable" = "This device could not register for alerts. Briefs remain in history.";
 "dailyBrief.saved" = "Task saved";
@@ -3910,7 +3950,7 @@
 
 "account.footprints.mac" = "Sign in to the same account as your iPhone to see your routes here.";
 "account.footprints.sync" = "Sync my footprints across devices";
-"account.footprints.upload" = "Upload recorded locations and favorite photo thumbnails to your private Roamorrow account.";
+"account.footprints.upload" = "Upload recorded locations and previews of imported photos to your private Roamorrow account.";
 "footprints.thisMac" = "This Mac";
 "footprints.syncSignInDetail" = "Sign in with the same Roamorrow account on your iPhone and Mac to see your routes across devices.";
 "footprints.syncReadOnlyDetail" = "This Mac automatically checks for footprints in your account.";
@@ -4145,8 +4185,13 @@
 "companion.footprints.unnamedStop" = "Unnamed stop";
 "companion.footprints.partial" = "These are the stops this device recorded. There may be gaps.";
 "companion.footprints.moreStops" = "Showing the first 10 saved stops. Open the Footprint journal for the rest.";
+"companion.footprints.moreRecentStops" = "Showing the 10 most recent saved stops. Open the Footprint journal for the rest.";
 "companion.footprints.areaOnly" = "%@ area";
 "companion.footprints.noDeparture" = "departure not recorded";
+"companion.footprints.underMinute" = "under 1 min";
+"companion.footprints.invalidDate" = "That date is invalid. Enter a calendar date such as 2026-12-07.";
+"companion.footprints.openReplay" = "View recorded route";
+"companion.footprints.openJournal" = "Open Footprint journal";
 "companion.footprints.resend" = "Send your question again to read the saved footprints from this device.";
 "companion.local.onlineSearchUnavailable" = "Local mode can read saved records on this Mac. Online place search and directions are unavailable.";
 "me.desktop.localMode" = "Local mode · Cloud sync off";
@@ -4186,3 +4231,78 @@
 "companion.tab.copilot" = "Companion";
 "companion.reply.queued" = "Waiting for a reply";
 "companion.reply.unavailable" = "Companion couldn’t reply";
+
+"footprints.recognition.home" = "Home";
+"footprints.recognition.work" = "Work";
+"footprints.recognition.mark.home" = "Mark as home";
+"footprints.recognition.mark.work" = "Mark as work";
+"footprints.recognition.privateQuestion" = "Is this your %@?";
+"footprints.recognition.privateConfirm" = "Remember this private place?";
+"footprints.recognition.removePrivate" = "Remove private label";
+"footprints.recognition.privateDetail" = "Home and work labels stay on this device and are hidden in Live Activities and postcards.";
+"footprints.recognition.placeQuestion" = "Did you stop at %@?";
+"footprints.recognition.placeDurationQuestion" = "Did you spend %2$@ at %1$@?";
+"footprints.recognition.severalPlaces" = "Which nearby place did you stop at?";
+"footprints.recognition.confirm" = "Confirm";
+"footprints.recognition.choose" = "Choose a place";
+"footprints.recognition.skip" = "Skip";
+"footprints.recognition.unresolved" = "Other stops";
+"footprints.recognition.looking" = "Finding nearby places";
+"footprints.recognition.privatePlaces" = "Private places";
+
+"footprints.place.editName" = "Edit name";
+"footprints.place.chooseIcon" = "Choose icon";
+"footprints.place.icon.pin" = "Pin";
+"footprints.place.icon.coffee" = "Café";
+"footprints.place.icon.food" = "Restaurant";
+"footprints.place.icon.outdoors" = "Park / outdoors";
+"footprints.place.icon.landmark" = "Landmark";
+"footprints.place.icon.lodging" = "Hotel / lodging";
+"footprints.place.icon.shopping" = "Shopping";
+"footprints.place.nearbyFood" = "Nearby shops & food";
+"footprints.place.searchFood" = "Search nearby";
+"footprints.place.noNearbyFood" = "No nearby shops found";
+"footprints.place.retryFood" = "Retry nearby search";
+"footprints.place.expandMap" = "Expand map";
+"footprints.place.walk" = "Walk here";
+"footprints.place.save" = "Save";
+"footprints.place.saved" = "Saved";
+"footprints.place.shop" = "Shop";
+"footprints.place.showOnMap" = "Show on map";
+"footprints.place.foodQuery" = "Restaurants";
+"footprints.place.icon.automatic" = "Automatic";
+"footprints.place.icon.home" = "Home";
+"footprints.place.icon.work" = "Work";
+"footprints.place.icon.bakery" = "Bakery";
+"footprints.place.icon.bar" = "Bar";
+"footprints.place.icon.transit" = "Transit";
+/* settingsRefinement */
+"settingsRefinement.moderation.unavailable" = "Reports unavailable";
+"settingsRefinement.moderation.reload" = "Reload reports";
+"settingsRefinement.moderation.updateFailed" = "Couldn’t update reports. Reload to check the latest status.";
+"settingsRefinement.moderation.confirmBan" = "Ban %@?";
+
+/* chatRefinement */
+"chat.history.searchRecent" = "Search recent chat titles";
+
+/* journeyRefinement */
+"journeyRefinement.memories" = "Travel memories";
+"journeyRefinement.ready" = "Ready to open";
+"journeyRefinement.waiting" = "Still sealed";
+"journeyRefinement.opened" = "Opened";
+"journeyRefinement.empty" = "Recorded visits appear here by city, with the most recent first.";
+"journeyRefinement.year" = "Year";
+"journeyRefinement.chapters" = "Weekly chapters";
+"journeyRefinement.pages" = "Estimated pages";
+"journeyRefinement.cover" = "Cover";
+"journeyRefinement.visits" = "Visits";
+"journeyRefinement.experiences" = "Experiences";
+"journeyRefinement.cities" = "Cities";
+"journeyRefinement.soundtrack" = "Tracks: %1$d · Visits: %2$d";
+"journeyRefinement.newStyle" = "Change style";
+
+"settingsRefinement.aiProvider.resetDetail" = "This clears the saved API key, server address and model name on this device.";
+
+"dailyBrief.destinationTooLong" = "Shorten the city name to 120 characters or fewer.";
+"calendarCoordination.invalidAddress" = "Paste the full calendar address the other person shared.";
+"calendarCoordination.invalidRange" = "Choose a window of 30 minutes to 14 days, starting within the next 14 days.";

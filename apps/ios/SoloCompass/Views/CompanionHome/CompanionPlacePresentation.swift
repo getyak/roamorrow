@@ -25,6 +25,19 @@ enum CompanionPlacePresentation {
     return NSLocalizedString(key, value: fallback, comment: "Known city name")
   }
 
+  /// Keep link badges and the actual source disclosure in sync.
+  static func sourceURL(_ source: InformationSource) -> URL? {
+    guard let url = source.url, let scheme = url.scheme?.lowercased(),
+          ["http", "https"].contains(scheme), let host = url.host, !host.isEmpty else { return nil }
+    return url
+  }
+
+  static func matchesCity(query: String, name: String, code: String) -> Bool {
+    let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    return term.isEmpty || name.localizedStandardContains(term) || code.localizedStandardContains(term)
+      || cityName(code: code, fallback: name).localizedStandardContains(term)
+  }
+
   static func sourceName(_ source: InformationSource) -> String {
     if let attribution = source.attribution, !attribution.isEmpty,
       source.type == .user || source.type == .fieldVisit || isChinese(attribution) || attribution.hasPrefix("@")
@@ -47,6 +60,20 @@ enum CompanionPlacePresentation {
   static func distance(
     to destination: CLLocationCoordinate2D?, from origin: CLLocationCoordinate2D?, usesGPS: Bool
   ) -> String? {
+    guard let value = distanceAmount(to: destination, from: origin) else { return nil }
+    let label =
+      usesGPS
+      ? companionMapText("companion.distance.gps", "距你直线约")
+      : companionMapText("companion.distance.center", "距地图中心直线约")
+    return "\(label) \(value)"
+  }
+
+  /// The measurement alone, for a list row. The panel names the reference
+  /// point once for the whole list: repeating it on every row pushed the
+  /// place names into three lines.
+  static func distanceAmount(
+    to destination: CLLocationCoordinate2D?, from origin: CLLocationCoordinate2D?
+  ) -> String? {
     guard let destination, let origin, CLLocationCoordinate2DIsValid(destination),
       CLLocationCoordinate2DIsValid(origin)
     else { return nil }
@@ -60,12 +87,7 @@ enum CompanionPlacePresentation {
       meters < 1000
       ? companionMapText("companion.distance.meters", "米")
       : companionMapText("companion.distance.km", "公里")
-    let value = (formatter.string(from: NSNumber(value: amount)) ?? "—") + " " + unit
-    let label =
-      usesGPS
-      ? companionMapText("companion.distance.gps", "距你直线约")
-      : companionMapText("companion.distance.center", "距地图中心直线约")
-    return "\(label) \(value)"
+    return (formatter.string(from: NSNumber(value: amount)) ?? "—") + " " + unit
   }
 
   static let summaries: [String: String] = [

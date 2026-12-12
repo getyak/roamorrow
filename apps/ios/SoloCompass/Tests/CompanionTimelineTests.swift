@@ -2,6 +2,23 @@ import XCTest
 @testable import SoloCompass
 
 final class CompanionTimelineTests: XCTestCase {
+    func testFailureDetailsStayOnTheFailedOutgoingTurnOnly() {
+        let first = CompanionHomeEntry(role: .user, text: "First", status: .failed)
+        let next = CompanionHomeEntry(role: .user, text: "Second", status: .queued)
+        let incoming = CompanionHomeEntry(role: .companion, text: "Answer", status: .failed)
+        let projection = CompanionTimeline.Projection(entries: [first, next, incoming])
+        XCTAssertEqual(projection.failedReplyID(for: first.id), first.id)
+        XCTAssertNil(projection.failedReplyID(for: next.id))
+        XCTAssertNil(projection.failedReplyID(for: incoming.id))
+        XCTAssertNil(projection.failedReplyID(for: nil))
+        XCTAssertNil(projection.failedReplyID(for: UUID()))
+
+        var retried = first
+        retried.status = .delivered
+        let updated = CompanionTimeline.Projection(entries: [retried], previous: projection, revision: 1)
+        XCTAssertNil(updated.failedReplyID(for: first.id))
+    }
+
     func testMobileDateSeparatorsIgnoreSameDayGapsAndRespectMidnight() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 8 * 3600))

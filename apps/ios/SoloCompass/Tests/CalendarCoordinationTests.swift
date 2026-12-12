@@ -5,6 +5,26 @@ import XCTest
 final class CalendarCoordinationTests: XCTestCase {
     private let id = "calcoord_0123456789abcdef0123456789abcdef"
 
+    func testStopAndCalendarPreviewShowTheSameDestinationLocalTime() throws {
+        let time = TravelStopTime(kind: "fixed", instant: "2026-01-03T19:00:00Z", timezone: "Asia/Tokyo")
+        let label = travelTimeLabel(time)
+        XCTAssertEqual(label, travelTimeLabel(try TravelJSON.from(time)))
+        var format = Date.FormatStyle(date: .abbreviated, time: .shortened)
+        format.timeZone = .gmt
+        let localWallTime = try XCTUnwrap(TravelIdentity.instant("2026-01-04T04:00:00Z"))
+        XCTAssertEqual(label, localWallTime.formatted(format) + " · Asia/Tokyo")
+    }
+
+    func testWindowNeedsTwoTimesAndAValidZone() {
+        var time = TravelStopTime(kind: "window", timezone: "Europe/Paris", startLocal: "10:00", endLocal: "11:00")
+        XCTAssertEqual(travelTimeLabel(time), "10:00 – 11:00 · Europe/Paris")
+        time.endLocal = nil
+        XCTAssertEqual(travelTimeLabel(time), travelText("travel.timeUnknown", "时间待定"))
+        time.endLocal = "11:00"
+        time.timezone = "bad-zone"
+        XCTAssertEqual(travelTimeLabel(time), travelText("travel.timeUnknown", "时间待定"))
+    }
+
     func testLinkContainsOnlyAnOpaqueRequestID() throws {
         let url = try XCTUnwrap(CalendarCoordinationLink.requestURL(id))
         XCTAssertEqual(CalendarCoordinationLink.requestID(url), id)

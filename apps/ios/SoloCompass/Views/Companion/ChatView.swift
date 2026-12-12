@@ -14,6 +14,7 @@ public struct ChatView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var service: ChatService
     @State private var inputText = ""
     /// Draft attachments staged in the Instagram-style input bar before send.
@@ -60,7 +61,7 @@ public struct ChatView: View {
                 Divider()
             }
             messageList
-            inputBar
+            inputBar.frame(maxWidth: 672)
         }
         .background(CompanionHomeStyle.paper)
         .navigationTitle(NSLocalizedString("companion.chat.title", comment: "Chat nav title"))
@@ -159,10 +160,13 @@ public struct ChatView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
+                .frame(maxWidth: 672)
+                .frame(maxWidth: .infinity)
             }
+            .scrollDismissesKeyboard(.interactively)
             .onChange(of: service.messages.count) { _, _ in
                 if let last = service.messages.last {
-                    withAnimation {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
                         proxy.scrollTo(last.id.rawValue, anchor: .bottom)
                     }
                 }
@@ -204,6 +208,7 @@ public struct ChatView: View {
 // MARK: - ChatMessageRow
 
 private struct ChatMessageRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let message: ChatMessage
     let isFromMe: Bool
     var isGroupRoute: Bool = false
@@ -226,12 +231,15 @@ private struct ChatMessageRow: View {
     private var attachments: [ChatAttachment] { message.attachments ?? [] }
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 0) {
-            if isFromMe { Spacer(minLength: 60) }
+        let timestamp = formattedTime(message.createdAt)
+        let inset: CGFloat = typeSize.isAccessibilitySize ? 8 : 36
+        return HStack(alignment: .bottom, spacing: 0) {
+            if isFromMe { Spacer(minLength: inset) }
 
             if showAvatar {
                 avatarColumn
                     .padding(.trailing, 6)
+                    .accessibilityHidden(true)
             }
 
             VStack(alignment: isFromMe ? .trailing : .leading, spacing: 4) {
@@ -240,7 +248,10 @@ private struct ChatMessageRow: View {
                     // chip beside their handle. The button reflects the live
                     // relationship (Add / Pending / Friends) and sends with
                     // `source: .routeGroup` for anti-abuse weighting.
-                    HStack(spacing: 6) {
+                    let layout = typeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                        : AnyLayout(HStackLayout(spacing: 6))
+                    layout {
                         Text(message.senderId)
                             .font(.caption2.weight(.medium))
                             .foregroundStyle(.secondary)
@@ -264,25 +275,26 @@ private struct ChatMessageRow: View {
                     AttachmentBubble(attachments: attachments, resolveURL: resolveURL)
                 }
 
-                Text(formattedTime(message.createdAt))
+                Text(timestamp)
                     .font(.caption2)
                     .foregroundStyle(CompanionHomeStyle.secondaryInk)
                     .padding(.horizontal, 4)
             }
 
-            if !isFromMe { Spacer(minLength: 60) }
+            if !isFromMe { Spacer(minLength: inset) }
         }
         .padding(.vertical, 2)
-        .accessibilityElement(children: .combine)
+        // Keep each attachment and inline friend action independently reachable.
+        .accessibilityElement(children: showAvatar || !attachments.isEmpty ? .contain : .combine)
         .accessibilityLabel(
             isFromMe
                 ? String(
                     format: NSLocalizedString("companion.chat.bubble.me.a11y", comment: "My message"),
-                    message.body, formattedTime(message.createdAt)
+                    message.body, timestamp
                   )
                 : String(
                     format: NSLocalizedString("companion.chat.bubble.them.a11y", comment: "Their message"),
-                    message.body, formattedTime(message.createdAt)
+                    message.body, timestamp
                   )
         )
     }

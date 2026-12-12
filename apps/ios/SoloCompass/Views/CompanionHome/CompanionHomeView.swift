@@ -23,6 +23,7 @@ struct CompanionHomeView: View {
     @State private var sheetIsPresented = false
     @State private var didConfigure = false
     @State private var toolRouter: VoiceAgentToolRouter?
+    @State private var cityBriefService = CityBriefService()
     @State private var mapModel: MapViewModel?
     @State private var mapRevealToken = 0
     @State private var footprintsRevealToken = 0
@@ -460,6 +461,10 @@ struct CompanionHomeView: View {
                     CompanionConversation(store: store, desktop: desktop, isActive: surface == .now && sheet == nil && scenePhase != .background, onSources: { sheet = .sources($0) },
                         onPlace: { showMessageOnMap($0, $1, inline: showsInlineMap) },
                         onCommitments: { sheet = .journey }, onMedia: openMedia,
+                        onPrompt: { prompt in
+                            store.composerDraft += (store.composerDraft.isEmpty ? "" : "\n\n") + prompt
+                            focusComposer = true
+                        },
                         onQuote: { quote in
                             store.setDraftQuote(quote)
                             focusComposer = true
@@ -485,12 +490,23 @@ struct CompanionHomeView: View {
                     ? companionText("companion.reply.guestSignIn", "登录后可以提问。这条消息保留在访客记录里。")
                     : notice.message
                 Button { sheet = .signIn } label: {
-                    Label(message, systemImage: "person.crop.circle.badge.exclamationmark")
-                        .font(.subheadline).padding(.vertical, 8)
-                        .frame(minHeight: 44)
+                    HStack(spacing: 10) {
+                        Image(systemName: "person.crop.circle.badge.exclamationmark")
+                            .accessibilityHidden(true)
+                        Text(message).font(.subheadline).multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .frame(minHeight: 44)
+                    .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 16))
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(CompanionHomeStyle.accent)
+                .padding(.horizontal, CompanionHomeStyle.inset)
                 .accessibilityIdentifier("companion.signInForReply")
             }
             CompanionComposer(text: $store.composerDraft, isWorking: store.isWorking, isActive: surface == .now && sheet == nil,
@@ -513,7 +529,7 @@ struct CompanionHomeView: View {
                 .id(composerID)
                 .padding(.bottom, desktop ? 16 : 0)
         }
-        .frame(maxWidth: desktop ? 700 : .infinity)
+        .frame(maxWidth: desktop ? 700 : 640 + 2 * CompanionHomeStyle.inset)
         .frame(maxWidth: .infinity)
         .background((desktop ? CompanionHomeStyle.desktopCanvas : CompanionHomeStyle.paper).ignoresSafeArea(edges: .top))
     }
@@ -604,8 +620,8 @@ struct CompanionHomeView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(preferences.agentIdentity.displayName)
-        .accessibilityValue(preferences.agentIdentity.displayName)
         .accessibilityHint(companionText("companion.identity.edit", "我的旅伴"))
+        .help(companionText("companion.identity.edit", "我的旅伴"))
         .accessibilityIdentifier("companion.identity.open")
     }
 
@@ -623,7 +639,7 @@ struct CompanionHomeView: View {
     private var headerActions: some View {
         Menu {
             Button(companionText("companion.identity.edit", "我的旅伴"), systemImage: "pencil") { openIdentity() }
-            if !desktop {
+            if !desktop && isEditingConversation {
                 Button(companionText("companion.keyboard.hide", "收起键盘"), systemImage: "keyboard.chevron.compact.down") {
                     dismissKeyboard(reason: "menu-hide")
                 }
@@ -644,11 +660,13 @@ struct CompanionHomeView: View {
                 sheet = .dailyBrief(.overview)
             }
             .accessibilityIdentifier("dailyBrief.open")
+            Divider()
             Button(companionText("companion.settings.open", "偏好与设置"), systemImage: "slider.horizontal.3") { sheet = .settings }
         } label: {
             Image(systemName: "line.3.horizontal").font(.system(size: 20, weight: .medium))
                 .frame(width: 44, height: 44).contentShape(Rectangle())
         }
+        .help(companionText("companion.more", "更多"))
         .accessibilityLabel(companionText("companion.more", "更多")).accessibilityIdentifier("companion.more")
     }
 
@@ -873,7 +891,9 @@ struct CompanionHomeView: View {
         })
         if let source = store.mapSource { model.openMessageResults(source.experienceIDs) }
         guard toolRouter == nil else { return }
-        let router = VoiceAgentToolRouter(mapViewModel: model, preferences: preferences, aiService: aiService)
+        let cityToolsEnabled = FeatureFlags.cityOS || aiService.usesHostedModelRelay
+        let router = VoiceAgentToolRouter(mapViewModel: model, preferences: preferences, aiService: aiService,
+                                          cityBriefService: cityToolsEnabled ? cityBriefService : nil)
         toolRouter = router
         store.configure(toolRouter: router)
     }

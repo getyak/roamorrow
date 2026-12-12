@@ -41,6 +41,27 @@ type toolEnv struct {
 	forModel         bool   // true when results feed a DeepSeek model request
 	googleGeneration *int64 // optional planned connection, fixed before reading evidence
 	referenceAt      time.Time
+	// companion carries the authoritative current-turn UI state for companion
+	// runs. It is nil for the account chat loop and for direct tool calls.
+	companion *companionTurnContext
+}
+
+// companionLocation reports the authorized device position for this turn, if
+// any. Only an authorized foreground fix may be described as the user's
+// current location.
+func (e *toolEnv) companionLocation() *companionFix {
+	if e.companion == nil || !e.companion.UsesCurrentLocation {
+		return nil
+	}
+	return e.companion.Location
+}
+
+// companionSearchArea reports the public area the user selected for this turn.
+func (e *toolEnv) companionSearchArea() *companionArea {
+	if e.companion == nil {
+		return nil
+	}
+	return e.companion.SearchArea
 }
 
 func (e *toolEnv) referenceTime() time.Time {

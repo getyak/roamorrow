@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// History of saved chat conversations. Presented from the chat header's clock
-/// button; tapping a row reopens that conversation, swipe deletes it. Reads from
-/// `ChatHistoryStore` and refreshes on appear.
+/// Saved conversations open as read-only transcripts from Me. A chat host
+/// can instead opt into restoring a session with its original scope.
 @MainActor
 public struct ChatHistoryListView: View {
     let store: ChatHistoryStore
@@ -17,7 +16,8 @@ public struct ChatHistoryListView: View {
     @State private var selectedSessionID: String?
     @State private var pendingDeletionIds: [String] = []
     @State private var deleteFailed = false
-    @Environment(\.colorScheme) private var colorScheme
+    @State private var searchText = ""
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     public init(
         store: ChatHistoryStore,
@@ -45,9 +45,10 @@ public struct ChatHistoryListView: View {
                     Button(NSLocalizedString("common.done", comment: "Done"), action: onDismiss)
                 }
             }
-            .background(backgroundColor)
+            .background(CompanionHomeStyle.paper)
             .navigationDestination(item: $selectedSessionID, destination: transcript)
         }
+        .tint(CompanionHomeStyle.accent)
         .onAppear(perform: reload)
         .confirmationDialog(
             NSLocalizedString("chat.history.delete.confirm", comment: "Delete selected conversations?"),
@@ -73,8 +74,9 @@ public struct ChatHistoryListView: View {
     }
 
     private var list: some View {
-        List {
-            ForEach(sessions, id: \.id) { session in
+        let visible = ChatHistoryRows(sessions: sessions, titles: displayTitles, query: searchText)
+        return List {
+            ForEach(visible.sessions, id: \.id) { session in
                 Button {
                     if let onSelect {
                         onSelect(session.id, store.messages(sessionId: session.id), session.scopedExperienceId)
@@ -84,12 +86,16 @@ public struct ChatHistoryListView: View {
                 } label: {
                     row(for: session)
                 }
-                .listRowBackground(rowBackground)
+                .listRowBackground(CompanionHomeStyle.composerSurface)
             }
-            .onDelete(perform: deleteRows)
+            .onDelete { pendingDeletionIds = visible.ids(at: $0) }
         }
-        .listStyle(.plain)
+        .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
+        .overlay {
+            if visible.sessions.isEmpty { ContentUnavailableView.search(text: searchText) }
+        }
+        .searchable(text: $searchText, prompt: companionText("chat.history.searchRecent", "搜索最近的对话标题"))
     }
 
     private func transcript(_ sessionID: String) -> some View {
@@ -100,33 +106,52 @@ public struct ChatHistoryListView: View {
                      ? String(localized: "chat.archive.you")
                      : String(localized: "chat.archive.assistant"))
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(CompanionHomeStyle.accent)
                 Text(ChatDisplayText.removingContextEnvelopes(message.content ?? ""))
+                    .foregroundStyle(CompanionHomeStyle.ink)
+                    .lineSpacing(3)
                     .textSelection(.enabled)
             }
+            .padding(.vertical, 6)
+            .listRowBackground(CompanionHomeStyle.composerSurface)
         }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(CompanionHomeStyle.paper)
         .navigationTitle(displayTitles[sessionID] ?? String(localized: "chat.history.title"))
         .navigationBarTitleDisplayMode(.inline)
     }
 
     private func row(for session: ChatSessionRecord) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(displayTitles[session.id] ?? NSLocalizedString("chat.history.untitled", comment: "Untitled chat"))
-                .font(.body.weight(.medium))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-            HStack(spacing: 8) {
-                Text(Self.relativeDate(session.updatedAt))
-                Text("·")
-                Text(String(
-                    format: NSLocalizedString("chat.history.messageCount", comment: "%d messages"),
-                    session.messageCount
-                ))
+        let metadata = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
+            : AnyLayout(HStackLayout(spacing: 6))
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(displayTitles[session.id] ?? NSLocalizedString("chat.history.untitled", comment: "Untitled chat"))
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(CompanionHomeStyle.ink)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                metadata {
+                    Text(Self.relativeDate(session.updatedAt))
+                    if !typeSize.isAccessibilitySize { Text("·").accessibilityHidden(true) }
+                    Text(String(
+                        format: NSLocalizedString("chat.history.messageCount", comment: "%d messages"),
+                        session.messageCount
+                    ))
+                }
+                .font(.footnote)
+                .foregroundStyle(CompanionHomeStyle.secondaryInk)
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                .accessibilityHidden(true)
         }
-        .padding(.vertical, 4)
+        .multilineTextAlignment(.leading)
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
     }
 
     private var emptyState: some View {
@@ -156,19 +181,7 @@ public struct ChatHistoryListView: View {
         })
     }
 
-    private func deleteRows(_ offsets: IndexSet) {
-        pendingDeletionIds = offsets.compactMap { sessions.indices.contains($0) ? sessions[$0].id : nil }
-    }
-
     // MARK: - Helpers
-
-    private var backgroundColor: Color {
-        colorScheme == .dark ? Color(.systemBackground) : CT.bgWarm
-    }
-
-    private var rowBackground: Color {
-        colorScheme == .dark ? Color(.secondarySystemBackground) : CT.surfaceWhite
-    }
 
     /// Format an ISO 8601 stamp as a short relative description ("2h ago").
     /// Falls back to the raw date if parsing fails.
@@ -177,5 +190,22 @@ public struct ChatHistoryListView: View {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .abbreviated
         return formatter.localizedString(for: date, relativeTo: Date())
+    }
+}
+
+/// Search the already-sanitized titles only. A swipe's offsets belong to this
+/// rendered list, never to the account's unfiltered history.
+struct ChatHistoryRows {
+    let sessions: [ChatSessionRecord]
+
+    init(sessions: [ChatSessionRecord], titles: [String: String], query: String) {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.sessions = term.isEmpty ? sessions : sessions.filter {
+            titles[$0.id]?.localizedStandardContains(term) == true
+        }
+    }
+
+    func ids(at offsets: IndexSet) -> [String] {
+        offsets.compactMap { sessions.indices.contains($0) ? sessions[$0].id : nil }
     }
 }

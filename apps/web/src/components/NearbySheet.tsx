@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import type { NearbyResult } from "@/app/api/experiences/nearby/route";
 import { categoryLabel } from "@/lib/category";
 import { healthColor, healthLabel } from "@/lib/health";
@@ -8,8 +7,10 @@ import { walkEstimate } from "@/lib/directions";
 import { knownSoloScore } from "@/lib/solo-score-label";
 import { TimelineList } from "@/components/TimelineList";
 
+export type NearbyMode = "map" | "list" | "footprint";
+
 interface NearbySheetProps {
-  readonly expanded: boolean;
+  readonly mode: NearbyMode;
   readonly results: readonly NearbyResult[];
   readonly loading: boolean;
   readonly degraded: boolean;
@@ -17,14 +18,17 @@ interface NearbySheetProps {
   readonly offline: boolean;
   readonly selectedId: string | null;
   readonly onSelect: (id: string) => void;
+  readonly onHighlight: (id: string | null) => void;
   readonly error?: string;
+  readonly widerArea: boolean;
+  readonly onWiderAreaChange: (wider: boolean) => void;
   readonly onRetry: () => void;
-  readonly onExpandedChange: (expanded: boolean) => void;
+  readonly onModeChange: (mode: NearbyMode) => void;
 }
 
 /** The first cards are usable without knowing that a bottom sheet can be dragged. */
 export function NearbySheet({
-  expanded,
+  mode,
   results,
   loading,
   degraded,
@@ -32,17 +36,17 @@ export function NearbySheet({
   offline,
   selectedId,
   onSelect,
-  onExpandedChange,
+  onHighlight,
+  onModeChange,
   error,
+  widerArea,
+  onWiderAreaChange,
   onRetry,
 }: NearbySheetProps) {
-  const [footprintTab, setFootprint] = useState(false);
-  const footprint = expanded && footprintTab;
+  const expanded = mode !== "map";
+  const footprint = mode === "footprint";
+  const empty = !loading && !error && results.length === 0;
   const visible = expanded ? results : results.slice(0, 5);
-  function setOpen(next: boolean) {
-    if (!next) setFootprint(false);
-    onExpandedChange(next);
-  }
   return (
     <section
       aria-label="Nearby experiences and footprint"
@@ -61,10 +65,11 @@ export function NearbySheet({
         </div>
         <button
           type="button"
+          id="nearby-toggle"
           aria-expanded={expanded}
           aria-controls="nearby-panel-content"
-          className="min-h-11 rounded-full px-3 text-base font-medium text-deep-teal"
-          onClick={() => setOpen(!expanded)}
+          className="min-h-11 rounded-full bg-accent-soft px-4 text-base font-medium text-deep-teal hover:underline"
+          onClick={() => onModeChange(expanded ? "map" : "list")}
         >
           {expanded ? "Back to map" : "See list"}
         </button>
@@ -74,15 +79,18 @@ export function NearbySheet({
         className="nearby-content min-h-0 overflow-y-auto overscroll-contain px-4 pb-4"
       >
         <div className="nearby-description flex flex-wrap items-center justify-between gap-x-3 py-2 text-sm text-ink-warm/80">
-          <p>{footprint ? "Your saved visits" : "Choose a card for details and directions."}</p>
+          <p>
+            {footprint
+              ? "Your saved visits"
+              : results.length > 0
+                ? "Choose a card for details and directions."
+                : "Nearby experiences"}
+          </p>
           <button
             type="button"
             aria-pressed={footprint}
             className="min-h-11 rounded-full px-2 text-deep-teal underline underline-offset-4"
-            onClick={() => {
-              setFootprint(!footprint);
-              setOpen(true);
-            }}
+            onClick={() => onModeChange(footprint ? "list" : "footprint")}
             hidden={!expanded}
           >
             {footprint ? "Nearby experiences" : "My footprint"}
@@ -90,6 +98,21 @@ export function NearbySheet({
         </div>
         {!footprint && (
           <>
+            {(widerArea || (empty && !offline)) && (
+              <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-base text-ink-warm">
+                <p role="status">
+                  {widerArea && <span className="mr-2 font-medium">Within 5 km</span>}
+                  {empty && !offline && <span>No experiences found in this area.</span>}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onWiderAreaChange(!widerArea)}
+                  className="min-h-11 rounded-full bg-accent-soft px-4 py-2 font-medium text-deep-teal hover:underline"
+                >
+                  {widerArea ? "Back to 1.5 km" : "Search within 5 km"}
+                </button>
+              </div>
+            )}
             {offline && (
               <p role="status" className="mb-3 text-base text-ink-warm">
                 You are offline. Showing what already loaded; reconnect to refresh.
@@ -106,14 +129,12 @@ export function NearbySheet({
                 Loading experiences…
               </p>
             )}
-            {!loading && !error && results.length === 0 && (
-              <div className="py-3 text-base text-ink-warm" role="status">
-                <p>No experiences found in this area.</p>
+            {empty && !offline && (
+              <div className="mt-1 text-base text-ink-warm">
                 <p className="mt-1 text-ink-warm/80">
-                  Move the map or use your location to look somewhere else. Opening hours are not
-                  verified.
+                  Try another search or use your location to look nearby.
                 </p>
-                <Retry onRetry={onRetry} />
+                <Retry onRetry={onRetry} secondary />
               </div>
             )}
             {degraded && !sampleMode && (
@@ -122,13 +143,38 @@ export function NearbySheet({
               </p>
             )}
             {visible.length > 0 && (
-              <ul className="nearby-choices" aria-label="Experience choices">
+              <ul
+                className="nearby-choices"
+                aria-label="Experience choices"
+                onKeyDown={(event) => {
+                  if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+                  const previous = expanded ? "ArrowUp" : "ArrowLeft";
+                  const next = expanded ? "ArrowDown" : "ArrowRight";
+                  if (![previous, next, "Home", "End"].includes(event.key)) return;
+                  const choices = Array.from(
+                    event.currentTarget.querySelectorAll<HTMLButtonElement>(
+                      "[data-experience-card]",
+                    ),
+                  );
+                  const index = choices.findIndex((card) => card === event.target);
+                  if (index < 0) return;
+                  event.preventDefault();
+                  const target =
+                    event.key === "Home"
+                      ? 0
+                      : event.key === "End"
+                        ? choices.length - 1
+                        : index + (event.key === next ? 1 : -1);
+                  choices[target]?.focus();
+                }}
+              >
                 {visible.map((result) => (
                   <li key={result.experience.id}>
                     <NearbyCard
                       result={result}
                       selected={result.experience.id === selectedId}
                       onSelect={onSelect}
+                      onHighlight={onHighlight}
                     />
                   </li>
                 ))}
@@ -152,12 +198,22 @@ export function NearbySheet({
   );
 }
 
-function Retry({ onRetry }: { readonly onRetry: () => void }) {
+function Retry({
+  onRetry,
+  secondary,
+}: {
+  readonly onRetry: () => void;
+  readonly secondary?: boolean;
+}) {
   return (
     <button
       type="button"
       onClick={onRetry}
-      className="mt-3 min-h-11 rounded-full bg-accent-interactive px-5 py-2 font-medium text-on-accent"
+      className={
+        secondary
+          ? "min-h-11 text-deep-teal underline underline-offset-4"
+          : "mt-3 min-h-11 rounded-full bg-accent-interactive px-5 py-2 font-medium text-on-accent"
+      }
     >
       Try again
     </button>
@@ -168,9 +224,11 @@ function NearbyCard({
   result,
   selected,
   onSelect,
+  onHighlight,
 }: {
   readonly result: NearbyResult;
   readonly selected: boolean;
+  readonly onHighlight: (id: string | null) => void;
   readonly onSelect: (id: string) => void;
 }) {
   const exp = result.experience;
@@ -186,16 +244,21 @@ function NearbyCard({
       type="button"
       data-experience-card={exp.id}
       onClick={() => onSelect(exp.id)}
+      onFocus={() => onHighlight(exp.id)}
+      onBlur={() => onHighlight(null)}
+      onMouseEnter={() => onHighlight(exp.id)}
+      onMouseLeave={() => onHighlight(null)}
       aria-pressed={selected}
       className={`nearby-card w-full text-left ${selected ? "nearby-card-selected" : ""}`}
     >
       <span className="block text-sm text-ink-warm/80">
-        {categoryLabel[exp.category]} · {place}
+        <span className="font-semibold text-deep-teal">{categoryLabel[exp.category]}</span> ·{" "}
+        {place}
       </span>
-      <span className="nearby-card-title mt-1 block font-serif text-2xl font-medium leading-snug text-ink-warm">
+      <span className="nearby-card-title mt-1 block font-serif text-xl font-medium leading-snug text-ink-warm">
         {exp.title}
       </span>
-      <span className="mt-3 block text-sm text-ink-warm/80">
+      <span className="mt-2 block text-sm text-ink-warm/80">
         {walkEstimate(result.walkingMinutes)}
       </span>
       <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-warm/80">
@@ -209,7 +272,7 @@ function NearbyCard({
           {healthLabel[result.health]}
         </span>
       </span>
-      <span className="nearby-card-action mt-3 flex items-center gap-2 text-base font-medium text-deep-teal">
+      <span className="nearby-card-action mt-2 flex items-center gap-2 text-base font-medium text-deep-teal">
         Details &amp; directions
         <svg
           aria-hidden="true"

@@ -1,14 +1,14 @@
 module github.com/getyak/solo-compass/api
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/gin-gonic/gin v1.12.0
 	github.com/lib/pq v1.12.3
 	github.com/modelcontextprotocol/go-sdk v1.9.0
 	github.com/tkrajina/gpxgo v1.5.1
-	golang.org/x/crypto v0.59.0
-	golang.org/x/net v0.63.0
+	golang.org/x/crypto v0.60.0
+	golang.org/x/net v0.64.0
 )
 
 require (

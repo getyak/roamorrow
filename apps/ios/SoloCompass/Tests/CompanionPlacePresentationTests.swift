@@ -51,6 +51,19 @@ final class CompanionPlacePresentationTests: XCTestCase {
         }
     }
 
+    func testDistanceAmountIsTheMeasurementAloneAndNeverInventsWalkingTime() throws {
+        let origin = CLLocationCoordinate2D(latitude: 18.785, longitude: 98.985)
+        let destination = CLLocationCoordinate2D(latitude: 18.786, longitude: 98.985)
+        let amount = try XCTUnwrap(CompanionPlacePresentation.distanceAmount(to: destination, from: origin))
+        XCTAssertTrue(amount.contains("m") || amount.contains("米"))
+        XCTAssertNil(amount.range(of: #"\d+\s*(分钟|mins?\b|minutes?\b)"#,
+                                   options: [.regularExpression, .caseInsensitive]),
+                     "Coordinate distance alone cannot supply a walking-time estimate.")
+        XCTAssertNil(CompanionPlacePresentation.distanceAmount(to: nil, from: origin))
+        XCTAssertNil(CompanionPlacePresentation.distanceAmount(
+            to: destination, from: CLLocationCoordinate2D(latitude: 91, longitude: 98.985)))
+    }
+
     func testSourceLabelsRetainProvenanceWithoutClaimingLiveVerification() {
         let oldRecord = Date(timeIntervalSince1970: 1_577_836_800)
         let user = InformationSource(type: .user, attribution: "Mina & Jun", verifiedAt: oldRecord)
@@ -89,5 +102,30 @@ final class CompanionPlacePresentationTests: XCTestCase {
                             "The Chinese place surface must show Chinese summary copy for \(record.id).")
             XCTAssertEqual(CompanionPlacePresentation.summary(record.oneLiner, chinese: false), record.oneLiner)
         }
+    }
+}
+
+final class CompanionMapRefinementTests: XCTestCase {
+    func testCitySearchAcceptsCopiedNamesAndCodes() {
+        for query in ["", "  \n", " cMi ", "\nChiang Mai ", "mai"] {
+            XCTAssertTrue(CompanionPlacePresentation.matchesCity(query: query, name: "Chiang Mai", code: "cmi"))
+        }
+        XCTAssertTrue(CompanionPlacePresentation.matchesCity(query: "SaO", name: "São Paulo", code: "gru"))
+        XCTAssertFalse(CompanionPlacePresentation.matchesCity(query: "Lisbon", name: "Chiang Mai", code: "cmi"))
+    }
+
+    func testLinkBadgesRequireAnOpenableWebSource() throws {
+        let date = Date(timeIntervalSince1970: 0)
+        for address in ["https://example.org/note", "http://example.org", "HTTPS://example.org/path"] {
+            let url = try XCTUnwrap(URL(string: address))
+            let source = InformationSource(type: .blog, url: url, verifiedAt: date)
+            XCTAssertEqual(CompanionPlacePresentation.sourceURL(source), url)
+        }
+        for address in ["file:///note", "solocompass://route", "/relative", "https:missing-host"] {
+            let url = try XCTUnwrap(URL(string: address))
+            let source = InformationSource(type: .blog, url: url, verifiedAt: date)
+            XCTAssertNil(CompanionPlacePresentation.sourceURL(source))
+        }
+        XCTAssertNil(CompanionPlacePresentation.sourceURL(.init(type: .fieldVisit, verifiedAt: date)))
     }
 }

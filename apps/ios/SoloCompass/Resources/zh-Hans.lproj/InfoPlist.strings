@@ -5,6 +5,6 @@
 "NSSpeechRecognitionUsageDescription" = "Roamorrow 在你选择听写或转写时使用语音识别。";
 "NSMicrophoneUsageDescription" = "Roamorrow 使用麦克风，录制你选择发送的语音消息或进行语音输入。";
 "NSCameraUsageDescription" = "Roamorrow 使用相机，拍摄你选择附在对话或地点里的照片。";
-"NSPhotoLibraryUsageDescription" = "允许访问后，Roamorrow 可将爱心照片加入足迹，也可让你选择照片附到对话或地点。";
+"NSPhotoLibraryUsageDescription" = "Roamorrow 可以把爱心照片或你指定相簿中的照片加入足迹，也可以将你选中的照片附到对话或地点。";
 
 "NSMotionUsageDescription" = "Roamorrow 仅在你主动开启行程记录时使用动作数据，帮助区分步行、停留和乘车。";

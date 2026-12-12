@@ -194,6 +194,8 @@ public final class LiveActivityService {
 
     // MARK: - Footprint Walk
 
+    /// Starts the Live Activity for one recorded walk. A walk that is already
+    /// running keeps its activity; a second journey is refused.
     @discardableResult
     public func startFootprintWalk(
         id: UUID,
@@ -231,24 +233,29 @@ public final class LiveActivityService {
 
     private static let journeyFreshness: TimeInterval = 180
 
+    /// Moves the running walk's activity to a new stage. An observation that
+    /// is older than the activity's freshness window never shortens it.
     public func updateFootprintWalk(
         id: UUID,
         stage: FootprintWalkActivityStage,
         distanceMeters: Double? = nil,
         stageStartedAt: Date? = nil,
-        observedAt: Date = .now
+        observedAt: Date = .now,
+        stop: FootprintWalkStopPresentation? = nil
     ) async {
         let contextID = Self.footprintWalkContext(id)
         guard let activity = activeFootprintWalk, activity.content.state.contextID == contextID else { return }
         var state = activity.content.state
         guard var progress = state.footprintWalk else { return }
         progress.update(stage: stage, distanceMeters: distanceMeters, stageStartedAt: stageStartedAt)
+        progress.stop = stage == .stop || stage == .cafe ? stop : nil
         let staleDate = observedAt.addingTimeInterval(Self.journeyFreshness)
         guard staleDate >= (activity.content.staleDate ?? .distantPast) else { return }
         state.footprintWalk = progress
         await activity.update(.init(state: state, staleDate: staleDate, relevanceScore: 1))
     }
 
+    /// Ends and dismisses every Live Activity that belongs to this walk.
     public func endFootprintWalk(id: UUID) async {
         let contextID = Self.footprintWalkContext(id)
         for activity in Activity<SoloCompassActivityAttributes>.activities
@@ -602,11 +609,15 @@ public final class LiveActivityService {
     @discardableResult
     public func startDailyOmen(line: String, microTask: String = "", maxPerDay: Int = 1) -> Bool { false }
 
+    /// Reports that a walk cannot start as a Live Activity on Mac Catalyst.
     @discardableResult
     public func startFootprintWalk(id: UUID, startedAt: Date, stage: FootprintWalkActivityStage = .walking,
                                    distanceMeters: Double? = nil, neighborhoodName: String? = nil) -> Bool { false }
+    /// Accepts walk progress updates when Mac Catalyst has no Live Activity.
     public func updateFootprintWalk(id: UUID, stage: FootprintWalkActivityStage, distanceMeters: Double? = nil,
-                                    stageStartedAt: Date? = nil, observedAt: Date = .now) async {}
+                                    stageStartedAt: Date? = nil, observedAt: Date = .now,
+                                    stop: FootprintWalkStopPresentation? = nil) async {}
+    /// Accepts walk end requests when Mac Catalyst has no Live Activity.
     public func endFootprintWalk(id: UUID) async {}
     func removeOrphanedFootprintWalks(keeping id: UUID?) async {}
     func hasFootprintWalk(id: UUID) -> Bool { false }

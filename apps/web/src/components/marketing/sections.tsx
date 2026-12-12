@@ -7,11 +7,11 @@
  * the composition — sections know nothing about routing.
  */
 
+import Image from "next/image";
 import Link from "next/link";
 import { Container } from "./Container";
 import { ButtonLink, Chip, Eyebrow, IPhoneFrame, Section } from "./primitives";
 import { DayPageMock } from "./DayPageMock";
-import { HeroMotif } from "./HeroMotif";
 import { MobileNav } from "./MobileNav";
 import { CapabilityMock } from "./CapabilityMocks";
 import { resolveDistribution, distributionCopy } from "@/lib/distribution";
@@ -62,7 +62,7 @@ export function MarketingNav({ copy, locale, homePath, altPath }: Props) {
           >
             <RoamorrowWordmark />
           </Link>
-          <div className="hidden items-center gap-1 lg:flex">
+          <div className="hidden items-center gap-1 min-[1120px]:flex">
             {items.map((it) => {
               const NavigationLink = it.fullPage ? "a" : Link;
               return (
@@ -83,11 +83,15 @@ export function MarketingNav({ copy, locale, homePath, altPath }: Props) {
           <div className="flex items-center gap-3">
             <Link
               href={altPath}
-              className="hidden min-h-[44px] min-w-[44px] items-center justify-center font-mono text-[11px] font-medium uppercase tracking-[0.16em] text-fg-muted hover:text-fg-primary lg:inline-flex"
+              className="hidden min-h-[44px] min-w-[44px] items-center justify-center font-mono text-[11px] font-medium uppercase tracking-[0.16em] text-fg-muted hover:text-fg-primary min-[1120px]:inline-flex"
             >
               {copy.langSwitch}
             </Link>
-            <ButtonLink href={ctaHref} variant="primary" className="hidden lg:inline-flex">
+            <ButtonLink
+              href={ctaHref}
+              variant="primary"
+              className="hidden min-[1120px]:inline-flex"
+            >
               {ctaLabel}
             </ButtonLink>
             <MobileNav
@@ -107,70 +111,74 @@ export function MarketingNav({ copy, locale, homePath, altPath }: Props) {
 }
 
 /* ============================================================
-   Hero — cascading reveal
+   Hero
    ============================================================ */
 
 export function Hero({ copy, locale }: Props) {
-  const ctaLabel = copy.hero.ctaPrimaryWeb;
+  const zh = locale === "zh";
   return (
-    <Section className="relative overflow-hidden pt-10 md:pt-14">
-      <HeroMotif />
-      <Container width="wide" className="relative">
-        <div className="grid grid-cols-1 items-center gap-10 md:grid-cols-12 md:gap-8">
-          <div className="md:col-span-7">
-            <div className="ds-reveal" style={{ animationDelay: "0ms" }}>
-              <Eyebrow dot="sun">{copy.hero.eyebrow}</Eyebrow>
-            </div>
-            <h1 className="ds-display-2xl mt-6 font-display">
-              {copy.hero.h1Lines.map((line, i) => (
-                <span
-                  key={i}
-                  className="ds-reveal block"
-                  style={{ animationDelay: `${200 + i * 120}ms` }}
-                >
+    <section className="py-10 md:py-14 lg:py-20">
+      <Container width="wide">
+        <div className="grid items-center gap-9 md:grid-cols-2 lg:gap-16">
+          <div className="min-w-0">
+            <Eyebrow dot="sun">{copy.hero.eyebrow}</Eyebrow>
+            <h1 className="travel-headline mt-5">
+              {copy.hero.h1Lines.map((line) => (
+                <span key={line} className="block">
                   {line}
                 </span>
               ))}
             </h1>
-            <p className="ds-body-xl ds-reveal mt-6 max-w-xl" style={{ animationDelay: "620ms" }}>
+            <p className="mt-6 max-w-md text-lg leading-relaxed text-fg-muted lg:text-xl">
               {copy.hero.sub}
             </p>
-            <div
-              className="ds-reveal mt-8 flex flex-wrap items-center gap-5"
-              style={{ animationDelay: "760ms" }}
-            >
-              <ButtonLink href="/app" variant="primary">
-                {ctaLabel}
-              </ButtonLink>
+            <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-2">
+              <ButtonLink href="/app">{copy.hero.ctaPrimaryWeb}</ButtonLink>
               <a
                 href="#features"
-                className="inline-flex min-h-[44px] items-center font-body text-[16px] font-medium text-fg-primary underline-offset-4 hover:underline"
+                className="inline-flex min-h-11 items-center text-base font-medium text-fg-primary underline decoration-border-default underline-offset-4 hover:decoration-accent"
               >
-                {copy.hero.ctaSecondary} →
+                {copy.hero.ctaSecondary}
               </a>
             </div>
-            {/* Honest iOS availability — no placeholder store link, no
-                invented release date. */}
-            <p
-              className="ds-reveal ds-body-sm mt-4 max-w-md"
-              style={{ animationDelay: "820ms" }}
-              data-testid="hero-ios-status"
-            >
+            <p className="ds-body-sm mt-4 max-w-md" data-testid="hero-ios-status">
               {distributionCopy(dist.primaryKind, locale).status}
             </p>
           </div>
-          <div className="md:col-span-5">
-            <div
-              className="ds-reveal-scale flex justify-center md:justify-end"
-              style={{ animationDelay: "200ms" }}
-            >
-              <IPhoneFrame tilt>
-                <DayPageMock />
-              </IPhoneFrame>
+          <figure className="min-w-0">
+            <div className="relative aspect-[4/3] overflow-hidden rounded-lg md:aspect-[4/5] lg:aspect-square xl:aspect-[6/5]">
+              <Image
+                src="/brand/kyoto.jpg"
+                fill
+                sizes="(min-width: 1360px) 608px, (min-width: 768px) 46vw, 92vw"
+                className="object-cover"
+                alt={zh ? "京都木屋间的石板小巷" : "A stone alley between wooden houses in Kyoto"}
+                loading="eager"
+                fetchPriority="high"
+              />
             </div>
-            <p className="mt-3 text-center font-mono text-[10px] uppercase tracking-[0.16em] text-fg-subtle md:text-right">
-              {locale === "zh" ? "预览示意" : "Preview illustration"}
-            </p>
+            <figcaption className="mt-3 flex flex-wrap items-baseline justify-between gap-x-4 text-sm text-fg-muted">
+              <span className="font-serif italic">{zh ? "京都，日本" : "Kyoto, Japan"}</span>
+              <span>{zh ? "沿着石板路，拐进小巷" : "A turn down a quiet lane"}</span>
+            </figcaption>
+          </figure>
+        </div>
+      </Container>
+    </section>
+  );
+}
+
+export function Problem({ copy }: Props) {
+  return (
+    <Section className="border-y border-border-subtle bg-surface-sunken">
+      <Container>
+        <div className="grid gap-6 md:grid-cols-3">
+          <Eyebrow dot="omen" className="self-start">
+            {copy.problem.eyebrow}
+          </Eyebrow>
+          <div className="space-y-5 md:col-span-2">
+            <h2 className="font-serif text-3xl leading-snug md:text-4xl">{copy.problem.title}</h2>
+            <p className="ds-body-lg">{copy.problem.body}</p>
           </div>
         </div>
       </Container>
@@ -178,94 +186,23 @@ export function Hero({ copy, locale }: Props) {
   );
 }
 
-/* ============================================================
-   Problem — editorial monologue
-   ============================================================ */
-
-export function Problem({ copy }: Props) {
-  return (
-    <Section className="border-t border-border-subtle">
-      <Container width="narrow">
-        <Eyebrow dot="omen">{copy.problem.eyebrow}</Eyebrow>
-        <div className="mt-12 space-y-8">
-          {copy.problem.paragraphs.map((p, i) => (
-            <p
-              key={i}
-              className={`font-body text-[22px] leading-[1.7] ${
-                i === copy.problem.paragraphs.length - 1
-                  ? "text-fg-primary font-medium"
-                  : i < 2
-                    ? "text-fg-primary"
-                    : "text-fg-muted"
-              }`}
-            >
-              {renderMuted(p.text, p.muted)}
-            </p>
-          ))}
-        </div>
-      </Container>
-    </Section>
-  );
-}
-
-function renderMuted(text: string, muted?: string[]): React.ReactNode {
-  if (!muted?.length) return text;
-  const parts: React.ReactNode[] = [text];
-  muted.forEach((m, idx) => {
-    for (let i = 0; i < parts.length; i++) {
-      const part = parts[i];
-      if (typeof part === "string" && part.includes(m)) {
-        const [before, ...rest] = part.split(m);
-        const after = rest.join(m);
-        parts.splice(
-          i,
-          1,
-          before,
-          <span key={`m-${idx}`} className="text-fg-muted font-medium">
-            {m}
-          </span>,
-          after,
-        );
-        break;
-      }
-    }
-  });
-  return <>{parts}</>;
-}
-
-/* ============================================================
-   Pillars — three warm cards
-   ============================================================ */
-
 export function Pillars({ copy }: Props) {
   return (
-    <Section id="features" className="border-t border-border-subtle">
+    <Section id="features" className="scroll-mt-[72px]">
       <Container>
         <div className="max-w-2xl">
           <Eyebrow dot="sun">{copy.pillars.eyebrow}</Eyebrow>
-          <h2 className="ds-display-lg mt-6 font-display">{copy.pillars.title}</h2>
-          <p className="ds-body-xl mt-6">{copy.pillars.sub}</p>
+          <h2 className="ds-display-lg mt-5">{copy.pillars.title}</h2>
+          <p className="ds-body-lg mt-4">{copy.pillars.sub}</p>
         </div>
-        <div className="mt-16 grid grid-cols-1 gap-6 md:grid-cols-3">
+        <div className="mt-10 grid gap-8 md:grid-cols-3">
           {copy.pillars.items.map((item, i) => (
-            <article
-              key={i}
-              // Static container: light border encodes grouping only — no
-              // hover-lift, no fake affordance.
-              className="flex flex-col rounded-lg border border-border-subtle bg-surface-white p-8 pt-10"
-            >
-              <span
-                className={`h-3 w-3 rounded-full ${
-                  item.dot === "sun"
-                    ? "bg-sun-gold"
-                    : item.dot === "omen"
-                      ? "bg-omen-gold"
-                      : "bg-accent"
-                }`}
-                aria-hidden
-              />
-              <h3 className="ds-display-sm mt-6 font-display">{item.title}</h3>
-              <p className="ds-body-md mt-4 text-fg-muted">{item.body}</p>
+            <article key={item.title} className="border-t border-border-default pt-5">
+              <span aria-hidden className="font-mono text-sm text-accent">
+                {String(i + 1).padStart(2, "0")}
+              </span>
+              <h3 className="mt-3 font-serif text-2xl font-medium leading-snug">{item.title}</h3>
+              <p className="mt-3 leading-relaxed text-fg-muted">{item.body}</p>
             </article>
           ))}
         </div>
@@ -273,10 +210,6 @@ export function Pillars({ copy }: Props) {
     </Section>
   );
 }
-
-/* ============================================================
-   Capabilities — six product screens (deep app tie-in)
-   ============================================================ */
 
 type CapKind = "askSolo" | "blindbox" | "capsule" | "omen" | "bestNow" | "brag";
 
@@ -294,44 +227,51 @@ const CAPABILITY_ORDER: {
 
 export function Capabilities({ copy, locale }: Props) {
   return (
-    <Section id="capabilities" className="relative bg-bg-warm">
-      <Container width="wide">
-        <div className="max-w-[720px]">
-          <Eyebrow dot="sun">{copy.capabilities.eyebrow}</Eyebrow>
-          <h2 className="ds-display-xl mt-6 font-display">{copy.capabilities.title}</h2>
-          <p className="ds-body-lg mt-6 text-fg-muted">{copy.capabilities.sub}</p>
-          <ol className="mt-8 space-y-4 text-body-lg text-fg-primary">
-            <li>
-              {locale === "zh"
-                ? "打开地图，查看当前区域的体验。"
-                : "Open the map and browse experiences in the area."}
-            </li>
-            <li>
-              {locale === "zh"
-                ? "点开一张卡，查看地点、建议时段和来源。"
-                : "Open a card for the place, suggested times, and sources."}
-            </li>
-            <li>
-              {locale === "zh"
-                ? "选择步行导航，在 Google 地图中确认出发点。"
-                : "Choose walking directions and confirm your starting point in Google Maps."}
-            </li>
-          </ol>
-          <ButtonLink href="/app" className="mt-8">
-            {copy.hero.ctaPrimaryWeb}
-          </ButtonLink>
+    <Section id="capabilities" className="border-t border-border-subtle">
+      <Container>
+        <div className="grid items-center gap-10 md:grid-cols-[1fr_auto] lg:gap-20">
+          <div className="min-w-0">
+            <Eyebrow dot="sun">{copy.capabilities.eyebrow}</Eyebrow>
+            <h2 className="ds-display-xl mt-6 font-display">{copy.capabilities.title}</h2>
+            <p className="ds-body-lg mt-6 text-fg-muted">{copy.capabilities.sub}</p>
+            <ol className="mt-8 list-decimal space-y-4 pl-5 text-body-lg text-fg-primary marker:text-accent">
+              <li>
+                {locale === "zh"
+                  ? "打开地图，查看当前区域的体验。"
+                  : "Open the map and browse experiences in the area."}
+              </li>
+              <li>
+                {locale === "zh"
+                  ? "点开一张卡，查看地点、建议时段和来源。"
+                  : "Open a card for the place, suggested times, and sources."}
+              </li>
+              <li>
+                {locale === "zh"
+                  ? "选择步行导航，在 Google 地图中确认出发点。"
+                  : "Choose walking directions and confirm your starting point in Google Maps."}
+              </li>
+            </ol>
+            <ButtonLink href="/app" className="mt-8">
+              {copy.hero.ctaPrimaryWeb}
+            </ButtonLink>
+          </div>
+          <div className="flex justify-center">
+            <IPhoneFrame className="max-w-full">
+              <DayPageMock locale={locale} />
+            </IPhoneFrame>
+          </div>
         </div>
         <details className="ritual-preview mt-12 border-y border-border-default">
           <summary className="min-h-12 cursor-pointer py-5 pr-12 font-serif text-2xl font-medium text-fg-primary">
             {locale === "zh"
-              ? "旅行仪式与 iPhone 界面 · Preview"
+              ? "旅行仪式与 iPhone 界面预览"
               : "Travel rituals and iPhone concepts · Preview"}
           </summary>
           <p className="ds-body-md mt-4 max-w-2xl text-fg-muted">
             {copy.capabilities.intro}{" "}
             {locale === "zh"
-              ? "以下是次级功能示意；部分仪式和归档页面仅供预览或只读，不是已开放订阅权益的承诺。"
-              : "These secondary examples include preview-only or read-only rituals and archives, not a promise of available subscription benefits."}
+              ? "部分旅行仪式和归档页面仅供预览或只读，订阅权益以应用内说明为准。"
+              : "Some rituals and archives are previews or read-only. Check the app for what your subscription includes."}
           </p>
           <div className="ritual-preview-pages mt-12 space-y-20">
             {CAPABILITY_ORDER.map(({ kind }, i) => {
@@ -366,7 +306,7 @@ export function Capabilities({ copy, locale }: Props) {
                                   : "sun"
                       }
                     >
-                      {block.eyebrow} · Preview
+                      {block.eyebrow} · {locale === "zh" ? "预览" : "Preview"}
                     </Chip>
                     <h3 className="ds-display-lg mt-6 font-display">{block.title}</h3>
                     <p className="ds-body-lg mt-6 text-fg-muted">{block.body}</p>
@@ -429,15 +369,13 @@ export function Trust({ copy }: Props) {
    Pricing — two-card comparison
    ============================================================ */
 
-export function Pricing({ copy, locale }: Props) {
+export function Pricing({ copy, locale, standalone = false }: Props & { standalone?: boolean }) {
+  const Title = standalone ? "h1" : "h2";
+  const PlanTitle = standalone ? "h2" : "h3";
   // With no validated store link the plan CTAs honestly route to the
   // availability page, and Free routes to the real web map — never back to
   // the pricing page itself (W01).
-  const planHref = dist.iosAvailable
-    ? dist.primaryHref
-    : locale === "zh"
-      ? "/download"
-      : "/download";
+  const planHref = dist.iosAvailable ? dist.primaryHref : "/download";
   const planCta = dist.iosAvailable
     ? distributionCopy(dist.primaryKind, locale).action
     : locale === "zh"
@@ -450,17 +388,19 @@ export function Pricing({ copy, locale }: Props) {
           <Eyebrow dot="accent" className="justify-center">
             {copy.pricing.eyebrow}
           </Eyebrow>
-          <h2 className="ds-display-lg mt-6 font-display">{copy.pricing.title}</h2>
+          <Title className="ds-display-lg mt-6 font-display">{copy.pricing.title}</Title>
           <p className="ds-body-xl mt-6 text-fg-muted">{copy.pricing.sub}</p>
         </div>
 
         <div className="mx-auto mt-16 grid max-w-4xl grid-cols-1 gap-6 md:grid-cols-2">
           {/* Monthly */}
-          <article className="flex flex-col rounded-xl border border-border-default bg-surface-white p-10">
+          <article className="flex flex-col rounded-xl border border-border-default bg-surface-white p-6 lg:p-10">
             <div className="flex items-baseline justify-between">
-              <h3 className="font-display text-[22px] font-medium">{copy.pricing.monthly.name}</h3>
+              <PlanTitle className="font-display text-[22px] font-medium">
+                {copy.pricing.monthly.name}
+              </PlanTitle>
             </div>
-            <div className="mt-6 flex items-baseline gap-2">
+            <div className="mt-6 flex flex-wrap items-baseline gap-2">
               <span className="font-display text-[26px] font-medium">
                 {copy.pricing.monthly.price}
               </span>
@@ -478,7 +418,7 @@ export function Pricing({ copy, locale }: Props) {
                 </li>
               ))}
             </ul>
-            <div className="mt-10">
+            <div className="mt-auto pt-10">
               <ButtonLink href={planHref} variant="secondary" className="w-full">
                 {planCta}
               </ButtonLink>
@@ -486,14 +426,14 @@ export function Pricing({ copy, locale }: Props) {
           </article>
 
           {/* Yearly */}
-          <article className="relative flex flex-col rounded-xl border border-accent-border bg-accent-soft p-10">
-            <Chip tone="accent" className="absolute -top-3 left-8">
-              {copy.pricing.yearly.badge}
-            </Chip>
-            <div className="flex items-baseline justify-between">
-              <h3 className="font-display text-[22px] font-medium">{copy.pricing.yearly.name}</h3>
+          <article className="relative flex flex-col rounded-xl border border-accent-border bg-accent-soft p-6 lg:p-10">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+              <PlanTitle className="font-display text-[22px] font-medium">
+                {copy.pricing.yearly.name}
+              </PlanTitle>
+              <Chip tone="accent">{copy.pricing.yearly.badge}</Chip>
             </div>
-            <div className="mt-6 flex items-baseline gap-2">
+            <div className="mt-6 flex flex-wrap items-baseline gap-2">
               <span className="font-display text-[26px] font-medium">
                 {copy.pricing.yearly.price}
               </span>
@@ -511,7 +451,7 @@ export function Pricing({ copy, locale }: Props) {
                 </li>
               ))}
             </ul>
-            <div className="mt-10">
+            <div className="mt-auto pt-10">
               <ButtonLink href={planHref} variant="primary" className="w-full">
                 {planCta}
               </ButtonLink>
@@ -519,7 +459,7 @@ export function Pricing({ copy, locale }: Props) {
           </article>
         </div>
 
-        <p className="mx-auto mt-8 max-w-2xl text-center font-body text-[13px] text-fg-subtle">
+        <p className="mx-auto mt-8 max-w-2xl text-center font-body text-[13px] text-fg-muted">
           {copy.pricing.priceNote}
         </p>
 
@@ -571,7 +511,7 @@ export function Footer({ copy }: Props) {
           </div>
           {copy.footer.columns.map((col) => (
             <div key={col.heading}>
-              <h4 className="font-mono text-[11px] font-medium uppercase tracking-[0.16em] text-fg-subtle">
+              <h4 className="font-mono text-[11px] font-medium uppercase tracking-[0.16em] text-fg-muted">
                 {col.heading}
               </h4>
               <ul className="mt-4 space-y-3">
@@ -589,7 +529,7 @@ export function Footer({ copy }: Props) {
             </div>
           ))}
         </div>
-        <div className="mt-16 border-t border-border-subtle pt-8 font-body text-[13px] text-fg-subtle">
+        <div className="mt-16 border-t border-border-subtle pt-8 font-body text-[13px] text-fg-muted">
           {copy.footer.bottom}
         </div>
       </Container>

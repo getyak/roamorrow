@@ -142,6 +142,15 @@ public struct AddToItinerarySheet: View {
                 ForEach(model.itineraries) { itin in
                     itineraryRow(itin)
                 }
+            } header: {
+                if !experienceTitle.isEmpty {
+                    Text(experienceTitle)
+                        .font(.headline)
+                        .foregroundStyle(CompanionHomeStyle.ink)
+                        .textCase(nil)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.bottom, 6)
+                }
             }
             Section {
                 createNewRow
@@ -161,22 +170,22 @@ public struct AddToItinerarySheet: View {
             HStack(spacing: 12) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 8)
-                        .fill(CT.accent.opacity(0.1))
+                        .fill(CompanionHomeStyle.incoming)
                         .frame(width: 36, height: 36)
                     Image(systemName: alreadyAdded ? "checkmark" : "plus")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(alreadyAdded ? CT.verifiedGreen : CT.accent)
+                        .foregroundStyle(CompanionHomeStyle.accent)
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(itin.title)
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.primary)
-                    Text(itin.cityCode)
+                    Text("\(itin.cityCode) · \(itin.startDate)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                if isSaving && !alreadyAdded {
+                if isSaving && itin.id == lastAttemptedItineraryId && !alreadyAdded {
                     ProgressView()
                 } else if wasJustAdded {
                     Image(systemName: "checkmark.circle.fill")
@@ -212,33 +221,35 @@ public struct AddToItinerarySheet: View {
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.primary)
             }
+            .frame(maxWidth: .infinity, minHeight: HitTargetMetrics.minimum, alignment: .leading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 
     private var emptyState: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "map")
-                .font(.system(size: 40))
-                .foregroundStyle(CT.accent.opacity(0.6))
-            Text(NSLocalizedString("itinerary.addTo.noItineraries", comment: "No itineraries empty state"))
-                .font(.headline)
-            Text(NSLocalizedString("itinerary.addTo.noItineraries.hint", comment: "Create one hint"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Button {
-                model.beginCreation()
-            } label: {
-                Text(NSLocalizedString("itinerary.addTo.createFirst", comment: "Create first itinerary CTA"))
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
-                    .background(Capsule().fill(CT.accent))
-                    .foregroundStyle(.white)
+        ContentUnavailableView {
+            Label(
+                NSLocalizedString("itinerary.addTo.noItineraries", comment: "No itineraries empty state"),
+                systemImage: "map"
+            )
+        } description: {
+            VStack(spacing: 10) {
+                if !experienceTitle.isEmpty {
+                    Text(experienceTitle).font(.headline).foregroundStyle(CompanionHomeStyle.ink)
+                }
+                Text(NSLocalizedString("itinerary.addTo.noItineraries.hint", comment: "Create one hint"))
             }
+            .multilineTextAlignment(.center)
+        } actions: {
+            Button { model.beginCreation() } label: {
+                Label(NSLocalizedString("itinerary.addTo.createFirst", comment: "Create first itinerary CTA"),
+                      systemImage: "plus")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
         }
-        .padding(32)
     }
 
     // MARK: - Actions

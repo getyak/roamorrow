@@ -1,5 +1,3 @@
-@import url("https://fonts.googleapis.com/css2?family=Karla:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Literata:ital,wght@0,400;0,500;0,600;1,400;1,500&display=swap");
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -23,7 +21,7 @@
   /* ---------- Foreground (CT.fg*) ---------- */
   --fg-primary: #1f1a14;
   --fg-muted: #6d6358;
-  --fg-subtle: #a39a8c;
+  --fg-subtle: #74695c;
 
   /* ---------- Border (CT.border*) ---------- */
   --border-subtle: #ede8df;
@@ -94,6 +92,7 @@
   --accent-amber: #c98628;
 
   /* ---------- Typography ---------- */
+  /* Prefer locally available faces so first paint never waits on a font CDN. */
   --font-display: "Karla", system-ui, sans-serif;
   --font-body: "Karla", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
@@ -137,7 +136,7 @@
     --surface-sunken: var(--dark-sunken);
     --fg-primary: var(--dark-fg-primary);
     --fg-muted: var(--dark-fg-muted);
-    --fg-subtle: #7d7368;
+    --fg-subtle: #a69b8c;
     --border-subtle: var(--dark-border);
     --border-default: #4a4237;
     --accent-soft: rgba(251, 241, 228, 0.08);
@@ -176,6 +175,10 @@
 .map-workspace .mapboxgl-ctrl-top-right {
   top: 60px;
 }
+/* The map controls need their own lane beside Ask, including at phone widths. */
+.map-workspace:has(.mapboxgl-map) #map-ask {
+  right: 64px;
+}
 .map-workspace .mapboxgl-ctrl-group > button {
   width: 44px;
   height: 44px;
@@ -191,6 +194,41 @@
   }
 }
 
+.map-fallback {
+  position: absolute;
+  inset: 76px 0 calc(36dvh + 20px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 8px 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  text-align: center;
+}
+.map-fallback-expanded,
+.map-fallback-ask {
+  display: none;
+}
+@media (min-width: 768px) {
+  .map-fallback-expanded {
+    display: flex;
+    left: 404px;
+    bottom: 16px;
+  }
+  .map-fallback-ask {
+    display: flex;
+    right: min(404px, calc(100vw - 404px));
+  }
+}
+
+.map-workspace .experience-pin-active {
+  z-index: 1;
+  background-color: var(--accent);
+  color: var(--on-accent);
+  outline: 3px solid var(--bg-warm);
+  box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
 .nearby-panel {
   position: absolute;
   inset: auto 0 0;
@@ -198,7 +236,7 @@
   display: flex;
   flex-direction: column;
   max-height: 36dvh;
-  border-radius: 12px 12px 0 0;
+  border-radius: 20px 20px 0 0;
   background: var(--bg-warm);
   box-shadow: var(--shadow-lg);
   border: 1px solid var(--border-default);
@@ -211,23 +249,23 @@
 
 @media (min-width: 768px) {
   .nearby-panel {
-    inset: auto auto 16px 12px;
-    width: min(880px, calc(100vw - 32px));
+    inset: auto auto 36px 12px;
+    width: min(960px, calc(100vw - 32px));
     max-height: 36dvh;
-    border-radius: 12px;
+    border-radius: 16px;
   }
   .nearby-panel-expanded {
     width: 380px;
-    max-height: calc(100dvh - 88px);
+    max-height: calc(100dvh - 108px);
   }
 }
 
 /* The collapsed field notes leave the map in charge. Expansion restores a full list. */
 .nearby-panel {
-  --note-width: 296px;
+  --note-width: 304px;
 }
 .nearby-heading {
-  border-bottom: 1px solid var(--border-default);
+  border-bottom: 1px solid var(--border-subtle);
 }
 .nearby-content {
   scrollbar-color: var(--border-default) transparent;
@@ -235,10 +273,10 @@
 }
 .nearby-choices {
   display: flex;
-  gap: 24px;
+  gap: 16px;
   overflow-x: auto;
   scroll-snap-type: x proximity;
-  padding: 12px 0;
+  padding: 8px 0;
   scrollbar-width: thin;
   scrollbar-color: var(--accent) transparent;
 }
@@ -249,7 +287,7 @@
 }
 .nearby-choices > li + li {
   border-left: 1px solid var(--border-default);
-  padding-left: 24px;
+  padding-left: 16px;
 }
 .nearby-card {
   padding: 4px;
@@ -258,6 +296,27 @@
 .nearby-card-title {
   text-wrap: pretty;
 }
+.map-workspace .nearby-card:focus-visible {
+  outline-offset: -2px;
+}
+.nearby-panel:not(.nearby-panel-expanded) .nearby-card-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.nearby-panel-expanded .nearby-card-title {
+  font-size: 1.375rem;
+}
+@media (max-height: 620px) {
+  .nearby-panel:not(.nearby-panel-expanded) {
+    overflow-y: auto;
+  }
+  .nearby-panel:not(.nearby-panel-expanded) .nearby-content {
+    flex: none;
+  }
+}
+
 .nearby-card:hover .nearby-card-title,
 .nearby-card:focus-visible .nearby-card-title {
   text-decoration: underline;
@@ -288,11 +347,19 @@
 }
 .map-brand {
   background: var(--bg-warm);
-  border-radius: 6px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-full);
+  box-shadow: var(--shadow-sm);
 }
 .map-ask-toggle {
   border: 1px solid var(--border-default);
   overflow-wrap: normal;
+  box-shadow: var(--shadow-sm);
+}
+.map-ask-toggle[aria-expanded="true"] {
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: var(--accent);
 }
 .map-workspace :is(h1, h2, label, .map-ask-toggle) {
   line-height: 1.25;
@@ -389,19 +456,34 @@ body:lang(zh) {
   line-height: 1.4;
   letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: var(--sun-gold-deep);
+  color: var(--fg-muted);
 }
 
-.ds-display-2xl {
-  font-family: var(--font-display);
-  font-weight: 500;
-  /* Tightened from clamp(56px, 8vw, 96px): the hero headline must leave room
-     for the primary action in the first viewport at 1280 and read calmly at
-     320/390. */
-  font-size: clamp(38px, 5vw, 62px);
-  line-height: 1.05;
-  letter-spacing: -0.02em;
-  color: var(--fg-primary);
+.travel-headline {
+  font-family: var(--font-serif);
+  font-weight: 400;
+  font-size: clamp(2.25rem, 10.5vw, 4rem);
+  line-height: 1.12;
+  letter-spacing: -0.045em;
+  overflow-wrap: anywhere;
+}
+.travel-headline span:last-child {
+  color: var(--accent);
+  font-style: italic;
+}
+.travel-headline:lang(zh) {
+  font-family: "Songti SC", "STSong", "Noto Serif CJK SC", serif;
+  line-height: 1.2;
+  font-weight: 600;
+}
+.travel-headline:lang(zh) span {
+  font-style: normal;
+}
+
+@media (min-width: 768px) {
+  .travel-headline {
+    font-size: clamp(2.5rem, 5.75vw, 5rem);
+  }
 }
 
 .ds-display-xl {
@@ -538,51 +620,6 @@ body:lang(zh) {
 }
 
 /* ============================================================
-   Editorial reveal — Hero cascading fade-up
-   ============================================================ */
-
-@keyframes ds-fade-up {
-  from {
-    opacity: 0;
-    transform: translateY(24px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes ds-scale-in {
-  from {
-    opacity: 0;
-    transform: scale(0.94);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-.ds-reveal {
-  opacity: 0;
-  animation: ds-fade-up var(--dur-editorial) var(--ease-decel) forwards;
-}
-
-.ds-reveal-scale {
-  opacity: 0;
-  animation: ds-scale-in var(--dur-editorial) var(--ease-decel) forwards;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ds-reveal,
-  .ds-reveal-scale {
-    opacity: 1;
-    animation: none;
-    transform: none;
-  }
-}
-
-/* ============================================================
    Focus ring — accessible + on brand, dark-adaptive (W08)
    ============================================================ */
 *:focus-visible {
@@ -678,6 +715,52 @@ body:lang(zh) {
   min-width: 44px;
   min-height: 44px;
 }
+.city-guide :focus-visible {
+  outline-offset: -3px;
+}
+.city-switcher {
+  display: flex;
+  gap: 2px;
+}
+.city-filters {
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid var(--dark-border);
+}
+.city-categories {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+@media (max-width: 1023px) {
+  .city-search-button {
+    width: 44px !important;
+    justify-content: center;
+  }
+  .city-search-button > span {
+    display: none;
+  }
+  .city-categories {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    padding-bottom: 4px;
+  }
+  .city-categories > button {
+    flex: none;
+  }
+  .city-filters {
+    padding: 10px 12px 6px;
+  }
+}
+@media (max-height: 620px) {
+  .city-guide-list {
+    overflow-y: auto;
+  }
+  .city-guide-list > .lc-scroll {
+    flex: none !important;
+    overflow: visible !important;
+  }
+}
 .city-guide-topbar {
   overflow-x: auto;
   min-width: 0;
@@ -772,9 +855,11 @@ body:lang(zh) {
 }
 
 /* Readable secondary text on the guide’s fixed dark surfaces. */
-.city-guide {
+.city-guide,
+.mobile-preview {
   --dark-fg-subtle: #b0a697;
   --dark-fg-faint: #a69783;
+  --focus-ring: #e4bf89;
 }
 
 /* The phone preview keeps its controls usable without implying saved data. */
@@ -851,6 +936,13 @@ body:lang(zh) {
   justify-content: center;
   min-height: 44px;
   min-width: 44px;
+}
+.experience-detail .exp-nearby-grid a:hover,
+.experience-detail .exp-back:hover,
+.experience-detail .exp-cta:hover,
+.trip-recap .trip-cta-button:hover {
+  text-decoration: underline !important;
+  text-underline-offset: 4px;
 }
 .experience-detail .exp-pad {
   padding-left: 56px;

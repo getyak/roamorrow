@@ -9,6 +9,7 @@ struct AIProviderSettingsView: View {
     @Environment(UserPreferences.self) private var preferences
     @Environment(\.dismiss) private var dismiss
     @State private var restoringDefaults = false
+    @State private var confirmReset = false
 
     var body: some View {
         List {
@@ -20,14 +21,20 @@ struct AIProviderSettingsView: View {
             modelSection
             statusSection
             Section {
-                Button(NSLocalizedString("settings.aiProvider.reset", comment: "Use built-in AI settings")) {
-                    restoringDefaults = true
-                    preferences.aiProvider = .deepseek
-                    preferences.aiApiKey = ""
-                    preferences.aiBaseURL = ""
-                    preferences.aiModelName = ""
-                    dismiss()
-                }
+                Button("settings.aiProvider.reset", role: .destructive) { confirmReset = true }
+                    .confirmationDialog("settings.aiProvider.reset", isPresented: $confirmReset, titleVisibility: .visible) {
+                        Button("settings.aiProvider.reset", role: .destructive) {
+                            restoringDefaults = true
+                            preferences.aiProvider = .deepseek
+                            preferences.aiApiKey = ""
+                            preferences.aiBaseURL = ""
+                            preferences.aiModelName = ""
+                            dismiss()
+                        }
+                        Button("common.cancel", role: .cancel) {}
+                    } message: {
+                        Text("settingsRefinement.aiProvider.resetDetail")
+                    }
             }
         }
         .listStyle(.insetGrouped)

@@ -104,14 +104,22 @@ struct FootprintConnectionView: View {
                     }
                     .frame(minHeight: 44)
                     .accessibilityIdentifier("footprints.copyEndpoint")
+                    .task(id: endpointCopied) {
+                        guard endpointCopied else { return }
+                        do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                        endpointCopied = false
+                    }
                 }
                 Text(t("mcp.instructions"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else if statusGeneration == account.identityGeneration && statusUnavailable {
-                Button(t("mcp.retry")) { retryCount += 1 }
-                Text(t("footprints.connectionError"))
-                    .foregroundStyle(.secondary)
+                Label(t("footprints.connectionError"), systemImage: "exclamationmark.circle")
+                    .foregroundStyle(CompanionHomeStyle.issue)
+                Button(t("mcp.retry"), systemImage: "arrow.clockwise") {
+                    statusUnavailable = false
+                    retryCount += 1
+                }
             } else if recorder.endpoint == nil || currentStatus != nil {
                 Text(t("mcp.unavailable")).foregroundStyle(.secondary)
             } else {

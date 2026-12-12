@@ -55,6 +55,45 @@ func TestPostgresCalendarCoordination(t *testing.T) {
 	}
 }
 
+// A live request is judged by the clock that wrote its expiry. A host whose
+// clock trails the database must not lose an active coordination, and its
+// recoverable approval with it, when it opens another request.
+func TestPostgresCoordinationCleanupFollowsApplicationClock(t *testing.T) {
+	store := isolatedPostgres(t)
+	for _, file := range []string{"0007_account_deletion_requests.sql", "0014_calendar_coordination.sql"} {
+		ddl, err := os.ReadFile(filepath.Join("../../migrations/harness", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if _, err := store.db.Exec(string(ddl)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	ctx := t.Context()
+	a, b, c := newID("owner_"), newID("owner_"), newID("owner_")
+	// The application clock trails the database by a month, so the database
+	// alone would read the live request as long expired.
+	appNow := time.Now().UTC().Add(-30 * 24 * time.Hour).Truncate(time.Second)
+	window := CalendarRange{
+		Start: appNow.Add(time.Hour).Format(time.RFC3339), End: appNow.Add(2 * time.Hour).Format(time.RFC3339), Timezone: "UTC",
+	}
+	live := coordination{ID: newID("calcoord_"), Owners: [2]string{a, b}, Range: window,
+		ExpiresAt: appNow.Add(time.Hour), Version: 1}
+	if _, err := store.createCoordination(ctx, a, live, appNow); err != nil {
+		t.Fatal(err)
+	}
+	next := coordination{ID: newID("calcoord_"), Owners: [2]string{a, c}, Range: window,
+		ExpiresAt: appNow.Add(2 * time.Hour), Version: 1}
+	if _, err := store.createCoordination(ctx, a, next, appNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.readCoordination(ctx, a, live.ID); err != nil {
+		t.Fatalf("a live request was cleaned up by the database clock: %v", err)
+	}
+}
+
 func TestPostgresCalendarCoordinationRLS(t *testing.T) {
 	store := isolatedPostgres(t)
 	ddl, err := os.ReadFile("../../migrations/harness/0014_calendar_coordination.sql")
@@ -108,9 +147,25 @@ func testCoordinationJourney(t *testing.T, store *PostgresStore, scenario string
 		base     = "/v1/travel/calendar/coordination"
 	)
 	owners := map[string]string{"token-a": a, "token-b": b}
-	now := time.Date(2026, 12, 3, 16, 0, 0, 0, time.UTC)
-	window := CalendarRange{Start: "2026-12-07T09:00:00+08:00", End: "2026-12-07T11:00:00+08:00", Timezone: "Asia/Singapore"}
-	want := BusyWindow{Start: "2026-12-07T01:45:00Z", End: "2026-12-07T02:15:00Z"}
+	// A competing request runs expiry cleanup against PostgreSQL NOW().
+	// Freeze the fixture relative to that clock so the original request survives.
+	var now time.Time
+	if err := store.db.QueryRowContext(t.Context(), "SELECT NOW()").Scan(&now); err != nil {
+		t.Fatal(err)
+	}
+	zone, err := time.LoadLocation("Asia/Singapore")
+	if err != nil {
+		t.Fatal(err)
+	}
+	year, month, day := now.In(zone).Date()
+	now = time.Date(year, month, day, 0, 0, 0, 0, zone).UTC()
+	start := time.Date(year, month, day+3, 9, 0, 0, 0, zone)
+	end := start.Add(2 * time.Hour)
+	window := CalendarRange{Start: start.Format(time.RFC3339), End: end.Format(time.RFC3339), Timezone: zone.String()}
+	want := BusyWindow{
+		Start: start.Add(45 * time.Minute).UTC().Format(time.RFC3339),
+		End:   start.Add(75 * time.Minute).UTC().Format(time.RFC3339),
+	}
 	var mu sync.Mutex
 	reads, writes := map[string]int{}, map[string]int{}
 	events := map[string]googleEvent{}
@@ -142,7 +197,7 @@ func testCoordinationJourney(t *testing.T, store *PostgresStore, scenario string
 			}
 			reads[owner]++
 			busy := []map[string]string{}
-			if req.Start == "2026-12-07T01:00:00Z" && req.End == "2026-12-07T03:00:00Z" {
+			if req.Start == start.UTC().Format(time.RFC3339) && req.End == end.UTC().Format(time.RFC3339) {
 				if owner == a {
 					busy = append(busy, map[string]string{"start": req.Start, "end": want.Start, "summary": privateA})
 				} else {

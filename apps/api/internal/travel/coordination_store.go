@@ -6,10 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
+	"time"
 )
 
 type coordinationStore interface {
-	createCoordination(context.Context, string, coordination) (coordination, error)
+	createCoordination(context.Context, string, coordination, time.Time) (coordination, error)
 	readCoordination(context.Context, string, string) (coordination, error)
 	readCoordinationAgentAdmission(context.Context, string, string) (coordination, bool, error)
 	updateCoordination(context.Context, string, string, func(*coordination) error) (coordination, error)
@@ -53,11 +54,13 @@ func loadCoordination(ctx context.Context, tx *sql.Tx, owner, id string, lock bo
 	return entry, err
 }
 
-func (s *PostgresStore) createCoordination(ctx context.Context, owner string, entry coordination) (result coordination, err error) {
+func (s *PostgresStore) createCoordination(ctx context.Context, owner string, entry coordination, now time.Time) (result coordination, err error) {
 	err = s.coordinationTx(ctx, owner, func(tx *sql.Tx) error {
 		// Retain expired IDs for retries briefly, but never retain a result past
-		// its expiry in a response. Cleanup touches only expired proposals.
-		if _, err := tx.ExecContext(ctx, `DELETE FROM harness.calendar_coordination WHERE expires_at < NOW() - interval '1 day'`); err != nil {
+		// its expiry in a response. Cleanup touches only expired proposals, and
+		// is judged by the same clock that wrote expires_at: comparing against
+		// the database clock would drop a live request whenever the two drift.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM harness.calendar_coordination WHERE expires_at < $1::timestamptz - interval '1 day'`, now.UTC()); err != nil {
 			return err
 		}
 		raw, err := json.Marshal(entry)

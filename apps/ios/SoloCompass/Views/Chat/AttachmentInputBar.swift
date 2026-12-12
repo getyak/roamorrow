@@ -45,6 +45,9 @@ struct AttachmentInputBar: View {
     let placeholder: String
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorSchemeContrast) private var contrast
+    @FocusState private var focused: Bool
 
     /// Synchronous pending guard: `submitDraft` flips this before awaiting so a
     /// double tap / double return can never start a second send.
@@ -124,7 +127,9 @@ struct AttachmentInputBar: View {
             .padding(3)
             .background(CompanionHomeStyle.composerSurface, in: .rect(cornerRadius: 23))
             .overlay {
-                RoundedRectangle(cornerRadius: 23).strokeBorder(CompanionHomeStyle.line, lineWidth: 0.5)
+                RoundedRectangle(cornerRadius: 23).strokeBorder(
+                    contrast == .increased ? CompanionHomeStyle.ink : CompanionHomeStyle.accent.opacity(focused ? 0.62 : 0.20),
+                    lineWidth: contrast == .increased && focused ? 2 : 1)
                     .allowsHitTesting(false)
             }
         }
@@ -187,7 +192,8 @@ struct AttachmentInputBar: View {
 
     private var textField: some View {
         TextField(placeholder, text: $draftText, axis: .vertical)
-            .lineLimit(1...4)  // matches ChatInputBar (Voice Agent) growth
+            .focused($focused)
+            .lineLimit(1...(typeSize.isAccessibilitySize ? 2 : 4))
             .textFieldStyle(.plain)
             .padding(.vertical, 10)
             .frame(minHeight: 44)

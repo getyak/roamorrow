@@ -117,37 +117,58 @@ struct DailyBriefPanel: View {
                         Button(dailyBriefText("retry")) { Task { await load() } }
                     }
                 } else if !hasLoaded {
-                    ProgressView()
+                    ProgressView().frame(maxWidth: .infinity)
                 }
                 Section(dailyBriefText("schedules")) {
                     ForEach(schedules) { schedule in
                         NavigationLink(value: Screen.schedule(.init(schedule: schedule))) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(schedule.localTime + " · " + schedule.timeZone)
-                                Text(schedule.enabled
-                                     ? (schedule.destination.isEmpty ? dailyBriefText("noDestination") : schedule.destination)
-                                     : dailyBriefText("paused"))
-                                .font(.footnote).foregroundStyle(.secondary)
+                            Label {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(schedule.localTime).font(.headline).monospacedDigit()
+                                    Text(schedule.destination.isEmpty ? dailyBriefText("noDestination") : schedule.destination)
+                                        .font(.subheadline)
+                                    Text(schedule.timeZone)
+                                        .font(.footnote).foregroundStyle(.secondary)
+                                    if !schedule.enabled {
+                                        Text(dailyBriefText("paused")).font(.footnote.weight(.medium))
+                                            .foregroundStyle(CompanionHomeStyle.issue)
+                                    }
+                                }
+                            } icon: {
+                                Image(systemName: schedule.enabled ? "clock" : "pause.circle")
+                                    .foregroundStyle(schedule.enabled ? CompanionHomeStyle.accent : CompanionHomeStyle.issue)
+                                    .accessibilityHidden(true)
                             }
+                            .padding(.vertical, 3)
+                            .accessibilityElement(children: .combine)
                         }
                         .accessibilityIdentifier("dailyBrief.schedule")
                     }
-                    if schedules.isEmpty && hasLoaded {
+                    if schedules.isEmpty && hasLoaded && error == nil {
                         Text(dailyBriefText("noSchedules")).foregroundStyle(.secondary)
                     }
                 }
                 Section(dailyBriefText("history")) {
                     ForEach(reports) { report in
                         NavigationLink(value: Screen.report(report.id)) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(report.localDate)
-                                Text(report.destination.isEmpty ? report.timeZone : report.destination)
-                                    .font(.footnote).foregroundStyle(.secondary)
+                            Label {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(report.destination.isEmpty ? report.timeZone : report.destination)
+                                        .font(.headline)
+                                    Text(report.localDate)
+                                        .font(.subheadline).foregroundStyle(.secondary)
+                                }
+                            } icon: {
+                                Image(systemName: "doc.text")
+                                    .foregroundStyle(CompanionHomeStyle.accent)
+                                    .accessibilityHidden(true)
                             }
+                            .padding(.vertical, 3)
+                            .accessibilityElement(children: .combine)
                         }
                         .accessibilityIdentifier("dailyBrief.historyReport")
                     }
-                    if reports.isEmpty && hasLoaded {
+                    if reports.isEmpty && hasLoaded && error == nil {
                         Text(dailyBriefText("noReports")).foregroundStyle(.secondary)
                     }
                 }
@@ -224,8 +245,7 @@ private struct DailyBriefEditor: View {
                 Button(dailyBriefText(mode == .generate ? "generate" : "confirm")) {
                     Task { await submit() }
                 }
-                .disabled(working || capabilities?.available != true ||
-                          draft.destination.trimmingCharacters(in: .whitespacesAndNewlines).count > 120)
+                .disabled(working || capabilities?.available != true || destinationTooLong)
                 .accessibilityIdentifier("dailyBrief.confirm")
                 if working { ProgressView() }
                 if let error {
@@ -273,6 +293,10 @@ private struct DailyBriefEditor: View {
         .disabled(working)
     }
 
+    private var destinationTooLong: Bool {
+        draft.destination.trimmingCharacters(in: .whitespacesAndNewlines).count > 120
+    }
+
     private var reportFields: some View {
         Section {
             Picker(dailyBriefText("timeZone"), selection: $draft.timeZone) {
@@ -283,6 +307,10 @@ private struct DailyBriefEditor: View {
             TextField(dailyBriefText("destination"), text: $draft.destination)
                 .textContentType(.addressCity)
                 .accessibilityIdentifier("dailyBrief.destination")
+            if destinationTooLong {
+                Label(dailyBriefText("destinationTooLong"), systemImage: "exclamationmark.circle")
+                    .font(.footnote).foregroundStyle(CompanionHomeStyle.issue)
+            }
             Toggle(dailyBriefText("includeFootprints"), isOn: $draft.includeFootprints)
                 .accessibilityIdentifier("dailyBrief.includeFootprints")
         } header: {
@@ -326,7 +354,7 @@ private struct DailyBriefEditor: View {
         switch pushService.dailyBriefDelivery {
         case .off: return dailyBriefText("pushOff")
         case .waitingForDevice: return dailyBriefText("pushPending")
-        case .ready: return dailyBriefText("pushReady")
+        case .ready: return dailyBriefText("pushRegistered")
         case .denied: return dailyBriefText("pushDenied")
         case .unavailable: return dailyBriefText("pushRegistrationUnavailable")
         }
@@ -426,6 +454,12 @@ private struct DailyBriefReportScreen: View {
     let reportID: UUID
     let client: DailyBriefClient
 
+    /// Report text follows the language of the traveler's message, not the
+    /// interface language, so a Chinese conversation gets a Chinese brief.
+    private func replyText(_ key: String) -> String {
+        LanguageService.shared.replyText("dailyBrief." + key, dailyBriefText(key))
+    }
+
     var body: some View {
         List {
             if account.identity == nil {
@@ -448,47 +482,60 @@ private struct DailyBriefReportScreen: View {
     @ViewBuilder
     private func reportSections(_ report: DailyBriefReport) -> some View {
         Section {
-            Text(report.localDate).font(.headline)
-            Text(report.timeZone).font(.footnote).foregroundStyle(.secondary)
-            if !report.destination.isEmpty { Text(report.destination) }
+            VStack(alignment: .leading, spacing: 5) {
+                if !report.destination.isEmpty {
+                    Text(report.destination).font(.title2.weight(.semibold))
+                }
+                Text(report.localDate).font(.headline)
+                Text(report.timeZone).font(.subheadline).foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 4)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
         }
-        Section(dailyBriefText("yesterday") + " " + report.content.yesterday.date) {
+        Section(replyText("yesterday") + " " + report.content.yesterday.date) {
             ForEach(report.content.footprintCoverageKeys, id: \.self) { key in
-                Text(dailyBriefText(key)).font(.subheadline).foregroundStyle(.secondary)
+                Text(replyText(key)).font(.subheadline).foregroundStyle(.secondary)
             }
             ForEach(Array(report.content.yesterday.visits.enumerated()), id: \.offset) { _, visit in
                 visitRow(visit, timeZone: report.timeZone)
             }
         }
-        Section(dailyBriefText("today")) {
+        Section(replyText("today")) {
             ForEach(Array(report.content.suggestions.enumerated()), id: \.offset) { _, suggestion in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(suggestionText(suggestion, report: report))
                 }
             }
             if report.content.suggestions.isEmpty {
-                Text(dailyBriefText("noSuggestions")).foregroundStyle(.secondary)
+                Text(replyText("noSuggestions")).foregroundStyle(.secondary)
             }
         }
-        Section(dailyBriefText("cafes")) {
+        Section(replyText("cafes")) {
             ForEach(report.content.cafes) { cafe in
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 6) {
                     if let url = cafe.safeMapsURL {
-                        Link(cafe.name, destination: url)
+                        Link(destination: url) {
+                            Label(cafe.name, systemImage: "map").font(.headline)
+                        }
                     } else {
-                        Text(cafe.name)
+                        Text(cafe.name).font(.headline)
                     }
                     if let address = cafe.address, !address.isEmpty { Text(address).font(.subheadline) }
                     if let attribution = cafe.attributionURL.flatMap(DailyBriefReport.Cafe.safeMapsURL) {
-                        Link(cafe.source, destination: attribution)
-                            .font(.footnote)
+                        Link(destination: attribution) {
+                            Label(cafe.source, systemImage: "arrow.up.right")
+                                .font(.footnote)
+                        }
                     } else {
                         Text(cafe.source).font(.footnote).foregroundStyle(.secondary)
                     }
                 }
+                .buttonStyle(.borderless)
+                .padding(.vertical, 4)
             }
             if report.content.cafes.isEmpty {
-                Text(dailyBriefText(cafeStatusKey(report.content.missing))).foregroundStyle(.secondary)
+                Text(replyText(cafeStatusKey(report.content.missing))).foregroundStyle(.secondary)
             }
         }
     }
@@ -496,10 +543,12 @@ private struct DailyBriefReportScreen: View {
     private func visitRow(_ visit: DailyBriefReport.Visit, timeZone: String) -> some View {
         let labels = [visit.city, visit.district].compactMap { $0 }.filter { !$0.isEmpty }
         return VStack(alignment: .leading, spacing: 4) {
-            Text(labels.isEmpty ? dailyBriefText("unnamedVisit") : labels.joined(separator: " · "))
+            Text(labels.isEmpty ? replyText("unnamedVisit") : labels.joined(separator: " · "))
             if let started = visit.startedAt {
-                let times = [started, visit.endedAt].compactMap { $0 }.map { dailyBriefDate($0, timeZone: timeZone) }
-                Text(times.joined(separator: " – ") + " · " + dailyBriefText("estimated"))
+                let locale = LanguageService.shared.replyLocale
+                let times = [started, visit.endedAt].compactMap { $0 }
+                    .map { dailyBriefDate($0, timeZone: timeZone, locale: locale) }
+                Text(times.joined(separator: " – ") + " · " + replyText("estimated"))
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -516,10 +565,10 @@ private struct DailyBriefReportScreen: View {
 
     private func suggestionText(_ suggestion: DailyBriefReport.Suggestion, report: DailyBriefReport) -> String {
         if suggestion.kind == "explore_destination", !report.destination.isEmpty {
-            return String(format: dailyBriefText("suggestionExplore"), report.destination)
+            return String(format: replyText("suggestionExplore"), report.destination)
         }
         if suggestion.kind == "cafe_option", let name = report.content.cafes.first?.name {
-            return String(format: dailyBriefText("suggestionCafe"), name)
+            return String(format: replyText("suggestionCafe"), name)
         }
         return suggestion.text
     }
@@ -557,7 +606,7 @@ private var dailyBriefSignIn: some View {
     }
 }
 
-private func dailyBriefDate(_ value: String, timeZone: String) -> String {
+private func dailyBriefDate(_ value: String, timeZone: String, locale: Locale = .current) -> String {
     let iso = ISO8601DateFormatter()
     iso.formatOptions.insert(.withFractionalSeconds)
     var date = iso.date(from: value)
@@ -567,6 +616,7 @@ private func dailyBriefDate(_ value: String, timeZone: String) -> String {
     }
     guard let date, let zone = TimeZone(identifier: timeZone) else { return value }
     let formatter = DateFormatter()
+    formatter.locale = locale
     formatter.timeZone = zone
     formatter.dateStyle = .medium
     formatter.timeStyle = .short

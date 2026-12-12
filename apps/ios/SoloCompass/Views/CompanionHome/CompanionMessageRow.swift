@@ -9,6 +9,7 @@ struct CompanionMessageRow: View {
     var desktop = false
     var replyNotice: String? = nil
     var showsRetry = true
+    var retryBusy = false
     let onRetry: () -> Void
     let onSources: () -> Void
     let onPlace: (String) -> Void
@@ -22,7 +23,16 @@ struct CompanionMessageRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// When this row first appeared on screen.
+    @State private var mountedAt = Date()
+    /// Whether the row has finished its entrance.
+    @State private var entered = false
+    @State private var showsFootprintReplay = false
     private var isUser: Bool { entry.role == .user }
+    /// A message that has only just arrived may lift into place. A row the
+    /// traveler scrolls back to must not replay the motion — replaying it
+    /// under the finger reads as a glitch, not as movement.
+    private var animatesEntrance: Bool { entry.createdAt.timeIntervalSince(mountedAt) > -5 }
     private var localAgentName: String? {
         #if targetEnvironment(macCatalyst)
         if !isUser, let raw = entry.agentLoop { return LocalACPAgent(rawValue: raw)?.name }
@@ -42,7 +52,8 @@ struct CompanionMessageRow: View {
     private var hasSources: Bool { !entry.sourceTitles.isEmpty || !entry.mapPlaceIDs.isEmpty }
 
     var body: some View {
-        let parts = self.parts.isEmpty ? [""] : self.parts
+        let prose = self.parts
+        let parts = prose.isEmpty ? [""] : prose
         return HStack(alignment: .top, spacing: 8) {
             if isUser { Spacer(minLength: typeSize.isAccessibilitySize ? 8 : 30) }
             VStack(alignment: isUser ? .trailing : .leading, spacing: 3) {
@@ -53,22 +64,47 @@ struct CompanionMessageRow: View {
                         .padding(.leading, 4)
                         .accessibilityIdentifier("companion.message.agent.\(entry.id)")
                 }
-                ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
-                    let isLast = index == parts.count - 1
-                    let selectedText = actionText(part, isLast: isLast)
-                    CompanionMessageActionsView(entryID: entry.id, partIndex: index, text: selectedText,
-                        previewQuote: isLast ? (entry.quotedMessage?.text ?? replyContext) : nil,
-                        attachmentNames: isLast ? (entry.attachments ?? []).map(\.name) : [],
-                        isOutgoing: isUser, isActive: isActive, desktop: desktop,
-                        reactions: entry.reactions(forPart: index), hasSources: hasSources,
-                        onQuote: { onQuote(quotation(partIndex: index, text: selectedText)) },
-                        onReaction: { onReaction(index, $0) }, onSources: onSources) {
-                        bubbleContent(part: part, index: index, isLast: isLast)
+                if prose.isEmpty, !isUser {
+                    if let card = entry.nearbyRouteCard {
+                        // A reply that is entirely a card leaves no prose. Its
+                        // controls belong to the card itself: wrapping them in
+                        // a bubble made an empty message with a stray label in
+                        // it, and dropping them took the reactions and the
+                        // quotation away from the traveler. The card keeps its
+                        // own shape and still answers to the same menu.
+                        let cardText = card.selection?.name ?? ""
+                        CompanionMessageActionsView(entryID: entry.id, partIndex: 0, text: cardText,
+                            previewQuote: nil, attachmentNames: [], isOutgoing: false, isActive: isActive,
+                            desktop: desktop, reactions: entry.reactions(forPart: 0), hasSources: hasSources,
+                            showsBubble: false,
+                            onQuote: { onQuote(quotation(partIndex: 0, text: cardText)) },
+                            onReaction: { onReaction(0, $0) }, onSources: onSources) {
+                            trailingContent
+                        }
+                    } else {
+                        trailingContent
+                    }
+                } else {
+                    ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
+                        let isLast = index == parts.count - 1
+                        let selectedText = actionText(part, isLast: isLast)
+                        CompanionMessageActionsView(entryID: entry.id, partIndex: index, text: selectedText,
+                            previewQuote: isLast ? (entry.quotedMessage?.text ?? replyContext) : nil,
+                            attachmentNames: isLast ? (entry.attachments ?? []).map(\.name) : [],
+                            isOutgoing: isUser, isActive: isActive, desktop: desktop,
+                            reactions: entry.reactions(forPart: index), hasSources: hasSources,
+                            onQuote: { onQuote(quotation(partIndex: index, text: selectedText)) },
+                            onReaction: { onReaction(index, $0) }, onSources: onSources) {
+                            bubbleContent(part: part, index: index, isLast: isLast)
+                        }
                     }
                 }
                 if offersRetry {
-                    if desktop { desktopRetry }
-                    else { mobileRetry.transition(.opacity) }
+                    retryButton.transition(.opacity)
+                } else if let replyNotice {
+                    statusLabel(replyNotice)
+                        .padding(.vertical, 6)
+                        .accessibilityIdentifier("companion.notice.\(entry.id)")
                 } else if !desktop && isUser && entry.status == .delivered {
                     Text(entry.createdAt, style: .time)
                         .font(.caption2.monospacedDigit())
@@ -83,6 +119,19 @@ struct CompanionMessageRow: View {
         .foregroundStyle(CompanionHomeStyle.ink)
         .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
         .animation(reduceMotion || desktop ? nil : .easeInOut(duration: 0.18), value: offersRetry)
+        // A fresh message lifts into place with a soft spring; nothing moves
+        // when Reduce Motion is on.
+        .opacity(entered || !animatesEntrance ? 1 : 0)
+        .offset(y: entered || !animatesEntrance ? 0 : 8)
+        .onAppear {
+            guard animatesEntrance else {
+                entered = true
+                return
+            }
+            withAnimation(reduceMotion || desktop ? nil : .spring(response: 0.45, dampingFraction: 0.86)) {
+                entered = true
+            }
+        }
     }
 
     @ViewBuilder
@@ -128,6 +177,22 @@ struct CompanionMessageRow: View {
     private var trailingContent: some View {
         if !isUser, let reference = entry.researchReference {
             TravelResearchCard(reference: reference).companionMessageControl()
+        }
+        if !isUser, let replay = entry.footprintReplay,
+           let date = replay.dateInCurrentCalendar,
+           FootprintRecorder.shared.savedVisitEvidenceScope != nil {
+            let title = replay.recent == true
+                ? companionText("companion.footprints.openJournal", "查看足迹日志")
+                : companionText("companion.footprints.openReplay", "查看当天轨迹")
+            Button { showsFootprintReplay = true } label: {
+                Label(title, systemImage: "map")
+                    .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).companionMessageControl()
+            .accessibilityIdentifier("companion.footprints.openReplay")
+            .sheet(isPresented: $showsFootprintReplay) {
+                FootprintJournalView(date: date, fixedDay: replay.recent != true)
+            }
         }
         if !isUser, entry.nearbyRouteCard == nil, let problem = entry.locationProblem {
             if problem == .permission || problem == .accuracy {
@@ -187,48 +252,44 @@ struct CompanionMessageRow: View {
         }
     }
 
-    private var mobileRetry: some View {
-        let status = entry.status == .queued
+    private func statusLabel(_ message: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: entry.status == .queued ? "clock" : "exclamationmark.circle")
+                .foregroundStyle(CompanionHomeStyle.issue)
+                .accessibilityHidden(true)
+            Text(message)
+                .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.footnote)
+    }
+
+    private var retryButton: some View {
+        let status = replyNotice ?? (entry.status == .queued
             ? companionText("companion.reply.queued", "等待回应")
-            : companionText("companion.reply.unavailable", "旅伴暂时没能回复")
+            : companionText("companion.reply.unavailable", "旅伴暂时没能回复"))
         let retry = companionText("companion.desktop.retry", "重试")
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
         return Button(action: onRetry) {
-            HStack(spacing: 6) {
-                Image(systemName: entry.status == .queued ? "clock" : "exclamationmark.circle")
-                    .foregroundStyle(CompanionHomeStyle.issue)
-                    .accessibilityHidden(true)
-                Text(status).foregroundStyle(CompanionHomeStyle.secondaryInk)
-                Text(retry).fontWeight(.semibold).foregroundStyle(CompanionHomeStyle.accent)
+            layout {
+                statusLabel(status)
+                Label(retry, systemImage: "arrow.clockwise")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(CompanionHomeStyle.accent)
+                    .fixedSize()
             }
-            .font(.caption)
-            .multilineTextAlignment(.leading)
             .padding(.horizontal, 4)
-            .frame(minHeight: 44)
+            .padding(.vertical, 4)
+            .frame(minHeight: desktop && !typeSize.isAccessibilitySize ? 30 : 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(!isActive)
-        .accessibilityLabel("\(status). \(retry)")
-        .accessibilityHint(replyNotice ?? "")
-        .accessibilityIdentifier("companion.retry.\(entry.id)")
-    }
-
-    private var desktopRetry: some View {
-        let status = companionText("companion.im.retry", "尚未完成 · 重试")
-        let title = replyNotice == nil ? companionText("companion.desktop.retry", "重试") : status
-        return Button(action: onRetry) {
-            Label(title, systemImage: "arrow.clockwise")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(CompanionHomeStyle.secondaryInk)
-                .padding(.horizontal, 8)
-                .frame(minHeight: typeSize.isAccessibilitySize ? 44 : 28)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!isActive)
-        .help(replyNotice ?? status)
+        .disabled(!isActive || retryBusy)
         .accessibilityLabel(status)
-        .accessibilityValue(replyNotice ?? "")
+        .accessibilityValue(retry)
         .accessibilityIdentifier("companion.retry.\(entry.id)")
     }
 

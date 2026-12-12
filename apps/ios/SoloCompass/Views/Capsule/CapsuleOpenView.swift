@@ -35,10 +35,12 @@ public struct CapsuleOpenView: View {
         self.onReply = onReply
     }
 
+    @Environment(\.isEnabled) private var isEnabled
+
     public var body: some View {
         ZStack {
             LinearGradient(
-                colors: [CT.capsuleGlow.opacity(0.85), CT.accentSoft],
+                colors: [CompanionHomeStyle.paper, CompanionHomeStyle.incoming],
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -51,19 +53,21 @@ public struct CapsuleOpenView: View {
                     VStack(spacing: 24) {
                         Spacer(minLength: 8)
                         Image(systemName: "envelope.open.fill")
-                            .font(.system(size: 44, weight: .light))
-                            .foregroundColor(CT.omenGold)
+                            .font(.largeTitle.weight(.light))
+                            .accessibilityHidden(true)
+                            .foregroundColor(CompanionHomeStyle.accent)
                             .scaleEffect(revealed ? 1.0 : 0.75)
                             .opacity(revealed ? 1 : 0.3)
 
                         Text(payload.title)
                             .font(.title2.weight(.semibold))
-                            .foregroundColor(CT.fgPrimary)
+                            .foregroundColor(CompanionHomeStyle.ink)
                             .fixedSize(horizontal: false, vertical: true)
 
                         Text(payload.bodyText)
-                            .font(.system(size: 18, design: .serif))
-                            .foregroundColor(CT.fgPrimary)
+                            .font(.system(.title3, design: .serif))
+                            .privacySensitive()
+                            .foregroundColor(CompanionHomeStyle.ink)
                             .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 32)
@@ -73,7 +77,7 @@ public struct CapsuleOpenView: View {
                         if let line = payload.contextLine {
                             Text(line)
                                 .font(.footnote.italic())
-                                .foregroundColor(CT.fgMuted)
+                                .foregroundColor(CompanionHomeStyle.secondaryInk)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .opacity(revealed ? 1 : 0)
                                 .animation(reduceMotion ? nil : .easeOut(duration: 1.1).delay(0.6), value: revealed)
@@ -81,29 +85,31 @@ public struct CapsuleOpenView: View {
 
                         Text(payload.buriedAt.formatted(date: .abbreviated, time: .omitted))
                             .font(.caption)
-                            .foregroundColor(CT.fgSubtle)
+                            .foregroundColor(CompanionHomeStyle.secondaryInk)
                         Spacer(minLength: 8)
                     }
                     .frame(maxWidth: .infinity)
                 }
 
-                VStack(spacing: 8) {
-                    Button(action: onReply) {
-                        Label(NSLocalizedString("capsule.open.reply", comment: "Reply to yourself"), systemImage: "arrow.uturn.up")
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                            .background(CT.omenGold)
-                            .foregroundColor(.white)
-                            .cornerRadius(20)
-                    }
-                    .frame(minHeight: HitTargetMetrics.minimum)
-                    Button(NSLocalizedString("common.close", comment: "Close"), action: onDismiss)
-                        .font(.footnote)
-                        .foregroundColor(CT.fgMuted)
+                if isEnabled {
+                    VStack(spacing: 8) {
+                        Button(action: onReply) {
+                            Label(NSLocalizedString("capsule.open.reply", comment: "Reply to yourself"), systemImage: "arrow.uturn.up")
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(CompanionHomeStyle.accent)
+                                .foregroundColor(CompanionHomeStyle.paper)
+                                .cornerRadius(20)
+                        }
                         .frame(minHeight: HitTargetMetrics.minimum)
+                        Button(NSLocalizedString("common.close", comment: "Close"), action: onDismiss)
+                            .font(.footnote)
+                            .foregroundColor(CompanionHomeStyle.secondaryInk)
+                            .frame(minHeight: HitTargetMetrics.minimum)
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 24)
                 }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 24)
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.6), value: revealed)
         }

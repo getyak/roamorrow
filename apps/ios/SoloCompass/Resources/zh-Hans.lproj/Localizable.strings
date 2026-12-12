@@ -1815,7 +1815,7 @@
 "chat.history.title" = "历史记录";
 "chat.history.untitled" = "未命名对话";
 "chat.history.messageCount" = "%d 条消息";
-"chat.history.empty" = "还没有保存的对话";
+"chat.history.empty" = "保存的对话会显示在这里。";
 "chat.history.open.a11y" = "打开聊天历史";
 "common.done" = "完成";
 
@@ -2406,6 +2406,12 @@
 "settings.discovery.footer" = "只有此半径内的体验会出现在地图上。经过收藏地点时会轻声提醒——绝无营销打扰。";
 "settings.appearanceLanguage" = "外观与语言";
 "settings.companion.hub" = "同行中心";
+"settings.companionEvents" = "步行和停留提醒";
+"settings.companionEvents.detail" = "需开启足迹同步并允许通知。为生成提醒，手机会向 Roamorrow 发送步行和停留的起止时间及时区。提醒不使用坐标或地点名称。";
+"companion.event.walking" = "走了一会儿，要找个地方歇歇吗？";
+"companion.event.stay" = "停留了一会儿，要看看附近有什么吗？";
+"companion.event.title" = "旅伴提醒";
+"companion.area.mapViewport" = "地图视野";
 "settings.account" = "账户";
 "settings.dataAbout" = "数据与关于";
 "settings.about.version" = "版本";
@@ -2825,12 +2831,11 @@
 "companion.stream.title" = "持续同行";
 "companion.working" = "我在梳理，稍等一下…";
 "companion.new_reply" = "新的回应";
-"companion.welcome.title" = "我在。\n你慢慢来。";
-"companion.welcome.body" = "想去哪里、还惦记着什么，\n都可以留在这里。";
-"companion.example.care" = "帮我照看暹粒这几天";
-"companion.example.coffee" = "想找一家能安静坐会儿的咖啡馆";
-"companion.example.plan" = "有几件事，想请你帮我理一理";
-"companion.welcome.hint" = "点一句放进草稿，也可以直接说。";
+"companion.welcome.title" = "今天想去哪儿？";
+"companion.example.care" = "在附近规划一条散步路线";
+"companion.example.coffee" = "找一家能安静坐会儿的咖啡馆";
+"companion.example.plan" = "帮我理一理明天的行程";
+"companion.welcome.hint" = "选一句填入草稿，编辑好再发送。";
 "companion.you" = "你";
 "companion.place.open" = "看看这个地方";
 "companion.sources.open" = "参考资料";
@@ -2852,6 +2857,16 @@
 "companion.service_unavailable" = "暂时无法回应，原话已保留，可以稍后重试。";
 "companion.response_failed" = "这次没有完成，原话已保留，可以重试。";
 "companion.reply.signInRequired" = "登录后就能继续，消息已保存。";
+"companion.reply.runFailed" = "这次回复没有完成（%@）。原话已保留，可以重试。";
+"companion.reply.runIdentity" = "这次回复无法对应到这条消息。原话已保留，可以重试。";
+"companion.run.unavailable" = "对话服务暂时不可用。";
+"companion.run.signInRequired" = "登录后可以继续这次对话。";
+"companion.run.permissionRequired" = "这次对话需要一项你还没有授权的权限。";
+"companion.run.rejected" = "服务未能完成这次对话，请重试。";
+"companion.run.network" = "无法连接对话服务，请检查网络后重试。";
+"companion.run.timedOut" = "回复没有及时到达。原话已保留，可以重试。";
+"companion.run.noResult" = "服务返回了空回复。原话已保留，可以重试。";
+"companion.run.unknownStatus" = "服务返回了当前版本无法识别的状态。原话已保留，可以重试。";
 "companion.reply.guestSignIn" = "登录后可以提问。这条消息保留在访客记录里。";
 "ai.error.inputTooLarge" = "这条消息太长，请缩短后再发送。";
 "companion.reply.rateLimited" = "请求太频繁，请稍后重试。";
@@ -2911,10 +2926,14 @@
 "companion.source.user" = "用户提供";
 "companion.source.visit" = "到访记录";
 "companion.source.amap" = "高德地图";
+"companion.source.thisTurnSearch" = "本轮检索";
+"companion.source.tool" = "工具";
 "companion.distance.meters" = "米";
 "companion.distance.km" = "公里";
 "companion.distance.gps" = "距你直线约";
 "companion.distance.center" = "距地图中心直线约";
+"companion.distance.note.gps" = "距离从你算起";
+"companion.distance.note.center" = "距离从地图中心算起";
 "companion.city.scope" = "搜索已收录的城市。切换后地图移至该城市，你的原话和邀约草稿会保留。";
 "companion.city.search" = "搜索已收录城市";
 "companion.city.clear" = "清除搜索";
@@ -2943,6 +2962,7 @@
 "companion.panel.collapse" = "收起面板";
 "companion.panel.prompt" = "想去哪里…";
 "companion.panel.filters" = "展开筛选";
+"companion.panel.hide_filters" = "收起筛选";
 "companion.panel.detail" = "查看地点";
 "companion.place.favorited" = "已收藏";
 "companion.route.finishFirst" = "先结束当前路线，再开始新的路线。";
@@ -3136,6 +3156,7 @@
 "harness.error.signInRequired" = "请重新登录后再访问账户资料。";
 "harness.error.permissionRequired" = "尚未获得此来源的授权，请检查连接与资料共享选项。";
 "harness.error.rejected" = "服务未能完成这次请求，请重试。";
+"harness.error.forbidden" = "当前账号无权使用这项服务，请检查账号或稍后再试。";
 "harness.error.network" = "无法连接账户后端，请确认设备已连接获授权的 Tailscale 网络。";
 "account.changeEmail" = "更换邮箱";
 "account.resendIn" = "%d 秒后可重发";
@@ -3395,7 +3416,7 @@
 "footprints.setupDetail" = "允许定位后，Roamorrow 会记录走过的路线和估计停留。你可以随时暂停。";
 "footprints.favorites" = "添加爱心照片";
 "footprints.cloud" = "跨设备同步";
-"footprints.cloudDetail" = "同步会把定位记录和爱心照片的小图保存到你的 Roamorrow 账号。Agent 需要单独授权。";
+"footprints.cloudDetail" = "同步会把足迹记录和爱心照片的缩略图、拍摄时间及位置保存到你的 Roamorrow 私有账号。自选相簿导入的照片只保存在本机。Agent 需要单独授权。";
 "footprints.signIn" = "登录或注册账号";
 "footprints.enable" = "开始记录";
 "footprints.later" = "稍后";
@@ -3411,7 +3432,7 @@
 "footprints.day" = "日期";
 "footprints.empty" = "这天还没有足迹";
 "footprints.emptyDetail" = "记录到的路线、停留和爱心照片会出现在这里。";
-"footprints.photo" = "爱心照片";
+"footprints.photo" = "照片";
 "footprints.visit" = "记录到的停留";
 "footprints.noPhotoLocation" = "位置待确认";
 "footprints.locate" = "在地图上显示";
@@ -3486,7 +3507,26 @@
 "footprints.timeRange" = "%@–%@";
 "footprints.estimatedDuration" = "约 %@";
 "footprints.photosSection" = "照片";
-"footprints.photosDetail" = "足迹只会添加你在系统相册点过爱心的照片。";
+"footprints.photosDetail" = "足迹会自动导入所选来源的照片。自选相簿导入的照片只保存在本机。开启同步后，爱心照片的缩略图、拍摄时间和位置会同步到账号。";
+"footprints.photoSource" = "自动导入来源";
+"footprints.favoriteSource" = "爱心照片";
+"footprints.albumSource" = "照片相簿";
+"footprints.noPhotoAlbums" = "在系统照片 App 创建相簿后，就可以在这里选择。";
+"footprints.albumPermissionDetail" = "选择相簿需要完整的照片访问权限。爱心照片只会导入已授权的照片。";
+"footprints.placeUnnamed" = "未命名地点";
+"footprints.placeTotalStay" = "累计停留";
+"footprints.openVisits" = "查看到访";
+"footprints.oneVisit" = "到访 1 次";
+"footprints.placeVisitCount" = "到访 %d 次";
+"footprints.recordedRoutes" = "已记录的路线";
+"footprints.removeRoute" = "删除这段路线";
+"footprints.removeRouteConfirm" = "删除足迹里这段路线的记录点？";
+"footprints.removePoint" = "删除这个轨迹点";
+"footprints.removePointConfirm" = "从这段路线中删除这个记录点？";
+"footprints.removeVisit" = "删除这次到访";
+"footprints.removeVisitConfirm" = "从足迹中删除这次到访？";
+"footprints.removePhoto" = "从足迹移除";
+"footprints.removePhotoConfirm" = "从足迹移除这张已导入的照片？系统相册里的原图会保留。";
 "footprints.syncSection" = "足迹同步";
 "footprints.deviceOnly" = "仅保存在这台设备";
 "footprints.endpoint" = "MCP 服务地址";
@@ -3682,7 +3722,7 @@
 "footprints.cloudHistory" = "账号里的足迹";
 "footprints.cloudTrackPoints" = "轨迹点";
 "footprints.cloudVisits" = "停留记录";
-"footprints.cloudPhotos" = "爱心照片";
+"footprints.cloudPhotos" = "照片缩略图";
 "footprints.grantActive" = "已开启 Agent 访问";
 "footprints.retryCloudStatus" = "重新查询云端状态";
 "footprints.syncTitle" = "足迹同步";
@@ -3810,7 +3850,7 @@
 "dailyBrief.pushUnavailable" = "通知服务暂不可用。生成的晨报仍可在历史中查看。";
 "dailyBrief.pushOff" = "此设备尚未启用晨报通知。";
 "dailyBrief.pushPending" = "正在等待设备注册。";
-"dailyBrief.pushReady" = "此设备已注册晨报通知。";
+"dailyBrief.pushRegistered" = "此设备已注册晨报通知。";
 "dailyBrief.pushDenied" = "请在 iOS 设置中开启通知权限。";
 "dailyBrief.pushRegistrationUnavailable" = "此设备暂未注册成功。可在历史中查看晨报。";
 "dailyBrief.saved" = "任务已保存";
@@ -3921,7 +3961,7 @@
 
 "account.footprints.mac" = "登录 iPhone 上使用的同一个账号，即可在这里查看轨迹。";
 "account.footprints.sync" = "在设备间同步我的足迹";
-"account.footprints.upload" = "将记录的位置和精选照片缩略图上传至你的 Roamorrow 私有账号。";
+"account.footprints.upload" = "将定位记录和已导入的照片缩略图上传至你的 Roamorrow 私有账号。";
 "footprints.thisMac" = "这台 Mac";
 "footprints.syncSignInDetail" = "在 iPhone 和 Mac 上登录同一个 Roamorrow 账号，即可跨设备查看轨迹。";
 "footprints.syncReadOnlyDetail" = "这台 Mac 会自动更新你账号里的足迹。";
@@ -4156,8 +4196,13 @@
 "companion.footprints.unnamedStop" = "未命名停留点";
 "companion.footprints.partial" = "这些是本机记录到的停留，可能有遗漏。";
 "companion.footprints.moreStops" = "这里显示前 10 次停留，其余可在足迹日志查看。";
+"companion.footprints.moreRecentStops" = "这里显示最近 10 次停留，其余可在足迹日志查看。";
 "companion.footprints.areaOnly" = "%@一带";
 "companion.footprints.noDeparture" = "离开时间未记录";
+"companion.footprints.underMinute" = "不到 1 分钟";
+"companion.footprints.invalidDate" = "这个日期无效。请按 2026-12-07 的格式输入要查看的日期。";
+"companion.footprints.openReplay" = "查看当天轨迹";
+"companion.footprints.openJournal" = "查看足迹日志";
 "companion.footprints.resend" = "请重发这条问题，我会读取这台设备保存的足迹。";
 "companion.local.onlineSearchUnavailable" = "本地模式可以读取这台 Mac 保存的记录。联网查找地点和导航暂不可用。";
 "me.desktop.localMode" = "本地模式 · 云同步已关闭";
@@ -4197,3 +4242,78 @@
 "companion.tab.copilot" = "旅伴";
 "companion.reply.queued" = "等待回应";
 "companion.reply.unavailable" = "旅伴暂时没能回复";
+
+"footprints.recognition.home" = "家";
+"footprints.recognition.work" = "公司";
+"footprints.recognition.mark.home" = "设为家";
+"footprints.recognition.mark.work" = "设为公司";
+"footprints.recognition.privateQuestion" = "这里是你的%@吗？";
+"footprints.recognition.privateConfirm" = "记住这个私人地点？";
+"footprints.recognition.removePrivate" = "移除私人标签";
+"footprints.recognition.privateDetail" = "家和公司的标签只留在这台设备上，实时活动和足迹明信片会隐藏这些地点。";
+"footprints.recognition.placeQuestion" = "刚刚在%@停留了吗？";
+"footprints.recognition.placeDurationQuestion" = "刚刚在%1$@停留了%2$@吗？";
+"footprints.recognition.severalPlaces" = "刚刚在哪个地点停留？";
+"footprints.recognition.confirm" = "确认";
+"footprints.recognition.choose" = "选地点";
+"footprints.recognition.skip" = "略过";
+"footprints.recognition.unresolved" = "其他停留";
+"footprints.recognition.looking" = "正在查找附近地点";
+"footprints.recognition.privatePlaces" = "私人地点";
+
+"footprints.place.editName" = "编辑名称";
+"footprints.place.chooseIcon" = "更换图标";
+"footprints.place.icon.pin" = "地点";
+"footprints.place.icon.coffee" = "咖啡馆";
+"footprints.place.icon.food" = "餐厅";
+"footprints.place.icon.outdoors" = "公园 / 户外";
+"footprints.place.icon.landmark" = "地标";
+"footprints.place.icon.lodging" = "酒店 / 住宿";
+"footprints.place.icon.shopping" = "购物";
+"footprints.place.nearbyFood" = "附近店铺与餐饮";
+"footprints.place.searchFood" = "查找附近店铺";
+"footprints.place.noNearbyFood" = "附近暂未找到店铺";
+"footprints.place.retryFood" = "重试附近搜索";
+"footprints.place.expandMap" = "展开地图";
+"footprints.place.walk" = "步行前往";
+"footprints.place.save" = "收藏";
+"footprints.place.saved" = "已收藏";
+"footprints.place.shop" = "店铺";
+"footprints.place.showOnMap" = "在地图上看";
+"footprints.place.foodQuery" = "餐厅";
+"footprints.place.icon.automatic" = "自动";
+"footprints.place.icon.home" = "家";
+"footprints.place.icon.work" = "公司";
+"footprints.place.icon.bakery" = "面包店";
+"footprints.place.icon.bar" = "酒吧";
+"footprints.place.icon.transit" = "交通站点";
+/* settingsRefinement */
+"settingsRefinement.moderation.unavailable" = "暂时无法查看举报";
+"settingsRefinement.moderation.reload" = "重新加载举报";
+"settingsRefinement.moderation.updateFailed" = "举报更新未完成，请重新加载以查看最新状态。";
+"settingsRefinement.moderation.confirmBan" = "确定要封禁 %@ 吗？";
+
+/* chatRefinement */
+"chat.history.searchRecent" = "搜索最近的对话标题";
+
+/* journeyRefinement */
+"journeyRefinement.memories" = "旅行回忆";
+"journeyRefinement.ready" = "可以打开";
+"journeyRefinement.waiting" = "尚未到期";
+"journeyRefinement.opened" = "已打开";
+"journeyRefinement.empty" = "到访记录会按城市整理，最近的排在前面。";
+"journeyRefinement.year" = "年份";
+"journeyRefinement.chapters" = "每周章节数";
+"journeyRefinement.pages" = "预计页数";
+"journeyRefinement.cover" = "封面";
+"journeyRefinement.visits" = "到访次数";
+"journeyRefinement.experiences" = "体验数";
+"journeyRefinement.cities" = "城市数";
+"journeyRefinement.soundtrack" = "%1$d 首曲目 · %2$d 次到访";
+"journeyRefinement.newStyle" = "更换风格";
+
+"settingsRefinement.aiProvider.resetDetail" = "将清除这台设备上保存的 API 密钥、服务地址和模型名称。";
+
+"dailyBrief.destinationTooLong" = "请把城市名称缩短到 120 个字符以内。";
+"calendarCoordination.invalidAddress" = "请粘贴对方分享的完整日历地址。";
+"calendarCoordination.invalidRange" = "请选择 30 分钟到 14 天的时间段，开始时间最晚为 14 天后。";

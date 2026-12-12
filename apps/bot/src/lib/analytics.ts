@@ -70,7 +70,7 @@ export async function track(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-  } catch (err) {
-    console.error("analytics post failed", err);
+  } catch {
+    console.error("Bot operation failed", { stage: "analytics" });
   }
 }

@@ -203,20 +203,17 @@ export function VoiceIntent({
     <div
       id="map-ask"
       hidden={hidden}
-      className="pointer-events-auto absolute left-3 right-3 top-20 z-20 flex max-h-[calc(52dvh-92px)] flex-col items-start gap-2 overflow-y-auto overscroll-contain md:left-auto md:right-3 md:max-h-[calc(64dvh-96px)] md:w-[min(380px,calc(100vw-428px))]"
+      className="pointer-events-auto absolute left-3 right-3 top-20 z-20 flex max-h-[calc(64dvh-96px)] flex-col items-start gap-2 overflow-y-auto overscroll-contain md:left-auto md:right-3 md:w-[min(380px,calc(100vw-428px))]"
       style={hidden ? { display: "none" } : undefined}
     >
       {intent && (
         <button
           type="button"
           onClick={() => onIntentChange(null)}
-          className="pointer-events-auto min-h-[44px] max-w-[90vw] rounded-full bg-deep-teal px-4 py-1.5 text-sm text-on-accent shadow-md ring-1 ring-paper-cream/20 hover:bg-deep-teal/90"
+          className="pointer-events-auto flex min-h-[44px] max-w-full items-center rounded-full bg-deep-teal px-4 py-1.5 text-sm text-on-accent shadow-md ring-1 ring-paper-cream/20 hover:bg-deep-teal/90"
           aria-label={`Clear intent: ${intent}`}
         >
-          <span className="mr-2" aria-hidden="true">
-            🎯
-          </span>
-          <span className="truncate align-middle">{intent}</span>
+          <span className="truncate">{intent}</span>
           <span className="ml-2 text-on-accent" aria-hidden="true">
             ×
           </span>
@@ -226,7 +223,7 @@ export function VoiceIntent({
       {fallbackNotice && !micStatus && (
         <p
           role="status"
-          className="pointer-events-auto max-w-md rounded-xl bg-paper-cream/95 px-3 py-2 text-xs text-ink-warm shadow-sm"
+          className="pointer-events-auto max-w-md rounded-xl bg-paper-cream/95 px-3 py-2 text-sm text-ink-warm shadow-sm"
         >
           {fallbackNotice}
         </p>
@@ -234,7 +231,7 @@ export function VoiceIntent({
       {micStatus && (
         <p
           role="status"
-          className="pointer-events-auto rounded-full bg-paper-cream/95 px-3 py-1 text-xs text-ink-warm shadow"
+          className="pointer-events-auto rounded-xl bg-paper-cream/95 px-3 py-2 text-sm text-ink-warm shadow"
         >
           {micStatus}
         </p>
@@ -243,7 +240,7 @@ export function VoiceIntent({
       {/* Text first: the stable entry. Voice sits beside it, never instead of it. */}
       <form
         onSubmit={handleTextSubmit}
-        className="pointer-events-auto flex w-full max-w-md flex-wrap gap-2 rounded-xl bg-paper-cream p-3 shadow-md"
+        className="pointer-events-auto flex w-full max-w-md flex-wrap gap-2 rounded-2xl border border-border-default bg-paper-cream p-3 shadow-md"
       >
         <label htmlFor="map-intent" className="w-full text-base font-medium text-ink-warm">
           What would you like to do?
@@ -253,9 +250,9 @@ export function VoiceIntent({
           type="text"
           value={textValue}
           onChange={(e) => setTextValue(e.target.value)}
-          placeholder="What do you feel like?"
+          placeholder="A quiet café…"
           aria-label="Type what you feel like doing"
-          className="min-h-[44px] min-w-0 flex-1 rounded-full border border-ink-warm/30 bg-paper-cream/95 px-3 py-2 text-base text-ink-warm shadow focus:border-deep-teal focus:outline-none"
+          className="min-h-[44px] min-w-0 basis-full rounded-full border border-ink-warm/30 bg-paper-cream/95 px-3 py-2 text-base text-ink-warm placeholder:text-fg-muted focus:border-deep-teal"
         />
         <button
           type="button"
@@ -264,18 +261,17 @@ export function VoiceIntent({
           aria-pressed={recording}
           aria-label={recording ? "Stop voice input" : "Start voice input"}
           className={[
-            "flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full shadow-md ring-2 ring-paper-cream",
-            recording ? "bg-warm-amber" : "bg-deep-teal",
-            "text-xl text-on-accent focus:outline-none focus:ring-4 focus:ring-deep-teal/40",
-            micAvailable ? "" : "opacity-50",
+            "min-h-11 shrink-0 rounded-full px-3 text-base font-medium",
+            recording ? "bg-warm-amber text-[#1f1a14]" : "bg-accent-soft text-deep-teal",
+            micAvailable ? "" : "hidden",
           ].join(" ")}
         >
-          <span aria-hidden="true">{recording ? "●" : "🎙"}</span>
+          {recording ? "Stop" : "Voice"}
         </button>
         <button
           type="submit"
           disabled={textValue.trim().length === 0}
-          className="min-h-[44px] rounded-full bg-accent-interactive px-4 py-2 text-base font-medium text-on-accent shadow hover:bg-accent-interactive-hover disabled:opacity-60"
+          className="min-h-[44px] flex-1 rounded-full bg-accent-interactive px-4 py-2 text-base font-medium text-on-accent shadow hover:bg-accent-interactive-hover disabled:opacity-60"
         >
           Send
         </button>

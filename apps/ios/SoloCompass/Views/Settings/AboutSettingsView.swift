@@ -21,10 +21,15 @@ struct AboutSettingsView<PrivacyPage: View>: View {
                         Text(NSLocalizedString(copied ? "settings.about.copied" : "settings.about.copy",
                                                comment: "Copy version action"))
                     } icon: {
-                        Image(systemName: "doc.on.doc")
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
                     }
                 }
                 .accessibilityIdentifier("settings.about.copy")
+                .task(id: copied) {
+                    guard copied else { return }
+                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                    copied = false
+                }
             } header: {
                 Text(verbatim: "Roamorrow")
             }

@@ -84,6 +84,7 @@ struct FootprintHistory: Sendable {
                 previousPosition = nil
             }
             records.append(Record(entry: entry, day: date, cityID: cityID))
+            if entry.deleted == true { continue }
             allDays[date, default: Day(date: date)].add(entry.kind)
             cityDays[cityID, default: [:]][date, default: Day(date: date)].add(entry.kind)
             latest[cityID] = entry.at

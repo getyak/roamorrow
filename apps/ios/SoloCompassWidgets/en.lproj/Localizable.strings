@@ -21,3 +21,15 @@
 "walk.activity.elapsed" = "Journey time";
 "walk.activity.stop_elapsed" = "Time stopped";
 "walk.activity.leg_elapsed" = "This leg";
+
+"walk.activity.confirm_stop" = "Tap to confirm";
+"activity.recording" = "Recording voice note";
+"activity.hint.title" = "A tip from Roamorrow";
+"activity.capsule.title" = "A time capsule awaits";
+"activity.omen.title" = "Today’s city fortune";
+"activity.hint.short" = "Tip";
+"activity.capsule.short" = "Capsule";
+"activity.omen.short" = "Fortune";
+"activity.capsule.open" = "Open";
+"activity.omen.today" = "Today";
+"activity.countdown.until" = "Meet in";

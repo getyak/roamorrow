@@ -15,6 +15,7 @@
  */
 
 import Link from "next/link";
+import { RoamorrowMark } from "@/components/brand/RoamorrowMark";
 import { resolveDistribution, distributionCopy } from "@/lib/distribution";
 import { useMemo, useState } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
@@ -49,7 +50,7 @@ function strings(lang: Lang): Strings {
     ? {
         youAreIn: "位置示意 · BAIRRO ALTO",
         nearby: "走得到的体验",
-        sheetSub: "7 个 · 步行时间排序",
+        sheetSub: `${WEB_EXPS.length} 个 · 按步行时间排序`,
         checkIn: "我到了",
         checkedIn: "到过了",
         hint1: "演示打卡已记录。",
@@ -64,7 +65,7 @@ function strings(lang: Lang): Strings {
     : {
         youAreIn: "Example location · BAIRRO ALTO",
         nearby: "Within walking distance",
-        sheetSub: "7 experiences · walk time",
+        sheetSub: `${WEB_EXPS.length} experiences · walk time`,
         checkIn: "I'm here",
         checkedIn: "Checked in",
         hint1: "Demo check-ins recorded.",
@@ -117,6 +118,7 @@ function MobilePreviewInner() {
       id="main"
       role="main"
       className="mobile-preview"
+      lang={lang === "zh" ? "zh-CN" : "en"}
       style={{
         minHeight: "100vh",
         background: "radial-gradient(ellipse at top, #2C241B 0%, #15110D 60%, #0F0D0B 100%)",
@@ -124,7 +126,7 @@ function MobilePreviewInner() {
         flexDirection: "column",
         alignItems: "center",
         justifyContent: "center",
-        padding: "48px 24px",
+        padding: "clamp(8px, 2vw, 24px)",
         fontFamily: fontStack,
         gap: 24,
       }}
@@ -158,13 +160,13 @@ function MobilePreviewInner() {
         <span
           style={{
             fontFamily: FONT_MONO,
-            fontSize: 10,
+            fontSize: 12,
             letterSpacing: 1.5,
             textTransform: "uppercase",
             color: "var(--dark-fg-faint)",
           }}
         >
-          {T.pageTitle} · max 390 px
+          {T.pageTitle}
         </span>
       </header>
 
@@ -317,33 +319,18 @@ function PhoneFrame(p: PhoneFrameProps) {
           gap: 10,
         }}
       >
-        <div
-          style={{
-            width: 28,
-            height: 28,
-            borderRadius: 14,
-            background: "linear-gradient(135deg, #FFE7C4, #C98628)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-            <circle cx="7" cy="7" r="5.5" stroke="#FFF" strokeWidth="1" />
-            <path d="M7 3 L8 7 L7 11 L6 7 Z" fill="#FFF" />
-          </svg>
-        </div>
+        <RoamorrowMark size={28} strokeColor="var(--dark-fg)" />
         <div style={{ flex: 1, minWidth: 0 }}>
           <div
             style={{
               fontFamily: FONT_MONO,
-              fontSize: 9.5,
+              fontSize: 11,
               color: "var(--dark-fg-subtle)",
               letterSpacing: 1,
               textTransform: "uppercase",
             }}
           >
-            Roamorrow · preview
+            Roamorrow · {p.lang === "zh" ? "预览" : "Preview"}
           </div>
           <div
             style={{
@@ -360,7 +347,8 @@ function PhoneFrame(p: PhoneFrameProps) {
         <button
           type="button"
           onClick={p.onOpenPalette}
-          aria-label="Open command palette"
+          aria-label={p.lang === "zh" ? "搜索城市与体验" : "Open command palette"}
+          aria-haspopup="dialog"
           style={{
             padding: "5px 8px",
             borderRadius: 5,
@@ -368,12 +356,12 @@ function PhoneFrame(p: PhoneFrameProps) {
             border: "0.5px solid var(--dark-border-strong)",
             color: "var(--dark-fg-muted)",
             fontFamily: FONT_MONO,
-            fontSize: 10,
+            fontSize: 12,
             cursor: "pointer",
             letterSpacing: 0.4,
           }}
         >
-          ⌘K
+          {p.lang === "zh" ? "搜索" : "Search"}
         </button>
         <button
           type="button"
@@ -389,7 +377,7 @@ function PhoneFrame(p: PhoneFrameProps) {
             cursor: "pointer",
           }}
         >
-          {p.lang === "zh" ? "中文" : "EN"}
+          {p.lang === "zh" ? "EN" : "中文"}
         </button>
       </div>
 
@@ -468,7 +456,7 @@ function PhoneFrame(p: PhoneFrameProps) {
           <span
             style={{
               fontFamily: FONT_MONO,
-              fontSize: 10,
+              fontSize: 12,
               color: "var(--dark-fg-faint)",
               letterSpacing: 0.5,
             }}
@@ -477,93 +465,96 @@ function PhoneFrame(p: PhoneFrameProps) {
           </span>
         </div>
 
-        {p.showHint && p.checkedIds.size >= 2 && (
-          <div
-            style={{
-              margin: "0 16px 12px",
-              padding: "12px 14px",
-              background: "linear-gradient(135deg, rgba(201,134,40,0.10), rgba(201,134,40,0.04))",
-              border: "0.5px solid rgba(201,134,40,0.3)",
-              borderRadius: 10,
-              display: "flex",
-              alignItems: "flex-start",
-              gap: 10,
-            }}
-          >
+        <div
+          className="lc-scroll"
+          style={{ flex: 1, minHeight: 0, overflow: "auto", padding: "0 16px 20px" }}
+        >
+          {p.showHint && p.checkedIds.size >= 2 && (
             <div
               style={{
-                width: 18,
-                height: 18,
-                borderRadius: 9,
-                background: "linear-gradient(135deg, #FFE7C4, #C98628)",
-                flexShrink: 0,
-                marginTop: 1,
+                margin: "0 0 12px",
+                padding: "12px 14px",
+                background: "linear-gradient(135deg, rgba(201,134,40,0.10), rgba(201,134,40,0.04))",
+                border: "0.5px solid rgba(201,134,40,0.3)",
+                borderRadius: 10,
                 display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
+                alignItems: "flex-start",
+                gap: 10,
               }}
             >
-              <span style={{ fontSize: 9, color: "#FFF" }}>✦</span>
-            </div>
-            <div style={{ flex: 1 }}>
               <div
                 style={{
-                  fontFamily: p.fontStack,
-                  fontSize: 12.5,
-                  color: "var(--dark-fg)",
-                  lineHeight: 1.45,
-                  marginBottom: 8,
+                  width: 18,
+                  height: 18,
+                  borderRadius: 9,
+                  background: "linear-gradient(135deg, #FFE7C4, #C98628)",
+                  flexShrink: 0,
+                  marginTop: 1,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
                 }}
               >
-                <b style={{ color: "#FFD89E" }}>{p.T.hint1}</b> {p.T.hint2}
+                <span style={{ fontSize: 9, color: "#FFF" }}>✦</span>
               </div>
-              <div style={{ display: "flex", gap: 6 }}>
-                {/* Real destination (W01): the validated store link when one
+              <div style={{ flex: 1 }}>
+                <div
+                  style={{
+                    fontFamily: p.fontStack,
+                    fontSize: 12.5,
+                    color: "var(--dark-fg)",
+                    lineHeight: 1.45,
+                    marginBottom: 8,
+                  }}
+                >
+                  <b style={{ color: "#FFD89E" }}>{p.T.hint1}</b> {p.T.hint2}
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {/* Real destination (W01): the validated store link when one
                     exists, the honest download page otherwise — never an
                     inert mock button. */}
-                <a
-                  href={resolveDistribution().primaryHref}
-                  style={{
-                    padding: "5px 11px",
-                    borderRadius: 5,
-                    background: "var(--accent-amber)",
-                    border: "none",
-                    color: "var(--dark-surface)",
-                    fontFamily: p.fontStack,
-                    fontSize: 11,
-                    fontWeight: 600,
-                    cursor: "pointer",
-                    textDecoration: "none",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    minHeight: 44,
-                  }}
-                >
-                  {distributionCopy(resolveDistribution().primaryKind, p.lang).action}
-                </a>
-                <button
-                  type="button"
-                  onClick={p.dismissHint}
-                  style={{
-                    padding: "5px 11px",
-                    borderRadius: 5,
-                    background: "transparent",
-                    border: "0.5px solid var(--dark-border-strong)",
-                    color: "var(--dark-fg-subtle)",
-                    fontFamily: p.fontStack,
-                    fontSize: 11,
-                    cursor: "pointer",
-                  }}
-                >
-                  {p.T.maybeLater}
-                </button>
+                  <a
+                    href={resolveDistribution().primaryHref}
+                    style={{
+                      padding: "5px 11px",
+                      borderRadius: 5,
+                      background: "var(--accent-amber)",
+                      border: "none",
+                      color: "var(--dark-surface)",
+                      fontFamily: p.fontStack,
+                      fontSize: 11,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                      textDecoration: "none",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      minHeight: 44,
+                    }}
+                  >
+                    {distributionCopy(resolveDistribution().primaryKind, p.lang).action}
+                  </a>
+                  <button
+                    type="button"
+                    onClick={p.dismissHint}
+                    style={{
+                      padding: "5px 11px",
+                      borderRadius: 5,
+                      background: "transparent",
+                      border: "0.5px solid var(--dark-border-strong)",
+                      color: "var(--dark-fg-subtle)",
+                      fontFamily: p.fontStack,
+                      fontSize: 11,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {p.T.maybeLater}
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          )}
 
-        <div className="lc-scroll" style={{ flex: 1, overflow: "auto", padding: "0 16px 16px" }}>
-          {p.sortedExps.slice(0, p.sheetExpanded ? 7 : 4).map((e) => {
+          {p.sortedExps.slice(0, p.sheetExpanded ? p.sortedExps.length : 4).map((e) => {
             const cat = WEB_CATS[e.cat];
             const checked = p.checkedIds.has(e.id);
             const title = p.lang === "zh" ? e.titleZh : e.title;
@@ -601,7 +592,7 @@ function PhoneFrame(p: PhoneFrameProps) {
                   <div
                     style={{
                       fontFamily: p.fontStack,
-                      fontSize: 13.5,
+                      fontSize: 15,
                       fontWeight: 600,
                       color: "var(--dark-fg)",
                       lineHeight: 1.35,
@@ -614,10 +605,11 @@ function PhoneFrame(p: PhoneFrameProps) {
                   <div
                     style={{
                       fontFamily: p.fontStack,
-                      fontSize: 11.5,
+                      fontSize: 13,
                       color: "var(--dark-fg-subtle)",
                       display: "flex",
                       alignItems: "center",
+                      flexWrap: "wrap",
                       gap: 6,
                     }}
                   >
@@ -637,6 +629,7 @@ function PhoneFrame(p: PhoneFrameProps) {
                   type="button"
                   onClick={() => p.toggleCheckin(e.id)}
                   aria-pressed={checked}
+                  aria-label={`${checked ? p.T.checkedIn : p.T.checkIn} · ${title}`}
                   style={{
                     padding: "5px 10px",
                     borderRadius: 5,
@@ -661,7 +654,7 @@ function PhoneFrame(p: PhoneFrameProps) {
           <div
             style={{
               fontFamily: FONT_MONO,
-              fontSize: 9.5,
+              fontSize: 11,
               color: "var(--dark-fg-faint)",
               textAlign: "center",
               padding: "14px 0 0",

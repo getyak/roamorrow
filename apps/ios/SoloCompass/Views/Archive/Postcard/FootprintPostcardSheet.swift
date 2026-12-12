@@ -14,6 +14,7 @@ struct FootprintPostcardSheet: View {
     let draft: Draft
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var recorder = FootprintRecorder.shared
     @State private var title = ""
     @State private var note = ""
@@ -89,6 +90,7 @@ struct FootprintPostcardSheet: View {
                 .frame(maxWidth: 470)
                 .frame(maxWidth: .infinity)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(CompanionHomeStyle.paper.ignoresSafeArea())
             .toolbarBackground(CompanionHomeStyle.paper, for: .navigationBar)
             .navigationTitle(t("title"))
@@ -135,24 +137,37 @@ struct FootprintPostcardSheet: View {
             Rectangle().fill(FootprintPostcard.paper)
             if let image = currentImage {
                 Image(uiImage: image).resizable()
+                    .accessibilityLabel(t("preview"))
+                    .privacySensitive()
             } else if privacy == nil {
                 Text(t("privacyUnavailable")).padding()
             } else if rendered?.key != renderKey {
-                ProgressView()
+                ProgressView().tint(FootprintPostcard.ink)
             } else {
                 Text(NSLocalizedString("share.renderFailed", comment: "")).padding()
             }
         }
+        .foregroundStyle(FootprintPostcard.ink)
+        .multilineTextAlignment(.center)
         .aspectRatio(4.0 / 5, contentMode: .fit)
         .clipShape(.rect(cornerRadius: 4))
         .shadow(color: .black.opacity(0.13), radius: 10, y: 6)
-        .accessibilityLabel(t("preview"))
+        .accessibilityElement(children: .combine)
         .accessibilityIdentifier("footprints.postcard.preview")
     }
 
     private var stops: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(t("stops")).font(.system(.headline, design: .serif))
+            HStack(alignment: .firstTextBaseline) {
+                Text(t("stops")).font(.system(.headline, design: .serif))
+                Spacer(minLength: 4)
+                Text("\(stopIDs.count)/3")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    .fixedSize()
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
             ForEach(selectableStops) { stop in
                 let selected = stopIDs.contains(stop.id)
                 Button {
@@ -162,10 +177,18 @@ struct FootprintPostcardSheet: View {
                         Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                             .foregroundStyle(selected ? CompanionHomeStyle.accent : .secondary)
                             .accessibilityHidden(true)
-                        Text(FootprintText.title(stop))
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        Text(FootprintText.timeLabel(stop)).font(.caption).foregroundStyle(.secondary)
+                        let layout = typeSize >= .xxLarge
+                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                            : AnyLayout(HStackLayout(spacing: 8))
+                        layout {
+                            Text(FootprintText.title(stop))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .foregroundStyle(CompanionHomeStyle.ink)
+                            Text(FootprintText.timeLabel(stop))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                        }
+                        .multilineTextAlignment(.leading)
                     }
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
@@ -257,7 +280,10 @@ struct FootprintPostcardSheet: View {
             .buttonStyle(.borderedProminent)
             .accessibilityIdentifier("footprints.postcard.share")
             .disabled(!canShare)
-            Text(t("shareHelp")).font(.caption).foregroundStyle(.secondary)
+            Text(t("shareHelp"))
+                .font(.caption)
+                .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                .multilineTextAlignment(.center)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 8)

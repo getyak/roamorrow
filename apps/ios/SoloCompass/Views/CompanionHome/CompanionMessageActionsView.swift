@@ -15,6 +15,10 @@ struct CompanionMessageActionsView<Content: View>: View {
     var desktop = false
     let reactions: [String]
     let hasSources: Bool
+    /// A reply that is entirely a card keeps the card's own shape: the menu,
+    /// the swipe and the double tap still belong to it, but no bubble is drawn
+    /// around it.
+    var showsBubble = true
     let onQuote: () -> Void
     let onReaction: (String) -> Void
     let onSources: () -> Void
@@ -101,13 +105,27 @@ struct CompanionMessageActionsView<Content: View>: View {
         .contentShape(Rectangle())
     }
 
-    private var surface: some View {
-        let shape = CompanionHomeStyle.messageShape(outgoing: isOutgoing, desktop: desktop)
-        return content()
-            .padding(.horizontal, 13).padding(.vertical, desktop ? 8 : 9)
-            .frame(minHeight: desktop ? 36 : 44)
-            .background(isOutgoing ? CompanionHomeStyle.outgoing : CompanionHomeStyle.incoming, in: shape)
-            .contentShape(.contextMenuPreview, shape)
+    /// Nothing is left to quote when a row carries neither text nor an
+    /// attachment name; quoting it would leave an empty quotation behind.
+    private var canQuote: Bool { !text.isEmpty || !attachmentNames.isEmpty }
+
+    @ViewBuilder private var surface: some View {
+        if showsBubble {
+            controls(around: content()
+                .padding(.horizontal, 13).padding(.vertical, desktop ? 8 : 9)
+                .frame(minHeight: desktop ? 36 : 44)
+                .background(isOutgoing ? CompanionHomeStyle.outgoing : CompanionHomeStyle.incoming,
+                            in: CompanionHomeStyle.messageShape(outgoing: isOutgoing, desktop: desktop)),
+                previewShape: CompanionHomeStyle.messageShape(outgoing: isOutgoing, desktop: desktop))
+                .accessibilityLabel(text.isEmpty ? attachmentNames.joined(separator: ", ") : text)
+        } else {
+            controls(around: content().frame(minHeight: 44), previewShape: Rectangle())
+        }
+    }
+
+    private func controls<Surface: View>(around surface: Surface, previewShape: some Shape) -> some View {
+        surface
+            .contentShape(.contextMenuPreview, previewShape)
             .overlayPreferenceValue(CompanionMessageControlBounds.self) { anchors in
                 GeometryReader { proxy in
                     CompanionQuoteSwipeSurface(isActive: isActive, exclusions: anchors.map { proxy[$0] },
@@ -126,7 +144,7 @@ struct CompanionMessageActionsView<Content: View>: View {
                     }
                 }.controlGroupStyle(.palette).menuActionDismissBehavior(.enabled)
                 Button(companionText("companion.im.moreReactions", "更多表情"), systemImage: "face.smiling") { showsPicker = true }
-                Button(quoteLabel, systemImage: "arrowshape.turn.up.left", action: quote)
+                if canQuote { Button(quoteLabel, systemImage: "arrowshape.turn.up.left", action: quote) }
                 if !text.isEmpty {
                     Button(companionText("companion.im.copy", "复制文字"), systemImage: "doc.on.doc") { copy() }
                 }
@@ -137,9 +155,8 @@ struct CompanionMessageActionsView<Content: View>: View {
                 preview
             }
             .accessibilityElement(children: .contain)
-            .accessibilityLabel(text.isEmpty ? attachmentNames.joined(separator: ", ") : text)
             .accessibilityActions {
-                Button(quoteLabel, action: quote)
+                if canQuote { Button(quoteLabel, action: quote) }
                 if !text.isEmpty { Button(companionText("companion.im.copy", "复制文字"), action: copy) }
                 Button(companionText("companion.im.moreReactions", "更多表情")) { showsPicker = true }
                 ForEach(CompanionReaction.quick, id: \.self) { emoji in
@@ -173,7 +190,11 @@ struct CompanionMessageActionsView<Content: View>: View {
     }
 
     private func copy() { UIPasteboard.general.string = text }
-    private func quote() { reset(); onQuote() }
+    private func quote() {
+        reset()
+        guard canQuote else { return }
+        onQuote()
+    }
     private func reset() {
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { offset = 0 }
     }
@@ -183,7 +204,7 @@ struct CompanionMessageActionsView<Content: View>: View {
     }
 
     private func finishSwipe(_ translation: CGFloat, _ cancelled: Bool) {
-        if !cancelled && translation >= commitDistance { quote() }
+        if !cancelled && translation >= commitDistance && canQuote { quote() }
         else { reset() }
     }
 

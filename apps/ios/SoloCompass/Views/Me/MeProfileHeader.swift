@@ -23,6 +23,7 @@ struct MeProfileHeader: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(name)
                     .font(.title2.weight(.semibold)).tracking(-0.4)
+                    .privacySensitive()
                     .foregroundStyle(CompanionHomeStyle.ink)
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 3).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 6) {
@@ -45,11 +46,13 @@ struct MeTravelCounts: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 20))
-            : AnyLayout(HStackLayout(alignment: .top, spacing: 32))
+        let stacked = typeSize.isAccessibilitySize
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 20))
         layout {
             metric(saved, key: "me.stats.saved")
+            if !stacked { Divider().frame(height: 36).accessibilityHidden(true) }
             metric(explored, key: "me.stats.explored")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -61,6 +64,7 @@ struct MeTravelCounts: View {
         VStack(alignment: .leading, spacing: 5) {
             Text(count, format: .number)
                 .font(.system(.largeTitle, design: .serif).weight(.regular))
+                .monospacedDigit()
                 .foregroundStyle(CompanionHomeStyle.ink)
             Text(NSLocalizedString(key, comment: "Travel count"))
                 .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)

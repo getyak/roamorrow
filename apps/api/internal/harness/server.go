@@ -26,6 +26,7 @@ type Server struct {
 	webSearchClient       *http.Client
 	google                GoogleReader
 	deepseek              DeepSeekClient
+	modelRelay            *agentModelRelay
 	itineraryProvider     itineraryImportProvider
 	crypto                *Cipher
 	limiter               *Limiter
@@ -36,6 +37,7 @@ type Server struct {
 	now                   func() time.Time
 	dailyBrief            *dailyBriefService
 	agentRuns             *agentRunStore
+	companionRuns         *companionRunStore
 	dailyBriefCafes       dailyBriefCafeProvider
 	dailyBriefRanker      dailyBriefSuggestionRanker
 }
@@ -71,6 +73,12 @@ func NewServer(cfg Config, store Store, domainDB *sql.DB) *Server {
 		s.deepseek = d
 		s.itineraryProvider = d
 	}
+	if cfg.ModelProvider == "openai_agents" {
+		s.modelRelay = newAgentModelRelay(cfg.DailyBriefWorkerURL, cfg.DailyBriefWorkerToken)
+		if s.modelRelay != nil {
+			s.deepseek = s.modelRelay
+		}
+	}
 	if len(cfg.TokenKey) == 32 {
 		if c, err := NewCipher(cfg.TokenKey); err == nil {
 			s.crypto = c
@@ -78,6 +86,7 @@ func NewServer(cfg Config, store Store, domainDB *sql.DB) *Server {
 	}
 	s.initDailyBrief()
 	s.initAgentRuns()
+	s.initCompanionRuns()
 	return s
 }
 
@@ -104,8 +113,13 @@ func (s *Server) Register(r *gin.Engine) {
 	auth.GET("/context", s.handleContext)
 	auth.POST("/tools/call", s.handleToolsCall)
 	auth.POST("/chat", s.handleChat)
-	if s.accountAuth != nil {
+	if s.accountAuth != nil || s.modelRelay != nil {
 		auth.POST("/model/completions", s.handleClientModel)
+	}
+	if s.modelRelay != nil && len(s.cfg.ModelServiceTokens) != 0 {
+		h.POST("/service-model/:service/chat/completions", s.handleServiceModel)
+	}
+	if s.accountAuth != nil {
 		auth.POST("/web-search", s.handleWebSearch)
 	}
 
@@ -123,6 +137,9 @@ func (s *Server) Register(r *gin.Engine) {
 	s.registerLibrarySync(r)
 	s.registerDailyBrief(r)
 	s.registerAgentRuns(r)
+	s.registerCompanionRuns(r)
+	s.registerCompanionEvents(r)
+	s.registerCompanionData(r)
 }
 
 // checkOrigin validates browser Origin headers on /mcp against the configured
