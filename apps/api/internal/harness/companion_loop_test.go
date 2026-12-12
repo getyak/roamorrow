@@ -371,7 +371,11 @@ func TestCompanionToolsStayOutOfGeneralRegistry(t *testing.T) {
 	if tools := companionOfferedDeviceTools(companionTurnContext{}); len(tools) != 0 {
 		t.Fatalf("default turn requested no device tools, got %v", tools)
 	}
-	if tools := companionOfferedDeviceTools(companionTurnContext{DeviceTools: []string{"recall_memory"}}); len(tools) != 1 {
+	recall := companionTurnContext{DeviceTools: []string{"recall_memory", "save_place"}}
+	if tools := companionOfferedServerTools(recall); len(tools) != 0 {
+		t.Fatalf("private recall also exposed server tools: %v", tools)
+	}
+	if tools := companionOfferedDeviceTools(recall); len(tools) != 1 || tools[0] != "recall_memory" {
 		t.Fatalf("the explicit device recall request was dropped: %v", tools)
 	}
 }

@@ -139,7 +139,11 @@ var companionDeviceTools = map[string]companionDeviceTool{
 	},
 }
 
-func companionOfferedServerTools() []string {
+func companionOfferedServerTools(state companionTurnContext) []string {
+	if slices.Contains(state.DeviceTools, "recall_memory") {
+		// A scoped private recall never shares its evidence with external tools.
+		return nil
+	}
 	out := make([]string, 0, len(companionToolRegistry))
 	for name := range companionToolRegistry {
 		out = append(out, name)
@@ -149,6 +153,9 @@ func companionOfferedServerTools() []string {
 }
 
 func companionOfferedDeviceTools(state companionTurnContext) []string {
+	if slices.Contains(state.DeviceTools, "recall_memory") {
+		return []string{"recall_memory"}
+	}
 	out := make([]string, 0, len(state.DeviceTools))
 	seen := map[string]bool{}
 	for _, name := range state.DeviceTools {
@@ -162,7 +169,7 @@ func companionOfferedDeviceTools(state companionTurnContext) []string {
 
 // companionToolSpecs renders exactly the tools the model may call this round.
 func companionToolSpecs(state companionTurnContext) []map[string]any {
-	specs := openAIToolsFrom(companionToolRegistry, companionOfferedServerTools())
+	specs := openAIToolsFrom(companionToolRegistry, companionOfferedServerTools(state))
 	for _, name := range companionOfferedDeviceTools(state) {
 		def := companionDeviceTools[name]
 		specs = append(specs, map[string]any{
@@ -312,7 +319,7 @@ func (s *Server) runCompanionTurn(ctx context.Context, ident Identity, state *co
 		return companionResult{}, errModel
 	}
 	if len(state.Transcript) == 0 {
-		state.Transcript = append(state.Transcript, ChatMsg{Role: "system", Content: companionSystemPrompt(state.Context, companionOfferedServerTools(), companionOfferedDeviceTools(state.Context))})
+		state.Transcript = append(state.Transcript, ChatMsg{Role: "system", Content: companionSystemPrompt(state.Context, companionOfferedServerTools(state.Context), companionOfferedDeviceTools(state.Context))})
 		for _, msg := range history {
 			role := "user"
 			if msg.Role == "assistant" {
@@ -328,7 +335,7 @@ func (s *Server) runCompanionTurn(ctx context.Context, ident Identity, state *co
 	if state.Sources == nil {
 		state.Sources = []string{}
 	}
-	server := companionOfferedServerTools()
+	server := companionOfferedServerTools(state.Context)
 	device := companionOfferedDeviceTools(state.Context)
 	offered := map[string]bool{}
 	for _, name := range server {
