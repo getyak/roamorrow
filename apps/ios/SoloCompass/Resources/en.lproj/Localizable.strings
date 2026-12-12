@@ -3839,7 +3839,7 @@
 "dailyBrief.pushUnavailable" = "Push alerts are currently unavailable. Briefs appear in history.";
 "dailyBrief.pushOff" = "Notification is off on this device.";
 "dailyBrief.pushPending" = "Waiting for this device to register.";
-"dailyBrief.pushReady" = "This device is registered for brief alerts.";
+"dailyBrief.pushRegistered" = "This device is registered for brief alerts.";
 "dailyBrief.pushDenied" = "Allow notifications in iOS Settings to receive alerts.";
 "dailyBrief.pushRegistrationUnavailable" = "This device could not register for alerts. Briefs remain in history.";
 "dailyBrief.saved" = "Task saved";

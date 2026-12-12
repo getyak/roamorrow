@@ -3850,7 +3850,7 @@
 "dailyBrief.pushUnavailable" = "通知服务暂不可用。生成的晨报仍可在历史中查看。";
 "dailyBrief.pushOff" = "此设备尚未启用晨报通知。";
 "dailyBrief.pushPending" = "正在等待设备注册。";
-"dailyBrief.pushReady" = "此设备已注册晨报通知。";
+"dailyBrief.pushRegistered" = "此设备已注册晨报通知。";
 "dailyBrief.pushDenied" = "请在 iOS 设置中开启通知权限。";
 "dailyBrief.pushRegistrationUnavailable" = "此设备暂未注册成功。可在历史中查看晨报。";
 "dailyBrief.saved" = "任务已保存";

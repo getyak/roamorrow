@@ -326,7 +326,7 @@ private struct DailyBriefEditor: View {
         switch pushService.dailyBriefDelivery {
         case .off: return dailyBriefText("pushOff")
         case .waitingForDevice: return dailyBriefText("pushPending")
-        case .ready: return dailyBriefText("pushReady")
+        case .ready: return dailyBriefText("pushRegistered")
         case .denied: return dailyBriefText("pushDenied")
         case .unavailable: return dailyBriefText("pushRegistrationUnavailable")
         }
