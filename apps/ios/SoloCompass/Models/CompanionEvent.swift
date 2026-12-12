@@ -12,45 +12,26 @@ import Foundation
 /// Field names stay in the wire's snake_case so the encoded payload matches
 /// the harness contract without a translation layer.
 
-/// One journey moment uploaded to `POST /v1/harness/companion-events/signals`.
+/// The event detector only needs walking and dwell intervals and the local
+/// time zone for quiet hours. Never encode coordinates, speed or place labels.
 struct CompanionJourneySignal: Codable, Identifiable, Equatable, Sendable {
-    /// The four moments the contract accepts.
     enum Kind: String, Codable, Sendable {
-        /// The traveler is walking.
-        case walking
-        /// The traveler is staying at one place.
-        case staying
-        /// The traveler arrived at a place.
-        case arrival
-        /// The traveler left a place.
-        case departure
+        case walking, staying
     }
 
     let id: String
     let kind: Kind
-    let place_name: String
-    let latitude: Double
-    let longitude: Double
     let started_at: String
-    let ended_at: String?
+    let ended_at: String
     let dwell_seconds: Int
-    let confidence: Double
-    let speed_mps: Double
     let metadata: [String: String]
 
-    init(kind: Kind, placeName: String, latitude: Double, longitude: Double,
-         startedAt: Date, endedAt: Date?, dwellSeconds: Int, confidence: Double,
-         speedMetersPerSecond: Double, timeZone: String) {
+    init(kind: Kind, startedAt: Date, endedAt: Date, timeZone: String) {
         self.id = UUID().uuidString.lowercased()
         self.kind = kind
-        self.place_name = placeName
-        self.latitude = latitude
-        self.longitude = longitude
         self.started_at = CompanionEventTime.string(from: startedAt)
-        self.ended_at = endedAt.map(CompanionEventTime.string(from:))
-        self.dwell_seconds = max(0, dwellSeconds)
-        self.confidence = min(max(confidence, 0), 1)
-        self.speed_mps = max(0, speedMetersPerSecond)
+        self.ended_at = CompanionEventTime.string(from: endedAt)
+        self.dwell_seconds = kind == .staying ? Int(min(86_400, max(0, endedAt.timeIntervalSince(startedAt)))) : 0
         self.metadata = ["timezone": timeZone]
     }
 }

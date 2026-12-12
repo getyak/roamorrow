@@ -2000,6 +2000,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
             // carries the sign-in affordance instead of a dead retry.
             return Notice(message: NSLocalizedString("companion.reply.signInRequired", value: "登录后就能继续，消息已保存。", comment: "Agent reply failure"),
                           replyID: id, requiresSignIn: true, allowsRetry: false)
+        case AIService.AIError.missingAPIKey:
+            return Notice(message: NSLocalizedString("ai.error.missingKey", comment: "Missing AI provider configuration"), replyID: id)
         case AIService.AIError.inputTooLarge:
             return Notice(message: NSLocalizedString("ai.error.inputTooLarge", value: "这条消息太长，请缩短后再发送。", comment: "Agent reply failure"),
                           replyID: id, allowsRetry: false)
@@ -2055,6 +2057,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         response.text = result.text
         response.sourceTitles = result.sourceTitles
         response.containsPrivateFootprints = result.containsPrivateFootprints
+        response.footprintReplay = result.footprintReplay
         response.placeID = result.placeID
         response.placeIDs = placeIDs.isEmpty ? nil : placeIDs
         response.requestsSearchArea = result.requestsSearchArea ? true : nil
@@ -2103,7 +2106,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
             var needsFootprintRedaction = false
             entries = snapshot.entries.map { entry in
                 var restored = entry.redactingPrivateFootprints
-                if restored.text != entry.text { needsFootprintRedaction = true }
+                if restored != entry { needsFootprintRedaction = true }
                 if restored.status == .working { restored.status = .failed }
                 restored.placeScope = restored.placeScope.flatMap { $0.isValid ? $0 : nil }
                 restored.searchArea = restored.placeScope == nil ? restored.searchArea.flatMap { $0.isValid ? $0 : nil } : nil

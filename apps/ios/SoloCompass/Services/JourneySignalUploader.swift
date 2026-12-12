@@ -1,278 +1,114 @@
 import CoreLocation
 import Foundation
+import Observation
 import os
 import UIKit
 
-/// Journey signals and the companion-event feed.
-///
-/// `JourneySignalUploader` reads the footprint recorder's journey classifier
-/// output — the very `FootprintWalkActivityStage` the walk Live Activity
-/// shows — and turns it into the four moments the harness contract accepts:
-/// walking, staying, arrival and departure. The recorder itself is never
-/// modified; this file only reads its published state.
-///
-/// `CompanionEventCoordinator` owns the polling loop that keeps the feed
-/// fresh: upload the buffered signals, pull new events, surface each one as a
-/// local notification and ack it so the same event never nags twice.
-
-/// Collects journey signals from the footprint recorder and uploads them in
-/// batches.
+/// A short in-memory retry queue for the current opt-in session. The event
+/// detector needs intervals, never raw locations or the user's journal.
 @MainActor
 final class JourneySignalUploader {
-    /// Maximum number of signals one upload carries.
     static let batchLimit = 20
-    /// A continuous segment is re-reported at most once per this interval.
     static let segmentReportInterval: TimeInterval = 300
-    /// Buffer cap — a long offline stretch must not grow without bound.
     static let bufferLimit = 120
 
-    private static let bufferKey = "com.solocompass.companionEvents.pendingSignals.v1"
-    private static let ownerKey = "com.solocompass.companionEvents.pendingOwner.v1"
-
-    /// The coordinates, speed and place name that describe the journey now.
-    private struct JourneyContext {
-        var coordinate: CLLocationCoordinate2D?
-        var speed: Double?
-        var accuracy: CLLocationAccuracy = 0
-        var placeName: String = ""
+    struct Access: Equatable {
+        let owner: String
+        let generation: UInt64
     }
 
     private let client: CompanionEventServing
+    private let authorization: @MainActor () -> Access?
+    private let activity: @MainActor () -> FootprintJourneyClassifier.State?
     private var pending: [CompanionJourneySignal] = []
-    /// The account the buffered signals belong to.
-    private var owner: String?
+    private var access: Access?
+    private var consentID = UUID()
+    private var consentStart = Date.distantFuture
+    private var segment: FootprintJourneyClassifier.State?
+    private var lastReport: Date?
 
-    /// The stage the traveler was in during the previous collection.
-    private var lastStage: FootprintWalkActivityStage = .unknown
-    /// When the current stage began — the anchor for every dwell time.
-    private var lastStageStart: Date?
-    /// When the current stage was last reported to the server.
-    private var lastReportedAt: Date?
-
-    init(client: CompanionEventServing) {
+    init(client: CompanionEventServing, defaults: UserDefaults,
+         authorization: @escaping @MainActor () -> Access?,
+         activity: @escaping @MainActor () -> FootprintJourneyClassifier.State? = {
+             FootprintRecorder.shared.walkSession?.activity
+         }) {
         self.client = client
-        restore()
+        self.authorization = authorization
+        self.activity = activity
+        // A prior build persisted coordinates and private stop labels. They
+        // must never be restored, even if the same account opts in again.
+        defaults.removeObject(forKey: "com.solocompass.companionEvents.pendingSignals.v1")
+        defaults.removeObject(forKey: "com.solocompass.companionEvents.pendingOwner.v1")
     }
 
-    // MARK: - Collection
-
-    /// Reads the recorder's current journey state and queues the matching
-    /// signal. Cheap to call often: the journal is only read when a signal is
-    /// actually produced.
-    func collect(now: Date = Date()) async {
-        adoptCurrentOwner()
-        guard let walk = FootprintRecorder.shared.walkSession else {
-            await closeSegment(at: now)
-            return
-        }
-        let stage = walk.stage
-        guard stage != .unknown else { return }
-        let stageStart = walk.stageStartedAt
-        if stage != lastStage {
-            await handleTransition(to: stage, startedAt: stageStart, now: now)
-            lastStage = stage
-            lastStageStart = stageStart
-            lastReportedAt = now
-            return
-        }
-        guard let lastReport = lastReportedAt,
-              now.timeIntervalSince(lastReport) >= Self.segmentReportInterval else { return }
-        lastReportedAt = now
-        await report(stage: stage, startedAt: stageStart, now: now)
-    }
-
-    /// The walk ended — close an open stay with a departure.
-    private func closeSegment(at now: Date) async {
-        guard Self.isStay(lastStage), let startedAt = lastStageStart else {
-            resetStage()
-            return
-        }
-        let context = await context(near: now)
-        queue(.departure, stage: lastStage, context: context, startedAt: startedAt, endedAt: now,
-              dwellSeconds: max(0, Int(now.timeIntervalSince(startedAt))))
-        resetStage()
-    }
-
-    /// The traveler changed stage — announce the arrival or the departure.
-    private func handleTransition(to stage: FootprintWalkActivityStage, startedAt: Date, now: Date) async {
-        if Self.isStay(stage) {
-            let context = await context(near: startedAt)
-            queue(.arrival, stage: stage, context: context, startedAt: startedAt, endedAt: now,
-                  dwellSeconds: max(0, Int(now.timeIntervalSince(startedAt))))
-            return
-        }
-        let context = await context(near: now)
-        if Self.isStay(lastStage), let previousStart = lastStageStart {
-            queue(.departure, stage: lastStage, context: context, startedAt: previousStart, endedAt: now,
-                  dwellSeconds: max(0, Int(now.timeIntervalSince(previousStart))))
-        }
-        if Self.isMovement(stage) {
-            queue(.walking, stage: stage, context: context, startedAt: startedAt, endedAt: now, dwellSeconds: 0)
-        }
-    }
-
-    /// Re-report the running segment so the server keeps a live picture.
-    private func report(stage: FootprintWalkActivityStage, startedAt: Date, now: Date) async {
-        let context = await context(near: now)
-        if Self.isStay(stage) {
-            queue(.staying, stage: stage, context: context, startedAt: startedAt, endedAt: now,
-                  dwellSeconds: max(0, Int(now.timeIntervalSince(startedAt))))
-        } else {
-            queue(.walking, stage: stage, context: context, startedAt: startedAt, endedAt: now, dwellSeconds: 0)
-        }
-    }
-
-    // MARK: - Upload
-
-    /// Uploads the buffered signals. The batch is all-or-nothing and stays in
-    /// the buffer until the server accepts it.
-    func flush() async {
-        adoptCurrentOwner()
-        guard !pending.isEmpty else { return }
-        let batch = Array(pending.prefix(Self.batchLimit))
-        do {
-            try await client.upload(signals: batch)
-            pending.removeFirst(batch.count)
-            persist()
-        } catch let failure as CompanionEventClient.Failure {
-            if case .rejected = failure {
-                // The server refused this payload — retrying would block the
-                // queue behind a batch it will never take.
-                pending.removeFirst(batch.count)
-                persist()
-            }
-        } catch {
-            // Network or sign-in problem — keep the batch for the next attempt.
-        }
-    }
-
-    // MARK: - Journey context
-
-    /// Resolves the coordinates, speed and place name for the journey right
-    /// now. The app's own foreground fix is preferred; the journal's last
-    /// track point is the fallback when that fix is stale.
-    private func context(near date: Date) async -> JourneyContext {
-        var context = JourneyContext()
-        if let fix = LocationService.shared.currentLocation,
-           abs(fix.timestamp.timeIntervalSince(date)) <= 120,
-           fix.horizontalAccuracy > 0, fix.horizontalAccuracy <= 100 {
-            context.coordinate = fix.coordinate
-            context.speed = fix.speed >= 0 ? fix.speed : nil
-            context.accuracy = fix.horizontalAccuracy
-        }
-        let day = (try? await FootprintRecorder.shared.journalDay(on: date, allowedEntryIDs: nil,
-                                                                   includePhotos: false)) ?? FootprintMapDay()
-        if context.coordinate == nil {
-            let point = day.entries
-                .filter { $0.kind == .point && $0.coordinate != nil }
-                .max { $0.at < $1.at }
-            if let point, let coordinate = point.coordinate {
-                context.coordinate = coordinate
-                context.accuracy = point.accuracy ?? 0
-            }
-        }
-        // The place name is the traveler's own label for the stop they are in.
-        let cutoff = date.addingTimeInterval(-12 * 3600)
-        if let visit = day.stops
-            .filter({ $0.date >= cutoff && $0.date <= date })
-            .max(by: { $0.at < $1.at }),
-           let label = visit.label, !label.isEmpty {
-            context.placeName = label
-        }
-        return context
-    }
-
-    // MARK: - Queue
-
-    private func queue(_ kind: CompanionJourneySignal.Kind, stage: FootprintWalkActivityStage,
-                        context: JourneyContext, startedAt: Date, endedAt: Date?, dwellSeconds: Int) {
-        guard let coordinate = context.coordinate,
-              (-90...90).contains(coordinate.latitude),
-              (-180...180).contains(coordinate.longitude) else { return }
-        let signal = CompanionJourneySignal(
-            kind: kind,
-            placeName: context.placeName,
-            latitude: coordinate.latitude,
-            longitude: coordinate.longitude,
-            startedAt: startedAt,
-            endedAt: endedAt,
-            dwellSeconds: dwellSeconds,
-            confidence: Self.confidence(for: kind, stage: stage),
-            speedMetersPerSecond: context.speed ?? 0,
-            timeZone: TimeZone.current.identifier
-        )
-        pending.append(signal)
-        if pending.count > Self.bufferLimit {
-            pending.removeFirst(pending.count - Self.bufferLimit)
-        }
-        persist()
-    }
-
-    private func resetStage() {
-        lastStage = .unknown
-        lastStageStart = nil
-        lastReportedAt = nil
-    }
-
-    // MARK: - Persistence
-
-    /// Location data must never follow an account change — drop the buffer
-    /// when the signed-in traveler is a different one.
-    private func adoptCurrentOwner() {
-        let current = EmailAccountService.shared.identity?.userID
-        guard current != owner else { return }
-        owner = current
+    func reset() {
+        access = nil
+        consentID = UUID()
+        consentStart = .distantFuture
         pending.removeAll()
-        persist()
+        segment = nil
+        lastReport = nil
     }
 
-    private func persist() {
-        let defaults = UserDefaults.standard
-        if let data = try? JSONEncoder().encode(pending) {
-            defaults.set(data, forKey: Self.bufferKey)
-        } else {
-            defaults.removeObject(forKey: Self.bufferKey)
+    func collect(now: Date = Date()) {
+        guard let current = authorization() else { reset(); return }
+        if access != current {
+            reset()
+            // Observe only the consent inputs, not the walk itself. All
+            // mutations of these observable services run on the main actor.
+            let id = consentID
+            access = withObservationTracking { authorization() } onChange: { [weak self] in
+                MainActor.assumeIsolated {
+                    guard self?.consentID == id else { return }
+                    self?.reset()
+                }
+            }
+            guard access == current else { reset(); return }
+            consentStart = now
         }
-        defaults.set(owner, forKey: Self.ownerKey)
-    }
 
-    private func restore() {
-        let defaults = UserDefaults.standard
-        owner = defaults.string(forKey: Self.ownerKey)
-        guard let data = defaults.data(forKey: Self.bufferKey),
-              let restored = try? JSONDecoder().decode([CompanionJourneySignal].self, from: data) else { return }
-        pending = restored
-    }
-
-    // MARK: - Stage helpers
-
-    /// The stages that mean "the traveler is at a place".
-    static func isStay(_ stage: FootprintWalkActivityStage) -> Bool {
-        switch stage {
-        case .cafe, .park, .stop: return true
-        default: return false
-        }
-    }
-
-    /// The stages that mean "the traveler is on foot".
-    static func isMovement(_ stage: FootprintWalkActivityStage) -> Bool {
-        switch stage {
-        case .walking, .stroll: return true
-        default: return false
+        let next = activity()
+        if segment != next {
+            if let segment { record(segment, until: min(next?.startedAt ?? now, now)) }
+            segment = next
+            lastReport = now
+        } else if let segment, let lastReport, now.timeIntervalSince(lastReport) >= Self.segmentReportInterval {
+            record(segment, until: now)
+            self.lastReport = now
         }
     }
 
-    /// How much the classifier's evidence is trusted for this stage.
-    static func confidence(for kind: CompanionJourneySignal.Kind,
-                           stage: FootprintWalkActivityStage) -> Double {
-        switch stage {
-        case .cafe: return 0.85
-        case .park: return 0.75
-        case .stop: return 0.6
-        case .walking: return 0.7
-        case .stroll: return 0.65
-        default: return kind == .arrival || kind == .departure ? 0.6 : 0.5
+    private func record(_ segment: FootprintJourneyClassifier.State, until end: Date) {
+        let kind: CompanionJourneySignal.Kind
+        switch segment.stage {
+        case .walking, .stroll: kind = .walking
+        case .cafe, .park, .stop: kind = .staying
+        default: return
         }
+        // Opting in midway through a walk cannot authorize its earlier part.
+        let start = max(segment.startedAt, consentStart)
+        guard end > start else { return }
+        pending.append(.init(kind: kind, startedAt: start, endedAt: end, timeZone: TimeZone.current.identifier))
+        if pending.count > Self.bufferLimit { pending.removeFirst(pending.count - Self.bufferLimit) }
+    }
+
+    func flush() async {
+        guard let access, authorization() == access else { reset(); return }
+        guard !pending.isEmpty else { return }
+        let id = consentID
+        let batch = Array(pending.prefix(Self.batchLimit))
+        let allowed: @MainActor () -> Bool = { [weak self] in
+            guard let self else { return false }
+            return self.consentID == id && self.authorization() == access
+        }
+        do {
+            try await client.upload(signals: batch, whileAuthorized: allowed)
+        } catch {
+            // Only a permanently rejected batch should be discarded.
+            guard error as? CompanionEventClient.Failure == .rejected else { return }
+        }
+        guard allowed(), pending.starts(with: batch) else { return }
+        pending.removeFirst(batch.count)
     }
 }
 
@@ -322,6 +158,7 @@ final class CompanionEventCoordinator {
     private let defaults: UserDefaults
     /// The account the signed-in traveler has right now.
     private let currentOwner: @MainActor () -> String?
+    private let identityGeneration: @MainActor () -> UInt64
     /// Whether the "事件提醒" switch lets the reminders through.
     private let remindersEnabled: @MainActor () -> Bool
     /// Where a failed pull is reported. Injectable so the tests can assert
@@ -352,10 +189,22 @@ final class CompanionEventCoordinator {
          notifierProvider: @escaping @MainActor () -> CompanionEventNotifying = { NotificationService.shared },
          defaults: UserDefaults = .standard,
          currentOwner: @escaping @MainActor () -> String? = { EmailAccountService.shared.identity?.userID },
+         identityGeneration: @escaping @MainActor () -> UInt64 = { EmailAccountService.shared.identityGeneration },
          remindersEnabled: @escaping @MainActor () -> Bool = { ProactiveNudgeScheduler.shared.isEnabled(.companionEvents) },
          reporter: any SyncErrorReporting = LiveSyncErrorReporter()) {
         self.client = client
-        self.uploader = uploader ?? JourneySignalUploader(client: client)
+        self.identityGeneration = identityGeneration
+        self.uploader = uploader ?? JourneySignalUploader(client: client, defaults: defaults, authorization: {
+            guard let owner = currentOwner(), !owner.isEmpty, remindersEnabled(), notifierProvider().isAuthorized else {
+                return nil
+            }
+            let recorder = FootprintRecorder.shared
+            guard recorder.isAccountReady, recorder.accountID == owner, recorder.cloudEnabled,
+                  recorder.authorization == .authorizedAlways || recorder.authorization == .authorizedWhenInUse else {
+                return nil
+            }
+            return .init(owner: owner, generation: identityGeneration())
+        })
         self.notifierProvider = notifierProvider
         self.defaults = defaults
         self.currentOwner = currentOwner
@@ -433,17 +282,21 @@ final class CompanionEventCoordinator {
 
     private func pollCycle() async {
         adoptCurrentOwner()
-        await uploader.collect()
-        await uploader.flush()
-        await deliverEvents()
-    }
-
-    private func deliverEvents() async {
-        // The "事件提醒" switch gates the reminders only — the journey signals
-        // keep flowing so the server can compose an event for later.
-        guard remindersEnabled() else { return }
+        guard let owner, !owner.isEmpty, remindersEnabled() else { uploader.reset(); return }
+        let generation = identityGeneration()
+        func isCurrent() -> Bool {
+            currentOwner() == owner && identityGeneration() == generation && remindersEnabled() && !Task.isCancelled
+        }
         let notifier = notifierProvider()
         await notifier.checkAuthorizationStatus()
+        guard isCurrent() else { uploader.reset(); return }
+        if notifier.isAuthorized {
+            uploader.collect()
+            await uploader.flush()
+            guard isCurrent() else { uploader.reset(); return }
+        } else {
+            uploader.reset()
+        }
         let events: [CompanionFeedEvent]
         let nextCursor: String?
         do { (events, nextCursor) = try await client.events(since: cursor, limit: Self.pageLimit) }
@@ -455,7 +308,7 @@ final class CompanionEventCoordinator {
             reportPullFailure(error)
             return
         }
-        guard notifier.isAuthorized else {
+        guard isCurrent(), notifier.isAuthorized else {
             // Without notification permission there is nothing to show, so
             // nothing is acknowledged either: the page stays unacked and the
             // cursor stays where it is. The events composed before the
@@ -464,6 +317,7 @@ final class CompanionEventCoordinator {
         }
         var complete = true
         for event in events {
+            guard isCurrent(), notifier.isAuthorized else { return }
             guard !event.id.isEmpty else { continue }
             if acked.contains(event.dedupeIdentity) { continue }
             guard await notifier.deliverCompanionEvent(event) else {
@@ -472,6 +326,7 @@ final class CompanionEventCoordinator {
             }
             // The event was shown: it is remembered before the ack, so a
             // failing ack cannot make the next pull show it a second time.
+            guard isCurrent() else { return }
             remember(event.dedupeIdentity)
             do { try await client.acknowledge(id: event.id) }
             catch {
@@ -479,7 +334,7 @@ final class CompanionEventCoordinator {
                 continue
             }
         }
-        if complete, let nextCursor {
+        if isCurrent(), complete, let nextCursor {
             // Only a fully delivered page moves the cursor, and it moves to the
             // server's own position — never to the device clock.
             cursor = nextCursor

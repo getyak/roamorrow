@@ -46,6 +46,17 @@ public final class MapKitPOIService {
         radiusMeters: Int = 1000,
         category: ExperienceCategory? = nil
     ) async throws -> [OverpassService.POI] {
+        try await fetchPOIs(near: coordinate, radiusMeters: radiusMeters, filter: category.flatMap(Self.poiFilter(for:)))
+    }
+
+    func fetchNearbyBusinesses(near coordinate: CLLocationCoordinate2D, radiusMeters: Int) async throws
+        -> [OverpassService.POI] {
+        let filter = MKPointOfInterestFilter(including: [.cafe, .bakery, .restaurant, .foodMarket, .store])
+        return try await fetchPOIs(near: coordinate, radiusMeters: radiusMeters, filter: filter)
+    }
+
+    private func fetchPOIs(near coordinate: CLLocationCoordinate2D, radiusMeters: Int,
+                           filter: MKPointOfInterestFilter?) async throws -> [OverpassService.POI] {
         try Task.checkCancellation()
         isFetching = true
         defer { isFetching = false }
@@ -57,9 +68,7 @@ public final class MapKitPOIService {
             center: searchCenter,
             radius: CLLocationDistance(radiusMeters)
         )
-        if let category, let filter = Self.poiFilter(for: category) {
-            request.pointOfInterestFilter = filter
-        }
+        request.pointOfInterestFilter = filter
 
         let search = MKLocalSearch(request: request)
         let response: MKLocalSearch.Response
@@ -234,6 +243,8 @@ public final class MapKitPOIService {
             return ("amenity", "cafe")
         case .restaurant, .foodMarket:
             return ("amenity", "restaurant")
+        case .store:
+            return ("shop", "general")
         case .nightlife, .brewery, .winery:
             return ("amenity", "bar")
         case .library:

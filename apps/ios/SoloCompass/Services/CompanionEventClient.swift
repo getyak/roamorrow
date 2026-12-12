@@ -17,7 +17,7 @@ import Foundation
 /// fake, so the feed can be driven without a network.
 @MainActor
 protocol CompanionEventServing: AnyObject {
-    func upload(signals: [CompanionJourneySignal]) async throws
+    func upload(signals: [CompanionJourneySignal], whileAuthorized: @escaping @MainActor () -> Bool) async throws
     func events(since cursor: String?, limit: Int) async throws -> (events: [CompanionFeedEvent], cursor: String?)
     func acknowledge(id: String) async throws
 }
@@ -74,10 +74,11 @@ final class CompanionEventClient: CompanionEventServing {
     }
 
     /// Uploads one batch of journey signals. The batch is all-or-nothing.
-    func upload(signals: [CompanionJourneySignal]) async throws {
+    func upload(signals: [CompanionJourneySignal], whileAuthorized: @escaping @MainActor () -> Bool) async throws {
+        guard whileAuthorized() else { throw CancellationError() }
         guard !signals.isEmpty else { return }
         let body = try JSONEncoder().encode(SignalBatch(signals: signals))
-        _ = try await request("/signals", method: "POST", body: body)
+        _ = try await request("/signals", method: "POST", body: body, whileAuthorized: whileAuthorized)
     }
 
     /// Pulls the events composed after `cursor`, oldest first, together with the
@@ -110,7 +111,8 @@ final class CompanionEventClient: CompanionEventServing {
     }
 
     private func request(_ path: String, method: String, body: Data? = nil,
-                         query: [URLQueryItem] = []) async throws -> Data {
+                         query: [URLQueryItem] = [],
+                         whileAuthorized: @MainActor () -> Bool = { true }) async throws -> Data {
         guard let baseURL else { throw Failure.unconfigured }
         let expectedIdentity = account.identity
         let identityGeneration = account.identityGeneration
@@ -146,6 +148,8 @@ final class CompanionEventClient: CompanionEventServing {
         let generation = account.generation
         let data: Data
         let response: URLResponse
+        // Refreshing an access token can suspend across a change in consent.
+        guard whileAuthorized() else { throw CancellationError() }
         do { (data, response) = try await transport.data(for: request) }
         catch {
             if Task.isCancelled { throw CancellationError() }

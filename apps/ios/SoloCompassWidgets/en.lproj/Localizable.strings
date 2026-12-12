@@ -21,3 +21,5 @@
 "walk.activity.elapsed" = "Journey time";
 "walk.activity.stop_elapsed" = "Time stopped";
 "walk.activity.leg_elapsed" = "This leg";
+
+"walk.activity.confirm_stop" = "Tap to confirm";

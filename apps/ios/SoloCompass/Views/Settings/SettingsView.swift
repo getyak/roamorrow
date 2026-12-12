@@ -396,6 +396,7 @@ public struct SettingsView: View {
                         // false → true: gate behind safety consent
                         showingCompanionConsent = true
                     } else {
+                        if !newValue { ProactiveNudgeScheduler.shared.setCompanionEventsEnabled(false) }
                         preferences.companionEnabled = newValue
                     }
                 }
@@ -417,19 +418,24 @@ public struct SettingsView: View {
                     )
                 }
 
-                // Companion events are detected on the server from the coarse
-                // journey signals the device uploads, then pulled and shown as a
-                // local notification. The switch only gates the delivery; the
-                // signal upload follows the companion gate above.
+                let reminders = ProactiveNudgeScheduler.shared
                 Toggle(isOn: Binding(
-                    get: { ProactiveNudgeScheduler.shared.companionEventsEnabled },
-                    set: { ProactiveNudgeScheduler.shared.setCompanionEventsEnabled($0) }
+                    get: { reminders.companionEventsEnabled },
+                    set: { enabled in
+                        reminders.setCompanionEventsEnabled(enabled)
+                        if enabled { Task { await notificationService.requestAuthorization() } }
+                    }
                 )) {
-                    settingsIconLabel(
-                        icon: "figure.walk.motion", color: .orange,
-                        label: NSLocalizedString("settings.companionEvents", comment: "Companion event reminders toggle")
-                    )
+                    VStack(alignment: .leading, spacing: 4) {
+                        settingsIconLabel(
+                            icon: "figure.walk.motion", color: .orange,
+                            label: NSLocalizedString("settings.companionEvents", comment: "Companion event reminders toggle")
+                        )
+                        Text(NSLocalizedString("settings.companionEvents.detail", comment: "Journey reminder data sharing"))
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
+                .disabled(!reminders.companionEventsEnabled && (!footprints.isAccountReady || !footprints.cloudEnabled))
                 .accessibilityIdentifier("settings.companionEvents")
             }
         } header: {

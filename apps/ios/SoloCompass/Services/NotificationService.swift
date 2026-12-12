@@ -159,7 +159,8 @@ public final class NotificationService {
     /// Refreshes whether notifications are currently allowed for the app.
     public func checkAuthorizationStatus() async {
         let settings = await center.notificationSettings()
-        isAuthorized = settings.authorizationStatus == .authorized
+        let authorized = settings.authorizationStatus == .authorized
+        if isAuthorized != authorized { isAuthorized = authorized }
     }
 
     // MARK: - Scheduling
@@ -371,10 +372,12 @@ public final class NotificationService {
     func deliverCompanionEvent(_ event: CompanionFeedEvent) async -> Bool {
         guard isAuthorized else { return false }
         let content = UNMutableNotificationContent()
-        content.title = event.title.isEmpty
-            ? companionText("companion.event.title", "旅伴提醒")
-            : event.title
-        content.body = event.body.isEmpty ? event.place_name : event.body
+        // Even an older server may have composed its copy from a private
+        // stop label. Keep that text off the lock screen.
+        content.title = companionText("companion.event.title", "旅伴提醒")
+        content.body = event.kind == .walking
+            ? companionText("companion.event.walking", "走了一会儿，要找个地方歇歇吗？")
+            : companionText("companion.event.stay", "停留了一会儿，要看看附近有什么吗？")
         content.sound = .default
         content.threadIdentifier = "companion-events"
         content.categoryIdentifier = SCNotificationCategory.companionEvent

@@ -224,12 +224,72 @@ func TestFootprintsLiveChain(t *testing.T) {
 	if points := rpc(second, "list_track_points", read)["structuredContent"].(map[string]any)["records"].([]any); len(points) != 0 {
 		t.Fatal("deleted track point is still visible")
 	}
+	// A missing favorite can be added again. A deliberate removal must win
+	// even when a second device has a newer clock or rescans a stale library.
+	reimport := p
+	reimport.Deleted, reimport.Version, reimport.Preview = false, 4, buf.Bytes()
+	post("POST", "/v1/footprints/sync", "owner", gin.H{"records": []footprint{reimport}}, 200)
+	if rpc(second, "get_photo_preview", gin.H{"id": photo})["isError"] == true {
+		t.Fatal("automatic favorite removal prevented a later reimport")
+	}
+	p.ManualRemoval, p.Version = true, 3
+	post("POST", "/v1/footprints/sync", "owner", gin.H{"records": []footprint{p}}, 200)
+	automatic := p
+	automatic.ManualRemoval, automatic.Version = false, 5
+	reimport.Version = 6
+	post("POST", "/v1/footprints/sync", "owner", gin.H{"records": []footprint{automatic, reimport}}, 200)
+	if rpc(second, "get_photo_preview", gin.H{"id": photo})["isError"] != true {
+		t.Fatal("a later rescan resurrected a manually removed photo")
+	}
+	restored = post("GET", "/v1/footprints/history", "owner", nil, 200)
+	foundRemoval := false
+	for _, raw := range restored["records"].([]any) {
+		row := raw.(map[string]any)
+		if row["id"] == photo {
+			foundRemoval = row["deleted"] == true && row["manualRemoval"] == true &&
+				row["version"] == float64(4) && row["preview"] == nil
+		}
+	}
+	if !foundRemoval {
+		t.Fatal("a restoring device cannot distinguish the manual photo removal")
+	}
 	post("POST", "/mcp/footprints", first, gin.H{"jsonrpc": "2.0", "id": 1, "method": "ping"}, 401)
 	post("DELETE", "/v1/footprints/grant", "owner", nil, 200)
 	if post("GET", "/v1/footprints/status", "owner", nil, 200)["agent_access"] != false {
 		t.Fatal("status retained a revoked grant")
 	}
 	post("POST", "/mcp/footprints", second, gin.H{"jsonrpc": "2.0", "id": 1, "method": "ping"}, 401)
+}
+
+func TestFootprintManualPhotoRemovalValidation(t *testing.T) {
+	now := time.Now().UTC()
+	removed := footprint{
+		ID: "c4222f44-4960-4b74-8c84-5a09551a8f6a", Kind: "photo", At: now.UnixMilli(),
+		Version: 2, Deleted: true, ManualRemoval: true,
+	}
+	if !removed.valid(now) {
+		t.Fatal("explicitly removed photo rejected")
+	}
+	invalid := removed
+	invalid.Kind = "visit"
+	if invalid.valid(now) {
+		t.Fatal("photo exclusion accepted for a visit")
+	}
+	invalid = removed
+	invalid.Preview = []byte("private")
+	if invalid.valid(now) {
+		t.Fatal("photo tombstone retained image data")
+	}
+	invalid = removed
+	invalid.Deleted = false
+	var imageData bytes.Buffer
+	if err := jpeg.Encode(&imageData, image.NewRGBA(image.Rect(0, 0, 8, 8)), nil); err != nil {
+		t.Fatal(err)
+	}
+	invalid.Preview = imageData.Bytes()
+	if invalid.valid(now) {
+		t.Fatal("photo exclusion accepted for a live preview")
+	}
 }
 
 func TestFootprintMovementDeletionValidation(t *testing.T) {

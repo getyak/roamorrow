@@ -1,6 +1,7 @@
 import CoreLocation
 import MapKit
 import Photos
+import UIKit
 import XCTest
 @testable import SoloCompass
 
@@ -30,6 +31,192 @@ final class FootprintEntryTests: XCTestCase {
         visit.accuracy = 16
         visit.end = nil
         XCTAssertTrue(visit.placeCandidates(from: nearby, previouslyNamed: []).isEmpty)
+    }
+
+    func testStopMemoryUsesPrivatePlaceBeforeACafeAndRejectsAmbiguousPublicMatches() throws {
+        let cafe = FootprintEntry(kind: .visit, at: 0, latitude: 37.78, longitude: -122.42, accuracy: 8)
+        var revisit = FootprintEntry(kind: .visit, at: 86_400_000, latitude: 37.78005, longitude: -122.42, accuracy: 8)
+        var memory = FootprintStopMemory()
+        memory.remember(try XCTUnwrap(FootprintStopAnchor(entry: cafe, name: "Cafe", isCafe: true)))
+        XCTAssertEqual(memory.matchingPublicPlace(for: revisit)?.name, "Cafe")
+
+        let other = FootprintEntry(kind: .visit, at: 0, latitude: 37.78023, longitude: -122.42, accuracy: 8)
+        memory.remember(try XCTUnwrap(FootprintStopAnchor(entry: other, name: "Bakery")))
+        XCTAssertNil(memory.matchingPublicPlace(for: revisit))
+        memory.remember(try XCTUnwrap(FootprintStopAnchor(entry: other, privatePlace: .home)))
+        XCTAssertEqual(memory.matchingPrivatePlace(for: revisit)?.privatePlace, .home)
+        XCTAssertNil(memory.matchingPublicPlace(for: revisit))
+
+        revisit.accuracy = 85
+        XCTAssertNil(memory.matchingPrivatePlace(for: revisit))
+        XCTAssertTrue(memory.protects(revisit))
+    }
+
+    func testPlaceIconSurvivesReloadAndFollowsAnUnambiguousRevisit() throws {
+        let original = FootprintEntry(kind: .visit, at: 0, latitude: 37.78, longitude: -122.42, accuracy: 8)
+        let revisit = FootprintEntry(kind: .visit, at: 86_400_000, latitude: 37.78005, longitude: -122.42,
+                                     accuracy: 8, label: "Cafe")
+        let old = try JSONDecoder().decode(FootprintStopMemory.self, from: Data("{\"anchors\":[],\"skipped\":[]}".utf8))
+        XCTAssertNil(old.icon(for: original))
+        var memory = old
+        memory.remember(try XCTUnwrap(FootprintStopAnchor(entry: original, name: "Cafe")))
+        memory.setIcon(.coffee, for: original)
+        let reopened = try JSONDecoder().decode(FootprintStopMemory.self, from: JSONEncoder().encode(memory))
+        XCTAssertEqual(reopened.icon(for: revisit), .coffee)
+
+        var edit = reopened
+        edit.setIcon(.food, for: revisit)
+        XCTAssertEqual(edit.icon(for: original), .food)
+    }
+
+    @MainActor
+    func testEverySelectableMapIconHasABundledGlyph() {
+        for icon in FootprintStopIcon.allCases {
+            XCTAssertNotNil(UIImage(named: "Maki/" + icon.asset), "Missing glyph: \(icon.rawValue)")
+        }
+        XCTAssertNotNil(UIImage(named: "Maki/heart"))
+    }
+
+    @MainActor
+    func testAutomaticMapIconRespectsPrivateRoleAndClearingTheOverride() throws {
+        let hotel = FootprintEntry(kind: .visit, at: 0, latitude: 37.78, longitude: -122.42,
+                                  accuracy: 8, label: "Hotel")
+        let revisit = FootprintEntry(kind: .visit, at: 86_400_000, latitude: 37.78005, longitude: -122.42,
+                                    accuracy: 8, label: "Hotel")
+        let other = FootprintEntry(kind: .visit, at: 186_400_000, latitude: 37.78006, longitude: -122.42,
+                                   accuracy: 8, label: "Bakery")
+        var memory = FootprintStopMemory()
+        memory.remember(try XCTUnwrap(FootprintStopAnchor(entry: hotel, name: "Hotel", suggestedIcon: .lodging)))
+        XCTAssertEqual(memory.automaticIcon(for: revisit), .lodging)
+        XCTAssertNil(memory.automaticIcon(for: other))
+        memory.setIcon(.food, for: revisit)
+        var presentation = revisit
+        presentation.stopIcon = memory.icon(for: revisit)
+        presentation.suggestedStopIcon = memory.automaticIcon(for: revisit)
+        XCTAssertEqual(FootprintStopIcon.displayed(for: presentation), .food)
+        XCTAssertEqual(memory.icon(for: hotel), .food)
+
+        var restored = try JSONDecoder().decode(FootprintStopMemory.self, from: JSONEncoder().encode(memory))
+        restored.setIcon(nil, for: revisit)
+        presentation.stopIcon = restored.icon(for: revisit)
+        presentation.suggestedStopIcon = restored.automaticIcon(for: revisit)
+        XCTAssertEqual(FootprintStopIcon.displayed(for: presentation), .lodging)
+        XCTAssertNil(restored.icon(for: hotel))
+        restored.remember(try XCTUnwrap(FootprintStopAnchor(entry: other, privatePlace: .home)))
+        XCTAssertEqual(restored.automaticIcon(for: revisit), .home)
+    }
+
+    func testOlderRememberedCafeStillGetsAnAutomaticCoffeeIcon() throws {
+        let cafe = FootprintEntry(kind: .visit, at: 0, latitude: 37.78, longitude: -122.42,
+                                 accuracy: 8, label: "Cafe")
+        let old = try XCTUnwrap(FootprintStopAnchor(entry: cafe, name: "Cafe", isCafe: true))
+        var encoded = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(old)) as? [String: Any])
+        encoded.removeValue(forKey: "suggestedIcon")
+        let decoded = try JSONDecoder().decode(FootprintStopAnchor.self, from: JSONSerialization.data(withJSONObject: encoded))
+        let memory = FootprintStopMemory(anchors: [decoded])
+        XCTAssertEqual(memory.automaticIcon(for: cafe), .coffee)
+    }
+
+    func testNamedPlaceUsesNamedVisitEvenWhenItsLatestVisitHasNoLabel() throws {
+        let original = FootprintEntry(kind: .visit, at: 1_000, latitude: 37.78, longitude: -122.42,
+                                      accuracy: 8, label: "Cafe")
+        let revisit = FootprintEntry(kind: .visit, at: 86_400_000, latitude: 37.78002, longitude: -122.42,
+                                     accuracy: 8)
+        let places = FootprintReview.mapPlaces([original, revisit])
+        let place = try XCTUnwrap(places.first)
+        XCTAssertEqual(places.count, 1)
+        XCTAssertEqual(place.latest.id, revisit.id)
+        XCTAssertEqual(place.namedOrLatest.entry.label, "Cafe")
+    }
+
+    func testSavingAPlaceNameUpdatesItsVisitsTogetherAndLeavesAdjacentPlaceAlone() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let journal = try FootprintDisk(scope: "owner", directory: folder)
+        var original = FootprintEntry(kind: .visit, at: 1_000, latitude: 37.78, longitude: -122.42,
+                                      accuracy: 8, label: "Old name", version: 1)
+        var revisit = FootprintEntry(kind: .visit, at: 86_400_000, latitude: 37.78002, longitude: -122.42,
+                                     accuracy: 8, version: 1)
+        let bakery = FootprintEntry(kind: .visit, at: 86_500_000, latitude: 37.78037, longitude: -122.42,
+                                    accuracy: 8, label: "Bakery", version: 1)
+        for entry in [original, revisit, bakery] { try journal.save(entry, pending: false) }
+        let before = FootprintReview.mapPlaces([original, revisit, bakery])
+        XCTAssertEqual(Set(before.first { $0.name == "Old name" }?.visits.map(\.id) ?? []), [original.id, revisit.id])
+
+        original.label = "New name"
+        original.version += 1
+        revisit.label = "New name"
+        revisit.version += 1
+        var memory = FootprintStopMemory()
+        memory.remember(try XCTUnwrap(FootprintStopAnchor(entry: original, name: "New name")))
+
+        var staleRevisit = revisit
+        staleRevisit.version = 0
+        XCTAssertThrowsError(try journal.saveStopMemory(memory, visit: original, otherVisits: [staleRevisit], pending: true))
+        XCTAssertEqual(try journal.visit(id: original.id)?.label, "Old name")
+        XCTAssertNil(try journal.visit(id: revisit.id)?.label)
+        XCTAssertTrue(try journal.stopMemory().anchors.isEmpty)
+        XCTAssertTrue(try journal.outbox().isEmpty)
+
+        try journal.saveStopMemory(memory, visit: original, otherVisits: [revisit], pending: true)
+        let reopened = try FootprintDisk(scope: "owner", directory: folder)
+        let entries = try FootprintDisk.history(at: reopened.url, includePhotos: false)
+        let places = FootprintReview.mapPlaces(entries)
+        let renamed = try XCTUnwrap(places.first { $0.name == "New name" })
+        XCTAssertEqual(Set(renamed.visits.map(\.id)), [original.id, revisit.id])
+        XCTAssertEqual(try reopened.visit(id: bakery.id)?.label, "Bakery")
+        XCTAssertEqual(Set(try reopened.outbox().map(\.id)), [original.id, revisit.id])
+    }
+
+    func testPrivateStopMemoryIsScopedAndDoesNotEnterTheUploadBody() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let journal = try FootprintDisk(scope: "owner", directory: folder)
+        let other = try FootprintDisk(scope: "other", directory: folder)
+        let visit = FootprintEntry(kind: .visit, at: 1000, latitude: 37.78, longitude: -122.42, accuracy: 8)
+        let home = try XCTUnwrap(FootprintStopAnchor(entry: visit, privatePlace: .home))
+        var memory = FootprintStopMemory()
+        memory.remember(home)
+        try journal.saveStopMemory(memory, visit: visit, pending: true)
+        XCTAssertEqual(try FootprintDisk(scope: "owner", directory: folder).stopMemory().anchors, [home])
+        XCTAssertTrue(try other.stopMemory().anchors.isEmpty)
+        XCTAssertNil(try journal.outbox().first?.label)
+        XCTAssertTrue(try journal.postcardPrivacy().shareableEntries([visit]).isEmpty)
+    }
+
+    func testPrivateMemoryFollowsOnlyTheSealedGuestJournal() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let guest = try FootprintDisk(scope: "guest", directory: folder)
+        let owner = try FootprintDisk(scope: "owner", directory: folder)
+        let home = FootprintEntry(kind: .visit, at: 1000, latitude: 37.78, longitude: -122.42, accuracy: 8)
+        let work = FootprintEntry(kind: .visit, at: 2000, latitude: 37.81, longitude: -122.42, accuracy: 8)
+        var guestMemory = FootprintStopMemory()
+        guestMemory.remember(try XCTUnwrap(FootprintStopAnchor(entry: home, privatePlace: .home)))
+        try guest.saveStopMemory(guestMemory, visit: home, pending: true)
+        XCTAssertTrue(try guest.sealGuestJournal(for: "owner", mayClaim: true))
+        XCTAssertTrue(try guest.stopMemory().anchors.isEmpty)
+        guestMemory = FootprintStopMemory()
+        guestMemory.remember(try XCTUnwrap(FootprintStopAnchor(entry: work, privatePlace: .work)))
+        try guest.saveStopMemory(guestMemory, visit: work, pending: true)
+
+        try owner.importGuestJournal(guest, scope: "owner")
+        try owner.importGuestJournal(guest, scope: "owner")
+        XCTAssertEqual(try owner.stopMemory().anchors.map(\.privatePlace), [.home])
+        XCTAssertEqual(try guest.stopMemory().anchors.map(\.privatePlace), [.work])
+        XCTAssertTrue(try owner.postcardPrivacy().shareableEntries([home]).isEmpty)
+    }
+
+    func testSimilarCandidatesOnlyCollapseWhenTheLocationsAlsoMatch() {
+        let first = FootprintPlaceCandidate(id: "a", name: "Cafe", address: nil, distance: 11,
+                                            latitude: 37.78, longitude: -122.42)
+        let duplicate = FootprintPlaceCandidate(id: "b", name: "Cafe", address: nil, distance: 12,
+                                                latitude: 37.78001, longitude: -122.42)
+        let otherBranch = FootprintPlaceCandidate(id: "c", name: "Cafe", address: nil, distance: 14,
+                                                  latitude: 37.78024, longitude: -122.42)
+        let ranked = FootprintStopSuggestion.ranked([otherBranch, duplicate, first], accuracy: 10)
+        XCTAssertEqual(ranked.map(\.id), ["a", "c"])
+        XCTAssertNil(FootprintStopSuggestion(places: ranked).leadingPlace)
     }
 
     func testTrackPointsRefineCompletedStayOnlyWithTightTimeSpanningCluster() throws {
@@ -329,6 +516,93 @@ final class FootprintEntryTests: XCTestCase {
         XCTAssertFalse(FootprintRecorder.canRemoveMissingFavorites(startedWith: .limited, current: .authorized))
         XCTAssertFalse(FootprintRecorder.canRemoveMissingFavorites(startedWith: .authorized, current: .limited))
         XCTAssertFalse(FootprintRecorder.canRemoveMissingFavorites(startedWith: .limited, current: .limited))
+    }
+
+    func testPhotoSourcesKeepSeparateImportsAndHonorExplicitRemoval() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let disk = try FootprintDisk(scope: "photo-sources", directory: folder)
+        let favorite = FootprintEntry(kind: .photo, at: 1, preview: Data([1]))
+        let albumPhoto = FootprintEntry(kind: .photo, at: 2, preview: Data([2]))
+        try disk.savePhotos([favorite])
+        try disk.savePhotos([albumPhoto], source: "travel-album")
+
+        XCTAssertEqual(try FootprintDisk.photos(at: disk.url, source: "").map(\.id), [favorite.id])
+        XCTAssertEqual(try FootprintDisk.photos(at: disk.url, source: "travel-album").map(\.id), [albumPhoto.id])
+        XCTAssertEqual(try disk.outbox(), [favorite])
+        try disk.acknowledge([favorite])
+
+        XCTAssertEqual(try disk.removeEntries([albumPhoto.id], kind: .photo, pending: true), 1)
+        var reopenedAsset = albumPhoto
+        reopenedAsset.version += 1000
+        try disk.savePhotos([reopenedAsset], source: "travel-album")
+        XCTAssertEqual(try FootprintDisk.photos(at: disk.url).map(\.id), [favorite.id])
+        XCTAssertEqual(try FootprintDisk.photoImportExclusions(at: disk.url), [albumPhoto.id])
+        XCTAssertTrue(try disk.outbox().isEmpty)
+    }
+
+    func testAlbumPhotoStaysLocalAcrossGuestImportAndReopen() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let guest = try FootprintDisk(scope: "guest", directory: folder)
+        let favorite = FootprintEntry(kind: .photo, at: 1, preview: Data([1]))
+        let local = FootprintEntry(kind: .photo, at: 2, latitude: 1, longitude: 2, preview: Data([2]))
+        try guest.savePhotos([favorite])
+        try guest.savePhotos([local], source: "album")
+        XCTAssertTrue(try guest.sealGuestJournal(for: "account", mayClaim: true))
+        let owner = try FootprintDisk(scope: "account", directory: folder)
+        try owner.importGuestJournal(guest, scope: "account")
+        let reopened = try FootprintDisk(scope: "account", directory: folder)
+        XCTAssertEqual(try reopened.outbox(), [favorite])
+        XCTAssertEqual(try FootprintDisk.photoPreview(at: reopened.url, id: local.id, version: local.version), local.preview)
+        XCTAssertEqual(try FootprintDisk.photos(at: reopened.url, source: "album").map(\.id), [local.id])
+        try reopened.acknowledge([favorite])
+        var missing = local
+        missing.removePhoto()
+        try reopened.savePhotos([missing], source: "album")
+        XCTAssertTrue(try reopened.outbox().isEmpty)
+    }
+
+    func testManualRemovalOnAnotherDeviceBlocksRescansAndLateCloudWrites() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let original = try FootprintDisk(scope: "source", directory: folder)
+        let remote = try FootprintDisk(scope: "other-device", directory: folder)
+        var photo = FootprintEntry(kind: .photo, at: 1, latitude: 1, longitude: 2, preview: Data([9]), version: 1)
+        try original.savePhotos([photo])
+        try remote.mergeCloud(original.outbox(), cursor: "1")
+        XCTAssertEqual(try remote.removeEntries([photo.id], kind: .photo, pending: true), 1)
+        let removal = try XCTUnwrap(remote.outbox().first)
+        XCTAssertEqual(removal.manualRemoval, true)
+        XCTAssertEqual(removal.deleted, true)
+        XCTAssertNil(removal.preview)
+        XCTAssertNil(removal.coordinate)
+        photo.version = removal.version + 1
+        try original.savePhotos([photo])
+        try original.mergeCloud([removal], cursor: "2")
+        let reopened = try FootprintDisk(scope: "source", directory: folder)
+        XCTAssertEqual(try FootprintDisk.photoImportExclusions(at: reopened.url), [photo.id])
+        photo.version += 1
+        try reopened.savePhotos([photo])
+        try reopened.mergeCloud([photo], cursor: "3")
+        XCTAssertTrue(try reopened.outbox().isEmpty)
+        XCTAssertTrue(try FootprintDisk.history(at: reopened.url, includePhotos: true).isEmpty)
+    }
+
+    func testAutomaticFavoriteRemovalStillAllowsReimport() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let disk = try FootprintDisk(scope: "source", directory: folder)
+        var photo = FootprintEntry(kind: .photo, at: 1, preview: Data([1]))
+        try disk.savePhotos([photo])
+        var missing = photo
+        missing.removePhoto()
+        XCTAssertNil(missing.manualRemoval)
+        try disk.mergeCloud([missing], cursor: "1")
+        XCTAssertTrue(try FootprintDisk.photoImportExclusions(at: disk.url).isEmpty)
+        photo.version = missing.version + 1
+        try disk.savePhotos([photo])
+        XCTAssertEqual(try disk.outbox(), [photo])
     }
 
     func testFootprintLabelPreservesWholeGraphemesWithinTheServerByteLimit() {

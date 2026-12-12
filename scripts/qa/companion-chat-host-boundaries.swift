@@ -21,6 +21,7 @@ struct Experience {
 }
 @MainActor final class AIService {
     enum AIError: Error {
+        case missingAPIKey
         case authenticationRequired
         case inputTooLarge
         case requestFailed(status: Int, body: String)
@@ -69,11 +70,20 @@ enum CompanionTurnPreparation: Sendable {
 @MainActor protocol CompanionHomeResponding {
     func respond(to entries: [CompanionHomeEntry]) async throws -> CompanionHomeAgentResult
 }
+// This host persists and redacts the replay payload without opening a journal.
+enum CompanionFootprintDay {
+    struct Query: Codable, Equatable, Sendable {
+        let window: DateInterval
+        let timeZoneID: String
+        var recent: Bool? = nil
+    }
+}
 struct CompanionHomeAgentResult: Sendable {
     var researchReference: TravelResearchReference? = nil
     var text: String
     var sourceTitles: [String] = []
     var containsPrivateFootprints: Bool? = nil
+    var footprintReplay: CompanionFootprintDay.Query? = nil
     var privateFootprintAccessIsCurrent: (@MainActor @Sendable () -> Bool)? = nil
     var placeID: String?
     var placeIDs: [String] = []

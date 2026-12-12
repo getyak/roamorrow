@@ -139,7 +139,7 @@ private struct ExpandedCenter: View {
     var body: some View {
         switch kind {
         case .footprintWalk:
-            WalkActivityTitle(walk: walk)
+            WalkActivityTitle(walk: walk, showsStop: true)
         case .route:
             if state.isCompanionWalk {
                 RouteActivityTitle(state: state)

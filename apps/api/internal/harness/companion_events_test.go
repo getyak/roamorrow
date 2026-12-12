@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 )
@@ -51,5 +52,27 @@ func TestCompanionEventBucketFollowsTheSignal(t *testing.T) {
 	detected := after.Add(time.Hour)
 	if companionEventBucket(detected) == companionEventBucket(signal) {
 		t.Fatal("the fixture must be detected in another bucket")
+	}
+}
+
+func TestCompanionSignalRetainsOnlyTimeZoneFromLegacyPayload(t *testing.T) {
+	signal := companionSignal{
+		PlaceName: "private stop", Latitude: 38.1, Longitude: -121.9, SpeedMPS: 1.5,
+		Metadata: map[string]any{"timezone": "Asia/Singapore", "label": "private label"},
+	}
+	payload, err := signal.eventMetadata()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored companionSignal
+	if json.Unmarshal(payload, &restored) != nil || restored.Metadata["timezone"] != "Asia/Singapore" {
+		t.Fatal("quiet-hours zone was not preserved")
+	}
+	if string(payload) != `{"metadata":{"timezone":"Asia/Singapore"}}` {
+		t.Fatal("private location data must be discarded before encryption")
+	}
+	signal.Metadata["timezone"] = "private stop"
+	if payload, err := signal.eventMetadata(); err != nil || string(payload) != `{"metadata":{"timezone":""}}` {
+		t.Fatal("invalid time zone must not be persisted as user-supplied text")
 	}
 }

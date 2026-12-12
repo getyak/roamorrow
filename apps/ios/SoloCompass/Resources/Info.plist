@@ -78,7 +78,7 @@
 	<key>NSMotionUsageDescription</key>
 	<string>Roamorrow uses motion only during a journey you start to distinguish walking, stops, and rides.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Roamorrow can add favorite photos to your Footprints and lets you choose photos to attach to conversations and places.</string>
+	<string>Roamorrow can add photos from Favorites or an album you choose to Footprints, and lets you attach selected photos to conversations and places.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Roamorrow uses speech recognition when you request dictation or transcription.</string>
 	<key>NSSupportsLiveActivities</key>

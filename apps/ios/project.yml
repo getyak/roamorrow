@@ -84,7 +84,7 @@ targets:
         NSMicrophoneUsageDescription: "Roamorrow uses the microphone to record voice messages you choose to send or for voice input."
         NSCameraUsageDescription: "Roamorrow uses the camera to take photos you choose to attach to a conversation or a place."
         PHPhotoLibraryPreventAutomaticLimitedAccessAlert: true
-        NSPhotoLibraryUsageDescription: "Roamorrow can add favorite photos to your Footprints and lets you choose photos to attach to conversations and places."
+        NSPhotoLibraryUsageDescription: "Roamorrow can add photos from Favorites or an album you choose to Footprints, and lets you attach selected photos to conversations and places."
         LSApplicationQueriesSchemes:
           - comgooglemaps
           - iosamap

@@ -21,3 +21,5 @@
 "walk.activity.elapsed" = "旅程用时";
 "walk.activity.stop_elapsed" = "已停留";
 "walk.activity.leg_elapsed" = "本段用时";
+
+"walk.activity.confirm_stop" = "轻点确认地点";

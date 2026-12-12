@@ -8,7 +8,7 @@ import Observation
 public final class LocationService: NSObject {
     public static let shared = LocationService()
 
-    struct ForegroundFix {
+    struct ForegroundFix: Equatable {
         enum Quality: Equatable { case reliable, approximate }
 
         let location: CLLocation

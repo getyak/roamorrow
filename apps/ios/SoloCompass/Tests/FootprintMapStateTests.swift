@@ -1,4 +1,6 @@
 import MapKit
+import CoreLocation
+import Observation
 import XCTest
 @testable import SoloCompass
 
@@ -43,5 +45,29 @@ final class FootprintMapStateTests: XCTestCase {
         XCTAssertFalse(state.showsJournal)
         XCTAssertFalse(state.showsFilters)
         XCTAssertNil(state.presentedRoutePreview)
+    }
+
+    func testLocationStatusOnlyInvalidatesWhenFixQualityChanges() {
+        let display = CompanionMapLocation()
+        let first = CLLocation(latitude: 22, longitude: 114)
+        let second = CLLocation(latitude: 22.01, longitude: 114)
+        let deadline = Date().addingTimeInterval(30)
+        display.update(.init(location: first, quality: .reliable, expiresAt: deadline))
+
+        let statusChanged = DispatchSemaphore(value: 0)
+        withObservationTracking { _ = display.quality } onChange: { statusChanged.signal() }
+        let locationChanged = DispatchSemaphore(value: 0)
+        withObservationTracking { _ = display.fix } onChange: { locationChanged.signal() }
+
+        display.update(.init(location: second, quality: .reliable, expiresAt: deadline))
+
+        XCTAssertEqual(locationChanged.wait(timeout: .now()), .success)
+        XCTAssertEqual(statusChanged.wait(timeout: .now()), .timedOut)
+        XCTAssertEqual(display.fix?.location, second)
+
+        display.update(nil)
+
+        XCTAssertEqual(statusChanged.wait(timeout: .now()), .success)
+        XCTAssertNil(display.quality)
     }
 }

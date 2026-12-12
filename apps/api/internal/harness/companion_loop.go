@@ -45,16 +45,16 @@ func boundCompanionAttachments(attachments []string) []string {
 var errCompanionWaiting = errors.New("harness: companion run is waiting for a device tool result")
 
 // Companion tools require the companion turn boundary. Keep them outside
-// the general chat, direct-call, and MCP registries.
+// the general chat, direct-call, and MCP registries. A grant to a connected
+// MCP app does not authorize this hosted model to read the journal. Footprint
+// day and replay remain on their own device and credential-bound MCP paths.
 var companionToolRegistry = map[string]*toolDef{
-	"search_places":          toolSearchPlaces,
-	"web_search":             toolWebSearch,
-	"get_city_kit":           toolGetCityKit,
-	"find_local_events":      toolFindLocalEvents,
-	"get_footprint_day":      toolGetFootprintDay,
-	"get_footprint_timeline": toolGetFootprintTimeline,
-	"get_recent_routes":      toolGetRecentRoutes,
-	"get_traveler_profile":   toolGetTravelerProfile,
+	"search_places":        toolSearchPlaces,
+	"web_search":           toolWebSearch,
+	"get_city_kit":         toolGetCityKit,
+	"find_local_events":    toolFindLocalEvents,
+	"get_recent_routes":    toolGetRecentRoutes,
+	"get_traveler_profile": toolGetTravelerProfile,
 }
 
 type companionDeviceTool struct {

@@ -184,25 +184,12 @@ private struct FootprintReviewView: View {
             if places.isEmpty {
                 Text(t(page == .longest ? "noTimedVisits" : "noVisits")).foregroundStyle(.secondary)
             }
-            ForEach(places) { place in
-                NavigationLink {
-                    ScopedFootprintDetail(access: access) {
-                        FootprintPlaceDetail(place: place, showsTotal: page == .longest, access: access)
-                    }
-                } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(place.name ?? t("unnamed"))
-                        if let area = areaLabel(place.latest.entry) {
-                            Text(area).font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        Text(page == .longest
-                             ? formatted("total", durationLabel(place.totalSeconds))
-                             : formatted("lastVisit", stamp(place.latest.entry.date)))
-                            .font(.subheadline).foregroundStyle(.secondary)
-                        Text(visitCount(place.visits.count)).font(.caption).foregroundStyle(.secondary)
-                    }
+            let unresolved = places.filter { $0.name == nil }
+            ForEach(places.filter { $0.name != nil }) { rowForPlace($0, access: access) }
+            if !unresolved.isEmpty {
+                DisclosureGroup(FootprintText.text("recognition.unresolved")) {
+                    ForEach(unresolved) { rowForPlace($0, access: access) }
                 }
-                .accessibilityIdentifier("footprints.review.place")
             }
         } header: {
             VStack(alignment: .leading, spacing: 4) {
@@ -214,6 +201,28 @@ private struct FootprintReviewView: View {
             Text(t(page == .longest ? "rankingCoverage" : "recordedOnly"))
         }
     }
+
+    private func rowForPlace(_ place: FootprintReview.Place, access: FootprintReviewAccess) -> some View {
+        NavigationLink {
+            ScopedFootprintDetail(access: access) {
+                FootprintPlaceDetail(place: place, showsTotal: page == .longest, access: access)
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(place.name ?? t("unnamed"))
+                if let area = areaLabel(place.latest.entry) {
+                    Text(area).font(.subheadline).foregroundStyle(.secondary)
+                }
+                Text(page == .longest
+                     ? formatted("total", durationLabel(place.totalSeconds))
+                     : formatted("lastVisit", stamp(place.latest.entry.date)))
+                    .font(.subheadline).foregroundStyle(.secondary)
+                Text(visitCount(place.visits.count)).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityIdentifier("footprints.review.place")
+    }
+
 }
 
 private struct FootprintTimeLookup: View {
@@ -295,9 +304,16 @@ private struct FootprintPlaceDetail: View {
     let place: FootprintReview.Place
     let showsTotal: Bool
     let access: FootprintReviewAccess
+    @State private var recorder = FootprintRecorder.shared
+    @State private var showEditor = false
+
+    private var entry: FootprintEntry { recorder.reviewPresentation(of: place.namedOrLatest.entry) }
 
     var body: some View {
         List {
+            Section {
+                FootprintStopTools(entry: entry, edit: { showEditor = true }, placeVisitIDs: place.visits.map(\.id))
+            }
             if showsTotal {
                 Section {
                     Text(formatted("total", durationLabel(place.totalSeconds))).font(.headline)
@@ -320,8 +336,12 @@ private struct FootprintPlaceDetail: View {
                     .accessibilityIdentifier("footprints.review.visit")
                 }
             }
+            FootprintNearbyPlaces(entry: entry) { showEditor = true }
         }
-        .navigationTitle(place.name ?? t("unnamed"))
+        .sheet(isPresented: $showEditor) {
+            FootprintStopEditor(entry: entry, placeVisitIDs: place.visits.map(\.id))
+        }
+        .navigationTitle(FootprintText.title(entry))
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -341,24 +361,48 @@ private struct ScopedFootprintDetail<Content: View>: View {
     }
 }
 
+@MainActor
 private struct FootprintVisitDetail: View {
+    @State private var showEditor = false
+    @State private var updatedEntry: FootprintEntry?
+    @State private var recorder = FootprintRecorder.shared
     let visit: FootprintReview.Visit
     let windowLabel: String?
 
+    private var entry: FootprintEntry { updatedEntry ?? visit.entry }
+
     var body: some View {
         List {
+            Section { FootprintStopTools(entry: entry) { showEditor = true } }
             Section {
-                LabeledContent(t("arrived"), value: stamp(visit.entry.date))
+                LabeledContent(t("arrived"), value: stamp(entry.date))
                 LabeledContent(t("departed"), value: visit.departure.map(stamp) ?? t("unknown"))
                 LabeledContent(t("stayed"), value: visit.durationSeconds.map(durationLabel) ?? t("unknown"))
                 if let windowLabel, let duration = visit.secondsInWindow, duration != visit.durationSeconds {
                     LabeledContent(windowLabel, value: durationLabel(duration))
                 }
+            } footer: {
+                FootprintStopSuggestionCard(entry: entry) { showEditor = true }
+                    .textCase(nil)
             }
-            FootprintReviewMap(entry: visit.entry, title: FootprintText.title(visit.entry))
+            FootprintNearbyPlaces(entry: entry) { showEditor = true }
+            if let accuracy = entry.accuracy, accuracy.isFinite, (0...100_000).contains(accuracy) {
+                Text(formatted("accuracy", Int(accuracy.rounded()).formatted()))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
-        .navigationTitle(FootprintText.title(visit.entry))
+        .toolbar {
+            Button(FootprintText.text("nameStop"), systemImage: "pencil") { showEditor = true }
+                .accessibilityIdentifier("footprints.recognition.edit")
+        }
+        .sheet(isPresented: $showEditor, onDismiss: refreshEntry) { FootprintStopEditor(entry: entry) }
+        .task(id: recorder.revision) { refreshEntry() }
+        .navigationTitle(FootprintText.title(entry))
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func refreshEntry() {
+        if let updated = recorder.displayedVisit(id: visit.id), updated != entry { updatedEntry = updated }
     }
 }
 

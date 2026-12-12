@@ -344,7 +344,7 @@ func TestPostgresCompanionStayStaysOneEventAcrossABucketBoundary(t *testing.T) {
 	started := time.Date(2026, 12, 12, 7, 30, 0, 0, time.UTC)
 	ended := started.Add(30 * time.Minute)
 	signal := companionSignal{
-		ID: "99999999-9999-4999-8999-999999999999", Kind: "staying", PlaceName: "Cafe",
+		ID: "99999999-9999-4999-8999-999999999999", Kind: "staying",
 		StartedAt: started, EndedAt: &ended, DwellSeconds: int(ended.Sub(started).Seconds()),
 	}
 	raw, err := json.Marshal(signal)

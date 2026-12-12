@@ -13,6 +13,7 @@ struct CompanionHomeAgentResult: Sendable {
     var sourceTitles: [String] = []
     var containsPrivateFootprints: Bool? = nil
     var privateFootprintAccessIsCurrent: (@MainActor @Sendable () -> Bool)? = nil
+    var footprintReplay: CompanionFootprintDay.Query? = nil
     var researchReference: TravelResearchReference? = nil
     var placeID: String?
     var placeIDs: [String] = []
@@ -197,7 +198,8 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
     /// hosted turn no longer offers a model tool list; the backend owns it.
     static let journalToolNames: Set<String> = [
         "search_places", "web_search", "show_details", "get_city_kit", "find_local_events", followUpTool.name,
-        CompanionCurrentLocationRoute.tool.name, AgentPrivateRecall.tool.name, CompanionFootprintDay.toolName
+        CompanionCurrentLocationRoute.tool.name, AgentPrivateRecall.tool.name,
+        CompanionFootprintDay.toolName, CompanionFootprintDay.recentToolName
     ]
 
     init(aiService: AIService, experienceService: ExperienceService, turnTimeout: Duration? = nil, toolExecutor: ToolExecutor? = nil) {
@@ -205,10 +207,6 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         self.experienceService = experienceService
         self.turnTimeout = turnTimeout ?? (aiService.usesHostedModelRelay ? .seconds(55) : .seconds(30))
         self.toolExecutor = toolExecutor
-        toolBridge.currentFix = { [weak self] in
-            guard let self else { return nil }
-            return self.currentNearbyFix()
-        }
         toolBridge.placeCoordinate = { [weak self] placeID in
             guard let self else { return nil }
             return self.coordinate(for: placeID)
@@ -552,12 +550,15 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             CompanionRunContext.HistoryMessage(role: entry.role == .user ? "user" : "assistant",
                 text: String(entry.text.unicodeScalars.prefix(600)))
         }
-        var deviceTools = Self.deviceToolNames(usesCurrentLocation: nearby != nil)
-        if privateRecall != nil, memory.permitsRead(for: session, admittedAt: currentUser.memoryEpoch) {
+        // A public turn can run while memory is unreadable. Its active
+        // commitments are private and must stay behind the read gate.
+        let canReadMemory = memory.permitsRead(for: session, admittedAt: currentUser.memoryEpoch)
+        var deviceTools = ["plan_route", "present_place", "save_place"]
+        if privateRecall != nil, canReadMemory {
             deviceTools = [AgentPrivateRecall.tool.name]
         }
         let followUps: [CompanionRunContext.FollowUp]
-        if let journalStore, privateRecall == nil {
+        if let journalStore, privateRecall == nil, canReadMemory {
             deviceTools.append(Self.followUpTool.name)
             followUps = journalStore.activeCommitments.prefix(50).map {
                 .init(id: $0.id.uuidString.lowercased(), title: String($0.title.unicodeScalars.prefix(160)))
@@ -565,14 +566,23 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         } else {
             followUps = []
         }
+        // A manually selected neighborhood is a public search center,
+        // even when this turn originally asked for the device position.
+        let deviceSearch = nearby?.manualArea == nil ? nearby : nil
+        let selectedArea: CompanionRunContext.Area?
+        if let nearby, let name = nearby.manualArea {
+            selectedArea = .init(name: name, latitude: nearby.fix.latitude, longitude: nearby.fix.longitude)
+        } else {
+            selectedArea = Self.turnSearchArea(map: map, frozen: areaScope?.area, live: searchArea?())
+        }
         let turnContext = CompanionRunContext(
             locale: LanguageService.shared.effectiveLocale.identifier,
-            usesCurrentLocation: nearby != nil,
-            location: nearby.map { search in
+            usesCurrentLocation: deviceSearch != nil,
+            location: deviceSearch.map { search in
                 CompanionRunContext.Fix(latitude: search.fix.latitude, longitude: search.fix.longitude,
                                         accuracy: search.fix.horizontalAccuracy, approximate: search.fix.isApproximate)
             },
-            searchArea: Self.turnSearchArea(map: map, frozen: areaScope?.area, live: searchArea?()),
+            searchArea: selectedArea,
             placeScope: placeScope.flatMap { scope in
                 guard scope.isValid, let latitude = scope.latitude, let longitude = scope.longitude else { return nil }
                 return CompanionRunContext.Place(name: scope.name, latitude: latitude, longitude: longitude)
@@ -631,7 +641,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             if pending.name == Self.followUpTool.name {
                 return await self.executeDeviceFollowUp(pending, for: request)
             }
-            return await self.executeDeviceTool(pending)
+            return await self.executeDeviceTool(pending, for: request)
         })
         let run = try await session.execute(conversationID: conversationID, messageID: request.messageID,
                                             text: request.text, context: request.context)
@@ -645,6 +655,8 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         let failure: [String: CompanionJSONValue] = ["status": .string("error"), "error": .string("tool_unavailable")]
         guard request.context.deviceTools.contains(Self.followUpTool.name),
               let journalStore,
+              let entry = journalStore.entries.first(where: { $0.id == request.messageID && $0.role == .user }),
+              memory.permitsRead(for: journalStore.agentSession, admittedAt: entry.memoryEpoch),
               let arguments = pending.arguments?.objectValue,
               let encoded = try? JSONEncoder().encode(arguments) else { return failure }
         let turn = AgentTurnIdentity(session: journalStore.agentSession, turnID: request.messageID)
@@ -660,7 +672,8 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         guard let completed = journalStore.executeFollowUpCheckpoint(entryID: turn.turnID, callID: call.id),
               let json = completed.resultJSON else { return failure }
         let receipt = await journalStore.reminderToolResult(json)
-        guard self.scopeIsCurrent(), !Task.isCancelled else { return failure }
+        guard self.scopeIsCurrent(), !Task.isCancelled, journalStore.agentSession == turn.session,
+              memory.permitsRead(for: turn.session, admittedAt: entry.memoryEpoch) else { return failure }
         return (try? JSONDecoder().decode([String: CompanionJSONValue].self, from: Data(receipt.utf8))) ?? failure
     }
 
@@ -685,8 +698,24 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
 
     /// Runs one device tool the backend asked for. The backend never invents a
     /// device result, so a refusal is reported as a refusal.
-    func executeDeviceTool(_ pending: CompanionRun.PendingTool) async -> [String: CompanionJSONValue] {
-        await toolBridge.execute(pending)
+    func executeDeviceTool(_ pending: CompanionRun.PendingTool,
+                           for request: CompanionTurnRequest) async -> [String: CompanionJSONValue] {
+        guard request.context.deviceTools.contains(pending.name), scopeIsCurrent(), !Task.isCancelled else {
+            return ["status": .string("denied")]
+        }
+        return await toolBridge.execute(pending) { [weak self] in self?.authorizedRouteFix(for: request) }
+    }
+
+    /// A route may reuse only this turn's still-authorized snapshot. A new
+    /// foreground sample must never silently replace a queued route origin.
+    func authorizedRouteFix(for request: CompanionTurnRequest) -> CompanionNearbySearch.Fix? {
+        guard request.context.usesCurrentLocation, let sent = request.context.location,
+              let nearby = nearbySearch, nearby.turn.turnID == request.messageID,
+              nearby.turn.session == (journalStore?.agentSession ?? .init(id: "companion-home", scope: "global")),
+              nearby.routeEnabled, nearby.manualArea == nil, !Task.isCancelled,
+              nearby.fix.latitude == sent.latitude, nearby.fix.longitude == sent.longitude,
+              isLocationRequestForeground(), isNearbyCurrent(nearby) else { return nil }
+        return nearby.fix
     }
 
     /// The backend already replied in the language of the user's message. The
@@ -821,15 +850,6 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         return texts.isEmpty ? nil : texts
-    }
-
-    /// The device tools this device can answer. The backend only offers a tool
-    /// the client listed, so the position tool is offered while the turn has
-    /// no authorized position yet.
-    static func deviceToolNames(usesCurrentLocation: Bool) -> [String] {
-        var names = ["plan_route", "present_place", "save_place"]
-        if !usesCurrentLocation { names.insert("get_current_location", at: 0) }
-        return names
     }
 
     /// The user's own words. Attachments travel in the context instead.
@@ -1055,7 +1075,8 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
     private func captureNearbySearch(for turn: AgentTurnIdentity, constraints initialConstraints: CompanionNearbySearch.Constraints, manualArea: String?,
                                      routeEnabled: Bool, requiresGrant: Bool, mayAcquire: Bool, invocation: UUID) async throws -> NearbySearch? {
         try checkScopeAuthority()
-        if let nearbySearch, nearbySearch.turn == turn {
+        if let nearbySearch, nearbySearch.turn == turn, nearbySearch.manualArea == manualArea,
+           nearbySearch.routeEnabled == routeEnabled, nearbySearch.requiresGrant == requiresGrant {
             return isNearbyCurrent(nearbySearch) ? nearbySearch : nil
         }
         let generation = nearbyGeneration
@@ -1777,10 +1798,11 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                                        turn: AgentTurnIdentity, journal: [AgentToolBatch], invocation: UUID,
                                        isMemoryCurrent: @MainActor () -> Bool,
                                        reportProgress: (@MainActor @Sendable (Progress) -> Void)?) async throws -> CompanionHomeAgentResult {
-        guard let journalStore, let requested = intent.query(at: input.createdAt) else {
-            throw Failure.checkpointUnavailable
+        guard let journalStore else { throw Failure.checkpointUnavailable }
+        guard let requested = intent.query(at: input.createdAt) else {
+            return .init(text: CompanionFootprintDay.localized("companion.footprints.invalidDate", language: intent.language))
         }
-        let name = CompanionFootprintDay.toolName
+        let name = requested.toolName
         let callID = "footprint-day-" + turn.turnID.uuidString
         let batch: AgentToolBatch
         let query: CompanionFootprintDay.Query
@@ -1794,6 +1816,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                 throw Failure.checkpointUnavailable
             }
             query = try JSONDecoder().decode(CompanionFootprintDay.Query.self, from: Data(call.argumentsJSON.utf8))
+            guard query.toolName == name else { throw Failure.checkpointUnavailable }
             batch = previous
         } else {
             query = requested
@@ -1846,7 +1869,7 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                      containsPrivateFootprints: true, privateFootprintAccessIsCurrent: { [weak self] in
                          guard let self else { return false }
                          return scope == nil || self.savedVisitScope() == scope
-                     })
+                     }, footprintReplay: visits == nil ? nil : query)
     }
 
     private static func privateRecallAuthorization(_ input: CompanionHomeEntry) -> AgentPrivateRecall.Authorization? {

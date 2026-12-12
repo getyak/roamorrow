@@ -14,16 +14,17 @@ struct FootprintMapState {
     var loadingPhotos = false
     var retry = 0
     var day = FootprintMapDay()
+    var places: [FootprintReview.Place] = []
     var camera: MapCameraPosition = .automatic
     var drawingBounds = MKMapRect.world
     var drawing = ProjectedFootprintDrawing.empty
     var routePreview: FootprintRoutePreviewData?
     var presentedRoutePreview: FootprintRoutePreviewData?
     var centeredOnRequest = false
+    var userMovedCamera = false
     var fitFrame: FootprintMapDay.CameraFrame?
     var recentFrame: FootprintMapDay.CameraFrame?
     var drawingRevision = 0
-    var lastCamera: MapCamera?
     var needsRecenter = false
     var selection: UUID?
     var showsFilters = false
@@ -53,10 +54,12 @@ struct FootprintMapState {
         epoch &+= 1
         selection = nil
         day = FootprintMapDay()
+        places = []
         drawing = .empty
         routePreview = nil
         presentedRoutePreview = nil
         centeredOnRequest = false
+        userMovedCamera = false
         fitFrame = nil
         recentFrame = nil
         drawingRevision &+= 1

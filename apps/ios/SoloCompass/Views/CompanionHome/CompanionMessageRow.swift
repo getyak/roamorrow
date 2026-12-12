@@ -26,6 +26,7 @@ struct CompanionMessageRow: View {
     @State private var mountedAt = Date()
     /// Whether the row has finished its entrance.
     @State private var entered = false
+    @State private var showsFootprintReplay = false
     private var isUser: Bool { entry.role == .user }
     /// A message that has only just arrived may lift into place. A row the
     /// traveler scrolls back to must not replay the motion — replaying it
@@ -172,6 +173,22 @@ struct CompanionMessageRow: View {
     private var trailingContent: some View {
         if !isUser, let reference = entry.researchReference {
             TravelResearchCard(reference: reference).companionMessageControl()
+        }
+        if !isUser, let replay = entry.footprintReplay,
+           let date = replay.dateInCurrentCalendar,
+           FootprintRecorder.shared.savedVisitEvidenceScope != nil {
+            let title = replay.recent == true
+                ? companionText("companion.footprints.openJournal", "查看足迹日志")
+                : companionText("companion.footprints.openReplay", "查看当天轨迹")
+            Button { showsFootprintReplay = true } label: {
+                Label(title, systemImage: "map")
+                    .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).companionMessageControl()
+            .accessibilityIdentifier("companion.footprints.openReplay")
+            .sheet(isPresented: $showsFootprintReplay) {
+                FootprintJournalView(date: date, fixedDay: replay.recent != true)
+            }
         }
         if !isUser, entry.nearbyRouteCard == nil, let problem = entry.locationProblem {
             if problem == .permission || problem == .accuracy {

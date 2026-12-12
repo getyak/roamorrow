@@ -263,6 +263,15 @@ final class SoloCompassTests: XCTestCase {
         XCTAssertTrue(service.filteredExperiences.allSatisfy { $0.category == .coffee })
     }
 
+    func testFootprintCategoryRequiresBothNameAndProximity() throws {
+        let item = try XCTUnwrap(ExperienceService.hardcodedSeed.first)
+        let coordinate = try XCTUnwrap(item.coordinate)
+        let service = ExperienceService(seed: [item])
+        XCTAssertEqual(service.footprintCategory(named: item.shortName.uppercased(), near: coordinate), item.category)
+        XCTAssertNil(service.footprintCategory(named: "Unrelated", near: coordinate))
+        XCTAssertNil(service.footprintCategory(named: item.shortName, near: .init(latitude: 0, longitude: 0)))
+    }
+
     func testGetExperiencesNearReturnsSortedByDistance() throws {
         let service = ExperienceService()
         let center = CLLocationCoordinate2D(latitude: 18.7877, longitude: 98.9938)

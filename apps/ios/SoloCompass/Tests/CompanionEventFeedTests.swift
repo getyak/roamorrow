@@ -1,3 +1,4 @@
+import Observation
 import XCTest
 @testable import SoloCompass
 
@@ -159,6 +160,109 @@ final class CompanionEventFeedTests: XCTestCase {
                       "A signed-out traveler is an expected state, not a failure")
     }
 
+    func testDisabledRemindersAndSignedOutAccountsNeverReadTheWalkOrPoll() async throws {
+        let client = FakeCompanionEventClient()
+        let defaults = try Self.defaults()
+        let account = FakeAccount("a")
+        let notifier = FakeCompanionEventNotifier()
+        let uploader = JourneySignalUploader(client: client, defaults: defaults,
+            authorization: { .init(owner: "a", generation: 0) }, activity: {
+                XCTFail("The disabled coordinator must never inspect the walk")
+                return nil
+            })
+        let coordinator = CompanionEventCoordinator(client: client, uploader: uploader,
+            notifierProvider: { notifier }, defaults: defaults, currentOwner: { account.userID },
+            identityGeneration: { 0 }, remindersEnabled: { account.enabled })
+        account.enabled = false
+        await coordinator.poll()
+        account.userID = nil
+        account.enabled = true
+        await coordinator.poll()
+        XCTAssertTrue(client.requestedCursors.isEmpty)
+        XCTAssertTrue(client.uploaded.isEmpty)
+    }
+
+    func testOptInOnlySharesIntervalsAfterConsentAndDeletesLegacyLocations() async throws {
+        let client = FakeCompanionEventClient()
+        let defaults = try Self.defaults()
+        let key = "com.solocompass.companionEvents.pendingSignals.v1"
+        let ownerKey = "com.solocompass.companionEvents.pendingOwner.v1"
+        defaults.set(Data("legacy location".utf8), forKey: key)
+        defaults.set("a", forKey: ownerKey)
+        let account = FakeAccount("a")
+        account.enabled = false
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let uploader = JourneySignalUploader(client: client, defaults: defaults, authorization: { account.access },
+            activity: {
+                XCTAssertTrue(account.enabled)
+                return .init(stage: .cafe, startedAt: start)
+            })
+        XCTAssertNil(defaults.object(forKey: key))
+        XCTAssertNil(defaults.object(forKey: ownerKey))
+        uploader.collect(now: start)
+        await uploader.flush()
+        XCTAssertTrue(client.uploaded.isEmpty)
+        account.enabled = true
+        let granted = start.addingTimeInterval(100)
+        uploader.collect(now: granted)
+        uploader.collect(now: granted.addingTimeInterval(300))
+        await uploader.flush()
+        let signal = try XCTUnwrap(client.uploaded.first)
+        XCTAssertEqual(signal.kind, .staying)
+        XCTAssertEqual(signal.started_at, CompanionEventTime.string(from: granted))
+        XCTAssertEqual(signal.dwell_seconds, 300)
+        let data = try JSONEncoder().encode(signal)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(Set(json.keys), ["id", "kind", "started_at", "ended_at", "dwell_seconds", "metadata"])
+        XCTAssertEqual(Set(signal.metadata.keys), ["timezone"])
+        XCTAssertNil(defaults.object(forKey: key))
+    }
+
+    func testRevokingAndRegrantingWhileOfflineDropsIntervalsAndResetsTheStage() async throws {
+        let client = FakeCompanionEventClient()
+        let account = FakeAccount("a")
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let uploader = JourneySignalUploader(client: client, defaults: try Self.defaults(),
+            authorization: { account.access }, activity: { .init(stage: .walking, startedAt: start) })
+        uploader.collect(now: start)
+        uploader.collect(now: start.addingTimeInterval(300))
+        client.uploadFailure = .network
+        await uploader.flush()
+        account.enabled = false
+        account.enabled = true
+        client.uploadFailure = nil
+        await uploader.flush()
+        XCTAssertTrue(client.uploaded.isEmpty, "A retry must never replay an interval from a revoked grant")
+        let regrant = start.addingTimeInterval(600)
+        uploader.collect(now: regrant)
+        uploader.collect(now: regrant.addingTimeInterval(300))
+        await uploader.flush()
+        XCTAssertEqual(client.uploaded.count, 1)
+        XCTAssertEqual(client.uploaded.first?.started_at, CompanionEventTime.string(from: regrant))
+    }
+
+    func testSwitchDuringTokenRefreshOrFeedPullDiscardsTheOldAccount() async throws {
+        let client = FakeCompanionEventClient()
+        let account = FakeAccount("a")
+        let defaults = try Self.defaults()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let uploader = JourneySignalUploader(client: client, defaults: defaults,
+            authorization: { account.access }, activity: { .init(stage: .walking, startedAt: start) })
+        uploader.collect(now: start)
+        uploader.collect(now: start.addingTimeInterval(300))
+        client.beforeUpload = { account.userID = "b" }
+        await uploader.flush()
+        XCTAssertTrue(client.uploaded.isEmpty)
+
+        let notifier = FakeCompanionEventNotifier()
+        let coordinator = Self.coordinator(client: client, notifier: notifier, account: account, defaults: defaults)
+        client.pages = [(events: [Self.event(id: "old", dedupe: "old")], cursor: "old")]
+        client.beforeResponse = { account.userID = "c" }
+        await coordinator.poll()
+        XCTAssertTrue(notifier.delivered.isEmpty)
+        XCTAssertTrue(client.acknowledged.isEmpty)
+    }
+
     // MARK: - Fixtures
 
     private static func defaults() throws -> UserDefaults {
@@ -173,9 +277,11 @@ final class CompanionEventFeedTests: XCTestCase {
                                     account: FakeAccount,
                                     defaults: UserDefaults,
                                     reporter: any SyncErrorReporting = LiveSyncErrorReporter()) -> CompanionEventCoordinator {
-        CompanionEventCoordinator(client: client, uploader: JourneySignalUploader(client: client),
+        let uploader = JourneySignalUploader(client: client, defaults: defaults, authorization: { nil },
+                                             activity: { nil })
+        return CompanionEventCoordinator(client: client, uploader: uploader,
                                   notifierProvider: { notifier }, defaults: defaults,
-                                  currentOwner: { account.userID }, remindersEnabled: { true },
+                                  currentOwner: { account.userID }, identityGeneration: { 0 }, remindersEnabled: { true },
                                   reporter: reporter)
     }
 
@@ -187,9 +293,14 @@ final class CompanionEventFeedTests: XCTestCase {
 }
 
 /// The account the signed-in traveler has right now.
-@MainActor
+@Observable @MainActor
 final class FakeAccount {
     var userID: String?
+    var enabled = true
+    var access: JourneySignalUploader.Access? {
+        guard let userID, enabled else { return nil }
+        return .init(owner: userID, generation: 0)
+    }
 
     init(_ userID: String?) {
         self.userID = userID
@@ -211,7 +322,17 @@ final class FakeCompanionEventClient: CompanionEventServing {
     var blocksUntilReleased = false
     private var waiter: CheckedContinuation<Void, Never>?
 
-    func upload(signals: [CompanionJourneySignal]) async throws {}
+    private(set) var uploaded: [CompanionJourneySignal] = []
+    var beforeUpload: (() -> Void)?
+    var beforeResponse: (() -> Void)?
+    var uploadFailure: CompanionEventClient.Failure?
+
+    func upload(signals: [CompanionJourneySignal], whileAuthorized: @escaping @MainActor () -> Bool) async throws {
+        beforeUpload?()
+        guard whileAuthorized() else { throw CancellationError() }
+        if let uploadFailure { throw uploadFailure }
+        uploaded.append(contentsOf: signals)
+    }
 
     func events(since cursor: String?, limit: Int) async throws -> (events: [CompanionFeedEvent], cursor: String?) {
         requestedCursors.append(cursor)
@@ -221,6 +342,7 @@ final class FakeCompanionEventClient: CompanionEventServing {
                 waiter = continuation
             }
         }
+        beforeResponse?()
         guard !pages.isEmpty else { return ([], nil) }
         return pages.removeFirst()
     }

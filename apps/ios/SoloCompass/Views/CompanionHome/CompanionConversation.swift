@@ -346,8 +346,9 @@ struct CompanionConversation: View {
         let minY = Double(frame?.minY ?? -1)
         Self.scrollLog.debug("event=keyboard-completed-detail source=\(source, privacy: .public) endFrameKnown=\(frameKnown) endHeight=\(height) endWidth=\(width) endMinY=\(minY) active=\(isActive)")
         #endif
-        guard let target = scrolling.intent.keyboardRestorationTarget(reading: store.readingState,
-            nativeSizing: nativeSizingEnabled) else { return }
+        guard let target = scrolling.keyboardLayoutCompleted(
+            showing: notification.name == UIResponder.keyboardDidShowNotification,
+            nativeSizing: nativeSizingEnabled, reading: store.readingState) else { return }
         if scrolling.intent.followsLatest { requestLatest() }
         else {
             // The bound scroll position is also a command. Automatic layout

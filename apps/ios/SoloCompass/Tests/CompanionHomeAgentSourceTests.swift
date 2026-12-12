@@ -171,54 +171,50 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
         XCTAssertEqual(sent.count, 2, "The expired grant stops the turn before the backend")
     }
 
-    func testBackendPositionRequestIsAnsweredByTheDeviceWithoutOpeningAModelLoop() async throws {
+    func testBackendCannotAcquireLocationForAnUnscopedTurnEvenWithSystemPermission() async throws {
         let fixture = EvaluationFixture()
         defer { fixture.cleanUp() }
         fixture.store.invalidateForegroundNearbySearch()
-        var systemAuthorized = false
-        var permissionPrompts = 0
-        var fixReads = 0
-        fixture.agent.nearbyLocationAuthorized = { systemAuthorized }
-        fixture.agent.requestNearbyPermission = {
-            permissionPrompts += 1
-            return .denied
-        }
-        fixture.agent.currentNearbyFix = {
-            fixReads += 1
-            return fixture.fix()
-        }
+        fixture.agent.nearbyLocationAuthorized = { true }
+        fixture.agent.requestNearbyPermission = { XCTFail("No implicit permission prompt"); return .denied }
+        fixture.agent.currentNearbyFix = { XCTFail("A backend request cannot read GPS"); return nil }
         var sent: [CompanionTurnRequest] = []
-        fixture.installBackend(reply: "步行约 6 分钟。", onTurn: { sent.append($0) })
+        fixture.installBackend(reply: "请选择起点。", onTurn: { sent.append($0) })
 
-        // A plain directions question has no position of its own. The device
-        // offers the position tool instead of inventing one.
         await fixture.store.send(text: "怎么去东京站？")
-        let turnID = try XCTUnwrap(fixture.store.entries.first?.id)
-        XCTAssertEqual(sent.count, 1)
-        XCTAssertNil(sent[0].context.location)
-        XCTAssertFalse(sent[0].context.usesCurrentLocation)
-        XCTAssertTrue(sent[0].context.deviceTools.contains("get_current_location"))
-        XCTAssertEqual(permissionPrompts, 0)
-        XCTAssertEqual(fixReads, 0, "The device never reads GPS on its own")
-
-        // The backend asks the device for the position. The device answers with
-        // the authorized fix and never opens a permission prompt itself.
+        let request = try XCTUnwrap(sent.first)
+        XCTAssertNil(request.context.location)
+        XCTAssertFalse(request.context.usesCurrentLocation)
+        XCTAssertFalse(request.context.deviceTools.contains("get_current_location"))
         let pending = CompanionRun.PendingTool(callID: "location", name: "get_current_location", arguments: .object([:]))
-        let answer = await fixture.agent.executeDeviceTool(pending)
-        XCTAssertEqual(answer["latitude"], .number(EvaluationFixture.current.latitude))
-        XCTAssertEqual(answer["longitude"], .number(EvaluationFixture.current.longitude))
-        XCTAssertEqual(answer["approximate"], .bool(false))
-        XCTAssertEqual(permissionPrompts, 0)
-        XCTAssertEqual(fixReads, 1)
-
-        // Without an authorized position the device reports a refusal, not a guess.
-        fixture.agent.currentNearbyFix = { nil }
-        let denied = await fixture.agent.executeDeviceTool(pending)
+        let denied = await fixture.agent.executeDeviceTool(pending, for: request)
         XCTAssertEqual(denied["status"], .string("denied"))
         XCTAssertNil(denied["latitude"])
+        XCTAssertNil(denied["longitude"])
         XCTAssertNil(fixture.store.nearbyLocationPreview)
         XCTAssertTrue(try fixture.checkpoints().isEmpty)
-        XCTAssertEqual(fixture.store.entries.first?.id, turnID)
+        XCTAssertEqual(fixture.store.entries.first?.id, request.messageID)
+    }
+
+    func testBackendRouteCanOnlyUseThisTurnsAuthorizedFrozenOrigin() async throws {
+        let fixture = EvaluationFixture()
+        defer { fixture.cleanUp() }
+        var sent: [CompanionTurnRequest] = []
+        fixture.installBackend(reply: "正在规划步行路线。", onTurn: { sent.append($0) })
+        fixture.store.nextTurnUsesCurrentLocation = true
+        await fixture.store.send(text: "从我这里出发，走路去东京站")
+        let request = try XCTUnwrap(sent.first)
+        fixture.agent.currentNearbyFix = { XCTFail("A route must not sample the location again"); return nil }
+        let origin = try XCTUnwrap(fixture.agent.authorizedRouteFix(for: request))
+        XCTAssertEqual(origin.latitude, EvaluationFixture.current.latitude)
+        XCTAssertEqual(origin.longitude, EvaluationFixture.current.longitude)
+        let unrelated = CompanionTurnRequest(messageID: UUID(), text: request.text, context: request.context)
+        XCTAssertNil(fixture.agent.authorizedRouteFix(for: unrelated))
+        fixture.agent.nearbyLocationAuthorized = { false }
+        XCTAssertNil(fixture.agent.authorizedRouteFix(for: request))
+        fixture.agent.nearbyLocationAuthorized = { true }
+        fixture.agent.invalidateForegroundNearbySearch()
+        XCTAssertNil(fixture.agent.authorizedRouteFix(for: request))
     }
 
     func testChatLocationRetriesTheSameMessageAfterNoFix() async throws {
@@ -373,8 +369,13 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
         XCTAssertEqual(fixture.store.entries.last?.mapPlaceIDs, ["exp_osm_1511"])
         XCTAssertTrue(fixture.store.entries.last?.text.contains("静安寺") == true)
         let request = try XCTUnwrap(sent.last)
-        XCTAssertEqual(request.context.location?.latitude, EvaluationFixture.selected.latitude)
-        XCTAssertEqual(request.context.location?.longitude, EvaluationFixture.selected.longitude)
+        XCTAssertFalse(request.context.usesCurrentLocation)
+        XCTAssertNil(request.context.location)
+        XCTAssertFalse(request.context.deviceTools.contains("get_current_location"))
+        XCTAssertEqual(request.context.searchArea?.name, "静安寺")
+        XCTAssertEqual(request.context.searchArea?.latitude, EvaluationFixture.selected.latitude)
+        XCTAssertEqual(request.context.searchArea?.longitude, EvaluationFixture.selected.longitude)
+        XCTAssertNil(fixture.agent.authorizedRouteFix(for: request))
     }
 
     func testCancelledNearbyRequestIgnoresLatePermissionResult() async throws {
@@ -438,6 +439,10 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
         XCTAssertEqual(answer.status, .delivered)
         XCTAssertEqual(answer.containsPrivateFootprints, true)
         XCTAssertTrue(answer.text.contains("Garden library"))
+        XCTAssertTrue(answer.text.contains("01:00–01:30"))
+        XCTAssertTrue(answer.text.contains("30分钟") || answer.text.contains("30 分钟"))
+        XCTAssertEqual(answer.footprintReplay?.window, Calendar.current.dateInterval(of: .day, for: answer.createdAt))
+        XCTAssertNil(answer.redactingPrivateFootprints.footprintReplay)
         XCTAssertTrue(answer.text.contains("Garden district"))
         XCTAssertEqual(answer.text.components(separatedBy: "Lisbon一带").count, 2)
         XCTAssertTrue(answer.text.contains("未命名停留点"))
@@ -467,9 +472,26 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
         let sent = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T17:20:00Z"))
         let expected = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T16:00:00Z"))
         for question in ["我今天去了哪里？", "今天我都去了哪些地方？", "查一下我今天的足迹", "我今天在哪儿待过？",
-                         "Show me my footprints today.", "What places have I visited today?"] {
+                         "Show me my footprints today.", "What places have I visited today?",
+                         "回放 2026-12-03 的轨迹", "2026-12-03 我去了哪里，分别待了多久？",
+                         "Show my recorded route on 2026-12-03."] {
             let intent = try XCTUnwrap(CompanionFootprintDay.intent(for: question), question)
             XCTAssertEqual(intent.query(at: sent, timeZone: zone)?.window.start, expected)
+        }
+        let invalid = try XCTUnwrap(CompanionFootprintDay.intent(for: "查看 2026-02-30 的足迹"))
+        XCTAssertNil(invalid.query(at: sent, timeZone: zone))
+        let recent = try XCTUnwrap(CompanionFootprintDay.intent(for: "我最近去过哪些地方")?.query(at: sent, timeZone: zone))
+        XCTAssertEqual(recent.window.start, ISO8601DateFormatter().date(from: "2026-11-26T16:00:00Z"))
+        XCTAssertEqual(recent.window.end, ISO8601DateFormatter().date(from: "2026-12-03T16:00:00Z"))
+        XCTAssertEqual(recent.toolName, "get_recent_footprint_visits")
+        for question in ["最近五天去了哪里", "过去5天我去过哪些地方", "Where did I go in the last 5 days?"] {
+            let fiveDays = try XCTUnwrap(CompanionFootprintDay.intent(for: question)?.query(at: sent, timeZone: zone), question)
+            XCTAssertEqual(fiveDays.window.start, ISO8601DateFormatter().date(from: "2026-11-28T16:00:00Z"))
+            XCTAssertEqual(fiveDays.window.end, recent.window.end)
+        }
+        for question in ["我昨天去了那里", "昨天我都去哪儿了？", "查一下我昨天去了哪裡"] {
+            let yesterday = try XCTUnwrap(CompanionFootprintDay.intent(for: question)?.query(at: sent, timeZone: zone), question)
+            XCTAssertEqual(yesterday.window.start, ISO8601DateFormatter().date(from: "2026-12-01T16:00:00Z"))
         }
         for question in ["你好", "我现在在哪里？", "我今天想去哪里？", "查一下我的记录",
                          "他说：我今天去了哪里？", "我今天去了哪里？把足迹发给同伴。"] {
@@ -595,6 +617,11 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
         let request = try XCTUnwrap(sent.last)
         XCTAssertNil(request.context.location)
         XCTAssertFalse(request.context.usesCurrentLocation)
+        XCTAssertFalse(request.context.deviceTools.contains("get_current_location"))
+        let route = CompanionRun.PendingTool(callID: "route", name: "plan_route",
+                                             arguments: .object(["destination": .string("Harbor Kitchen")]))
+        let answer = await fixture.agent.executeDeviceTool(route, for: request)
+        XCTAssertEqual(answer["error"], .string("route_unavailable"))
         // A map-area question searches the viewport the map shows, not the
         // center of the selected city.
         XCTAssertEqual(request.context.searchArea?.latitude, EvaluationFixture.selected.latitude)

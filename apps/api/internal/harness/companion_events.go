@@ -23,8 +23,8 @@ const (
 	companionSignalWindow        = 24 * time.Hour
 )
 
-// companionSignal is one coarse observation the device uploads. It never
-// carries a raw track: only the stage, the place label and the dwell.
+// Accept the original wire shape for installed clients. Neither detection nor
+// storage needs a place label, coordinates, speed or arbitrary device metadata.
 type companionSignal struct {
 	ID           string         `json:"id"`
 	Kind         string         `json:"kind"`
@@ -37,6 +37,16 @@ type companionSignal struct {
 	Confidence   float64        `json:"confidence"`
 	SpeedMPS     float64        `json:"speed_mps"`
 	Metadata     map[string]any `json:"metadata,omitempty"`
+}
+
+// The interval is already stored in dedicated columns. Keep only the zone
+// needed for quiet hours in the encrypted payload, including on legacy uploads.
+func (signal companionSignal) eventMetadata() ([]byte, error) {
+	zone, _ := signal.Metadata["timezone"].(string)
+	if _, err := time.LoadLocation(zone); err != nil {
+		zone = ""
+	}
+	return json.Marshal(map[string]map[string]string{"metadata": {"timezone": zone}})
 }
 
 // companionEventContent is everything the traveler would read. It is sealed
@@ -119,7 +129,7 @@ func (s *Server) uploadCompanionSignals(c *gin.Context) {
 			failJSON(c, http.StatusBadRequest, "invalid signals")
 			return
 		}
-		payload, err := json.Marshal(signal)
+		payload, err := signal.eventMetadata()
 		if err != nil {
 			failJSON(c, http.StatusBadRequest, "invalid signals")
 			return
@@ -316,7 +326,6 @@ func (s *Server) RunCompanionEvents(ctx context.Context) {
 
 type companionStoredSignal struct {
 	kind      string
-	placeName string
 	startedAt time.Time
 	endedAt   *time.Time
 	dwell     int
@@ -347,7 +356,6 @@ func (s *Server) detectCompanionEvents(ctx context.Context, owner string, now ti
 			if plain, err := s.crypto.Open(TokenAAD(owner, "companion-signal/"+id), sealed); err == nil {
 				var signal companionSignal
 				if json.Unmarshal(plain, &signal) == nil {
-					stored.placeName = strings.TrimSpace(signal.PlaceName)
 					if zone, ok := signal.Metadata["timezone"].(string); ok {
 						stored.timezone = zone
 					}
@@ -404,7 +412,7 @@ func (s *Server) detectCompanionEvents(ctx context.Context, owner string, now ti
 			if seconds <= 0 {
 				seconds = signalDuration(signal, now)
 			}
-			if signal.placeName != "" && seconds > bestStaySeconds {
+			if seconds > bestStaySeconds {
 				bestStay, bestStaySeconds = signal, seconds
 			}
 		}
@@ -414,9 +422,9 @@ func (s *Server) detectCompanionEvents(ctx context.Context, owner string, now ti
 	if bestStaySeconds >= int(companionEventStayMinimum.Seconds()) && !quiet {
 		minutes := bestStaySeconds / 60
 		inserted, err := s.insertCompanionEvent(ctx, owner, now, "stay",
-			"在 "+bestStay.placeName+" 待了一会儿",
-			fmt.Sprintf("你在 %s 已经待了 %d 分钟。要不要看看附近还有什么值得走过去的？", bestStay.placeName, minutes),
-			bestStay.placeName, fmt.Sprintf("stay:%s:%d", bestStay.placeName, companionEventBucket(bestStay.startedAt)),
+			"旅伴提醒",
+			fmt.Sprintf("已停留 %d 分钟，要看看附近有什么吗？", minutes),
+			"", fmt.Sprintf("stay:%d", companionEventBucket(bestStay.startedAt)),
 			map[string]any{"dwell_seconds": bestStaySeconds})
 		if err != nil {
 			return err
@@ -429,7 +437,7 @@ func (s *Server) detectCompanionEvents(ctx context.Context, owner string, now ti
 		minutes := walkingSeconds / 60
 		if _, err := s.insertCompanionEvent(ctx, owner, now, "walking",
 			"散步中",
-			fmt.Sprintf("你已经走了 %d 分钟。附近有几家值得停一下的地方，要看看吗？", minutes),
+			fmt.Sprintf("已步行 %d 分钟，要找个地方歇歇吗？", minutes),
 			"", fmt.Sprintf("walking:%d", companionEventBucket(walkStart)),
 			map[string]any{"walking_seconds": walkingSeconds}); err != nil {
 			return err

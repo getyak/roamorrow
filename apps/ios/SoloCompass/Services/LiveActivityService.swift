@@ -240,13 +240,15 @@ public final class LiveActivityService {
         stage: FootprintWalkActivityStage,
         distanceMeters: Double? = nil,
         stageStartedAt: Date? = nil,
-        observedAt: Date = .now
+        observedAt: Date = .now,
+        stop: FootprintWalkStopPresentation? = nil
     ) async {
         let contextID = Self.footprintWalkContext(id)
         guard let activity = activeFootprintWalk, activity.content.state.contextID == contextID else { return }
         var state = activity.content.state
         guard var progress = state.footprintWalk else { return }
         progress.update(stage: stage, distanceMeters: distanceMeters, stageStartedAt: stageStartedAt)
+        progress.stop = stage == .stop || stage == .cafe ? stop : nil
         let staleDate = observedAt.addingTimeInterval(Self.journeyFreshness)
         guard staleDate >= (activity.content.staleDate ?? .distantPast) else { return }
         state.footprintWalk = progress
@@ -613,7 +615,8 @@ public final class LiveActivityService {
                                    distanceMeters: Double? = nil, neighborhoodName: String? = nil) -> Bool { false }
     /// Accepts walk progress updates when Mac Catalyst has no Live Activity.
     public func updateFootprintWalk(id: UUID, stage: FootprintWalkActivityStage, distanceMeters: Double? = nil,
-                                    stageStartedAt: Date? = nil, observedAt: Date = .now) async {}
+                                    stageStartedAt: Date? = nil, observedAt: Date = .now,
+                                    stop: FootprintWalkStopPresentation? = nil) async {}
     /// Accepts walk end requests when Mac Catalyst has no Live Activity.
     public func endFootprintWalk(id: UUID) async {}
     func removeOrphanedFootprintWalks(keeping id: UUID?) async {}

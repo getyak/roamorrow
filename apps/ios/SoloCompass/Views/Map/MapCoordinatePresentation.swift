@@ -119,6 +119,7 @@ final class MapCoordinatePresentation {
     private(set) var isGestureCamera = false
     private var userMoved = false
     private var echoedCanonical: MapCameraPosition?
+    @ObservationIgnored private var lastRenderedRequest: MapCameraPosition?
     private let allowUnalignedFraming: Bool
 
     init(allowUnalignedFraming: Bool = false) {
@@ -136,24 +137,38 @@ final class MapCoordinatePresentation {
         userMoved = false
         isGestureCamera = false
         target = canonical.coordinateCenter ?? fallback
+        lastRenderedRequest = nil
         if let rendered = space.mapPosition(canonical, style: style) {
+            lastRenderedRequest = rendered
             position = rendered
         } else if allowUnalignedFraming, let center = canonical.coordinateCenter,
                   MapKitCoordinateSpace.valid(center), canonical.region != nil || canonical.rect != nil {
+            lastRenderedRequest = canonical
             position = canonical
         }
     }
     func receive(_ raw: MapCameraPosition, space: MapKitCoordinateSpace,
                  style: MapKitCoordinateSpace.Style = .standard) -> MapCameraPosition? {
-        if raw.positionedByUser, position != raw { noteGesture() }
-        position = raw
+        updateDisplayedPosition(raw)
         let canonical = space.canonicalPosition(raw, style: style)
         echoedCanonical = canonical
         return canonical
     }
+
+    /// A map that only publishes its viewport on settle can keep the live
+    /// camera in MapKit coordinates throughout the gesture.
+    @discardableResult
+    func updateDisplayedPosition(_ raw: MapCameraPosition) -> Bool {
+        guard position != raw else { return false }
+        let beganGesture = raw.positionedByUser && !userMoved
+        if beganGesture { noteGesture() }
+        position = raw
+        return beganGesture
+    }
+
     func noteGesture() {
         userMoved = true
-        isGestureCamera = true
+        if !isGestureCamera { isGestureCamera = true }
     }
 
     func finish(_ raw: MKCoordinateRegion, space: MapKitCoordinateSpace,
@@ -182,7 +197,10 @@ final class MapCoordinatePresentation {
             return result
         }
         if isGestureCamera { return nil }
-        if let rendered = space.mapPosition(canonical, style: style) { position = rendered }
+        if let rendered = space.mapPosition(canonical, style: style), rendered != lastRenderedRequest {
+            lastRenderedRequest = rendered
+            position = rendered
+        }
         return nil
     }
 }

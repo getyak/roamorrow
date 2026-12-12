@@ -213,10 +213,10 @@ func toolAnswer(transcript []ChatMsg, callID string) string {
 // calls that ran spend the budget of the run.
 func TestCompanionLoopServesTheCallsThatFit(t *testing.T) {
 	ran := 0
-	stubCompanionServerTool(t, "get_footprint_day", &ran)
+	stubCompanionServerTool(t, "get_city_kit", &ran)
 	calls := []ToolCallReq{}
 	for i := 0; i <= companionMaxCallsPerRound; i++ {
-		calls = append(calls, companionTestCall(fmt.Sprintf("call_%d", i), "get_footprint_day", "{}"))
+		calls = append(calls, companionTestCall(fmt.Sprintf("call_%d", i), "get_city_kit", "{}"))
 	}
 	model := &scriptedModel{responses: []ChatResponse{
 		{ToolCalls: calls},
@@ -256,7 +256,7 @@ func TestCompanionLoopServesTheCallsThatFit(t *testing.T) {
 // keeps asking for tools while the budget is left.
 func TestCompanionLoopRefusedCallsDoNotSpendTheBudget(t *testing.T) {
 	ran := 0
-	stubCompanionServerTool(t, "get_footprint_day", &ran)
+	stubCompanionServerTool(t, "get_city_kit", &ran)
 	calls := []ToolCallReq{}
 	for i := 0; i <= companionMaxCallsPerRound; i++ {
 		calls = append(calls, companionTestCall(fmt.Sprintf("call_%d", i), "made_up_tool", "{}"))
@@ -289,11 +289,11 @@ func TestCompanionLoopRefusedCallsDoNotSpendTheBudget(t *testing.T) {
 // collected.
 func TestCompanionLoopStopsAskingWhenTheBudgetIsSpent(t *testing.T) {
 	ran := 0
-	stubCompanionServerTool(t, "get_footprint_day", &ran)
+	stubCompanionServerTool(t, "get_city_kit", &ran)
 	model := &scriptedModel{responses: []ChatResponse{
 		{ToolCalls: []ToolCallReq{
-			companionTestCall("call_a", "get_footprint_day", "{}"),
-			companionTestCall("call_b", "get_footprint_day", "{}"),
+			companionTestCall("call_a", "get_city_kit", "{}"),
+			companionTestCall("call_b", "get_city_kit", "{}"),
 		}},
 		{Content: "here is what I could verify"},
 	}}
@@ -377,5 +377,44 @@ func TestCompanionToolsStayOutOfGeneralRegistry(t *testing.T) {
 	}
 	if tools := companionOfferedDeviceTools(recall); len(tools) != 1 || tools[0] != "recall_memory" {
 		t.Fatalf("the explicit device recall request was dropped: %v", tools)
+	}
+}
+
+func TestCompanionHostedTurnCannotUseConnectedAppFootprintTools(t *testing.T) {
+	for _, name := range []string{"get_footprint_day", "get_footprint_timeline"} {
+		t.Run(name, func(t *testing.T) {
+			// Even a stale model request or an untrusted device hint cannot
+			// transfer a separate app's authorization to this conversation.
+			model := &scriptedModel{responses: []ChatResponse{
+				{ToolCalls: []ToolCallReq{companionTestCall("query", name, "{}")}},
+				{Content: "Open Footprints to review that day."},
+			}}
+			srv := newCompanionLoopServer(model)
+			state := &companionCheckpoint{Context: companionTurnContext{DeviceTools: []string{name}}}
+			save := func(companionCheckpoint) error { return nil }
+			park := func(companionCheckpoint) error {
+				t.Fatal("a hosted request must not be forwarded to the device")
+				return nil
+			}
+			_, err := srv.runCompanionTurn(context.Background(), Identity{ID: "owner"}, state, nil, "What did I do yesterday?", save, park)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(model.requests) != 2 || state.ToolCalls != 0 ||
+				!strings.Contains(toolAnswer(state.Transcript, "query"), "tool_unavailable") {
+				t.Fatal("a model call outside the granted tools must not execute")
+			}
+			tools, err := json.Marshal(model.requests[0].Tools)
+			if err != nil || strings.Contains(string(tools), name) ||
+				strings.Contains(model.requests[0].Messages[0].Content, name) {
+				t.Fatal("the hosted tool list or prompt advertised private footprint access")
+			}
+			// Older runs may contain tool traces. They must still be kept
+			// out of the long-lived conversation archive.
+			legacy := companionResult{Trace: []companionTrace{{Name: name, Status: "ok"}}}
+			if !legacy.readPrivateRecords() {
+				t.Fatal("a legacy footprint reply lost its privacy marker")
+			}
+		})
 	}
 }

@@ -557,7 +557,10 @@ final class AgentMemoryRuntimeTests: XCTestCase {
         XCTAssertFalse(requests[0].text.contains("previous private"))
         XCTAssertNil(requests[0].context.attachments)
         XCTAssertEqual(requests[0].context.deviceTools,
-                       ["get_current_location", "plan_route", "present_place", "save_place"])
+                       ["plan_route", "present_place", "save_place"])
+        XCTAssertTrue(requests[0].context.history.isEmpty)
+        XCTAssertTrue(requests[0].context.followUps.isEmpty)
+        XCTAssertFalse(requests[0].context.deviceTools.contains(CompanionHomeAgent.followUpTool.name))
         XCTAssertFalse(requests[0].context.deviceTools.contains(AgentPrivateRecall.tool.name))
         XCTAssertEqual(reopened.entries.last?.text, "A public answer reached the original turn.")
     }
