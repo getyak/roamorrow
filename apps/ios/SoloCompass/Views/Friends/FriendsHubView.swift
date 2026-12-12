@@ -135,7 +135,10 @@ struct FriendsHubView: View {
     private var codeField: some View {
         HStack(spacing: 4) {
             TextField(NSLocalizedString("friends.inline.search.placeholder", comment: "Friend code"),
-                      text: $typedCode, prompt: Text(verbatim: "SOLO-XXXX-XXXX"))
+                      text: Binding(get: { typedCode }, set: { input in
+                          typedCode = input.uppercased()
+                          redeemError = nil
+                      }), prompt: Text(verbatim: "SOLO-XXXX-XXXX"))
                 .font(.system(.body, design: .monospaced))
                 .textInputAutocapitalization(.characters)
                 .autocorrectionDisabled()
@@ -144,11 +147,6 @@ struct FriendsHubView: View {
                 .focused($enteringCode)
                 .privacySensitive()
                 .disabled(isRedeeming)
-                .onChange(of: typedCode) { _, newValue in
-                    let upper = newValue.uppercased()
-                    if upper != newValue { typedCode = upper }
-                    redeemError = nil
-                }
                 .onSubmit {
                     if canRedeem {
                         Task { await redeem() }

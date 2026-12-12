@@ -49,6 +49,11 @@ function duration(exp: Experience): string {
   return min === max ? `${min} min` : `${min}–${max} min`;
 }
 
+function soloScore(exp: Experience): string {
+  const label = exp.soloScore.basedOnCount === 0 ? "Sample solo score" : "Solo score";
+  return `${label} ${exp.soloScore.overall}/10`;
+}
+
 const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -74,7 +79,7 @@ export function formatRanking(ranked: RankedExperience[], fromOldCity: boolean):
     const walk = item.walkingMinutes === 0 ? "At the pin" : `≈ ${item.walkingMinutes} min walk`;
     return [
       `*${escape(`${index + 1}. ${exp.title}`)}*`,
-      escape(`${walk} · ${duration(exp)} visit · Solo ${exp.soloScore.overall}/10`),
+      escape(`${walk} · ${duration(exp)} visit · ${soloScore(exp)}`),
       escape(reasonFor(item)),
     ].join("\n");
   });
@@ -100,8 +105,8 @@ export function formatDetail(exp: Experience): string {
   const name = [placeNameRomanized, placeNameLocal].filter(Boolean).join(" · ");
   const lines = [
     `*${escape(exp.title)}*`,
-    escape(`${duration(exp)} · Solo ${exp.soloScore.overall}/10`),
-    escape(`Unverified demo · ${exp.confidence.lastVerifiedAt.slice(0, 10)}`),
+    escape(`${duration(exp)} · ${soloScore(exp)}`),
+    "_Unverified demo_",
     "",
     escape(exp.whyItMatters),
   ];

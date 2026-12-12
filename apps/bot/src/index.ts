@@ -20,7 +20,6 @@ import { toFile } from "openai/uploads";
 import { rankExperiences } from "@solo-compass/ai";
 import { registerGuide } from "./conversation.js";
 import { track } from "./lib/analytics.js";
-import { captureException } from "./lib/sentry.js";
 
 // ─── Config ────────────────────────────────────────────────────────────────────
 
@@ -74,7 +73,9 @@ registerGuide(bot, {
   rank: rankExperiences,
   transcribe: transcribeVoice,
   track,
-  reportError: captureException,
+  reportError(stage) {
+    console.error("Bot operation failed", { stage });
+  },
 });
 
 // ─── Boot ──────────────────────────────────────────────────────────────────────
@@ -84,7 +85,7 @@ async function main(): Promise<void> {
     await bot.telegram.setWebhook(WEBHOOK_URL);
     const port = Number(process.env.PORT ?? 8080);
     await bot.launch({ webhook: { domain: WEBHOOK_URL, port } });
-    console.log(`bot listening on webhook ${WEBHOOK_URL} (port ${port})`);
+    console.log("bot listening on webhook");
   } else {
     await bot.launch();
     console.log("bot started in long-polling mode");
@@ -94,8 +95,7 @@ async function main(): Promise<void> {
 process.once("SIGINT", () => bot.stop("SIGINT"));
 process.once("SIGTERM", () => bot.stop("SIGTERM"));
 
-main().catch((err) => {
-  console.error("fatal", err);
-  captureException(err, { stage: "boot" });
+main().catch(() => {
+  console.error("Bot operation failed", { stage: "boot" });
   process.exit(1);
 });

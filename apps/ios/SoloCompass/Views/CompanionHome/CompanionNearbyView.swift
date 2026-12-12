@@ -1113,7 +1113,22 @@ private struct CompanionNearbyMap: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(summaryAction)
+        .accessibilityValue(summaryValue)
         .accessibilityIdentifier("companion.panel.open")
+    }
+
+    private var summaryAction: String {
+        guard placement == .inline, page == .browse, model.mapBrowseMode == .nearby,
+              model.messageResultIDs == nil, model.selectedCategory == nil else { return collapsedTitle }
+        return companionText("companion.map.browseNearby", "看看附近")
+    }
+
+    private var summaryValue: String {
+        guard page == .browse else { return "" }
+        return model.isSearchingWeb
+            ? companionText("companion.progress.search", "正在查找地点…")
+            : model.visibleExperiences.count.formatted()
     }
 
     private var summarySymbol: String {

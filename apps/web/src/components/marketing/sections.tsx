@@ -365,7 +365,9 @@ export function Trust({ copy }: Props) {
    Pricing — two-card comparison
    ============================================================ */
 
-export function Pricing({ copy, locale }: Props) {
+export function Pricing({ copy, locale, standalone = false }: Props & { standalone?: boolean }) {
+  const Title = standalone ? "h1" : "h2";
+  const PlanTitle = standalone ? "h2" : "h3";
   // With no validated store link the plan CTAs honestly route to the
   // availability page, and Free routes to the real web map — never back to
   // the pricing page itself (W01).
@@ -382,7 +384,7 @@ export function Pricing({ copy, locale }: Props) {
           <Eyebrow dot="accent" className="justify-center">
             {copy.pricing.eyebrow}
           </Eyebrow>
-          <h2 className="ds-display-lg mt-6 font-display">{copy.pricing.title}</h2>
+          <Title className="ds-display-lg mt-6 font-display">{copy.pricing.title}</Title>
           <p className="ds-body-xl mt-6 text-fg-muted">{copy.pricing.sub}</p>
         </div>
 
@@ -390,7 +392,9 @@ export function Pricing({ copy, locale }: Props) {
           {/* Monthly */}
           <article className="flex flex-col rounded-xl border border-border-default bg-surface-white p-6 lg:p-10">
             <div className="flex items-baseline justify-between">
-              <h3 className="font-display text-[22px] font-medium">{copy.pricing.monthly.name}</h3>
+              <PlanTitle className="font-display text-[22px] font-medium">
+                {copy.pricing.monthly.name}
+              </PlanTitle>
             </div>
             <div className="mt-6 flex flex-wrap items-baseline gap-2">
               <span className="font-display text-[26px] font-medium">
@@ -419,11 +423,11 @@ export function Pricing({ copy, locale }: Props) {
 
           {/* Yearly */}
           <article className="relative flex flex-col rounded-xl border border-accent-border bg-accent-soft p-6 lg:p-10">
-            <Chip tone="accent" className="absolute -top-3 left-8">
-              {copy.pricing.yearly.badge}
-            </Chip>
-            <div className="flex items-baseline justify-between">
-              <h3 className="font-display text-[22px] font-medium">{copy.pricing.yearly.name}</h3>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+              <PlanTitle className="font-display text-[22px] font-medium">
+                {copy.pricing.yearly.name}
+              </PlanTitle>
+              <Chip tone="accent">{copy.pricing.yearly.badge}</Chip>
             </div>
             <div className="mt-6 flex flex-wrap items-baseline gap-2">
               <span className="font-display text-[26px] font-medium">

@@ -294,13 +294,17 @@ struct AccountSetupView: View {
 
     @ViewBuilder private var noticeLine: some View {
         if let notice {
-            Label(notice, systemImage: isError ? "exclamationmark.circle" : "info.circle")
-                .font(.footnote).lineSpacing(3)
-                .foregroundStyle(isError ? CompanionHomeStyle.issue : CompanionHomeStyle.secondaryInk)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("account.notice")
-                .accessibilityAddTraits(.updatesFrequently)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: isError ? "exclamationmark.circle" : "info.circle")
+                    .accessibilityHidden(true)
+                Text(notice)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("account.notice")
+                    .accessibilityAddTraits(.updatesFrequently)
+            }
+            .font(.footnote).lineSpacing(3)
+            .foregroundStyle(isError ? CompanionHomeStyle.issue : CompanionHomeStyle.secondaryInk)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

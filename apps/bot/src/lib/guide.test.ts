@@ -27,6 +27,10 @@ test("all demo cards have actionable buttons, source, visit time and escaped Mar
     const card = formatDetail(experience);
     assert.ok(card.length <= 4096);
     assert.match(card, /Unverified demo/);
+    assert.match(card, /Sample solo score/);
+    assert.ok(
+      !card.replaceAll("\\", "").includes(experience.confidence.lastVerifiedAt.slice(0, 10)),
+    );
     assert.match(card, /demo seed/);
     assert.match(card, /Suggested local times/);
     assert.match(card, /Before you go/);
@@ -46,6 +50,7 @@ test("all demo cards have actionable buttons, source, visit time and escaped Mar
 test("results escape reasons and fall back to seed text for excessive model output", () => {
   const text = formatRanking(ideas, false);
   assert.match(text, /From your pin/);
+  assert.equal(text.match(/Sample solo score/g)?.length, ideas.length);
   assert.ok(text.includes("Quiet \\(usually\\)\\."));
   assert.doesNotMatch(text, /(?<!\\)[.!()\[\]+\-=|{}#>~`]/);
   const noisy = formatRanking(
@@ -94,6 +99,7 @@ function conversation(id: number, overrides: Partial<Parameters<typeof registerG
     can_read_all_group_messages: false,
     supports_inline_queries: false,
   } as const;
+  bot.botInfo = me;
   const from = { id, is_bot: false, first_name: "Traveler" };
   async function send(payload: object, group = false) {
     const chat = group
@@ -109,7 +115,7 @@ function conversation(id: number, overrides: Partial<Parameters<typeof registerG
   }
   const command = (text: string) =>
     send({ text, entities: [{ type: "bot_command", offset: 0, length: text.length }] });
-  return { send, command, requests, replies, acknowledgements, pins, events };
+  return { bot, send, command, requests, replies, acknowledgements, pins, events };
 }
 
 test("a public starting point works without location access, and detail opens a destination pin", async () => {
@@ -189,4 +195,33 @@ test("reset during ranking suppresses a late reply", async () => {
   finish();
   await request;
   assert.match(replies.at(-1)!, /cleared/);
+});
+
+test("failed replies log only a fixed stage, never an update or provider error", async (t) => {
+  const { bot } = conversation(921567);
+  const logs: unknown[][] = [];
+  t.mock.method(console, "error", (...args: unknown[]) => {
+    logs.push(args);
+  });
+  bot.context.reply = async () => {
+    throw new Error("sensitive Telegram URL, account, or transcript");
+  };
+  const message = {
+    message_id: 1,
+    date: 0,
+    from: { id: 921567, is_bot: false, first_name: "Private traveler" },
+    chat: { id: 921567, type: "private", first_name: "Private traveler" },
+  } as const;
+  await bot.handleUpdate({
+    update_id: 1,
+    message: { ...message, text: "private message" },
+  });
+  await bot.handleUpdate({
+    update_id: 2,
+    message: { ...message, location: { latitude: 18.7723, longitude: 98.9723 } },
+  });
+  assert.deepEqual(logs, [
+    ["Bot operation failed", { stage: "update" }],
+    ["Bot operation failed", { stage: "update" }],
+  ]);
 });

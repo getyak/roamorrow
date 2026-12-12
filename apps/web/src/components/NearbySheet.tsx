@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import type { NearbyResult } from "@/app/api/experiences/nearby/route";
 import { categoryLabel } from "@/lib/category";
 import { healthColor, healthLabel } from "@/lib/health";
@@ -8,8 +7,10 @@ import { walkEstimate } from "@/lib/directions";
 import { knownSoloScore } from "@/lib/solo-score-label";
 import { TimelineList } from "@/components/TimelineList";
 
+export type NearbyMode = "map" | "list" | "footprint";
+
 interface NearbySheetProps {
-  readonly expanded: boolean;
+  readonly mode: NearbyMode;
   readonly results: readonly NearbyResult[];
   readonly loading: boolean;
   readonly degraded: boolean;
@@ -20,12 +21,12 @@ interface NearbySheetProps {
   readonly onHighlight: (id: string | null) => void;
   readonly error?: string;
   readonly onRetry: () => void;
-  readonly onExpandedChange: (expanded: boolean) => void;
+  readonly onModeChange: (mode: NearbyMode) => void;
 }
 
 /** The first cards are usable without knowing that a bottom sheet can be dragged. */
 export function NearbySheet({
-  expanded,
+  mode,
   results,
   loading,
   degraded,
@@ -34,18 +35,13 @@ export function NearbySheet({
   selectedId,
   onSelect,
   onHighlight,
-  onExpandedChange,
+  onModeChange,
   error,
   onRetry,
 }: NearbySheetProps) {
-  const [footprintTab, setFootprint] = useState(false);
-  const footprint = expanded && footprintTab;
+  const expanded = mode !== "map";
+  const footprint = mode === "footprint";
   const visible = expanded ? results : results.slice(0, 5);
-  function setOpen(next: boolean) {
-    if (!next) setFootprint(false);
-    onHighlight(null);
-    onExpandedChange(next);
-  }
   return (
     <section
       aria-label="Nearby experiences and footprint"
@@ -68,7 +64,7 @@ export function NearbySheet({
           aria-expanded={expanded}
           aria-controls="nearby-panel-content"
           className="min-h-11 rounded-full bg-accent-soft px-4 text-base font-medium text-deep-teal hover:underline"
-          onClick={() => setOpen(!expanded)}
+          onClick={() => onModeChange(expanded ? "map" : "list")}
         >
           {expanded ? "Back to map" : "See list"}
         </button>
@@ -83,10 +79,7 @@ export function NearbySheet({
             type="button"
             aria-pressed={footprint}
             className="min-h-11 rounded-full px-2 text-deep-teal underline underline-offset-4"
-            onClick={() => {
-              setFootprint(!footprint);
-              setOpen(true);
-            }}
+            onClick={() => onModeChange(footprint ? "list" : "footprint")}
             hidden={!expanded}
           >
             {footprint ? "Nearby experiences" : "My footprint"}

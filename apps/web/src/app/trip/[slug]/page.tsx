@@ -162,7 +162,11 @@ function TripRecap({ trip, lang }: { trip: Trip; lang: Lang }) {
             background: "var(--bg-warm)",
           }}
         >
-          <Link href={lang === "zh" ? "/zh" : "/"} className="inline-flex min-h-11 min-w-11 items-center justify-center" aria-label={lang === "zh" ? "Roamorrow 首页" : "Roamorrow home"}>
+          <Link
+            href={lang === "zh" ? "/zh" : "/"}
+            className="inline-flex min-h-11 min-w-11 items-center justify-center"
+            aria-label={lang === "zh" ? "Roamorrow 首页" : "Roamorrow home"}
+          >
             <RoamorrowMark strokeColor="var(--accent)" />
           </Link>
           <span

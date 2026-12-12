@@ -123,7 +123,7 @@ function ExperienceView({
           quickFacts: "速览",
           forYou: "指南提示",
           when: "什么时候去",
-          whenLabel: ["位置", "最佳时段", "停留", "人多吗", "一人去合适吗", "花费"],
+          whenLabel: ["位置", "最佳时段", "停留", "人多吗", "独行评分", "花费"],
           why: "那一刻",
           nearby: "附近还有",
           addToTrip: "在城市指南中查看",
@@ -148,11 +148,13 @@ function ExperienceView({
         };
 
   const facts: ReadonlyArray<readonly [string, string]> = [
-    [T.whenLabel[0]!, `${exp.neighborhood} · ${exp.walkMin} ${T.mins} ${lang === "zh" ? "从市中心步行" : "walk from the city center"}`],
     [
-      T.whenLabel[1]!,
-      formatGuideHours(exp.bestHours) ?? (lang === "zh" ? "待确认" : "Unknown"),
+      T.whenLabel[0]!,
+      lang === "zh"
+        ? `${exp.neighborhood} · 从市中心步行 ${exp.walkMin} 分钟`
+        : `${exp.neighborhood} · ${exp.walkMin} min walk from the city center`,
     ],
+    [T.whenLabel[1]!, formatGuideHours(exp.bestHours) ?? (lang === "zh" ? "待确认" : "Unknown")],
     [T.whenLabel[2]!, `${exp.durationMin} ${T.mins}`],
     [
       T.whenLabel[3]!,
@@ -214,7 +216,12 @@ function ExperienceView({
           <Link
             href={lang === "zh" ? "/zh" : "/"}
             className="exp-brand inline-flex min-h-11 items-center gap-1"
-            style={{ fontFamily: FONT_DISPLAY, fontSize: 13, fontWeight: 600, color: "var(--fg-muted)" }}
+            style={{
+              fontFamily: FONT_DISPLAY,
+              fontSize: 13,
+              fontWeight: 600,
+              color: "var(--fg-muted)",
+            }}
           >
             <RoamorrowMark strokeColor="var(--accent)" />
             Roamorrow

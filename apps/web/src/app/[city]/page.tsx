@@ -83,7 +83,7 @@ function strings(lang: Lang, city: WebCity): Strings {
         tram: city.slug === "porto" ? "Dom Luís 桥" : "28 路",
       }
     : {
-        nearby: `${city.en} · ${city.experiences.length} experiences`,
+        nearby: `${city.en} · ${city.experiences.length} ${city.experiences.length === 1 ? "experience" : "experiences"}`,
         search: "Search places, moods, times…",
         sortBy: "Sort",
         recent: "Sample date",
@@ -117,7 +117,6 @@ export default function CityPage() {
   if (!city) notFound();
 
   const lang: Lang = searchParams.get("lang") === "zh" ? "zh" : "en";
-  const T = useMemo(() => strings(lang, city), [lang, city]);
   const fontStack = lang === "zh" ? FONT_CN : FONT_DISPLAY;
 
   const [hoverId, setHoverId] = useState<string | null>(null);
@@ -170,10 +169,12 @@ export default function CityPage() {
       : city.experiences;
     return applySort(byCat, activeSort);
   }, [activeCat, city.experiences, activeSort]);
-  const focused = useMemo(
-    () => city.experiences.find((e) => e.id === focusedId) ?? null,
-    [city.experiences, focusedId],
-  );
+  // The list, pin count, illustrated pins and detail must agree on the filter.
+  const guide = { ...city, experiences: filtered };
+  const T = strings(lang, guide);
+  const focused = focusedId
+    ? (filtered.find((e) => e.id === focusedId) ?? filtered[0] ?? null)
+    : null;
 
   const setLang = (next: Lang) => {
     const params = new URLSearchParams(searchParams.toString());
@@ -239,12 +240,15 @@ export default function CityPage() {
           lang={lang}
           exps={filtered}
           activeCat={activeCat}
-          setActiveCat={setActiveCat}
+          setActiveCat={(category) => {
+            setHoverId(null);
+            setActiveCat(category);
+          }}
           activeSort={activeSort}
           setActiveSort={setActiveSort}
           hoverId={hoverId}
           setHoverId={setHoverId}
-          focusedId={focusedId}
+          focusedId={focused?.id ?? null}
           setFocusedId={showExperience}
         />
         <RightSurface
@@ -252,10 +256,10 @@ export default function CityPage() {
           lang={lang}
           hoverId={hoverId}
           setHoverId={setHoverId}
-          focusedId={focusedId}
+          focusedId={focused?.id ?? null}
           setFocusedId={showExperience}
           focused={focused}
-          city={city}
+          city={guide}
           zoom={mapZoom}
           setZoom={setMapZoom}
           centerY={mapCenterY}

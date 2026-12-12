@@ -25,7 +25,7 @@ interface Services {
   rank(input: RankExperiencesInput): Promise<RankExperiencesResult>;
   transcribe(fileUrl: string): Promise<string>;
   track: typeof track;
-  reportError(error: unknown, tags: { stage: string }): void;
+  reportError(stage: "transcribe" | "rank"): void;
 }
 
 async function chooseOrigin(
@@ -43,6 +43,12 @@ async function chooseOrigin(
 
 export function registerGuide(bot: Telegraf, services: Services) {
   const { track } = services;
+
+  // Telegraf's default error handler logs the entire incoming update. Even
+  // a failed reply can expose coordinates, a private message, or the bot URL.
+  bot.catch(() => {
+    console.error("Bot operation failed", { stage: "update" });
+  });
 
   // A user ID can occur in a private chat and many groups. Never reuse a
   // private pin, request location, or process ambient group chat as an intent.
@@ -145,8 +151,8 @@ export function registerGuide(bot: Telegraf, services: Services) {
       const link = await ctx.telegram.getFileLink(file_id);
       if (!isPending(id, pending)) return;
       transcript = await services.transcribe(link.toString());
-    } catch (err) {
-      services.reportError(err, { stage: "transcribe" });
+    } catch {
+      services.reportError("transcribe");
       if (isPending(id, pending)) {
         await ctx.reply(
           "I couldn’t transcribe that note. Try again, type a request or pick an idea.",
@@ -260,8 +266,8 @@ export function registerGuide(bot: Telegraf, services: Services) {
         availableExperiences: [...DEMO_EXPERIENCES],
         currentHour: (new Date().getUTCHours() + 7) % 24, // Chiang Mai
       });
-    } catch (err) {
-      services.reportError(err, { stage: "rank" });
+    } catch {
+      services.reportError("rank");
       if (isPending(userId, pending)) {
         await ctx.reply(
           "I couldn’t get suggestions. Your starting point is still set. Send your request again or pick an idea.",

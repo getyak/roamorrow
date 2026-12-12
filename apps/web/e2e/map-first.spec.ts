@@ -355,6 +355,11 @@ test.describe("Travel guide navigation", () => {
     await cards.first().focus();
     await page.keyboard.press("ArrowDown");
     await expect(cards.nth(1)).toBeFocused();
+    await page.getByRole("button", { name: "My footprint", exact: true }).click();
+    await page.getByRole("button", { name: "Ask (optional)", exact: true }).click();
+    await page.getByRole("button", { name: "Close Ask", exact: true }).click();
+    await page.getByRole("button", { name: `View ${results.length} sample experiences` }).click();
+    await expect(cards).toHaveCount(results.length);
     await noOverflow(page);
   });
 
@@ -383,6 +388,10 @@ test.describe("Travel guide navigation", () => {
     const group = page.getByRole("group", { name: "体验分类" });
     await group.getByRole("button", { name: "法多" }).click();
     await expect(page.getByText("这座城市暂时没有这类示例体验。")).toBeVisible();
+    await page.getByRole("button", { name: "示意地图" }).click();
+    await expect(page.locator(".city-guide-detail")).toHaveCount(0);
+    await expect(page.locator(".illustrated-map-pin")).toHaveCount(0);
+    await page.getByRole("button", { name: "体验列表" }).click();
     await page.getByRole("button", { name: "显示全部体验" }).click();
     await expect(group.getByRole("button", { name: "全部" })).toHaveAttribute(
       "aria-pressed",

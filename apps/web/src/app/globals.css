@@ -23,7 +23,7 @@
   /* ---------- Foreground (CT.fg*) ---------- */
   --fg-primary: #1f1a14;
   --fg-muted: #6d6358;
-  --fg-subtle: #a39a8c;
+  --fg-subtle: #74695c;
 
   /* ---------- Border (CT.border*) ---------- */
   --border-subtle: #ede8df;
@@ -137,7 +137,7 @@
     --surface-sunken: var(--dark-sunken);
     --fg-primary: var(--dark-fg-primary);
     --fg-muted: var(--dark-fg-muted);
-    --fg-subtle: #7d7368;
+    --fg-subtle: #a69b8c;
     --border-subtle: var(--dark-border);
     --border-default: #4a4237;
     --accent-soft: rgba(251, 241, 228, 0.08);
@@ -712,9 +712,6 @@ body:lang(zh) {
   min-width: 44px;
   min-height: 44px;
 }
-.city-guide {
-  --focus-ring: #e4bf89;
-}
 .city-guide :focus-visible {
   outline-offset: -3px;
 }
@@ -855,9 +852,11 @@ body:lang(zh) {
 }
 
 /* Readable secondary text on the guide’s fixed dark surfaces. */
-.city-guide {
+.city-guide,
+.mobile-preview {
   --dark-fg-subtle: #b0a697;
   --dark-fg-faint: #a69783;
+  --focus-ring: #e4bf89;
 }
 
 /* The phone preview keeps its controls usable without implying saved data. */
@@ -934,6 +933,13 @@ body:lang(zh) {
   justify-content: center;
   min-height: 44px;
   min-width: 44px;
+}
+.experience-detail .exp-nearby-grid a:hover,
+.experience-detail .exp-back:hover,
+.experience-detail .exp-cta:hover,
+.trip-recap .trip-cta-button:hover {
+  text-decoration: underline !important;
+  text-underline-offset: 4px;
 }
 .experience-detail .exp-pad {
   padding-left: 56px;
