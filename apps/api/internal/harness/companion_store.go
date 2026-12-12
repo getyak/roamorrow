@@ -611,7 +611,7 @@ func (s *companionRunStore) claim(ctx context.Context, now time.Time) (*claimedC
 	if run.attempt+1 >= companionRunMaxAttempts {
 		if _, err := tx.ExecContext(ctx, `UPDATE harness.companion_runs
 			SET status='failed', phase='finished', failure='attempt_budget', attempts=$4,
-			    lease_until=NULL, updated_at=$5
+			    lease_until=NULL, checkpoint_enc=NULL, updated_at=$5
 			WHERE (owner_id,conversation_id,id)=($1,$2,$3)`,
 			run.key.owner, run.key.conversation, run.key.id, run.attempt+1, now); err != nil {
 			return nil, err
@@ -653,11 +653,20 @@ func (s *companionRunStore) claim(ctx context.Context, now time.Time) (*claimedC
 // holding one of the owner's active run slots until it expires.
 func (s *companionRunStore) reapAbandoned(ctx context.Context, now time.Time) error {
 	_, err := s.postgres.db.ExecContext(ctx, `UPDATE harness.companion_runs
-		SET status='failed', phase='finished', failure='abandoned', lease_until=NULL, updated_at=$1
+		SET status='failed', phase='finished', failure='abandoned', lease_until=NULL, checkpoint_enc=NULL, updated_at=$1
 		WHERE expires_at>$1
 		AND ((status='waiting' AND updated_at<$2)
 		  OR (status='running' AND lease_until IS NOT NULL AND lease_until<$3))`,
 		now, now.Add(-companionRunWaitWindow), now.Add(-companionRunLeaseGrace))
+	return err
+}
+
+func (s *companionRunStore) pruneExpired(ctx context.Context, now time.Time) error {
+	_, err := s.postgres.db.ExecContext(ctx, `WITH expired AS (
+  SELECT owner_id, conversation_id, id FROM harness.companion_runs
+  WHERE expires_at<=$1 ORDER BY expires_at LIMIT 500 FOR UPDATE SKIP LOCKED
+ ) DELETE FROM harness.companion_runs AS run USING expired
+ WHERE (run.owner_id, run.conversation_id, run.id) = (expired.owner_id, expired.conversation_id, expired.id)`, now)
 	return err
 }
 

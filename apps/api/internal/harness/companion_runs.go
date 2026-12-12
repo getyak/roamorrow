@@ -247,6 +247,7 @@ func (s *Server) RunCompanionChats(ctx context.Context) {
 			defer workers.Done()
 			timer := time.NewTimer(0)
 			defer timer.Stop()
+			var nextPrune time.Time
 			for {
 				select {
 				case <-ctx.Done():
@@ -254,6 +255,12 @@ func (s *Server) RunCompanionChats(ctx context.Context) {
 				case <-timer.C:
 				}
 				now := s.now().UTC()
+				if i == 0 && !now.Before(nextPrune) {
+					if err := s.companionRuns.pruneExpired(ctx, now); err != nil {
+						log.Printf("expired companion runs could not be pruned: %v", err)
+					}
+					nextPrune = now.Add(time.Minute)
+				}
 				// Runs nobody answers anymore are failed before the queue is
 				// read, so a stuck run can never hold an active slot.
 				if err := s.companionRuns.reapAbandoned(ctx, now); err != nil {

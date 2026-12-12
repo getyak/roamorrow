@@ -428,3 +428,27 @@ func TestPostgresCompanionDeletedOwnerCannotReceiveNewEvent(t *testing.T) {
 		t.Fatalf("late event recreated deleted data: inserted=%t err=%v", inserted, err)
 	}
 }
+
+func TestPostgresCompanionPrunesExpiredRunWithoutAnotherOwnerRequest(t *testing.T) {
+	db := companionTestPostgres(t)
+	ctx := context.Background()
+	owner := "cc330000-0000-4000-8000-0000000000d0"
+	companionClearOwner(t, db, owner)
+	t.Cleanup(func() { companionClearOwner(t, db, owner) })
+	now := companionTestNow
+	store := &companionRunStore{postgres: NewPostgresStore(db), cipher: newCompanionTestCipher(t)}
+	key := companionKey{owner, "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"}
+	messageID := "33333333-3333-4333-8333-333333333333"
+	if _, err := store.create(ctx, key, messageID, "hello", companionTurnContext{}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.pruneExpired(ctx, now.Add(companionRunRetention)); err != nil {
+		t.Fatal(err)
+	}
+	var stored bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM harness.companion_runs
+  WHERE owner_id=$1 AND conversation_id=$2 AND id=$3)`,
+		key.owner, key.conversation, key.id).Scan(&stored); err != nil || stored {
+		t.Fatalf("expired run is still stored: exists=%t err=%v", stored, err)
+	}
+}
