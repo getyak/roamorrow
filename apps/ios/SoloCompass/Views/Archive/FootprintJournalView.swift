@@ -373,8 +373,8 @@ struct ProjectedFootprintDrawing: Sendable {
     }
 
     func routePreview(for trails: [FootprintMapDay.Drawing.Trail], in bounds: MKMapRect,
-                      keepPreview: Bool = false) -> FootprintRoutePreviewData? {
-        guard (hasUnverifiedTrail || keepPreview), !trails.isEmpty,
+                      hasOtherUnverifiedTrails: Bool = false) -> FootprintRoutePreviewData? {
+        guard (hasUnverifiedTrail || hasOtherUnverifiedTrails), !trails.isEmpty,
               bounds.width > 0, bounds.height > 0 else { return nil }
         return FootprintRoutePreviewData(trails: trails, bounds: bounds)
     }
@@ -520,7 +520,7 @@ struct FootprintJournalView: View {
     @State private var drawingRevision = 0
     @State private var renderedDrawing = ProjectedFootprintDrawing.empty
     @State private var routePreview: FootprintRoutePreviewData?
-    @State private var showPreview = false
+    @State private var presentedRoutePreview: FootprintRoutePreviewData?
     @State private var loadingDay = true
     @State private var camera: MapCameraPosition = .automatic
     @State private var cameraPresentation = MapCoordinatePresentation(allowUnalignedFraming: true)
@@ -646,6 +646,9 @@ struct FootprintJournalView: View {
         }
         .sheet(item: $postcard) { FootprintPostcardSheet(draft: $0) }
         .sheet(item: $replay) { FootprintReplayView(draft: $0) }
+        .sheet(item: $presentedRoutePreview) {
+            FootprintRoutePreviewSheet(data: $0, accessibilityID: "footprints.journal.routePreview")
+        }
         .sheet(item: $namingStop) { entry in
             FootprintStopEditor(entry: entry)
         }
@@ -983,19 +986,13 @@ struct FootprintJournalView: View {
         #if DEBUG
         .accessibilityValue(Text(verbatim: String(renderedDrawing.trails.count)))
         #endif
-        .allowsHitTesting(routePreview == nil || !showPreview)
-        .accessibilityHidden(routePreview != nil && showPreview)
-        .overlay {
-            if let routePreview, showPreview {
-                FootprintRoutePreview(data: routePreview, topInset: 32, bottomInset: 56,
-                                      accessibilityID: "footprints.journal.routePreview")
-            }
-        }
         .frame(height: 307)
         .overlay(alignment: .bottom) {
-            if routePreview != nil {
-                FootprintRoutePreviewControl(showPreview: $showPreview, accessibilityID: "footprints.journal.preview.toggle")
-                    .padding(12)
+            if let routePreview {
+                FootprintRoutePreviewButton(accessibilityID: "footprints.journal.preview.open") {
+                    presentedRoutePreview = routePreview
+                }
+                .padding(12)
             } else if renderedDrawing.trails.isEmpty, let anchor = camera.coordinateCenter,
                       coordinateSpace.mapCoordinate(anchor) == nil {
                 Text(t("mapUnavailable")).font(.caption)
@@ -1242,7 +1239,7 @@ struct FootprintJournalView: View {
         if !value.hasMap {
             renderedDrawing = .empty
             routePreview = nil
-            showPreview = false
+            presentedRoutePreview = nil
         }
         drawingRevision &+= 1
     }
@@ -1264,7 +1261,6 @@ struct FootprintJournalView: View {
         guard !Task.isCancelled, key == drawingKey else { return }
         renderedDrawing = drawing
         routePreview = preview
-        if preview == nil { showPreview = false }
     }
 
     private func requestCamera(_ position: MapCameraPosition) {

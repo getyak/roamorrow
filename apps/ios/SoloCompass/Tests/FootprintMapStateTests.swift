@@ -1,3 +1,4 @@
+import MapKit
 import XCTest
 @testable import SoloCompass
 
@@ -8,11 +9,13 @@ final class FootprintMapStateTests: XCTestCase {
         let original = state.filter
         let firstEpoch = state.epoch
         state.selection = UUID()
-        state.showsPreview = true
+        state.routePreview = .init(trails: [], bounds: .world)
+        state.presentedRoutePreview = state.routePreview
 
         XCTAssertTrue(state.setFilter(FootprintFilter(cityID: "cmi")))
         XCTAssertNil(state.selection)
-        XCTAssertFalse(state.showsPreview)
+        XCTAssertNil(state.routePreview)
+        XCTAssertNil(state.presentedRoutePreview)
         XCTAssertTrue(state.setFilter(original))
         XCTAssertNotEqual(state.epoch, firstEpoch)
 
@@ -28,6 +31,7 @@ final class FootprintMapStateTests: XCTestCase {
         state.loadingPhotos = true
         state.showsJournal = true
         state.showsFilters = true
+        state.presentedRoutePreview = .init(trails: [], bounds: .world)
         let originalEpoch = state.epoch
 
         state.clearHistory()
@@ -38,5 +42,6 @@ final class FootprintMapStateTests: XCTestCase {
         XCTAssertFalse(state.loadingPhotos)
         XCTAssertFalse(state.showsJournal)
         XCTAssertFalse(state.showsFilters)
+        XCTAssertNil(state.presentedRoutePreview)
     }
 }
