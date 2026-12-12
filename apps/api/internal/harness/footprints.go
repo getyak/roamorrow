@@ -352,6 +352,7 @@ func (s *Server) deleteFootprints(c *gin.Context) {
 	}
 	for _, query := range []string{
 		`DELETE FROM harness.footprint_grants WHERE user_id=$1`,
+		`DELETE FROM harness.personal_sync WHERE user_id=$1 AND domain='places'`,
 		`DELETE FROM harness.footprints WHERE user_id=$1`,
 		`DELETE FROM harness.footprint_day_receipt_transitions WHERE user_id=$1`,
 	} {

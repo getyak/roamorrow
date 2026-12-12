@@ -28,6 +28,7 @@ type Server struct {
 	deepseek              DeepSeekClient
 	modelRelay            *agentModelRelay
 	itineraryProvider     itineraryImportProvider
+	personalCipher        *Cipher
 	crypto                *Cipher
 	limiter               *Limiter
 	authLimiter           *Limiter
@@ -84,6 +85,9 @@ func NewServer(cfg Config, store Store, domainDB *sql.DB) *Server {
 			s.crypto = c
 		}
 	}
+	if len(cfg.PersonalSyncKey) == 32 {
+		s.personalCipher, _ = NewCipher(cfg.PersonalSyncKey)
+	}
 	s.initDailyBrief()
 	s.initAgentRuns()
 	s.initCompanionRuns()
@@ -106,6 +110,7 @@ func (s *Server) Register(r *gin.Engine) {
 	auth.GET("/profile", s.handleGetProfile)
 	auth.PUT("/profile", s.handlePutProfile)
 	auth.POST("/account/deletion", s.handleRequestAccountDeletion)
+	auth.POST("/personal/sync", s.handlePersonalSync)
 	auth.POST("/agent-memory/sync", s.handleAgentMemorySync)
 	auth.POST("/companion-workspace/sync", s.handleCompanionWorkspace)
 	auth.POST("/google/start", s.handleGoogleStart)

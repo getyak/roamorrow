@@ -53,6 +53,7 @@ type Config struct {
 	GoogleClientID       string
 	GoogleClientSecret   string
 	GoogleRedirectURI    string
+	PersonalSyncKey      []byte
 	TokenKey             []byte // AES-256 key for provider token encryption
 	DeepSeekAPIKey       string
 	DeepSeekBaseURL      string
@@ -189,6 +190,13 @@ func LoadConfig() (Config, error) {
 		if o != "" {
 			cfg.AllowedOrigins = append(cfg.AllowedOrigins, o)
 		}
+	}
+	if raw := strings.TrimSpace(os.Getenv("HARNESS_PERSONAL_SYNC_KEY")); raw != "" {
+		key, err := base64.StdEncoding.DecodeString(raw)
+		if err != nil || len(key) != 32 {
+			return Config{}, fmt.Errorf("invalid personal data encryption key")
+		}
+		cfg.PersonalSyncKey = key
 	}
 	if raw := strings.TrimSpace(os.Getenv("HARNESS_TOKEN_KEY")); raw != "" {
 		key, err := base64.StdEncoding.DecodeString(raw)

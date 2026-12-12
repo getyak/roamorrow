@@ -7,7 +7,7 @@ import re
 import stat
 import urllib.parse
 
-ALLOWED={'POSTGRES_USER','POSTGRES_DB','POSTGRES_PASSWORD','HARNESS_DATABASE_URL','SUPABASE_URL','SUPABASE_ANON_KEY','HARNESS_RATE_LIMIT_PER_MIN','HARNESS_MAX_CONCURRENT_PER_USER','HARNESS_MAX_CONCURRENT_TOTAL'}
+ALLOWED={'HARNESS_PERSONAL_SYNC_KEY','POSTGRES_USER','POSTGRES_DB','POSTGRES_PASSWORD','HARNESS_DATABASE_URL','SUPABASE_URL','SUPABASE_ANON_KEY','HARNESS_RATE_LIMIT_PER_MIN','HARNESS_MAX_CONCURRENT_PER_USER','HARNESS_MAX_CONCURRENT_TOTAL'}
 REQUIRED={'POSTGRES_USER','POSTGRES_DB','POSTGRES_PASSWORD','HARNESS_DATABASE_URL'}
 ALLOWED |= {'HARNESS_FIRST_PARTY_AUTH', 'HARNESS_APPLE_CLIENT_ID', 'HARNESS_AUTH_PROXY_IP', 'DEEPSEEK_API_KEY', 'TAVILY_API_KEY'}
 BRIEF_APNS = {'HARNESS_DAILY_BRIEF_APNS_TEAM', 'HARNESS_DAILY_BRIEF_APNS_KEY_ID',
@@ -95,6 +95,8 @@ def load_runtime(path):
             raise ValueError('approved Supabase HTTPS origin required')
     for key,maximum in [('HARNESS_RATE_LIMIT_PER_MIN',6),('HARNESS_MAX_CONCURRENT_PER_USER',2),('HARNESS_MAX_CONCURRENT_TOTAL',8)]:
         if key in values and (not values[key].isdigit() or not 1<=int(values[key])<=maximum):raise ValueError('public beta limit exceeds reviewed maximum: '+key)
+    if 'HARNESS_PERSONAL_SYNC_KEY' in values and not re.fullmatch(r'[A-Za-z0-9+/]{43}=', values['HARNESS_PERSONAL_SYNC_KEY']):
+        raise ValueError('invalid personal data encryption key')
     validate_daily_brief(values)
     return values
 

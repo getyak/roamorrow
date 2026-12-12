@@ -65,6 +65,9 @@ func (s *PostgresStore) RequestAccountDeletion(ctx context.Context, owner Identi
 		if err = lockAgentMemory(ctx, tx, owner.ID); err != nil {
 			return time.Time{}, err
 		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM harness.personal_sync WHERE user_id=$1`, owner.ID); err != nil {
+			return time.Time{}, err
+		}
 		if _, err = tx.ExecContext(ctx, `DELETE FROM harness.agent_memory_owners WHERE user_id=$1`, owner.ID); err != nil {
 			return time.Time{}, err
 		}
