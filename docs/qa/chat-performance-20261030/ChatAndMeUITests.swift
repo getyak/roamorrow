@@ -85,16 +85,21 @@ final class ChatAndMeUITests: XCTestCase {
             options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)]
         )
         composer.press(forDuration: 0.7)
-        let paste = app.descendants(matching: .any)
+        let paste = app.menuItems
             .matching(NSPredicate(format: "label IN %@", ["粘贴", "Paste"])).firstMatch
         XCTAssertTrue(paste.waitForExistence(timeout: 5))
         XCTAssertTrue(paste.isHittable)
+        // Report fixture interference separately without logging clipboard contents.
+        XCTAssertTrue(UIPasteboard.general.string == marker, "The simulator lost the local paste fixture")
         paste.tap()
         let pasted = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in self.composer.value as? String == marker },
             object: composer
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [pasted], timeout: 5), .completed,
+        // On a cold simulator the edit menu can dismiss before the text field
+        // publishes its wrapped value to accessibility. Use the same readiness
+        // window as the keyboard and tail checks, without repeating the paste.
+        XCTAssertEqual(XCTWaiter.wait(for: [pasted], timeout: 15), .completed,
                        "The system Paste action must insert the complete draft")
         assertTailVisibleWithKeyboard(last, "Composer line wrapping keeps the latest tail and keyboard visible")
         capture("latest-with-keyboard")
