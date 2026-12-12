@@ -17,6 +17,7 @@ interface NearbySheetProps {
   readonly offline: boolean;
   readonly selectedId: string | null;
   readonly onSelect: (id: string) => void;
+  readonly onHighlight: (id: string | null) => void;
   readonly error?: string;
   readonly onRetry: () => void;
   readonly onExpandedChange: (expanded: boolean) => void;
@@ -32,6 +33,7 @@ export function NearbySheet({
   offline,
   selectedId,
   onSelect,
+  onHighlight,
   onExpandedChange,
   error,
   onRetry,
@@ -41,6 +43,7 @@ export function NearbySheet({
   const visible = expanded ? results : results.slice(0, 5);
   function setOpen(next: boolean) {
     if (!next) setFootprint(false);
+    onHighlight(null);
     onExpandedChange(next);
   }
   return (
@@ -61,9 +64,10 @@ export function NearbySheet({
         </div>
         <button
           type="button"
+          id="nearby-toggle"
           aria-expanded={expanded}
           aria-controls="nearby-panel-content"
-          className="min-h-11 rounded-full px-3 text-base font-medium text-deep-teal"
+          className="min-h-11 rounded-full bg-accent-soft px-4 text-base font-medium text-deep-teal hover:underline"
           onClick={() => setOpen(!expanded)}
         >
           {expanded ? "Back to map" : "See list"}
@@ -122,13 +126,38 @@ export function NearbySheet({
               </p>
             )}
             {visible.length > 0 && (
-              <ul className="nearby-choices" aria-label="Experience choices">
+              <ul
+                className="nearby-choices"
+                aria-label="Experience choices"
+                onKeyDown={(event) => {
+                  if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+                  const previous = expanded ? "ArrowUp" : "ArrowLeft";
+                  const next = expanded ? "ArrowDown" : "ArrowRight";
+                  if (![previous, next, "Home", "End"].includes(event.key)) return;
+                  const choices = Array.from(
+                    event.currentTarget.querySelectorAll<HTMLButtonElement>(
+                      "[data-experience-card]",
+                    ),
+                  );
+                  const index = choices.findIndex((card) => card === event.target);
+                  if (index < 0) return;
+                  event.preventDefault();
+                  const target =
+                    event.key === "Home"
+                      ? 0
+                      : event.key === "End"
+                        ? choices.length - 1
+                        : index + (event.key === next ? 1 : -1);
+                  choices[target]?.focus();
+                }}
+              >
                 {visible.map((result) => (
                   <li key={result.experience.id}>
                     <NearbyCard
                       result={result}
                       selected={result.experience.id === selectedId}
                       onSelect={onSelect}
+                      onHighlight={onHighlight}
                     />
                   </li>
                 ))}
@@ -168,9 +197,11 @@ function NearbyCard({
   result,
   selected,
   onSelect,
+  onHighlight,
 }: {
   readonly result: NearbyResult;
   readonly selected: boolean;
+  readonly onHighlight: (id: string | null) => void;
   readonly onSelect: (id: string) => void;
 }) {
   const exp = result.experience;
@@ -186,16 +217,21 @@ function NearbyCard({
       type="button"
       data-experience-card={exp.id}
       onClick={() => onSelect(exp.id)}
+      onFocus={() => onHighlight(exp.id)}
+      onBlur={() => onHighlight(null)}
+      onMouseEnter={() => onHighlight(exp.id)}
+      onMouseLeave={() => onHighlight(null)}
       aria-pressed={selected}
       className={`nearby-card w-full text-left ${selected ? "nearby-card-selected" : ""}`}
     >
       <span className="block text-sm text-ink-warm/80">
-        {categoryLabel[exp.category]} · {place}
+        <span className="font-semibold text-deep-teal">{categoryLabel[exp.category]}</span> ·{" "}
+        {place}
       </span>
-      <span className="nearby-card-title mt-1 block font-serif text-2xl font-medium leading-snug text-ink-warm">
+      <span className="nearby-card-title mt-1 block font-serif text-xl font-medium leading-snug text-ink-warm">
         {exp.title}
       </span>
-      <span className="mt-3 block text-sm text-ink-warm/80">
+      <span className="mt-2 block text-sm text-ink-warm/80">
         {walkEstimate(result.walkingMinutes)}
       </span>
       <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-warm/80">
@@ -209,7 +245,7 @@ function NearbyCard({
           {healthLabel[result.health]}
         </span>
       </span>
-      <span className="nearby-card-action mt-3 flex items-center gap-2 text-base font-medium text-deep-teal">
+      <span className="nearby-card-action mt-2 flex items-center gap-2 text-base font-medium text-deep-teal">
         Details &amp; directions
         <svg
           aria-hidden="true"

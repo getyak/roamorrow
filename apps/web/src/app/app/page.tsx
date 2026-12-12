@@ -29,6 +29,8 @@ type Selection =
 function HomeInner() {
   const [center, setCenter] = useState<[number, number] | null>(null);
   const [nearbyExpanded, setNearbyExpanded] = useState(false);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const askToggle = useRef<HTMLButtonElement>(null);
   const [askOpen, setAskOpen] = useState(false);
   const [intent, setIntent] = useState<string | null>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -135,12 +137,27 @@ function HomeInner() {
   );
 
   return (
-    <main id="main" className="map-workspace relative h-dvh w-full overflow-hidden bg-paper-cream">
+    <main
+      id="main"
+      className="map-workspace relative h-dvh w-full overflow-hidden bg-paper-cream"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.nativeEvent.isComposing || !askVisible) return;
+        setAskOpen(false);
+        askToggle.current?.focus();
+      }}
+    >
       <MapView
         results={results}
         onSelect={handleSelect}
         selectedId={selection?.kind === "nearby" ? selection.experienceId : null}
+        highlightedId={highlightedId}
         onCenterChange={setCenter}
+        expanded={nearbyExpanded}
+        askVisible={askVisible}
+        onExplore={() => {
+          setNearbyExpanded(true);
+          document.getElementById("nearby-toggle")?.focus();
+        }}
         sampleMode={sampleMode}
       />
 
@@ -160,10 +177,14 @@ function HomeInner() {
         </a>
         <button
           type="button"
+          ref={askToggle}
           aria-expanded={askVisible}
           aria-controls="map-ask"
           onClick={() => {
-            if (!askVisible) setNearbyExpanded(false);
+            if (!askVisible) {
+              setNearbyExpanded(false);
+              requestAnimationFrame(() => document.getElementById("map-intent")?.focus());
+            }
             setAskOpen(!askVisible);
           }}
           className="map-ask-toggle min-h-11 min-w-0 rounded-full bg-paper-cream px-3 text-base font-medium text-deep-teal"
@@ -240,7 +261,11 @@ function HomeInner() {
         onRetry={() => {
           void refetch();
         }}
-        onExpandedChange={setNearbyExpanded}
+        onHighlight={setHighlightedId}
+        onExpandedChange={(expanded) => {
+          if (expanded) setAskOpen(false);
+          setNearbyExpanded(expanded);
+        }}
       />
     </main>
   );

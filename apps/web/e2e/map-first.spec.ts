@@ -333,3 +333,89 @@ test.describe("Map-first experience handoff", () => {
     }
   });
 });
+
+test.describe("Travel guide navigation", () => {
+  test("offline map fallback leads to the expanded list, and arrows follow its layout", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await setup(page);
+    await page.goto(origin + "/app");
+    const cards = page.locator("[data-experience-card]");
+    await expect(cards).toHaveCount(5);
+    await cards.first().focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(cards.nth(1)).toBeFocused();
+    await page.keyboard.press("End");
+    await expect(cards.last()).toBeFocused();
+    await expect(cards.last()).toBeInViewport();
+    await page.getByRole("button", { name: `View ${results.length} sample experiences` }).click();
+    await expect(page.getByRole("button", { name: "Back to map", exact: true })).toBeFocused();
+    await expect(cards).toHaveCount(results.length);
+    await cards.first().focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(cards.nth(1)).toBeFocused();
+    await noOverflow(page);
+  });
+
+  test("Ask opens at the input and Escape returns focus without losing a draft", async ({
+    page,
+  }) => {
+    await setup(page);
+    await page.goto(origin + "/app");
+    const ask = page.getByRole("button", { name: "Ask (optional)", exact: true });
+    await ask.click();
+    const input = page.getByRole("textbox");
+    await expect(input).toBeFocused();
+    await input.fill("A quiet bench for reading");
+    await page.keyboard.press("Escape");
+    await expect(input).toBeHidden();
+    await expect(ask).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(input).toHaveValue("A quiet bench for reading");
+  });
+
+  test("compact city filters recover from no results and search has a visible exit", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.goto(origin + "/porto?lang=zh");
+    const group = page.getByRole("group", { name: "体验分类" });
+    await group.getByRole("button", { name: "法多" }).click();
+    await expect(page.getByText("这座城市暂时没有这类示例体验。")).toBeVisible();
+    await page.getByRole("button", { name: "显示全部体验" }).click();
+    await expect(group.getByRole("button", { name: "全部" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    const search = page.getByRole("button", { name: "搜索城市与体验" });
+    await expect(search).toBeInViewport();
+    await search.click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("textbox")).toBeFocused();
+    await dialog.getByRole("button", { name: "取消" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(search).toBeFocused();
+    await noOverflow(page);
+  });
+
+  test("short-screen marketing menu scrolls, closes on escape, and resets on resize", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 568, height: 320 });
+    await page.goto(origin + "/");
+    const toggle = page.getByRole("button", { name: "Open menu" });
+    await toggle.click();
+    const panel = page.locator("#mobile-nav-panel");
+    const finalLink = panel.getByRole("link").last();
+    await finalLink.focus();
+    await expect(finalLink).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Escape");
+    await expect(toggle).toBeFocused();
+    await toggle.click();
+    await page.setViewportSize({ width: 1360, height: 768 });
+    await expect(panel).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  });
+});

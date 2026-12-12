@@ -1,50 +1,26 @@
-# apps/bot · Telegram bot
+# Roamorrow for Telegram
 
-> Telegraf + DeepSeek Flash. The lowest-cost validation lane.
+The bot offers a private, chat-based preview of 20 Chiang Mai experiences. The
+demo catalog in `src/demo-experiences.ts` has no live availability or routing
+data. Suggested times are local visit windows. Walking times are estimates.
 
-## Why a Telegram bot
+## Try the flow
 
-If the web app + iOS app are the "real product", the bot is the **cheap shadow** that runs in parallel to test specific hypotheses:
+1. Send `/start` in a private chat. A group command links to the bot privately.
+2. Choose **Start in the Old City** to use a public pin, share a location or
+   attach a map pin. Place-name lookup is unavailable.
+3. Pick a prompt, type a request or send a 5–30 second voice note.
+4. Open a suggestion for steps, local times, practical caveats and sources.
+   **Show on map** sends the destination pin. **Skip** offers remaining ideas.
+5. Send another request or use `/nearby` to reuse the starting point. Use
+   `/reset` to clear the session, `/privacy` for data handling and `/optout`
+   to disable product analytics for the current process.
 
-- "Will solo travelers really voice-input what they want to do?"
-- "Are AI recommendations from raw text intent + location good enough?"
-- "Does the experience-as-unit framing translate to a chat UI?"
+## Development
 
-Most digital nomads in Southeast Asia are already on Telegram. Distribution = a link in three Telegram groups. No App Store. No install.
+The entry point needs `TELEGRAM_BOT_TOKEN`, `OPENAI_API_KEY` for transcription
+and `DEEPSEEK_API_KEY` for ranking via `@solo-compass/ai`. Keep credentials
+outside the repository.
 
-## Status
-
-🚧 Not started. Tracked as parallel lane to `apps/web`.
-
-## Interaction model (target)
-
-```
-User: /start
-Bot:  Hey. Where are you right now? (drop a pin or type a place)
-
-User: [drops pin in Chiang Mai old town]
-Bot:  Got it — Chiang Mai old city. What do you feel like doing?
-       Send a voice note (5-30s) or type.
-
-User: 🎙️ "I want somewhere quiet to read for 2 hours"
-Bot:  Three options near you, ranked by fit:
-
-      1. BluPort Reading Room — 8 min walk
-         Local students study here, upstairs is quiet.
-
-      2. Suriwong Books Café — 12 min walk
-         An old bookstore with a café corner. Almost no tourists.
-
-      3. Akha Ama (2nd floor) — 6 min walk
-         Their second floor is the quiet one. First is loud.
-
-      Pick one to see details, or send another voice note.
-```
-
-## Stack (target)
-
-- Telegraf (Telegram bot framework)
-- `@solo-compass/ai` for recommendations
-- `@solo-compass/data` for experience lookup
-- Whisper API for voice-to-text
-- DeepSeek Flash (`deepseek-flash`, `DEEPSEEK_API_KEY`) for intent parsing, ranking, and explanation
+Run `pnpm --filter @solo-compass/bot test` for offline checks. The conversation
+suite uses Telegraf middleware with a local transport and fake providers.

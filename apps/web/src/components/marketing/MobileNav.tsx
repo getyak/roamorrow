@@ -3,7 +3,7 @@
 /**
  * MobileNav — the responsive menu for marketing nav (W03).
  *
- * Below the md breakpoint the desktop link row disappeared entirely —
+ * Below the xl breakpoint the desktop link row disappeared entirely —
  * features, pricing, manifesto, the language switch and the CTA were all
  * unreachable at 320–390px. This is a real, keyboard-accessible menu:
  * `aria-expanded` on the trigger, Esc closes and returns focus to the
@@ -75,12 +75,31 @@ export function MobileNav({
         first.focus();
       }
     }
+    function onOutsidePointer(event: PointerEvent) {
+      if (
+        event.target instanceof Node &&
+        !triggerRef.current?.contains(event.target) &&
+        !panelRef.current?.contains(event.target)
+      ) {
+        close(false);
+      }
+    }
+    const desktop = window.matchMedia("(min-width: 1280px)");
+    function onResize() {
+      if (desktop.matches) close(false);
+    }
     document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onOutsidePointer);
+    desktop.addEventListener("change", onResize);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onOutsidePointer);
+      desktop.removeEventListener("change", onResize);
+    };
   }, [open]);
 
   return (
-    <div className="lg:hidden">
+    <div className="xl:hidden">
       <button
         ref={triggerRef}
         type="button"
@@ -97,7 +116,7 @@ export function MobileNav({
         <div
           id="mobile-nav-panel"
           ref={panelRef}
-          className="absolute inset-x-0 top-[72px] z-50 border-b border-border-subtle bg-bg-warm px-5 pb-6 pt-2 shadow-lg"
+          className="absolute inset-x-0 top-[72px] z-50 max-h-[calc(100dvh-72px)] overflow-y-auto overscroll-contain border-b border-border-subtle bg-bg-warm px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-2 shadow-lg"
         >
           <ul className="flex flex-col">
             {items.map((it) => {

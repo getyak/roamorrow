@@ -8,6 +8,7 @@
  */
 
 import Link from "next/link";
+import { RoamorrowMark } from "@/components/brand/RoamorrowMark";
 import { notFound } from "next/navigation";
 import { ShareButton } from "@/components/ShareButton";
 import type { Metadata } from "next";
@@ -16,7 +17,7 @@ import { findTripBySlug, type Trip } from "@/lib/trips-data";
 
 const FONT_DISPLAY = '-apple-system, "SF Pro Display", "Inter", system-ui, sans-serif';
 const FONT_MONO = '"JetBrains Mono", "SF Mono", ui-monospace, monospace';
-const FONT_SERIF = '"Fraunces", Georgia, "Cormorant Garamond", serif';
+const FONT_SERIF = "var(--font-serif)";
 const FONT_CN = '"PingFang SC", "Hiragino Sans GB", system-ui, sans-serif';
 
 type Lang = "zh" | "en";
@@ -130,22 +131,23 @@ function TripRecap({ trip, lang }: { trip: Trip; lang: Lang }) {
     <main
       id="main"
       className="trip-recap"
+      lang={lang === "zh" ? "zh-CN" : "en"}
       style={{
         minHeight: "100vh",
-        background: "#F1ECDF",
+        background: "var(--surface-sunken)",
         fontFamily: fontStack,
-        color: "#1A1612",
+        color: "var(--fg-primary)",
       }}
     >
       <article
         style={{
           maxWidth: 760,
           margin: "0 auto",
-          background: "#F8F4ED",
+          background: "var(--bg-warm)",
           borderRadius: 12,
           overflow: "hidden",
           boxShadow: "0 1px 3px rgba(0,0,0,0.05)",
-          border: "0.5px solid #E5DDCD",
+          border: "1px solid var(--border-default)",
         }}
       >
         {/* Top bar */}
@@ -153,34 +155,22 @@ function TripRecap({ trip, lang }: { trip: Trip; lang: Lang }) {
           className="trip-topbar"
           style={{
             padding: "12px 22px",
-            borderBottom: "0.5px solid #E5DDCD",
+            borderBottom: "1px solid var(--border-default)",
             display: "flex",
             alignItems: "center",
             gap: 10,
-            background: "#FBF7F0",
+            background: "var(--bg-warm)",
           }}
         >
-          <div
-            style={{
-              width: 18,
-              height: 18,
-              borderRadius: 9,
-              background: "linear-gradient(135deg, #FFE7C4, #C98628)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <svg width="9" height="9" viewBox="0 0 14 14" fill="none">
-              <circle cx="7" cy="7" r="5.5" stroke="#FFF" strokeWidth="1" />
-            </svg>
-          </div>
+          <Link href={lang === "zh" ? "/zh" : "/"} className="inline-flex min-h-11 min-w-11 items-center justify-center" aria-label={lang === "zh" ? "Roamorrow 首页" : "Roamorrow home"}>
+            <RoamorrowMark strokeColor="var(--accent)" />
+          </Link>
           <span
             className="trip-crumb"
             style={{
               fontFamily: FONT_MONO,
-              fontSize: 11,
-              color: "#74695C",
+              fontSize: 12,
+              color: "var(--fg-muted)",
               letterSpacing: 0.5,
             }}
           >
@@ -208,8 +198,8 @@ function TripRecap({ trip, lang }: { trip: Trip; lang: Lang }) {
           <div
             style={{
               fontFamily: FONT_MONO,
-              fontSize: 10,
-              color: "#74695C",
+              fontSize: 12,
+              color: "var(--fg-muted)",
               letterSpacing: 2,
               textTransform: "uppercase",
               marginBottom: 18,
@@ -223,9 +213,9 @@ function TripRecap({ trip, lang }: { trip: Trip; lang: Lang }) {
               fontSize: lang === "zh" ? "clamp(28px, 8vw, 44px)" : "clamp(32px, 9vw, 56px)",
               fontWeight: lang === "zh" ? 600 : 400,
               fontStyle: lang === "zh" ? "normal" : "italic",
-              lineHeight: 1.05,
+              lineHeight: 1.18,
               letterSpacing: lang === "zh" ? "-0.5px" : "-1.5px",
-              color: "#1A1612",
+              color: "var(--fg-primary)",
               margin: "0 0 14px",
               overflowWrap: "anywhere",
             }}
@@ -237,7 +227,7 @@ function TripRecap({ trip, lang }: { trip: Trip; lang: Lang }) {
               fontFamily: fontStack,
               fontSize: 16,
               lineHeight: 1.55,
-              color: "#5C4F3E",
+              color: "var(--fg-muted)",
               maxWidth: 520,
               marginBottom: 26,
             }}
@@ -252,8 +242,8 @@ function TripRecap({ trip, lang }: { trip: Trip; lang: Lang }) {
               display: "flex",
               gap: 0,
               padding: "14px 0",
-              borderTop: "0.5px solid #E5DDCD",
-              borderBottom: "0.5px solid #E5DDCD",
+              borderTop: "1px solid var(--border-default)",
+              borderBottom: "1px solid var(--border-default)",
             }}
           >
             {(
@@ -283,14 +273,14 @@ function TripRecap({ trip, lang }: { trip: Trip; lang: Lang }) {
                 key={s.label}
                 className="trip-stat"
                 style={{
-                  borderLeft: i > 0 ? "0.5px solid #E5DDCD" : "none",
+                  borderLeft: i > 0 ? "1px solid var(--border-default)" : "none",
                 }}
               >
                 <div
                   style={{
                     fontFamily: FONT_MONO,
                     fontSize: 12,
-                    color: "#74695C",
+                    color: "var(--fg-muted)",
                     letterSpacing: 1,
                     textTransform: "uppercase",
                     marginBottom: 6,
@@ -304,7 +294,7 @@ function TripRecap({ trip, lang }: { trip: Trip; lang: Lang }) {
                     fontSize: s.mono ? 18 : 16,
                     fontWeight: s.mono ? 500 : 600,
                     fontStyle: !s.mono && lang !== "zh" ? "italic" : "normal",
-                    color: s.accent ? "var(--accent-amber)" : "#1A1612",
+                    color: s.accent ? "var(--accent)" : "var(--fg-primary)",
                     letterSpacing: s.mono ? 0 : "-0.2px",
                   }}
                 >
@@ -324,7 +314,7 @@ function TripRecap({ trip, lang }: { trip: Trip; lang: Lang }) {
               fontStyle: lang === "zh" ? "normal" : "italic",
               fontWeight: lang === "zh" ? 500 : 400,
               lineHeight: 1.4,
-              color: "#1A1612",
+              color: "var(--fg-primary)",
               paddingLeft: 18,
               borderLeft: "2px solid var(--accent-amber)",
               letterSpacing: "-0.2px",
@@ -345,7 +335,7 @@ function TripRecap({ trip, lang }: { trip: Trip; lang: Lang }) {
                 className="trip-day-grid"
                 style={{
                   padding: "20px 0",
-                  borderTop: "0.5px solid #E5DDCD",
+                  borderTop: "1px solid var(--border-default)",
                   alignItems: "flex-start",
                   gap: 18,
                 }}
@@ -354,8 +344,8 @@ function TripRecap({ trip, lang }: { trip: Trip; lang: Lang }) {
                   <div
                     style={{
                       fontFamily: FONT_MONO,
-                      fontSize: 10,
-                      color: "#74695C",
+                      fontSize: 12,
+                      color: "var(--fg-muted)",
                       letterSpacing: 1,
                       marginBottom: 4,
                     }}
@@ -379,7 +369,7 @@ function TripRecap({ trip, lang }: { trip: Trip; lang: Lang }) {
                       fontSize: lang === "zh" ? 17 : 20,
                       fontWeight: lang === "zh" ? 600 : 500,
                       fontStyle: lang === "zh" ? "normal" : "italic",
-                      color: "#1A1612",
+                      color: "var(--fg-primary)",
                       marginBottom: 8,
                       letterSpacing: "-0.2px",
                       lineHeight: 1.3,
@@ -391,7 +381,7 @@ function TripRecap({ trip, lang }: { trip: Trip; lang: Lang }) {
                     style={{
                       fontFamily: fontStack,
                       fontSize: 13,
-                      color: "#5C4F3E",
+                      color: "var(--fg-muted)",
                       lineHeight: 1.5,
                     }}
                   >
@@ -403,7 +393,7 @@ function TripRecap({ trip, lang }: { trip: Trip; lang: Lang }) {
                     style={{
                       fontFamily: FONT_MONO,
                       fontSize: 12,
-                      color: "#74695C",
+                      color: "var(--fg-muted)",
                       letterSpacing: 1,
                       marginBottom: 2,
                     }}
@@ -414,7 +404,7 @@ function TripRecap({ trip, lang }: { trip: Trip; lang: Lang }) {
                     style={{
                       fontFamily: FONT_MONO,
                       fontSize: 16,
-                      color: "#1A1612",
+                      color: "var(--fg-primary)",
                       fontWeight: 500,
                     }}
                   >
@@ -431,7 +421,7 @@ function TripRecap({ trip, lang }: { trip: Trip; lang: Lang }) {
           className="trip-cta"
           style={{
             padding: "28px 32px",
-            background: "linear-gradient(135deg, #2A2218 0%, #1A1612 100%)",
+            background: "var(--dark-card)",
             borderRadius: 12,
             color: "var(--dark-fg)",
           }}
@@ -453,7 +443,7 @@ function TripRecap({ trip, lang }: { trip: Trip; lang: Lang }) {
             <div
               style={{
                 fontFamily: fontStack,
-                fontSize: 12.5,
+                fontSize: 14,
                 color: "var(--dark-fg-muted)",
               }}
             >
@@ -486,11 +476,11 @@ function TripRecap({ trip, lang }: { trip: Trip; lang: Lang }) {
         <div
           style={{
             padding: "16px 22px",
-            borderTop: "0.5px solid #E5DDCD",
-            background: "#FBF7F0",
+            borderTop: "1px solid var(--border-default)",
+            background: "var(--bg-warm)",
             fontFamily: FONT_MONO,
-            fontSize: 10,
-            color: "#74695C",
+            fontSize: 12,
+            color: "var(--fg-muted)",
             letterSpacing: 0.5,
             textAlign: "center",
           }}
