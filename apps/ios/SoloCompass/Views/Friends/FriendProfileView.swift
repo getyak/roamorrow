@@ -24,6 +24,7 @@ public struct FriendProfileView: View {
     public var onMessage: () -> Void
     /// Friend → "Invite to meetup".
     public var onInvite: () -> Void
+    let isCodePreview: Bool
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -32,38 +33,31 @@ public struct FriendProfileView: View {
         relation: FriendRelationState,
         onAddFriend: @escaping () -> Void = {},
         onMessage: @escaping () -> Void = {},
-        onInvite: @escaping () -> Void = {}
+        onInvite: @escaping () -> Void = {},
+        isCodePreview: Bool = false
     ) {
         self.profile = profile
         self.relation = relation
         self.onAddFriend = onAddFriend
         self.onMessage = onMessage
         self.onInvite = onInvite
+        self.isCodePreview = isCodePreview
     }
 
     public var body: some View {
-        ZStack(alignment: .bottom) {
-            CT.pageAdaptive.ignoresSafeArea()
-
-            ScrollView {
-                VStack(spacing: 20) {
-                    header
-                    if !profile.bio.isEmpty {
-                        bioCard
-                    }
-                    if !profile.languages.isEmpty {
-                        languagesCard
-                    }
-                    trustStatRow
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                // Leave room so the fixed dock never covers content.
-                .padding(.bottom, dockHeight + sheetPeekClearance + 24)
+        ScrollView {
+            VStack(spacing: 16) {
+                header
+                if !profile.bio.isEmpty { bioCard }
+                if !profile.languages.isEmpty { languagesCard }
+                trustStatRow
             }
-
-            actionDock
+            .padding(16)
+            .frame(maxWidth: 640)
+            .frame(maxWidth: .infinity)
         }
+        .background(CompanionHomeStyle.paper.ignoresSafeArea())
+        .safeAreaInset(edge: .bottom, spacing: 0) { actionDock }
     }
 
     // MARK: - Header (large emoji on gradient + handle)
@@ -74,10 +68,10 @@ public struct FriendProfileView: View {
                 .font(.system(size: 72))
                 .frame(width: 120, height: 120)
                 .background(
-                    Circle().fill(CT.surfaceWhite.opacity(0.5))
+                    Circle().fill(CompanionHomeStyle.composerSurface.opacity(0.5))
                 )
                 .overlay(
-                    Circle().stroke(CT.surfaceWhite.opacity(0.7), lineWidth: 2)
+                    Circle().stroke(CompanionHomeStyle.composerSurface.opacity(0.7), lineWidth: 2)
                 )
                 .accessibilityHidden(true)
 
@@ -85,13 +79,13 @@ public struct FriendProfileView: View {
                  ? NSLocalizedString("friend.profile.handle.placeholder", comment: "Fallback when a friend has no handle")
                  : profile.displayHandle)
                 .font(.title2.weight(.bold))
-                .foregroundStyle(CT.fgPrimary)
+                .foregroundStyle(CompanionHomeStyle.ink)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 28)
         .background(
             LinearGradient(
-                colors: [CT.sunGoldSoft, CT.accentSoft],
+                colors: [CompanionHomeStyle.incoming, CompanionHomeStyle.outgoing],
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -102,14 +96,14 @@ public struct FriendProfileView: View {
     // MARK: - Bio
 
     private var bioCard: some View {
-        fixedCard {
+        profileCard {
             VStack(alignment: .leading, spacing: 6) {
                 Text(NSLocalizedString("friend.profile.bio.header", comment: "Bio card header"))
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(CT.fgMuted)
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
                 Text(profile.bio)
                     .font(.body)
-                    .foregroundStyle(CT.fgPrimary)
+                    .foregroundStyle(CompanionHomeStyle.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -119,11 +113,11 @@ public struct FriendProfileView: View {
     // MARK: - Languages with flags
 
     private var languagesCard: some View {
-        fixedCard {
+        profileCard {
             VStack(alignment: .leading, spacing: 8) {
                 Text(NSLocalizedString("friend.profile.languages.header", comment: "Languages card header"))
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(CT.fgMuted)
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
                 FlowRow(spacing: 8) {
                     ForEach(profile.languages, id: \.self) { code in
                         languageChip(code)
@@ -139,30 +133,33 @@ public struct FriendProfileView: View {
             Text(LanguageDisplay.flag(for: code))
             Text(LanguageDisplay.name(for: code))
                 .font(.subheadline)
-                .foregroundStyle(CT.fgPrimary)
+                .foregroundStyle(CompanionHomeStyle.ink)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
         .background(
-            Capsule().fill(CT.surfaceSunken)
+            Capsule().fill(CompanionHomeStyle.outgoing)
         )
     }
 
     // MARK: - Trust-signal stat row
 
     private var trustStatRow: some View {
-        fixedCard {
-            HStack(spacing: 0) {
+        profileCard {
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(spacing: 16))
+                : AnyLayout(HStackLayout(spacing: 0))
+            layout {
                 statItem(
                     value: profile.placesWalked,
                     label: NSLocalizedString("friend.profile.stat.placesWalked", comment: "Places walked stat label")
                 )
-                statDivider
+                if !dynamicTypeSize.isAccessibilitySize { statDivider }
                 statItem(
                     value: profile.routesJoined,
                     label: NSLocalizedString("friend.profile.stat.routesJoined", comment: "Routes joined stat label")
                 )
-                statDivider
+                if !dynamicTypeSize.isAccessibilitySize { statDivider }
                 statItem(
                     value: profile.friendCount,
                     label: NSLocalizedString("friend.profile.stat.friends", comment: "Friend count stat label")
@@ -175,46 +172,37 @@ public struct FriendProfileView: View {
         VStack(spacing: 4) {
             Text("\(value)")
                 .font(.title3.weight(.bold))
-                // Fixed near-black: this row lives inside `fixedCard` (CT.surfaceWhite,
-                // white in both themes), so text must stay fixed-dark — adaptive tokens
-                // here would render near-white on white in dark mode. See sibling
-                // languageChip/bioCard, which correctly keep fixed foregrounds.
-                .foregroundStyle(CT.fgPrimary)
+                .foregroundStyle(CompanionHomeStyle.ink)
             Text(label)
                 .font(.caption2)
-                .foregroundStyle(CT.fgMuted)
+                .foregroundStyle(CompanionHomeStyle.secondaryInk)
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
     }
 
     private var statDivider: some View {
         Rectangle()
-            .fill(CT.borderSubtle)
+            .fill(CompanionHomeStyle.line)
             .frame(width: 1, height: 32)
     }
 
     // MARK: - Bottom fixed action dock
 
-    /// Approximate dock content height (button + padding), used to size the
-    /// scroll-content bottom inset.
-    private var dockHeight: CGFloat { 56 }
-
-    /// Mirrors `CompassMapView.sheetPeekClearance` so the dock clears the map's
-    /// bottom sheet peek when this profile is presented over the map.
-    private var sheetPeekClearance: CGFloat {
-        let traits = UITraitCollection(
-            preferredContentSizeCategory: dynamicTypeSize.uiContentSizeCategory
-        )
-        return BottomSheetDetent.peekHeight(for: traits)
-    }
-
     @ViewBuilder
     private var actionDock: some View {
         VStack(spacing: 10) {
             switch relation {
+            case .accepted where isCodePreview:
+                Label(NSLocalizedString("friends.connected.label", comment: "Already connected"), systemImage: "person.2.fill")
+                    .foregroundStyle(CompanionHomeStyle.accent)
+                    .frame(minHeight: 44)
             case .accepted:
-                HStack(spacing: 12) {
+                let layout = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(spacing: 12))
+                    : AnyLayout(HStackLayout(spacing: 12))
+                layout {
                     dockButton(
                         title: NSLocalizedString("friend.profile.action.message", comment: "Message a friend"),
                         systemImage: "bubble.left.and.bubble.right.fill",
@@ -242,12 +230,12 @@ public struct FriendProfileView: View {
         }
         .padding(.horizontal, 16)
         .padding(.top, 12)
-        .padding(.bottom, sheetPeekClearance + 12)
+        .padding(.bottom, 12)
         .frame(maxWidth: .infinity)
         .background(
-            CT.surfaceWhite
+            CompanionHomeStyle.composerSurface
                 .overlay(alignment: .top) {
-                    Rectangle().fill(CT.borderSubtle).frame(height: 1)
+                    Rectangle().fill(CompanionHomeStyle.line).frame(height: 1)
                 }
                 .ignoresSafeArea(edges: .bottom)
         )
@@ -265,18 +253,18 @@ public struct FriendProfileView: View {
                 Image(systemName: systemImage)
                 Text(title)
                     .font(.body.weight(.semibold))
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
-            .foregroundStyle(prominent ? CT.surfaceWhite : CT.accent)
+            .foregroundStyle(prominent ? CompanionHomeStyle.paper : CompanionHomeStyle.accent)
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(prominent ? CT.accent : CT.accentSoft)
+                    .fill(prominent ? CompanionHomeStyle.accent : CompanionHomeStyle.outgoing)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(prominent ? Color.clear : CT.accentBorder, lineWidth: 1)
+                    .stroke(prominent ? Color.clear : CompanionHomeStyle.line, lineWidth: 1)
             )
         }
         .buttonStyle(.plain)
@@ -284,19 +272,19 @@ public struct FriendProfileView: View {
         .opacity(enabled ? 1 : 0.55)
     }
 
-    // MARK: - Shared fixed light card container
+    // MARK: - Shared profile card container
 
     @ViewBuilder
-    private func fixedCard<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+    private func profileCard<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         content()
             .padding(16)
             .background(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(CT.surfaceWhite)
+                    .fill(CompanionHomeStyle.composerSurface)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(CT.borderSubtle, lineWidth: 1)
+                    .stroke(CompanionHomeStyle.line, lineWidth: 1)
             )
     }
 }

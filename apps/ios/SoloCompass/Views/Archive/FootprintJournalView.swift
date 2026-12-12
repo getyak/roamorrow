@@ -768,8 +768,11 @@ struct FootprintJournalView: View {
     }
 
     private var walkControl: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return VStack(alignment: .leading, spacing: 10) {
+            layout {
                 Image(systemName: recorder.walkSession.map { FootprintActivity($0.stage).symbol } ?? "figure.walk")
                     .font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(FootprintPaperMap.gold)
@@ -791,14 +794,17 @@ struct FootprintJournalView: View {
                     }
                     .accessibilityIdentifier("footprints.walk.status")
                     Spacer(minLength: 4)
-                    Button(t("activity.endJourney")) {
+                    Button {
                         recorder.endWalk()
                         walkStartFailed = false
+                    } label: {
+                        Text(t("activity.endJourney"))
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 44)
+                            .background(.white.opacity(0.1), in: .rect(cornerRadius: 9))
+                            .contentShape(Rectangle())
                     }
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 9)
-                    .frame(minHeight: 44)
-                    .background(.white.opacity(0.1), in: .rect(cornerRadius: 9))
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("footprints.walk.end")
                 } else {
@@ -866,32 +872,19 @@ struct FootprintJournalView: View {
 
     private var dayHeader: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                if fixedDay {
-                    dateHeading
-                } else {
-                    Button {
-                        showingCalendar = true
-                    } label: {
-                        HStack(alignment: .firstTextBaseline, spacing: 7) {
-                            dateHeading
-                            Image(systemName: "chevron.down")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                        }
-                        .multilineTextAlignment(.leading)
+            if fixedDay {
+                dateHeading
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        datePickerButton.fixedSize()
+                        Spacer(minLength: 0)
+                        dayNavigation.fixedSize()
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(t("day"))
-                    .accessibilityValue(date.formatted(date: .complete, time: .omitted))
-                    .accessibilityIdentifier("footprints.date")
-                    Spacer(minLength: 0)
-                    HStack(spacing: 0) {
-                        dayArrow(-1, icon: "chevron.left", label: "previous")
-                        Divider().frame(height: 16)
-                        dayArrow(1, icon: "chevron.right", label: "next").disabled(isToday)
+                    VStack(alignment: .leading, spacing: 10) {
+                        datePickerButton
+                        dayNavigation
                     }
-                    .background(CompanionHomeStyle.desktopComposerSurface, in: Capsule())
                 }
             }
             if recorder.storageFailed {
@@ -905,6 +898,40 @@ struct FootprintJournalView: View {
                 }
             }
             if !recorder.storageFailed && !day.entries.isEmpty { daySummary }
+        }
+    }
+
+    private var datePickerButton: some View {
+        Button { showingCalendar = true } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                dateHeading
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+            }
+            .multilineTextAlignment(.leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(t("day"))
+        .accessibilityValue(date.formatted(date: .complete, time: .omitted))
+        .accessibilityIdentifier("footprints.date")
+    }
+
+    private var dayNavigation: some View {
+        HStack(spacing: 8) {
+            if !isToday {
+                Button(t("today")) { date = Date() }
+                    .font(.subheadline.weight(.medium))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityIdentifier("footprints.returnToToday")
+            }
+            HStack(spacing: 0) {
+                dayArrow(-1, icon: "chevron.backward", label: "previous")
+                Divider().frame(height: 16)
+                dayArrow(1, icon: "chevron.forward", label: "next").disabled(isToday)
+            }
+            .background(CompanionHomeStyle.desktopComposerSurface, in: Capsule())
         }
     }
 
@@ -924,35 +951,45 @@ struct FootprintJournalView: View {
             Label(recorder.recordingStatus, systemImage: recorder.isEnabled ? "location.fill" : "pause.circle")
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(recorder.authorization == .authorizedAlways && recorder.isEnabled ? FootprintStyle.accent : Color.secondary)
+                .frame(minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityHint(t("recordSettings"))
         if recorder.isEnabled && recorder.favoritesEnabled && recorder.photosAuthorization == .notDetermined &&
             (recorder.authorization == .authorizedAlways || recorder.authorization == .authorizedWhenInUse) {
-            Button(t("allowPhotos")) { Task { await recorder.requestPhotos() } }
-                .font(.footnote.weight(.medium))
+            Button {
+                Task { await recorder.requestPhotos() }
+            } label: {
+                Text(t("allowPhotos"))
+                    .font(.footnote.weight(.medium))
+                    .frame(minHeight: 44).contentShape(Rectangle())
+            }
         }
     }
 
     private var daySummary: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 13) { dayMetrics }.fixedSize()
+            VStack(alignment: .leading, spacing: 7) { dayMetrics }
+        }
+        .font(.footnote.monospacedDigit())
+        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var dayMetrics: some View {
         let visits = day.rows.count { $0.kind == .visit }
         let photos = day.rows.count { $0.kind == .photo }
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5)) : AnyLayout(HStackLayout(spacing: 13))
-        return layout {
-            if !day.routes.isEmpty { metric(day.routes.count, key: "segmentCount", icon: "point.topleft.down.to.point.bottomright.curvepath") }
-            if day.routes.isEmpty && !day.isolatedPoints.isEmpty {
-                metric(day.isolatedPoints.count, key: "pointCount", icon: "circle.dotted")
-            }
-            if visits > 0 { metric(visits, key: "visitCount", icon: "mappin") }
-            if photos > 0 { metric(photos, key: "photoCount", icon: "heart") }
+        if !day.routes.isEmpty { metric(day.routes.count, key: "segmentCount", icon: "point.topleft.down.to.point.bottomright.curvepath") }
+        if day.routes.isEmpty && !day.isolatedPoints.isEmpty {
+            metric(day.isolatedPoints.count, key: "pointCount", icon: "circle.dotted")
         }
-        .font(.footnote)
-        .foregroundStyle(.secondary)
+        if visits > 0 { metric(visits, key: "visitCount", icon: "mappin") }
+        if photos > 0 { metric(photos, key: "photoCount", icon: "heart") }
     }
 
     private func metric(_ count: Int, key: String, icon: String) -> some View {
         Label(String.localizedStringWithFormat(t(key), count), systemImage: icon)
-            .foregroundStyle(.secondary)
     }
 
     private func dayArrow(_ delta: Int, icon: String, label: String) -> some View {
@@ -1027,7 +1064,10 @@ struct FootprintJournalView: View {
             Button {
                 if entry.kind == .photo { selectedPhoto = entry } else { focus() }
             } label: {
-                HStack(alignment: .top, spacing: 10) {
+                let layout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                    : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
+                layout {
                     Image(systemName: entry.kind == .photo ? "heart.fill" : "mappin")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(FootprintStyle.entryTint(entry))
@@ -1066,6 +1106,7 @@ struct FootprintJournalView: View {
             }
             .buttonStyle(.plain)
             .disabled(entry.kind != .photo && entry.coordinate == nil)
+            .accessibilityAddTraits(selectedID == entry.id ? .isSelected : [])
             .accessibilityHint(t(entry.kind == .photo ? "openPhoto" : "locate"))
             .accessibilityIdentifier("footprints.entry.\(entry.id.uuidString)")
 
@@ -1089,6 +1130,13 @@ struct FootprintJournalView: View {
         .padding(.trailing, 4)
         .background(selectedID == entry.id ? FootprintStyle.entryTint(entry).opacity(0.08) : .clear)
         .clipShape(.rect(cornerRadius: 17))
+        .overlay {
+            if selectedID == entry.id {
+                RoundedRectangle(cornerRadius: 17)
+                    .strokeBorder(FootprintStyle.entryTint(entry), lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            }
+        }
     }
 
     private func photoPreview(_ entry: FootprintEntry) -> some View {
@@ -1431,7 +1479,7 @@ struct FootprintPhotoImage: View {
 }
 
 @MainActor
-private extension FootprintRecorder {
+extension FootprintRecorder {
     var recordingStatus: String {
         guard isEnabled else { return FootprintText.text("paused") }
         return switch authorization {

@@ -188,6 +188,11 @@ struct CalendarCoordinationSheet: View {
         }.disabled(busy)
     }
 
+    private var invalidRange: Bool {
+        let duration = end.timeIntervalSince(start)
+        return duration < 1_800 || duration > 14 * 86_400 || start > Date().addingTimeInterval(14 * 86_400)
+    }
+
     private var createSection: some View {
         Group {
             Section(calendarCoordinationText("peerAddress")) {
@@ -195,11 +200,19 @@ struct CalendarCoordinationSheet: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .accessibilityIdentifier("calendarCoordination.peerAddress")
+                if !trimmedAddress.isEmpty && !CalendarCoordinationLink.isAddress(trimmedAddress) {
+                    Label(calendarCoordinationText("invalidAddress"), systemImage: "exclamationmark.circle")
+                        .font(.footnote).foregroundStyle(CompanionHomeStyle.issue)
+                }
             }
             Section {
                 DatePicker(calendarCoordinationText("start"), selection: $start)
                 DatePicker(calendarCoordinationText("end"), selection: $end)
-                Text(zone.identifier).font(.footnote).foregroundStyle(.secondary)
+                Label(zone.identifier, systemImage: "globe").font(.footnote).foregroundStyle(.secondary)
+                if invalidRange {
+                    Label(calendarCoordinationText("invalidRange"), systemImage: "exclamationmark.circle")
+                        .font(.footnote).foregroundStyle(CompanionHomeStyle.issue)
+                }
             } header: {
                 Text(calendarCoordinationText("range"))
             } footer: {
@@ -209,8 +222,7 @@ struct CalendarCoordinationSheet: View {
                 Button(calendarCoordinationText("create")) {
                     createRequest(address: trimmedAddress, range: .init(start: start, end: end, zone: zone))
                 }
-                    .disabled(!CalendarCoordinationLink.isAddress(trimmedAddress) || end.timeIntervalSince(start) < 1_800
-                              || end.timeIntervalSince(start) > 14 * 86_400 || start > Date().addingTimeInterval(14 * 86_400))
+                    .disabled(!CalendarCoordinationLink.isAddress(trimmedAddress) || invalidRange)
                     .accessibilityIdentifier("calendarCoordination.create")
                 Button(calendarCoordinationText("overview")) { editingRequest = false }
             }

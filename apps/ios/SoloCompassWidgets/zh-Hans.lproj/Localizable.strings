@@ -21,3 +21,14 @@
 "walk.activity.elapsed" = "旅程用时";
 "walk.activity.stop_elapsed" = "已停留";
 "walk.activity.leg_elapsed" = "本段用时";
+
+"activity.recording" = "正在录制语音";
+"activity.hint.title" = "Roamorrow 的旅行建议";
+"activity.capsule.title" = "有一个时空胶囊等你开启";
+"activity.omen.title" = "今日城市签";
+"activity.hint.short" = "建议";
+"activity.capsule.short" = "胶囊";
+"activity.omen.short" = "今日签";
+"activity.capsule.open" = "打开";
+"activity.omen.today" = "今日";
+"activity.countdown.until" = "距集合";

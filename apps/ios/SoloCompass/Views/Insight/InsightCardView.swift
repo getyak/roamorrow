@@ -12,40 +12,50 @@ public struct InsightCardView: View {
         self.onShare = onShare
     }
 
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text(monthLabel)
                     .font(.caption.weight(.semibold))
                     .tracking(1.4)
-                    .foregroundColor(CT.omenGold)
+                    .foregroundColor(CompanionHomeStyle.accent)
                 Spacer()
-                Button(action: onShare) {
-                    Image(systemName: "square.and.arrow.up")
-                        .foregroundColor(CT.fgMuted)
+                if isEnabled {
+                    Button(action: onShare) {
+                        Image(systemName: "square.and.arrow.up")
+                            .foregroundColor(CompanionHomeStyle.secondaryInk)
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel(NSLocalizedString("brag.share.a11y", comment: "Share"))
                 }
             }
 
-            HStack(spacing: 16) {
-                stat(value: "\(data.visitCount)", label: "visits")
-                stat(value: "\(data.uniqueExperienceCount)", label: "unique")
+            let layout = typeSize >= .xxLarge
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+            layout {
+                stat(value: data.visitCount.formatted(), label: NSLocalizedString("journeyRefinement.visits", comment: "Visits"))
+                stat(value: data.uniqueExperienceCount.formatted(), label: NSLocalizedString("journeyRefinement.experiences", comment: "Distinct experiences"))
                 if data.uniqueCityCount > 1 {
-                    stat(value: "\(data.uniqueCityCount)", label: "cities")
+                    stat(value: data.uniqueCityCount.formatted(), label: NSLocalizedString("journeyRefinement.cities", comment: "Cities"))
                 }
             }
 
             ForEach(data.insights, id: \.self) { line in
                 HStack(alignment: .top, spacing: 6) {
                     Text("·")
-                        .foregroundColor(CT.omenGold)
+                        .foregroundColor(CompanionHomeStyle.accent)
                     Text(line)
                         .font(.callout)
-                        .foregroundColor(CT.fgPrimary)
+                        .foregroundColor(CompanionHomeStyle.ink)
                 }
             }
         }
         .padding(20)
-        .background(CT.surfaceWhite)
+        .background(CompanionHomeStyle.composerSurface)
         .cornerRadius(20)
         .shadow(color: .black.opacity(0.06), radius: 10, y: 4)
         .padding(.horizontal, 20)
@@ -55,18 +65,17 @@ public struct InsightCardView: View {
     private func stat(value: String, label: String) -> some View {
         VStack(alignment: .leading) {
             Text(value)
-                .font(.system(size: 24, weight: .bold, design: .rounded))
-                .foregroundColor(CT.fgPrimary)
+                .font(.title2.weight(.semibold).monospacedDigit())
+                .foregroundColor(CompanionHomeStyle.ink)
             Text(label)
                 .font(.caption)
-                .foregroundColor(CT.fgMuted)
+                .foregroundColor(CompanionHomeStyle.secondaryInk)
         }
+        .accessibilityElement(children: .combine)
     }
 
     private var monthLabel: String {
-        let f = DateFormatter()
-        f.dateFormat = "MMMM yyyy"
-        return f.string(from: data.monthStart).uppercased()
+        data.monthStart.formatted(.dateTime.year().month(.wide))
     }
 }
 

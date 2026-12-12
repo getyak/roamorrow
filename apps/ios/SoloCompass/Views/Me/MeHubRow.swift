@@ -31,29 +31,35 @@ struct MeHubRow: View {
                 .font(.caption.weight(.semibold)).foregroundStyle(CompanionHomeStyle.secondaryInk)
                 .accessibilityHidden(true)
         }
-        .padding(.horizontal, 18).padding(.vertical, 17)
+        .padding(.horizontal, 18).padding(.vertical, 14)
         .frame(minHeight: 60).contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 }
 
 struct MeHubSection<Content: View>: View {
-    let title: String
+    let title: String?
     let content: Content
 
-    init(title: String, @ViewBuilder content: () -> Content) {
+    init(title: String?, @ViewBuilder content: () -> Content) {
         self.title = title
         self.content = content()
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.subheadline.weight(.medium))
-                .foregroundStyle(CompanionHomeStyle.secondaryInk)
-                .accessibilityAddTraits(.isHeader)
+            if let title {
+                Text(title).font(.subheadline.weight(.medium))
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    .accessibilityAddTraits(.isHeader)
+            }
             VStack(spacing: 0) { content }
-                .background(Color(uiColor: .secondarySystemGroupedBackground),
-                    in: RoundedRectangle(cornerRadius: 23, style: .continuous))
+                .background(CompanionHomeStyle.composerSurface)
+                .clipShape(.rect(cornerRadius: 22))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 22).strokeBorder(CompanionHomeStyle.line)
+                        .allowsHitTesting(false)
+                }
         }
     }
 }

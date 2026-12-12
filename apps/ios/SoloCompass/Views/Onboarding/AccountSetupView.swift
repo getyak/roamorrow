@@ -5,6 +5,8 @@ import AuthenticationServices
 @MainActor
 struct AccountSetupView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     let isSettings: Bool
     let reauthenticate: Bool
     let onComplete: () -> Void
@@ -38,7 +40,7 @@ struct AccountSetupView: View {
     private let client = TravelerHarnessClient()
 
     private enum Stage: Int { case email, connections, profile, welcome }
-    private enum Field { case email, code, password }
+    private enum Field { case email, code, password, name, city, interests }
 
     init(isSettings: Bool = false, reauthenticate: Bool = false, onComplete: @escaping () -> Void = {}) {
         self.isSettings = isSettings
@@ -52,6 +54,11 @@ struct AccountSetupView: View {
             else { setupContent }
         }
         .tint(CompanionHomeStyle.accent)
+        .onChange(of: notice) { _, message in
+            if let message, isError {
+                UIAccessibility.post(notification: .announcement, argument: message)
+            }
+        }
         .background(CompanionHomeStyle.paper.ignoresSafeArea())
         .interactiveDismissDisabled(!isSettings)
         .confirmationDialog(accountText("account.delete.title"), isPresented: $confirmAccountDeletion, titleVisibility: .visible) {
@@ -103,7 +110,7 @@ struct AccountSetupView: View {
 
     private var signInContent: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(accountText(account.codeSentTo == nil ? "account.signInTitle" : "account.codeTitle"))
                         .font(.system(.largeTitle, design: .serif))
@@ -113,7 +120,7 @@ struct AccountSetupView: View {
                         .font(.subheadline)
                         .foregroundStyle(CompanionHomeStyle.secondaryInk)
                         .fixedSize(horizontal: false, vertical: true)
-                }.padding(.top, 28)
+                }.padding(.top, 16)
 
                 if account.codeSentTo == nil && !reauthenticate { footprintSignInContext }
                 if showsSocialSignIn { socialSignIn }
@@ -165,6 +172,8 @@ struct AccountSetupView: View {
                         Text(accountText("account.footprints.sync")).font(.subheadline.weight(.semibold))
                         Text(accountText("account.footprints.upload")).font(.footnote)
                             .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                            .lineSpacing(2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .disabled(working || account.isWorking)
@@ -202,7 +211,10 @@ struct AccountSetupView: View {
 
             HStack(spacing: 12) {
                 Rectangle().fill(CompanionHomeStyle.secondaryInk.opacity(0.24)).frame(height: 1)
-                Text(accountText("account.social.orEmail")).font(.footnote).fixedSize()
+                Text(accountText("account.social.orEmail")).font(.footnote)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
                     .foregroundStyle(CompanionHomeStyle.secondaryInk)
                 Rectangle().fill(CompanionHomeStyle.secondaryInk.opacity(0.24)).frame(height: 1)
             }
@@ -241,8 +253,12 @@ struct AccountSetupView: View {
         if let recipient = account.codeSentTo {
             return String(format: accountText("account.codeRecipient"), recipient)
         }
-        if Secrets.usesFirstPartyAccountAuth { return accountText("account.firstParty.subtitle") }
-        return accountText(reauthenticate ? "account.social.reauthenticate" : "account.social.subtitle")
+        if reauthenticate { return accountText("account.social.reauthenticate") }
+        return accountText(Secrets.usesFirstPartyAccountAuth ? "account.firstParty.subtitle" : "account.social.subtitle")
+    }
+
+    private var pinsFooter: Bool {
+        OnboardingLayout.pinsActions(verticalSizeClass: verticalSizeClass, typeSize: dynamicTypeSize)
     }
 
     private var profileContent: some View {
@@ -260,18 +276,29 @@ struct AccountSetupView: View {
                 case .connections: connectionFields
                 case .profile: profileFields
                 }
-                noticeLine
+                if !pinsFooter { footer }
             }.padding(.horizontal, 24).padding(.vertical, 24).frame(maxWidth: 560, alignment: .leading)
                 .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .bottom) { footer }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if pinsFooter {
+                footer
+                    .padding(.horizontal, 24).padding(.vertical, 12)
+                    .frame(maxWidth: 560).frame(maxWidth: .infinity)
+                    .background(CompanionHomeStyle.paper)
+                    .overlay(alignment: .top) { Divider() }
+            }
+        }
     }
 
     @ViewBuilder private var noticeLine: some View {
         if let notice {
-            Text(notice).font(.footnote).lineSpacing(4)
-                .foregroundStyle(isError ? Color.red : CompanionHomeStyle.secondaryInk)
+            Label(notice, systemImage: isError ? "exclamationmark.circle" : "info.circle")
+                .font(.footnote).lineSpacing(3)
+                .foregroundStyle(isError ? CompanionHomeStyle.issue : CompanionHomeStyle.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("account.notice")
                 .accessibilityAddTraits(.updatesFrequently)
         }
@@ -284,7 +311,10 @@ struct AccountSetupView: View {
                 TextField(accountText("account.code"), text: $code)
                     .textContentType(.oneTimeCode).keyboardType(.numberPad)
                     .focused($focus, equals: .code)
-                    .accountInput().accessibilityIdentifier("account.code")
+                    .submitLabel(.go).onSubmit(performPrimary)
+                    .accountInput(focused: focus == .code)
+                    .accessibilityLabel(accountText("account.code"))
+                    .accessibilityIdentifier("account.code")
                     .disabled(working)
             } else {
                 inputLabel("account.email")
@@ -294,15 +324,19 @@ struct AccountSetupView: View {
                     .focused($focus, equals: .email)
                     .submitLabel(usesPassword ? .next : .go)
                     .onSubmit { if usesPassword { focus = .password } else { performPrimary() } }
-                    .accountInput().accessibilityIdentifier("account.email")
+                    .accountInput(focused: focus == .email)
+                    .accessibilityLabel(accountText("account.email"))
+                    .accessibilityIdentifier("account.email")
                     .disabled(working || reauthenticate)
                 if usesPassword {
-                    inputLabel("account.password")
+                    inputLabel("account.password").padding(.top, 6)
                     SecureField(accountText("account.password"), text: $password)
                         .textContentType(.password)
                         .focused($focus, equals: .password)
                         .submitLabel(.go).onSubmit(performPrimary)
-                        .accountInput().accessibilityIdentifier("account.password")
+                        .accountInput(focused: focus == .password)
+                        .accessibilityLabel(accountText("account.password"))
+                        .accessibilityIdentifier("account.password")
                         .disabled(working)
                 }
             }
@@ -369,20 +403,15 @@ struct AccountSetupView: View {
                 Label(identity.email, systemImage: "checkmark.seal").font(.subheadline)
                     .accessibilityIdentifier("account.verifiedEmail")
             }
-            inputLabel("account.name")
-            TextField(accountText("account.name.placeholder"), text: $displayName)
-                .textContentType(.nickname).accountInput().accessibilityIdentifier("account.name")
-            inputLabel("account.city")
-            TextField(accountText("account.city.placeholder"), text: $homeCity)
-                .accountInput().accessibilityIdentifier("account.city")
-            inputLabel("account.interests")
-            TextField(accountText("account.interests.placeholder"), text: $interests, axis: .vertical)
-                .lineLimit(2...4).accountInput().accessibilityIdentifier("account.interests")
-            Text(accountText("account.profile.source")).font(.footnote).foregroundStyle(.secondary)
-            Divider().padding(.vertical, 6)
-            Toggle(accountText("account.ai.consent"), isOn: $aiConsent)
-                .font(.subheadline).accessibilityIdentifier("account.ai.consent")
-            Text(accountText("account.ai.disclosure")).font(.footnote).foregroundStyle(.secondary).lineSpacing(5)
+            if profile != nil {
+                profileEditor
+                    .disabled(working || account.isWorking)
+            } else if notice == nil {
+                ProgressView(accountText("skeleton.loading"))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 24)
+            }
+            Divider()
             if isSettings {
                 if let owner = account.identity, let profile, owner.userID == profile.user_id,
                    chatRunsGeneration == account.identityGeneration {
@@ -395,8 +424,17 @@ struct AccountSetupView: View {
                     .frame(minHeight: 44)
                     .accessibilityIdentifier("account.chatRuns.open")
                 }
-                Button(accountText("account.sources.manage")) { stage = .connections; notice = nil }
-                    .accessibilityIdentifier("account.sources.manage")
+                Button {
+                    focus = nil
+                    stage = .connections
+                    notice = nil
+                } label: {
+                    Label(accountText("account.sources.manage"), systemImage: "link")
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .disabled(working || account.isWorking || profile == nil)
+                .accessibilityIdentifier("account.sources.manage")
                 if profile?.google.connected == true {
                     Button(accountText("account.google.disconnect"), role: .destructive) {
                         run {
@@ -405,8 +443,12 @@ struct AccountSetupView: View {
                             notice = accountText(result.provider_revocation_confirmed
                                 ? "account.google.disconnected" : "account.google.disconnectedLocal")
                         }
-                    }.accessibilityIdentifier("account.google.disconnect")
+                    }
+                    .frame(minHeight: 44)
+                    .disabled(working || account.isWorking)
+                    .accessibilityIdentifier("account.google.disconnect")
                 }
+                Divider()
                 Button(accountText("account.signOut"), role: .destructive) {
                     run {
                         if let owner = account.identity { AccountSourceChatSession.clearPending(for: owner) }
@@ -414,30 +456,81 @@ struct AccountSetupView: View {
                         profile = nil; displayName = ""; homeCity = ""; interests = ""; aiConsent = false
                         email = ""; password = ""; stage = .email
                     }
-                }.accessibilityIdentifier("account.signOut")
+                }
+                .frame(minHeight: 44)
+                .disabled(working || account.isWorking)
+                .accessibilityIdentifier("account.signOut")
                 if account.identity != nil {
                     Button(accountText("account.delete.title"), role: .destructive) {
                         confirmAccountDeletion = true
                     }
                     .disabled(working || account.isWorking)
+                    .frame(minHeight: 44)
                     .accessibilityIdentifier("account.delete")
                     if let subscriptionsURL = URL(string: "https://apps.apple.com/account/subscriptions") {
                         Link(accountText("account.delete.subscriptions"), destination: subscriptionsURL)
-                            .font(.footnote)
+                            .font(.subheadline)
+                            .frame(minHeight: 44)
                     }
                 }
             }
         }
     }
 
+    private var profileEditor: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                inputLabel("account.name")
+                TextField(accountText("account.name.placeholder"), text: $displayName)
+                    .textContentType(.nickname)
+                    .focused($focus, equals: .name)
+                    .submitLabel(.next).onSubmit { focus = .city }
+                    .accountInput(focused: focus == .name)
+                    .accessibilityLabel(accountText("account.name"))
+                    .accessibilityIdentifier("account.name")
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                inputLabel("account.city")
+                TextField(accountText("account.city.placeholder"), text: $homeCity)
+                    .focused($focus, equals: .city)
+                    .submitLabel(.next).onSubmit { focus = .interests }
+                    .accountInput(focused: focus == .city)
+                    .accessibilityLabel(accountText("account.city"))
+                    .accessibilityIdentifier("account.city")
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                inputLabel("account.interests")
+                TextField(accountText("account.interests.placeholder"), text: $interests, axis: .vertical)
+                    .lineLimit(2...4).focused($focus, equals: .interests)
+                    .accountInput(focused: focus == .interests)
+                    .accessibilityLabel(accountText("account.interests"))
+                    .accessibilityIdentifier("account.interests")
+                Text(accountText("account.profile.source")).font(.footnote).foregroundStyle(.secondary)
+            }
+
+            Divider()
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle(accountText("account.ai.consent"), isOn: $aiConsent)
+                    .font(.subheadline.weight(.medium)).accessibilityIdentifier("account.ai.consent")
+                Text(accountText("account.ai.disclosure")).font(.footnote).foregroundStyle(.secondary).lineSpacing(3)
+            }
+        }
+    }
+
     private var footer: some View {
         VStack(spacing: 12) {
-            primaryButton
+            noticeLine
             if stage == .profile && profile == nil {
-                Button(accountText("account.retry")) { run { await loadProfile() } }
+                if notice != nil {
+                    Button(accountText("account.retry")) { run { await loadProfile() } }
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
+                        .disabled(working || account.isWorking)
+                }
+            } else {
+                primaryButton
             }
-        }.padding(.horizontal, 24).padding(.vertical, 18).frame(maxWidth: 560).frame(maxWidth: .infinity)
-            .background(CompanionHomeStyle.paper)
+        }
     }
 
     private var primaryButton: some View {
@@ -486,7 +579,11 @@ struct AccountSetupView: View {
         }
     }
 
-    private func inputLabel(_ key: String) -> some View { Text(accountText(key)).font(.subheadline.weight(.medium)) }
+    private func inputLabel(_ key: String) -> some View {
+        Text(accountText(key))
+            .font(.subheadline.weight(.medium))
+            .accessibilityHidden(true)
+    }
 
     private func sourceLabel(_ symbol: String, title: String, detail: String) -> some View {
         HStack(alignment: .top, spacing: 14) {
@@ -596,10 +693,13 @@ private struct AppleSignInArtwork: UIViewRepresentable {
 }
 
 private extension View {
-    func accountInput() -> some View {
+    func accountInput(focused: Bool) -> some View {
         padding(.horizontal, 14).padding(.vertical, 11)
             .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
-            .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 12))
-            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(CompanionHomeStyle.line) }
+            .background(CompanionHomeStyle.composerSurface, in: .rect(cornerRadius: 12))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(focused ? CompanionHomeStyle.accent : CompanionHomeStyle.line, lineWidth: focused ? 2 : 1)
+            }
     }
 }

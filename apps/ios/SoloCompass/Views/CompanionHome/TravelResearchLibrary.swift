@@ -14,22 +14,26 @@ import SwiftUI
                 Section {
                     ForEach(workspace.tasks) { task in
                         NavigationLink { TravelResearchDetail(reference: .init(taskID: task.id, scopeRef: task.scopeRef), service: service) } label: {
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(task.draft?.plan.title ?? travelText("travel.research", "旅行研究"))
-                                Text(task.state == "completed" ? travelText("travel.ready", "查看资料与行程草稿") : travelText("travel.paused", "研究已暂停 · 已保存的内容仍可查看")).font(.footnote).foregroundStyle(.secondary)
-                            }.frame(minHeight: 44)
+                            TravelResearchSummary(task: task)
                         }
                     }
-                    if workspace.tasks.isEmpty { Text(travelText("travel.empty", "把旅行链接发到聊天，即可开始研究并保留草稿。")) }
+                    if workspace.tasks.isEmpty {
+                        Label(travelText("travel.empty", "把旅行链接发到聊天，即可开始研究并保留草稿。"), systemImage: "link")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 6)
+                    }
                 } header: { Text(travelText("travel.research", "旅行研究")) }
-                Section {
-                    ForEach(workspace.devicePlans) { plan in
-                        formalRow(plan: (try? .from(plan.plan)) ?? .null, id: plan.id, scopeRef: workspace.scope.reference, tasks: workspace.tasks)
-                    }
-                    ForEach(Array(workspace.cachedAccountPlans.enumerated()), id: \.offset) { _, plan in
-                        formalRow(plan: plan, id: plan["id"].string, scopeRef: workspace.scope.reference, tasks: workspace.tasks)
-                    }
-                } header: { Text(travelText("travel.formalPlans", "已采用的研究行程")) }
+                if !workspace.devicePlans.isEmpty || !workspace.cachedAccountPlans.isEmpty {
+                    Section {
+                        ForEach(workspace.devicePlans) { plan in
+                            formalRow(plan: (try? .from(plan.plan)) ?? .null, id: plan.id, scopeRef: workspace.scope.reference, tasks: workspace.tasks)
+                        }
+                        ForEach(Array(workspace.cachedAccountPlans.enumerated()), id: \.offset) { _, plan in
+                            formalRow(plan: plan, id: plan["id"].string, scopeRef: workspace.scope.reference, tasks: workspace.tasks)
+                        }
+                    } header: { Text(travelText("travel.formalPlans", "已采用的研究行程")) }
+                }
             } else { Text(travelText("travel.scopeUnavailable", "登录此研究所属账号后可查看资料。")) }
             if authorized, !bindings.isEmpty {
                 Section {
@@ -76,7 +80,15 @@ import SwiftUI
                 Text(plan["dateScope"]["kind"].string == "undated" ? travelText("travel.undated", "日期未定") : plan["dateScope"]["startDate"].string + " – " + plan["dateScope"]["endDate"].string)
                 ForEach(Array(plan["days"].array.enumerated()), id: \.offset) { _, day in
                     Section {
-                        ForEach(Array(day["stops"].array.enumerated()), id: \.offset) { _, stop in Text(stop["title"].string).frame(minHeight: 44) }
+                        ForEach(Array(day["stops"].array.enumerated()), id: \.offset) { _, stop in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(stop["title"].string)
+                                Text(travelTimeLabel(stop["time"]))
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            .frame(minHeight: 44)
+                            .accessibilityElement(children: .combine)
+                        }
                     } header: { Text(day["label"].string + " " + day["date"].string) }
                 }
                 if let task = tasks.first(where: { $0.draft?.baseItinerary?["id"].string == id }) {

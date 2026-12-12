@@ -87,6 +87,7 @@ struct CompanionIconButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+        .help(label)
     }
 }
 

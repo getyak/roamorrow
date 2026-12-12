@@ -20,7 +20,6 @@ struct AttachmentBubble: View {
     private let corner: CGFloat = 18
     private let thumbMax: CGFloat = 200
 
-    @Environment(\.colorScheme) private var colorScheme
     @State private var zoomURL: IdentifiedURL?
 
     var body: some View {
@@ -66,11 +65,11 @@ struct AttachmentBubble: View {
     }
 
     private var borderColor: Color {
-        colorScheme == .dark ? Color(.separator) : CT.borderSubtle
+        CompanionHomeStyle.line
     }
 
     private var cardFill: Color {
-        colorScheme == .dark ? Color(.secondarySystemBackground) : CT.surfaceWhite
+        CompanionHomeStyle.composerSurface
     }
 }
 
@@ -89,51 +88,50 @@ private struct ResolvedThumbnail: View {
 
     @State private var url: URL?
     @State private var resolving = true
+    @State private var attempt = 0
 
     var body: some View {
-        Group {
+        ZStack {
             if let url {
                 AsyncImage(url: url) { phase in
                     switch phase {
                     case .success(let image):
-                        image
-                            .resizable()
-                            .scaledToFill()
-                            .frame(maxWidth: maxSide, maxHeight: maxSide)
-                            .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-                            .contentShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-                            .onTapGesture { onTap(url) }
+                        Button { onTap(url) } label: {
+                            image
+                                .resizable()
+                                .scaledToFill()
+                                .frame(maxWidth: maxSide, maxHeight: maxSide)
+                                .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+                                .contentShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(attachment.fileName)
                     case .failure:
-                        placeholder(systemImage: "exclamationmark.triangle")
+                        retry
                     case .empty:
                         loading
                     @unknown default:
                         loading
                     }
                 }
+                .id(attempt)
             } else if resolving {
                 loading
             } else {
-                // Unresolved (backend not ready / transient failure): a tappable
-                // retry placeholder rather than a permanent broken thumbnail.
-                placeholder(systemImage: "arrow.clockwise")
-                    .contentShape(Rectangle())
-                    .onTapGesture { Task { await resolve() } }
+                retry
             }
         }
         .overlay(
             RoundedRectangle(cornerRadius: corner, style: .continuous)
                 .strokeBorder(borderColor, lineWidth: 0.5)
+                .allowsHitTesting(false)
         )
-        .task { await resolve() }
-        .accessibilityLabel(Text(url == nil ? "\(attachment.fileName), tap to retry" : attachment.fileName))
-        .accessibilityAddTraits(.isButton)
-    }
-
-    private func resolve() async {
-        resolving = true
-        url = await resolveURL(attachment)
-        resolving = false
+        .task(id: attempt) {
+            let resolved = await resolveURL(attachment)
+            guard !Task.isCancelled else { return }
+            url = resolved
+            resolving = false
+        }
     }
 
     private var loading: some View {
@@ -145,15 +143,25 @@ private struct ResolvedThumbnail: View {
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
     }
 
-    private func placeholder(systemImage: String) -> some View {
-        ZStack {
-            Color(.tertiarySystemBackground)
-            Image(systemName: systemImage)
-                .font(.title2)
-                .foregroundStyle(.secondary)
+    private var retry: some View {
+        let title = companionText("companion.desktop.retry", "重试")
+        return Button {
+            // Re-resolve signed URLs as well as retrying a failed image load.
+            resolving = true
+            url = nil
+            attempt &+= 1
+        } label: {
+            VStack(spacing: 8) {
+                Image(systemName: "arrow.clockwise").font(.title2)
+                Text(title).font(.subheadline.weight(.medium))
+            }
+            .foregroundStyle(CompanionHomeStyle.accent)
+            .frame(width: 140, height: 140)
+            .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: corner))
+            .contentShape(Rectangle())
         }
-        .frame(width: 140, height: 140)
-        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .buttonStyle(.plain)
+        .accessibilityLabel(title + " · " + attachment.fileName)
     }
 }
 
@@ -170,6 +178,7 @@ private struct FileCard: View {
     @State private var url: URL?
     @State private var resolving = true
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Button {
@@ -184,12 +193,12 @@ private struct FileCard: View {
             HStack(spacing: 10) {
                 Image(systemName: "doc.fill")
                     .font(.title3)
-                    .foregroundStyle(CT.accent)
+                    .foregroundStyle(CompanionHomeStyle.accent)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(attachment.fileName)
                         .font(.subheadline.weight(.medium))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
+                        .truncationMode(.middle)
                         .foregroundStyle(.primary)
                     Text(formattedSize)
                         .font(.caption2)
@@ -203,7 +212,7 @@ private struct FileCard: View {
                     // (NOT a download icon on a dead button, which reads as broken).
                     Image(systemName: url == nil ? "arrow.clockwise.circle" : "arrow.up.right.square")
                         .font(.body)
-                        .foregroundStyle(url == nil ? Color.secondary : CT.accent)
+                        .foregroundStyle(url == nil ? CompanionHomeStyle.issue : CompanionHomeStyle.accent)
                 }
             }
             .padding(.horizontal, 12)
@@ -219,13 +228,12 @@ private struct FileCard: View {
             )
         }
         .buttonStyle(.plain)
-        // Intentionally NOT .disabled when url == nil — the button doubles as a
-        // retry trigger so a transient resolve failure isn't a dead end.
+        .disabled(resolving)
         .task { await resolve() }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text(url == nil
-            ? "\(attachment.fileName), \(formattedSize), tap to retry"
-            : "\(attachment.fileName), \(formattedSize)"))
+        .accessibilityLabel(attachment.fileName + " · " + formattedSize)
+        .accessibilityValue(resolving ? companionText("skeleton.loading", "加载中")
+            : (url == nil ? companionText("companion.desktop.retry", "重试") : ""))
     }
 
     private var formattedSize: String {
@@ -247,6 +255,7 @@ private struct ZoomImageView: View {
     let onClose: () -> Void
 
     @State private var scale: CGFloat = 1
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
@@ -261,7 +270,7 @@ private struct ZoomImageView: View {
                         .gesture(
                             MagnificationGesture()
                                 .onChanged { scale = max(1, $0) }
-                                .onEnded { _ in withAnimation(.spring) { scale = 1 } }
+                                .onEnded { _ in withAnimation(reduceMotion ? nil : .spring) { scale = 1 } }
                         )
                 case .failure:
                     Image(systemName: "exclamationmark.triangle")

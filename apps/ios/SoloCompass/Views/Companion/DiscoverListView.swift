@@ -46,6 +46,7 @@ public struct DiscoverListView: View {
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
+                .disabled(service.isLoading)
                 .accessibilityLabel(NSLocalizedString("companion.discover.refresh.a11y", comment: "Refresh accessibility label"))
             }
         }
@@ -145,10 +146,9 @@ public struct DiscoverListView: View {
 
     private var postList: some View {
         List {
-            ForEach(Array(service.discoverPosts.enumerated()), id: \.element.id) { index, post in
+            ForEach(service.discoverPosts, id: \.id) { post in
                 DiscoverPostRow(
                     post: post,
-                    index: index,
                     hasSentRequest: sentRequestIds.contains(post.id),
                     onSendRequest: { selectedPost = post },
                     onReport: { reportTarget = post },
@@ -221,71 +221,24 @@ public struct DiscoverListView: View {
 private struct EmptyCompanionState: View {
     let onPostTapped: () -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pulse = false
-    @State private var appeared = false
-
     var body: some View {
-        VStack(spacing: 24) {
-            ZStack {
-                Circle()
-                    .fill(CT.accent.opacity(pulse ? 0.6 : 0.35))
-                    .frame(width: 80, height: 80)
-                    .scaleEffect(pulse ? 1.08 : 0.9)
-
-                Image(systemName: "person.2.slash")
-                    .font(.system(size: 36, weight: .medium))
-                    .foregroundStyle(CT.accent)
+        ContentUnavailableView {
+            Label(NSLocalizedString("companion.discover.empty.title", comment: "No companions found title"),
+                  systemImage: "person.2")
+        } description: {
+            Text(NSLocalizedString("companion.discover.empty.description", comment: "No companions found description"))
+        } actions: {
+            Button {
+                Haptics.impact(.light)
+                onPostTapped()
+            } label: {
+                Text(NSLocalizedString("companion.discover.empty.cta", comment: "Post your availability CTA"))
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .onAppear {
-                if reduceMotion {
-                    pulse = true
-                    appeared = true
-                } else {
-                    withAnimation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true)) {
-                        pulse = true
-                    }
-                    withAnimation(.easeOut(duration: 0.4)) {
-                        appeared = true
-                    }
-                }
-            }
-
-            VStack(spacing: 8) {
-                Text(NSLocalizedString("companion.discover.empty.title", comment: "No companions found title"))
-                    .font(.title3.weight(.semibold))
-                    .multilineTextAlignment(.center)
-
-                Text(NSLocalizedString("companion.discover.empty.description", comment: "No companions found description"))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .opacity(appeared ? 1 : 0)
-                    .offset(y: appeared ? 0 : 6)
-                    .animation(reduceMotion ? .none : .easeOut(duration: 0.4).delay(0.1), value: appeared)
-            }
-
-            VStack(spacing: 12) {
-                Text(NSLocalizedString("companion.discover.coldstart.tip", comment: "Cold start tip"))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-
-                Button {
-                    Haptics.impact(.light)
-                    onPostTapped()
-                } label: {
-                    Text(NSLocalizedString("companion.discover.empty.cta", comment: "Post your availability CTA"))
-                }
-                .buttonStyle(.borderedProminent)
-                .accessibilityHint(NSLocalizedString("companion.discover.empty.cta.hint", comment: "Post your availability accessibility hint"))
-            }
-            .opacity(appeared ? 1 : 0)
-            .offset(y: appeared ? 0 : 6)
-            .animation(reduceMotion ? .none : .easeOut(duration: 0.4).delay(0.2), value: appeared)
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .accessibilityHint(NSLocalizedString("companion.discover.empty.cta.hint", comment: "Post availability hint"))
         }
-        .padding(.horizontal, 32)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -293,16 +246,13 @@ private struct EmptyCompanionState: View {
 
 private struct DiscoverPostRow: View {
     let post: DiscoverPost
-    let index: Int
     let hasSentRequest: Bool
     let onSendRequest: () -> Void
     let onReport: () -> Void
     /// US-016: open the trust-gated [Add Friend] detail for this post.
     let onAddFriend: () -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var appeared = false
-
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -315,7 +265,7 @@ private struct DiscoverPostRow: View {
                     Text(post.blurb)
                         .font(.body)
                         .foregroundStyle(.primary)
-                        .lineLimit(3)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 3)
 
                     if let from = post.activeFrom, let to = post.activeTo {
                         Text(formattedDateRange(from: from, to: to))
@@ -329,23 +279,13 @@ private struct DiscoverPostRow: View {
                 categoryPills
             }
 
-            HStack(spacing: 8) {
-                sendButton
-                addFriendButton
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { sendButton; addFriendButton }
+                VStack(spacing: 8) { sendButton; addFriendButton }
             }
+            .controlSize(.large)
         }
-        .padding(.vertical, 4)
-        .opacity(appeared ? 1 : 0)
-        .offset(y: appeared ? 0 : 12)
-        .onAppear {
-            if reduceMotion {
-                appeared = true
-            } else {
-                withAnimation(.easeOut(duration: 0.3).delay(min(Double(index) * 0.05, 0.4))) {
-                    appeared = true
-                }
-            }
-        }
+        .padding(.vertical, 8)
         .contextMenu {
             Button {
                 onAddFriend()
@@ -375,9 +315,9 @@ private struct DiscoverPostRow: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(
-                            Capsule().fill(CT.accent.opacity(0.12))
+                            Capsule().fill(CT.actionTintAdaptive.opacity(0.12))
                         )
-                        .foregroundStyle(CT.accent)
+                        .foregroundStyle(CT.actionTintAdaptive)
                 }
             }
         }
@@ -392,13 +332,13 @@ private struct DiscoverPostRow: View {
                 hasSentRequest
                     ? NSLocalizedString("companion.request.sent", comment: "Request already sent")
                     : NSLocalizedString("companion.request.send", comment: "Send companion request"),
-                systemImage: hasSentRequest ? "checkmark.circle.fill" : "person.badge.plus"
+                systemImage: hasSentRequest ? "checkmark.circle.fill" : "paperplane"
             )
             .font(.subheadline.weight(.medium))
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.bordered)
-        .tint(hasSentRequest ? .green : CT.accent)
+        .tint(hasSentRequest ? .green : CT.actionTintAdaptive)
         .disabled(hasSentRequest)
         // No overlaid `.simultaneousGesture(DragGesture(minimumDistance:0))`
         // press-scale: this row sits in a List, where a zero-distance drag
@@ -422,19 +362,17 @@ private struct DiscoverPostRow: View {
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.bordered)
-        .tint(CT.accent)
+        .tint(CT.actionTintAdaptive)
     }
 
     private func formattedDateRange(from: String, to: String) -> String {
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd"
-        f.timeZone = TimeZone(identifier: "UTC")
-        guard let fromDate = f.date(from: from), let toDate = f.date(from: to) else {
+        guard let fromDate = CivilDay.parse(from), let toDate = CivilDay.parse(to) else {
             return "\(from) – \(to)"
         }
         let display = DateFormatter()
         display.dateStyle = .medium
         display.timeStyle = .none
+        if fromDate == toDate { return display.string(from: fromDate) }
         return "\(display.string(from: fromDate)) – \(display.string(from: toDate))"
     }
 }

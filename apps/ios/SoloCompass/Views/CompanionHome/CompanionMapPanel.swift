@@ -14,16 +14,17 @@ struct CompanionMapPanel<Summary: View, Header: View, Content: View>: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @GestureState private var drag: CGFloat = 0
+    @ScaledMetric(relativeTo: .headline) private var titleHeight: CGFloat = 23
     private var restingHeight: CGFloat {
-        level == .collapsed ? (typeSize.isAccessibilitySize ? 240 : 86)
-            : min(max(expandedHeight, typeSize.isAccessibilitySize ? availableHeight * 0.75 : 0), availableHeight * 0.88)
+        if level == .collapsed { return max(44, titleHeight) + 32 }
+        return min(max(expandedHeight, typeSize.isAccessibilitySize ? availableHeight * 0.75 : 0), availableHeight)
     }
     var body: some View {
         VStack(spacing: 0) {
-                Capsule().fill(CompanionHomeStyle.secondaryInk.opacity(0.28))
-                    .frame(width: 30, height: 4)
-                    .frame(maxWidth: .infinity).frame(height: 24)
-                    .contentShape(Rectangle())
+            Capsule().fill(CompanionHomeStyle.secondaryInk.opacity(0.33))
+                .frame(width: 32, height: 4)
+                .frame(maxWidth: .infinity).frame(height: 22)
+                .contentShape(Rectangle())
             .accessibilityHidden(true)
             .gesture(DragGesture(minimumDistance: 8, coordinateSpace: .global)
                 .updating($drag) { value, state, _ in state = value.translation.height }
@@ -32,7 +33,7 @@ struct CompanionMapPanel<Summary: View, Header: View, Content: View>: View {
                     changeLevel(travel > 30 ? .collapsed : travel < -30 ? .expanded : level)
                 })
             if level == .collapsed {
-                summary().padding(.horizontal, 16).padding(.bottom, 12)
+                summary().padding(.leading, 16).padding(.trailing, 10).padding(.bottom, 10)
             } else {
                 header().padding(.horizontal, 18)
                 ScrollView {
@@ -45,7 +46,7 @@ struct CompanionMapPanel<Summary: View, Header: View, Content: View>: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(height: min(max(restingHeight - drag, 72), availableHeight * 0.9), alignment: .top)
+        .frame(height: min(max(restingHeight - drag, 72), availableHeight), alignment: .top)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 29, style: .continuous))
         .background(reduceTransparency ? CompanionHomeStyle.paper : .clear, in: RoundedRectangle(cornerRadius: 29, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 29, style: .continuous).strokeBorder(CompanionHomeStyle.line, lineWidth: 0.5))

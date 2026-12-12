@@ -112,11 +112,13 @@ public struct ItineraryListView: View {
                         .accessibilityIdentifier("trip.example.open")
                     }
                     .listStyle(.plain)
-                    .animation(.easeInOut, value: itineraries.count)
+                    .scrollContentBackground(.hidden)
+                    .background(CompanionHomeStyle.paper)
+                    .animation(reduceMotion ? nil : .easeInOut, value: itineraries.count)
                     .refreshable { await MainActor.run { loadItineraries() } }
                 }
             }
-            .animation(.easeInOut, value: itineraries.isEmpty)
+            .animation(reduceMotion ? nil : .easeInOut, value: itineraries.isEmpty)
             .navigationTitle(NSLocalizedString("itinerary.list.title", comment: "My Itineraries nav title"))
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
@@ -431,8 +433,8 @@ private enum TripStatus {
 
     static func from(startDate: String, endDate: String, now: Date = Date()) -> TripStatus {
         guard
-            let start = iso8601Date(startDate),
-            let end = iso8601Date(endDate)
+            let start = CivilDay.parse(startDate),
+            let end = CivilDay.parse(endDate)
         else { return .upcoming(0) }
 
         let cal = Calendar.current
@@ -468,9 +470,9 @@ private enum TripStatus {
 
     var color: Color {
         switch self {
-        case .active, .today: return .green
-        case .soon: return CT.accent
-        case .upcoming, .past: return Color(.tertiaryLabel)
+        case .active, .today: return CompanionHomeStyle.accent
+        case .soon: return CompanionHomeStyle.issue
+        case .upcoming, .past: return CompanionHomeStyle.secondaryInk
         }
     }
 }
@@ -489,9 +491,10 @@ private struct ItineraryRow: View {
 
     private var dateRangeText: String {
         guard
-            let start = iso8601Date(itinerary.startDate),
-            let end = iso8601Date(itinerary.endDate)
+            let start = CivilDay.parse(itinerary.startDate),
+            let end = CivilDay.parse(itinerary.endDate)
         else { return "\(itinerary.startDate) – \(itinerary.endDate)" }
+        if start == end { return Self.dateFormatter.string(from: start) }
         return "\(Self.dateFormatter.string(from: start)) – \(Self.dateFormatter.string(from: end))"
     }
 
@@ -508,58 +511,58 @@ private struct ItineraryRow: View {
         TripStatus.from(startDate: itinerary.startDate, endDate: itinerary.endDate)
     }
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
-        HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(CT.accent.opacity(0.12))
-                    .frame(width: 44, height: 44)
+        let count = String(
+            format: NSLocalizedString("itinerary.experienceCount", comment: "N experiences"),
+            itinerary.experienceIds.count
+        )
+        let status = tripStatus
+        HStack(spacing: 13) {
+            if !dynamicTypeSize.isAccessibilitySize {
                 Image(systemName: "map")
-                    .font(.body)
-                    .foregroundStyle(CT.accent)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(CompanionHomeStyle.accent)
+                    .frame(width: 46, height: 50)
+                    .background(CompanionHomeStyle.incoming, in: RoundedRectangle(cornerRadius: 15))
+                    .accessibilityHidden(true)
             }
-
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 5) {
                 Text(itinerary.title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-
-                Text(cityName)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                HStack(spacing: 6) {
-                    Text(dateRangeText)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                    let status = tripStatus
-                    Text(status.label)
-                        .font(.caption2.weight(.medium))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(status.color.opacity(0.15), in: Capsule())
-                        .foregroundStyle(status.color)
-                        .accessibilityHidden(true)
+                    .font(.headline)
+                    .foregroundStyle(CompanionHomeStyle.ink)
+                Text("\(cityName) · \(count)")
+                    .font(.subheadline)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        Text(dateRangeText)
+                        statusLabel(status)
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(dateRangeText)
+                        statusLabel(status)
+                    }
                 }
-
-                Text(String(
-                    format: NSLocalizedString("itinerary.experienceCount", comment: "N experiences"),
-                    itinerary.experienceIds.count
-                ))
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
-                .padding(.top, 1)
+                .font(.caption)
             }
-
-            Spacer()
+            .foregroundStyle(CompanionHomeStyle.secondaryInk)
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
         }
+        .padding(.vertical, 6)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text(
-            "\(itinerary.title), \(cityName), \(dateRangeText), \(tripStatus.label)"
-        ))
+    }
+
+    private func statusLabel(_ status: TripStatus) -> some View {
+        Text(status.label)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(status.color)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(status.color.opacity(0.1), in: Capsule())
     }
 }
 
@@ -577,7 +580,7 @@ private struct EmptyItineraryView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 20) {
                 Button {
                     onPlan(.nearby)
                 } label: {
@@ -590,7 +593,7 @@ private struct EmptyItineraryView: View {
                                 .foregroundStyle(CompanionHomeStyle.secondaryInk)
                         }
                         Spacer(minLength: 0)
-                        Image(systemName: "arrow.right")
+                        Image(systemName: "arrow.forward")
                             .font(.subheadline.weight(.semibold))
                             .accessibilityHidden(true)
                     }
@@ -600,34 +603,32 @@ private struct EmptyItineraryView: View {
                     .contentShape(.rect(cornerRadius: 19))
                 }
                 .buttonStyle(.plain)
+                .multilineTextAlignment(.leading)
                 .disabled(!canPlan)
                 .accessibilityIdentifier("trip.agent.open")
 
-                Button(action: onImport) {
-                    Label(tripText("import.action", "Import itinerary"), systemImage: "doc.text")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                        .padding(.horizontal, 14)
-                        .background(CompanionHomeStyle.incoming, in: RoundedRectangle(cornerRadius: 13))
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { importButton; manualButton }
+                    VStack(spacing: 8) { importButton; manualButton }
                 }
                 .buttonStyle(.plain)
-                .disabled(!canPlan)
-                .accessibilityIdentifier("trip.import.empty")
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text(tripText("agent.scenarios", "Ideas to start with"))
                         .font(.headline)
                         .accessibilityAddTraits(.isHeader)
-                    ForEach(TripAgentScenario.allCases) { scenario in
-                        Button {
-                            onPlan(scenario)
-                        } label: {
-                            scenarioRow(scenario)
+                    VStack(spacing: 0) {
+                        ForEach(TripAgentScenario.allCases) { scenario in
+                            if scenario.id != TripAgentScenario.allCases.first?.id {
+                                Divider().padding(.leading, 56)
+                            }
+                            Button { onPlan(scenario) } label: { scenarioRow(scenario) }
+                                .buttonStyle(.plain)
+                                .disabled(!canPlan)
+                                .accessibilityIdentifier("trip.scenario.\(scenario.id)")
                         }
-                        .buttonStyle(.plain)
-                        .disabled(!canPlan)
-                        .accessibilityIdentifier("trip.scenario.\(scenario.id)")
                     }
+                    .background(CompanionHomeStyle.composerSurface, in: .rect(cornerRadius: 16))
                 }
 
                 NavigationLink {
@@ -660,13 +661,11 @@ private struct EmptyItineraryView: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("trip.example.open")
 
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 16) { manualLink; researchLink }
-                    VStack(alignment: .leading, spacing: 3) { manualLink; researchLink }
-                }
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(CompanionHomeStyle.accent)
+                researchLink
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(CompanionHomeStyle.accent)
             }
+            .multilineTextAlignment(.leading)
             .frame(maxWidth: 580, alignment: .leading)
             .padding(.horizontal, 20)
             .padding(.top, 8)
@@ -680,8 +679,8 @@ private struct EmptyItineraryView: View {
     private func scenarioRow(_ scenario: TripAgentScenario) -> some View {
         HStack(spacing: 11) {
             Image(systemName: scenario.symbol)
-                .font(.system(size: 16, weight: .medium))
-                .frame(width: 34, height: 38)
+                .font(.body.weight(.medium))
+                .frame(minWidth: 34, minHeight: 38)
                 .foregroundStyle(CompanionHomeStyle.accent)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
@@ -695,34 +694,41 @@ private struct EmptyItineraryView: View {
                 .accessibilityHidden(true)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.vertical, 11)
         .frame(minHeight: 55)
-        .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 12))
-        .contentShape(.rect(cornerRadius: 12))
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 
-    private var manualLink: some View {
-        Button(action: onManual) {
-            Label(tripText("agent.manual", "Create manually"), systemImage: "square.and.pencil")
-                .frame(minHeight: 44)
+    private var importButton: some View {
+        Button(action: onImport) {
+            creationLabel(tripText("import.action", "Import itinerary"), symbol: "doc.text")
         }
-        .buttonStyle(.plain)
+        .disabled(!canPlan)
+        .accessibilityIdentifier("trip.import.empty")
+    }
+
+    private var manualButton: some View {
+        Button(action: onManual) {
+            creationLabel(tripText("agent.manual", "Create manually"), symbol: "square.and.pencil")
+        }
+    }
+
+    private func creationLabel(_ title: String, symbol: String) -> some View {
+        Label(title, systemImage: symbol)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(CompanionHomeStyle.accent)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(CompanionHomeStyle.incoming, in: RoundedRectangle(cornerRadius: 13))
+            .contentShape(Rectangle())
     }
 
     private var researchLink: some View {
         NavigationLink { TravelResearchLibrary() } label: { researchLibraryLabel.frame(minHeight: 44) }
             .buttonStyle(.plain)
     }
-}
-
-// MARK: - Helpers
-
-private func iso8601Date(_ string: String) -> Date? {
-    let f = DateFormatter()
-    f.dateFormat = "yyyy-MM-dd"
-    f.timeZone = TimeZone(identifier: "UTC")
-    return f.date(from: string)
 }
 
 // MARK: - Preview

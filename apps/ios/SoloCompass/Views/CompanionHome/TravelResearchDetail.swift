@@ -17,12 +17,14 @@ import MapKit
             List {
                 if let task {
                     Section {
-                        if task.state != "completed" && task.state != "running" {
+                        if task.state == "running" {
+                            ProgressView(travelText("travel.running", "正在读取资料与整理草稿"))
+                        } else if task.state != "completed" {
                             Label(travelText("travel.paused", "研究已暂停 · 已保存的内容仍可查看"), systemImage: "pause.circle")
                                 .foregroundStyle(.secondary)
                         }
                         if !task.answer.isEmpty { Text(task.answer).textSelection(.enabled) }
-                        if task.answer.isEmpty && task.sources.isEmpty {
+                        if task.state != "running" && task.answer.isEmpty && task.sources.isEmpty {
                             Text(travelText("travel.noBody", "还没有读到可用正文。可以重试，或在聊天中补充内容。"))
                         }
                     }
@@ -47,7 +49,7 @@ import MapKit
                                                 Text(stop.title).font(.body.weight(.medium))
                                                 if !stop.lockedFields.isEmpty { Image(systemName: "lock.fill").accessibilityLabel(travelText("travel.locked", "已锁定")) }
                                             }
-                                            Text(stop.time.kind == "fixed" ? "\(stop.time.instant ?? "") · \(stop.time.timezone ?? "")" : travelText("travel.timeUnknown", "时间待定"))
+                                            Text(travelTimeLabel(stop.time))
                                                 .font(.subheadline).foregroundStyle(.secondary)
                                             if stop.place == nil { Text(travelText("travel.unlocated", "待定位 · 相邻交通尚未核实")).font(.footnote).foregroundStyle(.secondary) }
                                             Label(travelText("travel.editStop", "修改或锁定"), systemImage: "pencil").font(.footnote)

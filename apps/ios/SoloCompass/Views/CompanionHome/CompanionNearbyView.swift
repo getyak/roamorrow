@@ -259,6 +259,8 @@ private struct CompanionNearbyMap: View {
                     } content: {
                         panelContent
                     }
+                    .frame(maxWidth: 520)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .opacity(showsMapChrome || page == .route ? 1 : 0)
                     .allowsHitTesting(showsMapChrome || page == .route)
                     .accessibilityHidden(!showsMapChrome && page != .route)
@@ -355,7 +357,8 @@ private struct CompanionNearbyMap: View {
                             marker(item).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(annotationTitle(item))
+                        .accessibilityLabel(annotationAccessibilityTitle(item))
+                        .accessibilityAddTraits(itemIsSelected(item) ? .isSelected : [])
                         .accessibilityIdentifier(annotationID(item))
                     }
                 }
@@ -450,18 +453,37 @@ private struct CompanionNearbyMap: View {
                 searchButton
             }
             if showsSearch {
-                HStack {
+                HStack(spacing: 0) {
                     TextField(companionText("companion.map.searchPlaceholder", "地点、咖啡馆、书店…"), text: $searchQuery)
                         .font(.body).submitLabel(.search).onSubmit(performSearch)
                         .focused($searchFocused)
-                        .onAppear { if desktop { searchFocused = true } }
+                        .onAppear { if isActive { searchFocused = true } }
                         .accessibilityIdentifier("companion.map.searchField")
-                    if model.isSearchingWeb { ProgressView() }
-                    else {
+                    if !searchQuery.isEmpty {
+                        Button {
+                            searchQuery = ""
+                            searchFocused = true
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                                .frame(width: 44, height: 44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(companionText("companion.city.clear", "清除搜索"))
+                        .accessibilityIdentifier("companion.map.clearSearch")
+                    }
+                    if model.isSearchingWeb {
+                        ProgressView().frame(width: 44, height: 44)
+                            .accessibilityLabel(companionText("companion.progress.search", "正在查找地点…"))
+                    } else {
                         Button(action: performSearch) {
-                            Image(systemName: "arrow.up.right").frame(width: 44, height: 44)
-                        }.disabled(searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            .accessibilityLabel(companionText("companion.map.search", "搜索地点"))
+                            Image(systemName: "arrow.right.circle.fill")
+                                .font(.title2).frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .tint(CompanionHomeStyle.accent)
+                        .disabled(searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.agentSearchOrigin == nil)
+                        .accessibilityLabel(companionText("companion.map.search", "搜索地点"))
                     }
                     if desktop {
                         CompanionIconButton(symbol: "xmark", label: companionText("companion.desktop.closeSearch", "关闭搜索")) {
@@ -478,7 +500,9 @@ private struct CompanionNearbyMap: View {
     }
 
     private var searchButton: some View {
-        let label = companionText("companion.map.search", "搜索地点")
+        let closesSearch = showsSearch && !desktop
+        let label = closesSearch ? companionText("companion.desktop.closeSearch", "关闭搜索")
+            : companionText("companion.map.search", "搜索地点")
         return Button {
             if desktop {
                 showsSearch = true
@@ -488,7 +512,7 @@ private struct CompanionNearbyMap: View {
                 if !showsSearch { dismissMapKeyboard(reason: "search-toggle-close") }
             }
         } label: {
-            Image(systemName: "magnifyingglass").font(.system(size: 20))
+            Image(systemName: closesSearch ? "xmark" : "magnifyingglass").font(.system(size: 19, weight: .medium))
                 .frame(width: 44, height: 44).companionGlass(in: Circle())
                 .contentShape(Circle())
         }
@@ -985,6 +1009,8 @@ private struct CompanionNearbyMap: View {
         guard !query.isEmpty, let origin = model.agentSearchOrigin else { return }
         pendingLocationCenter = nil
         model.searchThisArea()
+        page = .browse
+        expand()
         dismissMapKeyboard(reason: "search-submit")
         let previous = searchTask
         previous?.cancel()
@@ -1027,8 +1053,7 @@ private struct CompanionNearbyMap: View {
             HStack(alignment: .center, spacing: 8) {
                 Button {
                     filterOptions = level == .collapsed || page != .browse ? true : !filterOptions
-                    page = .browse
-                    expand()
+                    showResultsList()
                 } label: {
                     Label(companionText("companion.panel.filters", "展开筛选"), systemImage: "line.3.horizontal.decrease")
                         .labelStyle(.iconOnly)
@@ -1043,7 +1068,9 @@ private struct CompanionNearbyMap: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityAddTraits(filterOptions ? .isSelected : [])
+                .accessibilityAddTraits(filterOptions && level == .expanded && page == .browse ? .isSelected : [])
+                .accessibilityValue(model.selectedCategory?.localizedTitle ?? "")
+                .help(companionText("companion.panel.filters", "展开筛选"))
                 .accessibilityIdentifier("companion.panel.filters")
                 Spacer(minLength: 0)
                 Button { requestLocationCenter(.nearby) } label: {
@@ -1055,6 +1082,7 @@ private struct CompanionNearbyMap: View {
                 .frame(width: 44, height: 44)
                 .accessibilityLabel(companionText("companion.nearby.locate", "定位到我"))
                 .accessibilityIdentifier("companion.nearby.locate")
+                .help(companionText("companion.nearby.locate", "定位到我"))
             }
         }
         .frame(height: 44)
@@ -1069,16 +1097,41 @@ private struct CompanionNearbyMap: View {
     }
 
     private var summaryOpen: some View {
-        Button {
-                if routeSession.active != nil && page == .route { page = .route }
-                else if place != nil { page = .place }
-                else { page = .browse }
-                expand()
-            } label: {
-                Text(collapsedTitle).font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
-                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityIdentifier("companion.panel.open")
+        Button(action: expand) {
+            HStack(spacing: 10) {
+                Image(systemName: summarySymbol)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(CompanionHomeStyle.accent)
+                    .frame(width: 36, height: 36)
+                    .background(CompanionHomeStyle.accent.opacity(0.10), in: Circle())
+                    .accessibilityHidden(true)
+                Text(collapsedTitle).font(.headline).lineLimit(1)
+                    .foregroundStyle(CompanionHomeStyle.ink)
+                if page == .browse { resultCount }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("companion.panel.open")
+    }
+
+    private var summarySymbol: String {
+        if page == .route { return "figure.walk" }
+        if page == .place, let place { return place.category.symbol }
+        if let category = model.selectedCategory { return category.symbol }
+        if model.mapBrowseMode == .saved { return "heart" }
+        return model.messageResultIDs == nil ? "mappin.and.ellipse" : "list.bullet"
+    }
+
+    @ViewBuilder private var resultCount: some View {
+        if model.isSearchingWeb {
+            ProgressView().accessibilityLabel(companionText("companion.progress.search", "正在查找地点…"))
+        } else {
+            Text(model.visibleExperiences.count, format: .number)
+                .font(.subheadline.monospacedDigit()).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                .lineLimit(1)
+        }
     }
 
     private var expandControl: some View {
@@ -1093,15 +1146,21 @@ private struct CompanionNearbyMap: View {
 
     private var collapsedTitle: String {
         if page == .route, let active = routeSession.active { return active.placeName }
-        if let place { return place.shortName }
-        if placement == .inline {
-            return model.mapBrowseMode == .saved
-                ? companionText("map.workspace.saved", "收藏")
-                : companionText("companion.map.browseNearby", "看看附近")
-        }
-        return store.composerDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? companionText("companion.panel.prompt", "想去哪里…")
-            : companionText("companion.panel.resumeDraft", "继续编辑草稿")
+        if page == .place, let place { return place.shortName }
+        return model.selectedCategory?.localizedTitle ?? browseTitle
+    }
+
+    private var browseTitle: String {
+        if model.mapBrowseMode == .saved { return companionText("map.workspace.saved", "收藏") }
+        if model.messageResultIDs != nil { return companionText("map.workspace.results", "本次地点") }
+        return companionText("map.workspace.nearby", "附近")
+    }
+
+    private func showResultsList() {
+        model.selectWorkspaceExperience(nil)
+        selectedPlaceID = nil
+        page = .browse
+        expand()
     }
 
     private var cityButton: some View {
@@ -1129,10 +1188,10 @@ private struct CompanionNearbyMap: View {
     }
 
     @ViewBuilder private var panelContent: some View {
-        if typeSize.isAccessibilitySize || filterOptions {
+        if page == .browse && filterOptions {
             ScrollView(.horizontal, showsIndicators: false) {
                 CompanionMapFilters(selected: model.selectedCategory, isFavoriteFilter: model.isFavoriteFilter, onSelect: selectCategory)
-            }.frame(height: typeSize.isAccessibilitySize ? 72 : 44).padding(.vertical, 6)
+            }.fixedSize(horizontal: false, vertical: true).padding(.vertical, 6)
         }
         switch page {
         case .place:
@@ -1156,16 +1215,38 @@ private struct CompanionNearbyMap: View {
     }
 
     private var panelHeader: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 4) { panelTitle; Spacer(minLength: 0); panelActions }
-            VStack(alignment: .leading, spacing: 4) { panelTitle; panelActions }
+        HStack(spacing: 8) {
+            if page == .browse {
+                Text(browseTitle).font(.headline).accessibilityAddTraits(.isHeader)
+                resultCount
+            } else {
+                Button(action: showResultsList) {
+                    Label(browseTitle, systemImage: "chevron.backward")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(CompanionHomeStyle.accent)
+                .accessibilityIdentifier("companion.panel.backToList")
+            }
+            Spacer(minLength: 0)
+            if page == .browse, model.selectedCategory != nil {
+                Button { model.selectWorkspaceCategory(nil) } label: {
+                    Label(companionText("companion.filter.clear", "清除筛选"), systemImage: "xmark.circle.fill")
+                        .labelStyle(.iconOnly)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                .help(companionText("companion.filter.clear", "清除筛选"))
+                .accessibilityIdentifier("companion.panel.clearFilter")
+            }
+            panelActions
         }
-    }
-
-    private var panelTitle: some View {
-        Text(companionText(model.mapBrowseMode == .saved ? "map.workspace.saved" : "map.workspace.nearby",
-                           model.mapBrowseMode == .saved ? "收藏" : "附近"))
-            .font(.headline).frame(minHeight: 44)
+        .lineLimit(1)
+        .foregroundStyle(CompanionHomeStyle.ink)
     }
 
     private var panelActions: some View {
@@ -1180,67 +1261,36 @@ private struct CompanionNearbyMap: View {
     }
 
     private var browseContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 6) {
             Button(action: askCurrentArea) {
                 Label(companionText("companion.map.askArea", "问问这片区域"), systemImage: "bubble.left")
-                    .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            }.accessibilityIdentifier("companion.map.askArea")
-                .disabled(model.agentSearchOrigin == nil)
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .background(CompanionHomeStyle.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(CompanionHomeStyle.accent)
+            .accessibilityIdentifier("companion.map.askArea")
+            .disabled(model.agentSearchOrigin == nil)
             if let active = routeSession.active {
                 Button { page = .route; expand() } label: {
                     Label(active.placeName, systemImage: "figure.walk")
                         .font(.subheadline).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }.accessibilityIdentifier("companion.route.open")
             }
-            if model.visibleExperiences.isEmpty {
-                if model.isSearchingWeb {
-                    Text(companionText("companion.progress.search", "正在查找地点…"))
-                        .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
-                } else if model.mapBrowseMode == .nearby,
-                          let outcome = model.lastWebSearchResult, outcome.matches(searchQuery) {
-                    Text(outcome.message).font(.subheadline)
-                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
-                        .accessibilityIdentifier("companion.map.searchOutcome")
-                    if outcome.status == .failed {
-                        Button(companionText("companion.map.retrySearch", "重试这次搜索"), action: performSearch)
-                            .frame(minHeight: 44)
-                    } else {
-                        Button(companionText("companion.map.editSearch", "修改搜索词")) { showsSearch = true }
-                            .frame(minHeight: 44)
-                    }
-                } else if model.mapBrowseMode == .saved {
-                    Text(companionText("map.workspace.empty.saved", "这个范围还没有收藏，可以切回附近挑选地点。"))
-                        .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
-                    Button(companionText("companion.map.browseNearby", "看看附近")) { model.setMapBrowseMode(.nearby) }
-                        .frame(minHeight: 44)
-                } else if model.messageResultIDs != nil {
-                    Text(companionText("companion.map.sourceMissing", "这条回答的地点资料暂不可用，可回到原对话继续核对。"))
-                        .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
-                    if store.mapSource != nil {
-                        Button(companionText("map.workspace.source.return", "回到原对话"), action: onReturnToSource)
-                            .frame(minHeight: 44)
-                    }
-                } else {
-                    Text(companionText("companion.nearby.empty", "这片区域还没有收录的体验，移动地图看看"))
-                        .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
-                    Button(companionText("companion.filter.clear", "清除筛选")) {
-                        model.clearFilters(); model.refreshWorkspaceMapPreservingCamera()
-                    }.frame(minHeight: 44)
-                }
+            if model.isSearchingWeb {
+                Text(companionText("companion.progress.search", "正在查找地点…"))
+                    .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk).padding(.vertical, 12)
+            } else if model.visibleExperiences.isEmpty {
+                emptyResults
             } else {
-                ForEach(model.visibleExperiences) { experience in
-                    Button { choose(experience) } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: experience.category.symbol).font(.subheadline).frame(width: 24)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(experience.shortName).font(.headline).fixedSize(horizontal: false, vertical: true)
-                                Text(sourceStatus(experience)).font(.caption).foregroundStyle(CompanionHomeStyle.secondaryInk)
-                            }
-                            Spacer(minLength: 0)
-                            Image(systemName: "chevron.right").font(.caption)
-                        }.frame(maxWidth: .infinity, minHeight: 52, alignment: .leading).contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityIdentifier("companion.nearby.place.\(experience.id)")
-                    Divider().accessibilityHidden(true)
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(model.visibleExperiences) { experience in
+                        resultRow(experience)
+                        Divider().padding(.leading, 50).accessibilityHidden(true)
+                    }
                 }
             }
         }
@@ -1248,22 +1298,107 @@ private struct CompanionNearbyMap: View {
         .accessibilityIdentifier("companion.nearby.candidates")
     }
 
+    private var emptyResults: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if model.selectedCategory != nil {
+                Text(companionText("map.filtered.empty.title", "没有符合此筛选的体验"))
+                Button(companionText("companion.filter.clear", "清除筛选")) {
+                    model.selectWorkspaceCategory(nil)
+                }
+            } else if model.mapBrowseMode == .saved {
+                Text(companionText("map.workspace.empty.saved", "这个范围还没有收藏，可以切回附近挑选地点。"))
+                Button(companionText("companion.map.browseNearby", "看看附近")) { model.setMapBrowseMode(.nearby) }
+            } else if model.messageResultIDs != nil, let outcome = model.lastWebSearchResult, outcome.matches(searchQuery),
+                      outcome.status == .failed || outcome.status == .empty {
+                Text(outcome.message).accessibilityIdentifier("companion.map.searchOutcome")
+                if outcome.status == .failed {
+                    Button(companionText("companion.map.retrySearch", "重试这次搜索"), action: performSearch)
+                        .disabled(model.agentSearchOrigin == nil)
+                } else {
+                    editSearchButton
+                }
+            } else if model.messageResultIDs != nil, store.mapSource != nil {
+                Text(companionText("companion.map.sourceMissing", "这条回答的地点资料暂不可用，可回到原对话继续核对。"))
+                Button(companionText("map.workspace.source.return", "回到原对话"), action: onReturnToSource)
+            } else {
+                Text(companionText("map.workspace.empty.results", "这个范围还没有匹配的地点。"))
+                editSearchButton
+            }
+        }
+        .font(.subheadline)
+        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+        .buttonStyle(.bordered)
+        .controlSize(.large)
+        .tint(CompanionHomeStyle.accent)
+        .padding(.vertical, 12)
+    }
+
+    private var editSearchButton: some View {
+        Button(searchQuery.isEmpty ? companionText("companion.map.search", "搜索地点")
+               : companionText("companion.map.editSearch", "修改搜索词")) {
+            showsSearch = true
+            searchFocused = true
+        }
+    }
+
+    private func resultRow(_ experience: Experience) -> some View {
+        Button { choose(experience) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: experience.category.symbol)
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(CompanionHomeStyle.accent)
+                    .frame(width: 38, height: 38)
+                    .background(CompanionHomeStyle.accent.opacity(0.09), in: Circle())
+                    .accessibilityLabel(experience.category.localizedTitle)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(experience.shortName).font(.body.weight(.semibold))
+                        .foregroundStyle(CompanionHomeStyle.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(sourceStatus(experience))
+                        .font(.caption).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                if preferences.favoritedExperiences.contains(experience.id) {
+                    Image(systemName: "heart.fill")
+                        .font(.system(size: 14)).foregroundStyle(CompanionHomeStyle.reactionHeart)
+                        .accessibilityLabel(companionText("companion.place.favorited", "已收藏"))
+                }
+                Image(systemName: "chevron.forward")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    .accessibilityHidden(true)
+            }
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("companion.nearby.place.\(experience.id)")
+    }
+
     private func placePeek(_ experience: Experience) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(experience.shortName).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
-            Text(sourceStatus(experience)).font(.caption).foregroundStyle(CompanionHomeStyle.secondaryInk)
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 8) { askPlaceButton(experience); saveButton(experience) }
-            } else {
-                HStack(spacing: 12) { askPlaceButton(experience); saveButton(experience) }
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(experience.shortName)
+                        .font(.title3.weight(.semibold)).foregroundStyle(CompanionHomeStyle.ink)
+                        .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                    if let distance = CompanionPlacePresentation.distance(to: experience.coordinate, from: distanceOrigin, usesGPS: hasFreshGPS) {
+                        Text(distance).font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    }
+                }
+                Spacer(minLength: 0)
+                saveButton(experience)
             }
-            Text(CompanionPlacePresentation.summary(experience.oneLiner,
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { askPlaceButton(experience); detailButton(experience) }
+                VStack(spacing: 8) { askPlaceButton(experience); detailButton(experience) }
+            }
+            Text(experience.isUserCreated ? experience.oneLiner : CompanionPlacePresentation.summary(experience.oneLiner,
                 chinese: LanguageService.shared.effectiveLocale.language.languageCode?.identifier == "zh"))
-                .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk).lineLimit(2)
-            if let distance = CompanionPlacePresentation.distance(to: experience.coordinate, from: distanceOrigin, usesGPS: hasFreshGPS) {
-                Text(distance).font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
-            }
-            detailButton(experience)
+                .font(.subheadline).foregroundStyle(CompanionHomeStyle.ink).lineLimit(typeSize.isAccessibilitySize ? nil : 3)
+            Text(sourceStatus(experience)).font(.caption).foregroundStyle(CompanionHomeStyle.secondaryInk)
             Button {
                 Task { if await routeSession.start(experience: experience, cityCode: experience.location.cityCode) { page = .route; expand() } }
             } label: {
@@ -1272,33 +1407,46 @@ private struct CompanionNearbyMap: View {
             }
             .accessibilityIdentifier("companion.route.start")
             .disabled(routeSession.isUpdating)
-        }.padding(.top, 8)
+        }.padding(.top, 6)
     }
 
     private func askPlaceButton(_ experience: Experience) -> some View {
         Button { onAskPlace(experience) } label: {
             Label(companionText("map.workspace.askSelected", "聊聊这里"), systemImage: "bubble.left")
-                .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 44)
                 .foregroundStyle(CompanionHomeStyle.paper)
-                .background(CompanionHomeStyle.ink, in: Capsule())
+                .background(CompanionHomeStyle.ink, in: RoundedRectangle(cornerRadius: 14))
         }.buttonStyle(.plain).accessibilityIdentifier("companion.map.askPlace")
     }
 
     private func detailButton(_ experience: Experience) -> some View {
         Button { sheet = .place(experience, distanceOrigin: distanceOrigin, usesGPS: hasFreshGPS) } label: {
             Text(companionText("companion.panel.detail", "查看地点")).font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 18).frame(minHeight: 44)
-                .foregroundStyle(CompanionHomeStyle.paper).background(CompanionHomeStyle.ink, in: Capsule())
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .foregroundStyle(CompanionHomeStyle.ink)
+                .background(CompanionHomeStyle.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 14))
         }.buttonStyle(.plain).accessibilityIdentifier("companion.panel.detail")
     }
+
     private func saveButton(_ experience: Experience) -> some View {
         let saved = preferences.favoritedExperiences.contains(experience.id)
+        let title = saved ? companionText("companion.place.unsave", "取消收藏") : companionText("companion.place.favorite", "收藏地点")
         return Button { preferences.toggleFavorite(experience.id) } label: {
-            Label(saved ? companionText("companion.place.favorited", "已收藏") : companionText("companion.nearby.saved", "收藏"),
-                  systemImage: saved ? "heart.fill" : "heart").font(.subheadline)
-                .padding(.horizontal, 12).frame(minHeight: 44)
-        }.buttonStyle(.plain).accessibilityIdentifier("companion.panel.save")
-            .accessibilityAddTraits(saved ? .isSelected : [])
+            Image(systemName: saved ? "heart.fill" : "heart")
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(saved ? CompanionHomeStyle.reactionHeart : CompanionHomeStyle.ink)
+                .frame(width: 44, height: 44)
+                .background(CompanionHomeStyle.accent.opacity(0.09), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(PressableButtonStyle())
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier("companion.panel.save")
+        .accessibilityAddTraits(saved ? .isSelected : [])
     }
 
     private func routeContent(_ active: CompanionRouteProgress) -> some View {
@@ -1431,7 +1579,7 @@ private struct CompanionNearbyMap: View {
         withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.94)) { level = .collapsed }
     }
     private func sourceStatus(_ experience: Experience) -> String {
-        experience.sources.contains(where: { $0.url != nil })
+        experience.sources.contains(where: { CompanionPlacePresentation.sourceURL($0) != nil })
             ? companionText("companion.place.sourceAvailable", "附来源链接 · 详情可核对")
             : companionText("companion.place.sourceUnverified", "收录资料 · 出发前请核实")
     }
@@ -1650,23 +1798,38 @@ private struct CompanionNearbyMap: View {
     private func annotationTitle(_ item: MapItem) -> String {
         switch item { case .single(let value): return value.shortName; case .cluster(let cluster): return "\(cluster.count)" }
     }
+    private func annotationAccessibilityTitle(_ item: MapItem) -> String {
+        switch item {
+        case .single(let value): return value.shortName + ", " + value.category.localizedTitle
+        case .cluster(let cluster):
+            return String(format: companionText("map.cluster.label", "此区域有 %d 个体验"), cluster.count)
+        }
+    }
+
+    private func itemIsSelected(_ item: MapItem) -> Bool {
+        if case .single(let value) = item { return selectedPlaceID == value.id }
+        return false
+    }
+
     private func annotationID(_ item: MapItem) -> String {
         switch item { case .single(let value): return "companion.nearby.pin.\(value.id)"; case .cluster(let cluster): return "companion.nearby.cluster.\(cluster.id)" }
     }
     private func marker(_ item: MapItem) -> some View {
-        let selected: Bool
-        if case .single(let value) = item { selected = selectedPlaceID == value.id } else { selected = false }
+        let selected = itemIsSelected(item)
         return Group {
             switch item {
             case .single(let value): Image(systemName: value.category.symbol)
             case .cluster(let cluster): Text("\(cluster.count)").fontWeight(.semibold)
             }
         }
-        .font(selected ? .body : .caption)
-        .foregroundStyle(CompanionHomeStyle.paper)
-        .frame(width: selected ? 40 : 28, height: selected ? 40 : 28)
-        .background(CompanionHomeStyle.ink.opacity(selected ? 1 : 0.7), in: Circle())
-        .overlay(Circle().strokeBorder(.background, lineWidth: 2))
+        .font(.system(size: selected ? 17 : 13, weight: .semibold))
+        .monospacedDigit()
+        .lineLimit(1).minimumScaleFactor(0.65)
+        .foregroundStyle(selected ? CompanionHomeStyle.paper : CompanionHomeStyle.ink)
+        .frame(width: selected ? 40 : 30, height: selected ? 40 : 30)
+        .background(selected ? CompanionHomeStyle.ink : CompanionHomeStyle.composerSurface, in: Circle())
+        .overlay(Circle().strokeBorder(selected ? CompanionHomeStyle.paper : CompanionHomeStyle.accent, lineWidth: selected ? 2 : 1.5))
+        .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
     }
     private func select(_ item: MapItem) {
         switch item {

@@ -8,7 +8,12 @@ struct CompanionLocalAgentMenu: View {
 
     var body: some View {
         let title = companionText("acp.composer.agent", "选择回复助手")
-        let selectedName = (store.activeLocalAgent ?? store.selectedLocalAgent)?.name ?? "Roamorrow"
+        let agent = store.activeLocalAgent ?? store.selectedLocalAgent
+        let selectedName = agent?.name ?? "Roamorrow"
+        let unavailable = store.activeLocalAgent == nil && (agent.map { !store.localAgentsAvailable.contains($0) } ?? false)
+        let description = unavailable
+            ? String(format: companionText("acp.composer.optionUnavailable", "%@（暂不可用）"), selectedName)
+            : selectedName
         return Menu {
             option(nil, name: "Roamorrow")
             ForEach(LocalACPAgent.allCases) { agent in
@@ -21,6 +26,12 @@ struct CompanionLocalAgentMenu: View {
             .accessibilityIdentifier("companion.composer.agent.refresh")
         } label: {
             HStack(spacing: 6) {
+                if agent != nil {
+                    Image(systemName: unavailable ? "exclamationmark.circle" : "desktopcomputer")
+                        .font(.footnote)
+                        .foregroundStyle(unavailable ? CompanionHomeStyle.issue : CompanionHomeStyle.accent)
+                        .accessibilityHidden(true)
+                }
                 Text(selectedName)
                     .font(.subheadline.weight(.medium))
                     .lineLimit(1)
@@ -31,14 +42,14 @@ struct CompanionLocalAgentMenu: View {
             .foregroundStyle(CompanionHomeStyle.ink)
             .padding(.horizontal, 10)
             .frame(minHeight: typeSize.isAccessibilitySize ? 44 : 28)
-            .background(CompanionHomeStyle.accent.opacity(0.08), in: Capsule())
+            .background((unavailable ? CompanionHomeStyle.issue : CompanionHomeStyle.accent).opacity(0.10), in: Capsule())
             .contentShape(Capsule())
         }
         .menuStyle(.borderlessButton)
-        .help(title)
+        .help(title + " · " + description)
         .layoutPriority(1)
         .accessibilityLabel(title)
-        .accessibilityValue(selectedName)
+        .accessibilityValue(description)
         .accessibilityIdentifier("companion.composer.agent")
     }
 
@@ -117,15 +128,19 @@ struct CompanionLocalAgentActivity: View {
     }
 
     private func approvalControls(_ approval: LocalACPChatApproval) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             Label(companionText("acp.permission", "工具请求权限"), systemImage: "hand.raised")
-                .font(.caption)
-                .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(CompanionHomeStyle.issue)
+                .accessibilityAddTraits(.isHeader)
             Text(approval.title).font(.subheadline.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
             if let details = approval.details, !details.isEmpty {
                 Text(details).font(.footnote).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
+            Divider()
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
                     approvalActions(approval)
@@ -138,9 +153,13 @@ struct CompanionLocalAgentActivity: View {
             .disabled(!isActive)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.vertical, 12)
         .foregroundStyle(CompanionHomeStyle.ink)
-        .background(CompanionHomeStyle.incoming, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(CompanionHomeStyle.composerSurface, in: .rect(cornerRadius: 16))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16).strokeBorder(CompanionHomeStyle.issue.opacity(0.38))
+                .allowsHitTesting(false)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("companion.activity.agent.approval")
     }

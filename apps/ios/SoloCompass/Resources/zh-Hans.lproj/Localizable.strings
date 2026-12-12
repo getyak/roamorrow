@@ -1815,7 +1815,7 @@
 "chat.history.title" = "历史记录";
 "chat.history.untitled" = "未命名对话";
 "chat.history.messageCount" = "%d 条消息";
-"chat.history.empty" = "还没有保存的对话";
+"chat.history.empty" = "保存的对话会显示在这里。";
 "chat.history.open.a11y" = "打开聊天历史";
 "common.done" = "完成";
 
@@ -2825,12 +2825,11 @@
 "companion.stream.title" = "持续同行";
 "companion.working" = "我在梳理，稍等一下…";
 "companion.new_reply" = "新的回应";
-"companion.welcome.title" = "我在。\n你慢慢来。";
-"companion.welcome.body" = "想去哪里、还惦记着什么，\n都可以留在这里。";
-"companion.example.care" = "帮我照看暹粒这几天";
-"companion.example.coffee" = "想找一家能安静坐会儿的咖啡馆";
-"companion.example.plan" = "有几件事，想请你帮我理一理";
-"companion.welcome.hint" = "点一句放进草稿，也可以直接说。";
+"companion.welcome.title" = "今天想去哪儿？";
+"companion.example.care" = "在附近规划一条散步路线";
+"companion.example.coffee" = "找一家能安静坐会儿的咖啡馆";
+"companion.example.plan" = "帮我理一理明天的行程";
+"companion.welcome.hint" = "选一句填入草稿，编辑好再发送。";
 "companion.you" = "你";
 "companion.place.open" = "看看这个地方";
 "companion.sources.open" = "参考资料";
@@ -4197,3 +4196,34 @@
 "companion.tab.copilot" = "旅伴";
 "companion.reply.queued" = "等待回应";
 "companion.reply.unavailable" = "旅伴暂时没能回复";
+
+/* settingsRefinement */
+"settingsRefinement.moderation.unavailable" = "暂时无法查看举报";
+"settingsRefinement.moderation.reload" = "重新加载举报";
+"settingsRefinement.moderation.updateFailed" = "举报更新未完成，请重新加载以查看最新状态。";
+"settingsRefinement.moderation.confirmBan" = "确定要封禁 %@ 吗？";
+
+/* chatRefinement */
+"chat.history.searchRecent" = "搜索最近的对话标题";
+
+/* journeyRefinement */
+"journeyRefinement.memories" = "旅行回忆";
+"journeyRefinement.ready" = "可以打开";
+"journeyRefinement.waiting" = "尚未到期";
+"journeyRefinement.opened" = "已打开";
+"journeyRefinement.empty" = "到访记录会按城市整理，最近的排在前面。";
+"journeyRefinement.year" = "年份";
+"journeyRefinement.chapters" = "每周章节数";
+"journeyRefinement.pages" = "预计页数";
+"journeyRefinement.cover" = "封面";
+"journeyRefinement.visits" = "到访次数";
+"journeyRefinement.experiences" = "体验数";
+"journeyRefinement.cities" = "城市数";
+"journeyRefinement.soundtrack" = "%1$d 首曲目 · %2$d 次到访";
+"journeyRefinement.newStyle" = "更换风格";
+
+"settingsRefinement.aiProvider.resetDetail" = "将清除这台设备上保存的 API 密钥、服务地址和模型名称。";
+
+"dailyBrief.destinationTooLong" = "请把城市名称缩短到 120 个字符以内。";
+"calendarCoordination.invalidAddress" = "请粘贴对方分享的完整日历地址。";
+"calendarCoordination.invalidRange" = "请选择 30 分钟到 14 天的时间段，开始时间最晚为 14 天后。";

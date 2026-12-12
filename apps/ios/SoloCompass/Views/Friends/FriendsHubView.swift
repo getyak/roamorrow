@@ -2,18 +2,18 @@ import CoreImage.CIFilterBuiltins
 import SwiftUI
 import UIKit
 
-/// The personal hub's Friends screen (pushed from `MeSheet`).
-///
-/// Redesigned per the "fewer steps, more elegant" brief: instead of an empty
-/// state whose only action opens a separate `AddFriendSheet`, the add-by-code
-/// search bar is **inlined at the top of the page**. Type (or scan) a friend
-/// code and the lookup fires inline → a profile card slides up to confirm. The
-/// user's own shareable code lives in a collapsible row below, so both halves
-/// of the flow are reachable without ever presenting a sheet.
-///
-/// The backend only supports friend-code add (`redeemFriendCode`), not free-text
-/// user search, so the "search bar" is a code field — the most direct shape the
-/// data layer allows.
+/// Keep the canonical validation shared with manual entry. Never turn an
+/// arbitrary scan into a code by dropping characters inside it.
+enum FriendCodeScan {
+    static func parse(_ payload: String) -> FriendCode? {
+        let tokens = payload.uppercased().split { !$0.isLetter && !$0.isNumber && $0 != "-" }
+        let codes = tokens.map(String.init).filter(FriendCode.isValidFormat)
+        guard codes.count == 1, let code = codes.first else { return nil }
+        return FriendCode(rawValue: code)
+    }
+}
+
+/// The personal hub's Friends screen, with inline lookup and opt-in sharing.
 struct FriendsHubView: View {
     @State private var service: FriendService
     private let autoRefresh: Bool
@@ -24,6 +24,8 @@ struct FriendsHubView: View {
     @State private var redeemError: String?
     @State private var resolvedProfile: FriendProfileData?
     @State private var isScanning = false
+    @State private var scannedCode: FriendCode?
+    @FocusState private var enteringCode: Bool
     @State private var isSending = false
     @State private var didSend = false
 
@@ -31,9 +33,11 @@ struct FriendsHubView: View {
     @State private var showMyCode = false
     @State private var myCode: FriendCode?
     @State private var isLoadingMyCode = false
+    @State private var myCodeError: String?
     @State private var didCopy = false
 
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(service: FriendService = .shared, autoRefresh: Bool = true, initiallyShowsMyCode: Bool = false) {
         _service = State(initialValue: service)
@@ -53,11 +57,13 @@ struct FriendsHubView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                searchBar
+                lookup
                 myCodeSection
 
                 if !service.incomingRequests.isEmpty || !service.friends.isEmpty {
                     relationships
+                } else if service.isLoading {
+                    ProgressView().padding(.vertical, 32)
                 } else {
                     emptyHint
                 }
@@ -65,100 +71,114 @@ struct FriendsHubView: View {
             .padding(.horizontal, 16)
             .padding(.top, 12)
             .padding(.bottom, 32)
+            .frame(maxWidth: 640)
+            .frame(maxWidth: .infinity)
         }
-        .background(pageBg)
+        .background(CompanionHomeStyle.paper)
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(NSLocalizedString("me.friends", comment: "Friends"))
         .navigationBarTitleDisplayMode(.inline)
         .task { if autoRefresh { await service.refresh() } }
-        .animation(.easeInOut(duration: 0.2), value: redeemError)
-        .animation(.easeInOut(duration: 0.25), value: showMyCode)
-        .sheet(isPresented: $isScanning) { scannerSheet }
-        .sheet(item: $resolvedProfile) { profile in previewSheet(profile: profile) }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: redeemError)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: showMyCode)
+        .sheet(isPresented: $isScanning, onDismiss: finishScan) { scannerSheet }
+        .sheet(item: $resolvedProfile, onDismiss: { didSend = false }) { profile in previewSheet(profile: profile) }
     }
 
-    // MARK: - Dark mode adaptive colors
+    private var cardBg: Color { CompanionHomeStyle.composerSurface }
+    private var cardBorder: Color { CompanionHomeStyle.line }
+    private var titleColor: Color { CompanionHomeStyle.ink }
+    private var subtleColor: Color { CompanionHomeStyle.secondaryInk }
 
-    private var pageBg: Color { colorScheme == .dark ? CT.warmSheetDark : CT.bgWarm }
-    private var cardBg: Color { colorScheme == .dark ? CT.warmCardDark : CT.surfaceWhite }
-    private var cardBorder: Color { colorScheme == .dark ? CT.warmBorderDark : CT.borderSubtle }
-    private var titleColor: Color { colorScheme == .dark ? CT.fgPrimaryDark : CT.fgPrimary }
-    private var subtleColor: Color { colorScheme == .dark ? CT.fgMutedDark : CT.fgSubtle }
+    private var lookup: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(NSLocalizedString("friends.add.mode.addFriend", comment: "Add friend"))
+                .font(.headline)
+                .foregroundStyle(titleColor)
+                .accessibilityAddTraits(.isHeader)
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                : AnyLayout(HStackLayout(spacing: 10))
+            layout {
+                codeField
+                Button {
+                    enteringCode = false
+                    Haptics.impact(.light)
+                    isScanning = true
+                } label: {
+                    if typeSize.isAccessibilitySize {
+                        Label(NSLocalizedString("friends.redeem.scan", comment: "Scan code"), systemImage: "qrcode.viewfinder")
+                            .font(.subheadline.weight(.medium))
+                            .frame(minHeight: 48)
+                    } else {
+                        Image(systemName: "qrcode.viewfinder")
+                            .font(.system(size: 21, weight: .medium))
+                            .frame(width: 48, height: 48)
+                            .background(CompanionHomeStyle.outgoing, in: .rect(cornerRadius: 14))
+                    }
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(CompanionHomeStyle.accent)
+                .disabled(isRedeeming)
+                .accessibilityLabel(NSLocalizedString("friends.inline.scan.a11y", comment: "Scan friend QR"))
+            }
+            if let redeemError {
+                Label(redeemError, systemImage: "exclamationmark.circle")
+                    .font(.footnote)
+                    .foregroundStyle(CompanionHomeStyle.issue)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity)
+            }
+        }
+    }
 
-    // MARK: - Inline search bar (friend code + scan)
-
-    private var searchBar: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(subtleColor)
-
-                TextField(
-                    NSLocalizedString("friends.inline.search.placeholder", comment: "Friend code search placeholder"),
-                    text: $typedCode
-                )
+    private var codeField: some View {
+        HStack(spacing: 4) {
+            TextField(NSLocalizedString("friends.inline.search.placeholder", comment: "Friend code"),
+                      text: $typedCode, prompt: Text(verbatim: "SOLO-XXXX-XXXX"))
                 .font(.system(.body, design: .monospaced))
                 .textInputAutocapitalization(.characters)
                 .autocorrectionDisabled()
+                .textFieldStyle(.plain)
                 .submitLabel(.search)
+                .focused($enteringCode)
+                .privacySensitive()
+                .disabled(isRedeeming)
                 .onChange(of: typedCode) { _, newValue in
                     let upper = newValue.uppercased()
                     if upper != newValue { typedCode = upper }
                     redeemError = nil
                 }
-                .onSubmit { if canRedeem { Task { await redeem() } } }
-
-                if isRedeeming {
-                    ProgressView().controlSize(.small)
-                } else if canRedeem {
-                    Button {
+                .onSubmit {
+                    if canRedeem {
                         Task { await redeem() }
-                    } label: {
-                        Image(systemName: "arrow.right.circle.fill")
-                            .font(.system(size: 22))
-                            .foregroundStyle(CT.accent)
+                    } else {
+                        redeemError = NSLocalizedString("friends.redeem.error.format", comment: "Invalid code")
                     }
-                    .accessibilityLabel(Text(NSLocalizedString("friends.inline.lookup.a11y", comment: "Look up friend")))
-                    .transition(.scale.combined(with: .opacity))
                 }
+            if isRedeeming {
+                ProgressView().frame(width: 44, height: 44)
+            } else {
+                Button {
+                    Task { await redeem() }
+                } label: {
+                    Image(systemName: "arrow.right.circle.fill")
+                        .font(.title2)
+                        .foregroundStyle(canRedeem ? CompanionHomeStyle.accent : subtleColor.opacity(0.45))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!canRedeem)
+                .accessibilityLabel(NSLocalizedString("friends.inline.lookup.a11y", comment: "Look up friend"))
             }
-            .padding(.horizontal, 14)
-            .frame(height: 48)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(cardBg)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(cardBorder, lineWidth: 1)
-                    )
-            )
-
-            Button {
-                Haptics.impact(.light)
-                isScanning = true
-            } label: {
-                Image(systemName: "qrcode.viewfinder")
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(CT.accent)
-                    .frame(width: 48, height: 48)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(colorScheme == .dark ? CT.warmSunkenDark : CT.accentSoft)
-                    )
-            }
-            .accessibilityLabel(Text(NSLocalizedString("friends.inline.scan.a11y", comment: "Scan friend QR")))
         }
-        .animation(.easeInOut(duration: 0.15), value: canRedeem)
-        .overlay(alignment: .bottomLeading) {
-            if let redeemError {
-                Text(redeemError)
-                    .font(.caption)
-                    .foregroundStyle(CT.bannerError)
-                    .padding(.top, 4)
-                    .offset(y: 26)
-                    .transition(.opacity)
-            }
+        .padding(.leading, 14).padding(.trailing, 2).padding(.vertical, 2)
+        .background(cardBg, in: .rect(cornerRadius: 14))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(enteringCode ? CompanionHomeStyle.accent : cardBorder, lineWidth: enteringCode ? 1.5 : 1)
+                .allowsHitTesting(false)
         }
     }
 
@@ -168,13 +188,14 @@ struct FriendsHubView: View {
         VStack(spacing: 0) {
             Button {
                 Haptics.selection()
+                enteringCode = false
                 showMyCode.toggle()
                 if showMyCode, myCode == nil { Task { await loadMyCode() } }
             } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "qrcode")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(CT.accent)
+                        .foregroundStyle(CompanionHomeStyle.accent)
                         .frame(width: 28)
                     Text(
                         showMyCode
@@ -184,24 +205,22 @@ struct FriendsHubView: View {
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(titleColor)
                     Spacer()
-                    if let myCode, !showMyCode {
-                        Text(myCode.rawValue)
-                            .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(subtleColor)
-                    }
                     Image(systemName: "chevron.down")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(subtleColor)
                         .rotationEffect(.degrees(showMyCode ? 180 : 0))
                 }
                 .padding(.horizontal, 14)
-                .padding(.vertical, 12)
+                .padding(.vertical, 14)
+                .frame(minHeight: 48)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
             if showMyCode {
                 Divider().overlay(cardBorder)
                 myCodeExpanded
+                    .privacySensitive()
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
@@ -219,7 +238,17 @@ struct FriendsHubView: View {
     private var myCodeExpanded: some View {
         VStack(spacing: 16) {
             if isLoadingMyCode {
-                ProgressView().frame(height: 200)
+                ProgressView().padding(.vertical, 32)
+            } else if let myCodeError {
+                Text(myCodeError)
+                    .font(.subheadline)
+                    .foregroundStyle(CompanionHomeStyle.issue)
+                    .multilineTextAlignment(.center)
+                Button(NSLocalizedString("common.retry", comment: "Retry")) {
+                    Task { await loadMyCode() }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
             } else if let myCode {
                 qrImage(for: myCode.rawValue)
                     .interpolation(.none)
@@ -237,7 +266,8 @@ struct FriendsHubView: View {
                 VStack(spacing: 4) {
                     Text(myCode.rawValue)
                         .font(.system(.title3, design: .monospaced).weight(.bold))
-                        .tracking(2)
+                        .tracking(typeSize.isAccessibilitySize ? 0 : 2)
+                        .multilineTextAlignment(.center)
                         .foregroundStyle(titleColor)
                         .textSelection(.enabled)
                     Text(
@@ -250,7 +280,10 @@ struct FriendsHubView: View {
                     .contentTransition(.opacity)
                 }
 
-                HStack(spacing: 10) {
+                let layout = typeSize >= .xxLarge
+                    ? AnyLayout(VStackLayout(spacing: 10))
+                    : AnyLayout(HStackLayout(spacing: 10))
+                layout {
                     ShareLink(item: myCode.rawValue) {
                         Label(
                             NSLocalizedString("friends.add.share", comment: "Share"),
@@ -273,8 +306,9 @@ struct FriendsHubView: View {
                         .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
-                    .tint(CT.accent)
+                    .tint(CompanionHomeStyle.accent)
                 }
+                .controlSize(.large)
             }
         }
         .padding(16)
@@ -294,7 +328,7 @@ struct FriendsHubView: View {
             if !service.friends.isEmpty {
                 section(title: NSLocalizedString("me.friends.list", comment: "Friends list")) {
                     ForEach(service.friends, id: \.id) { friendship in
-                        friendRow(label: friendship.userHighId)
+                        friendRow(label: friendship.otherUserId(viewer: service.resolvedUserId))
                     }
                 }
             }
@@ -309,7 +343,7 @@ struct FriendsHubView: View {
             Text(title)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(subtleColor)
-                .textCase(.uppercase)
+                .accessibilityAddTraits(.isHeader)
                 .padding(.leading, 4)
             VStack(spacing: 0) { content() }
                 .background(
@@ -325,14 +359,18 @@ struct FriendsHubView: View {
 
     private func friendRow(label: String) -> some View {
         HStack(spacing: 12) {
-            Text("🧭")
-                .font(.system(size: 18))
+            Image(systemName: "person.fill")
+                .font(.body)
+                .foregroundStyle(CompanionHomeStyle.accent)
                 .frame(width: 36, height: 36)
-                .background(Circle().fill(CT.accentSoft))
+                .background(CompanionHomeStyle.outgoing, in: Circle())
+                .accessibilityHidden(true)
             Text(label)
                 .font(.subheadline)
                 .foregroundStyle(titleColor)
-                .lineLimit(1)
+                .privacySensitive()
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                .truncationMode(.middle)
             Spacer()
         }
         .padding(.horizontal, 14)
@@ -342,15 +380,19 @@ struct FriendsHubView: View {
     private var emptyHint: some View {
         VStack(spacing: 8) {
             Image(systemName: "person.2")
-                .font(.system(size: 32, weight: .light))
-                .foregroundStyle(subtleColor)
+                .font(.title.weight(.regular))
+                .foregroundStyle(CompanionHomeStyle.accent)
+                .frame(width: 68, height: 68)
+                .background(CompanionHomeStyle.incoming, in: Circle())
+                .accessibilityHidden(true)
             Text(NSLocalizedString("me.friends.empty.title", comment: "Empty title"))
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(titleColor)
             Text(NSLocalizedString("me.friends.empty.description", comment: "Empty description"))
-                .font(.caption)
+                .font(.subheadline)
                 .foregroundStyle(subtleColor)
                 .multilineTextAlignment(.center)
+                .frame(maxWidth: 320)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 40)
@@ -362,8 +404,11 @@ struct FriendsHubView: View {
         NavigationStack {
             QRScannerView(
                 onCode: { raw in
+                    scannedCode = FriendCodeScan.parse(raw)
+                    if scannedCode == nil {
+                        redeemError = NSLocalizedString("friends.redeem.error.format", comment: "Invalid code")
+                    }
                     isScanning = false
-                    handleScanned(raw)
                 },
                 onError: {
                     isScanning = false
@@ -386,8 +431,10 @@ struct FriendsHubView: View {
             FriendProfileView(
                 profile: profile,
                 relation: service.relationState(with: profile.userId),
-                onAddFriend: { Task { await sendRequest(to: profile.userId) } }
+                onAddFriend: { Task { await sendRequest(to: profile.userId) } },
+                isCodePreview: true
             )
+            .disabled(isSending || didSend)
             .navigationTitle(NSLocalizedString("friends.redeem.preview.title", comment: "Preview title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -407,7 +454,7 @@ struct FriendsHubView: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
-            .animation(.easeInOut, value: didSend)
+            .animation(reduceMotion ? nil : .easeInOut, value: didSend)
         }
     }
 
@@ -429,27 +476,16 @@ struct FriendsHubView: View {
 
     // MARK: - Actions
 
-    private func handleScanned(_ raw: String) {
-        let upper = raw.uppercased()
-        let extracted = extractCode(from: upper) ?? upper
-        typedCode = extracted
+    private func finishScan() {
+        guard let scannedCode else { return }
+        self.scannedCode = nil
+        typedCode = scannedCode.rawValue
         Task { await redeem() }
     }
 
-    private func extractCode(from text: String) -> String? {
-        let allowed = Set("SOLO-" + String(FriendCode.unambiguousAlphabet))
-        let cleaned = String(text.filter { allowed.contains($0) })
-        for start in cleaned.indices {
-            let end = cleaned.index(start, offsetBy: 14, limitedBy: cleaned.endIndex)
-            guard let end else { break }
-            let candidate = String(cleaned[start..<end])
-            if FriendCode.isValidFormat(candidate) { return candidate }
-        }
-        return nil
-    }
-
     private func redeem() async {
-        guard !isRedeeming else { return }
+        guard canRedeem else { return }
+        enteringCode = false
         isRedeeming = true
         redeemError = nil
         let result = await service.redeemFriendCode(FriendCode(rawValue: normalisedTyped))
@@ -466,17 +502,19 @@ struct FriendsHubView: View {
     }
 
     private func sendRequest(to userId: String) async {
-        guard !isSending else { return }
+        guard !isSending, !didSend, resolvedProfile?.userId == userId else { return }
         isSending = true
         let result = await service.sendRequest(to: userId, source: .friendCode)
         isSending = false
+        guard resolvedProfile?.userId == userId else { return }
         switch result {
         case .success:
-            withAnimation { didSend = true }
+            didSend = true
             Haptics.notify(.success)
             typedCode = ""
             Task {
                 try? await Task.sleep(for: .seconds(1.2))
+                guard didSend, resolvedProfile?.userId == userId else { return }
                 resolvedProfile = nil
                 didSend = false
             }
@@ -488,10 +526,17 @@ struct FriendsHubView: View {
     }
 
     private func loadMyCode() async {
+        guard !isLoadingMyCode else { return }
         isLoadingMyCode = true
+        myCodeError = nil
         let result = await service.loadOrCreateFriendCode()
         isLoadingMyCode = false
-        if case .success(let value) = result { myCode = value }
+        switch result {
+        case .success(let value): myCode = value
+        case .failure(let error):
+            myCodeError = (error as? FriendServiceError)?.localizedDescription
+                ?? NSLocalizedString("friends.add.error.title", comment: "Code unavailable")
+        }
     }
 
     private func copy(_ code: FriendCode) {

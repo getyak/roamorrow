@@ -8,13 +8,18 @@ import SwiftUI
         Group {
             if let task = service.visibleTask(reference) {
                 Button { selected = reference } label: {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label(task.draft?.plan.title ?? travelText("travel.research", "旅行研究"), systemImage: "map")
-                            .font(.headline).fixedSize(horizontal: false, vertical: true)
-                        Text(task.state == "completed" ? travelText("travel.ready", "查看资料与行程草稿") : (task.state == "running" ? travelText("travel.running", "正在读取资料与整理草稿") : travelText("travel.paused", "研究已暂停 · 已保存的内容仍可查看")))
-                            .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        Label(travelText("travel.open", "打开并修改"), systemImage: "chevron.right").font(.subheadline)
-                    }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                    VStack(alignment: .leading, spacing: 10) {
+                        TravelResearchSummary(task: task)
+                        HStack(spacing: 5) {
+                            Text(travelText("travel.open", "打开并修改"))
+                            Image(systemName: "chevron.forward").font(.caption.bold())
+                                .accessibilityHidden(true)
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(CompanionHomeStyle.accent)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityIdentifier("travel.card.\(reference.taskID)")
             } else if reference.scopeRef == service.currentScope.reference {
                 if service.workspace == nil {
@@ -33,14 +38,60 @@ import SwiftUI
 extension TravelResearchReference: Identifiable { var id: UUID { taskID } }
 func travelText(_ key: String, _ fallback: String) -> String { NSLocalizedString(key, value: fallback, comment: "Travel research") }
 
-func travelTimeLabel(_ time: TravelJSON) -> String {
-    let zone = time["timezone"].string
-    if time["kind"].string == "window" { return time["startLocal"].string + " – " + time["endLocal"].string + " · " + zone }
-    if time["kind"].string == "fixed", let instant = TravelIdentity.instant(time["instant"].string), let tz = TimeZone(identifier: zone) {
-        let f = DateFormatter(); f.dateStyle = .medium; f.timeStyle = .short; f.timeZone = tz
-        return f.string(from: instant) + " · " + zone
+struct TravelResearchSummary: View {
+    let task: TravelResearchTask
+
+    private var status: String {
+        switch task.state {
+        case "completed": travelText("travel.ready", "查看资料与行程草稿")
+        case "running": travelText("travel.running", "正在读取资料与整理草稿")
+        default: travelText("travel.paused", "研究已暂停 · 已保存的内容仍可查看")
+        }
     }
-    return travelText("travel.timeUnknown", "时间待定")
+
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(task.draft?.plan.title ?? travelText("travel.research", "旅行研究"))
+                    .font(.headline)
+                Text(status)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            if task.state == "running" {
+                ProgressView().controlSize(.small).accessibilityHidden(true)
+            } else {
+                Image(systemName: task.state == "completed" ? "map" : "pause.circle")
+                    .foregroundStyle(CompanionHomeStyle.accent)
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(minHeight: 44)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+func travelTimeLabel(_ time: TravelJSON) -> String {
+    travelTimeLabel(TravelStopTime(
+        kind: time["kind"].string, instant: time["instant"].string, timezone: time["timezone"].string,
+        startLocal: time["startLocal"].string, endLocal: time["endLocal"].string
+    ))
+}
+
+func travelTimeLabel(_ time: TravelStopTime) -> String {
+    let unknown = travelText("travel.timeUnknown", "时间待定")
+    guard let zone = time.timezone, let timeZone = TimeZone(identifier: zone) else { return unknown }
+    if time.kind == "window", let start = time.startLocal, !start.isEmpty, let end = time.endLocal, !end.isEmpty {
+        return start + " – " + end + " · " + zone
+    }
+    guard time.kind == "fixed", let raw = time.instant, let instant = TravelIdentity.instant(raw) else {
+        return unknown
+    }
+    var style = Date.FormatStyle(date: .abbreviated, time: .shortened)
+    style.timeZone = timeZone
+    return instant.formatted(style) + " · " + zone
 }
 
 func travelStatusLabel(_ value: String) -> String {

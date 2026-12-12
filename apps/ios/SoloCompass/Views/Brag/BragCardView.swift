@@ -24,62 +24,70 @@ public struct BragCardView: View {
         self.onVideoUnlock = onVideoUnlock
     }
 
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     public var body: some View {
         VStack(spacing: 22) {
             Text(data.cityCode.uppercased())
                 .font(.caption.weight(.semibold))
                 .tracking(1.6)
-                .foregroundColor(CT.omenGold)
+                .foregroundColor(CompanionHomeStyle.accent)
 
-            HStack(spacing: 20) {
+            let layout = typeSize >= .xxLarge
+                ? AnyLayout(VStackLayout(spacing: 12))
+                : AnyLayout(HStackLayout(spacing: 20))
+            layout {
                 metric(value: "\(data.dayCount)", label: NSLocalizedString("brag.metric.days", comment: "days"))
                 metric(value: "\(data.distinctExperienceCount)", label: NSLocalizedString("brag.metric.places", comment: "places"))
                 metric(value: String(format: "%.1f", data.approxDistanceKm), label: NSLocalizedString("brag.metric.km", comment: "km"))
             }
 
             Text(data.headline)
-                .font(.system(size: 20, weight: .semibold, design: .serif))
-                .foregroundColor(CT.fgPrimary)
+                .font(.system(.title3, design: .serif, weight: .semibold))
+                .foregroundColor(CompanionHomeStyle.ink)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 20)
 
             if let anchor = data.anchorExperienceTitle {
                 Text(anchor)
                     .font(.callout.italic())
-                    .foregroundColor(CT.fgMuted)
+                    .foregroundColor(CompanionHomeStyle.secondaryInk)
             }
 
-            Divider().padding(.horizontal, 40)
+            if isEnabled {
+                Divider().padding(.horizontal, 40)
 
-            HStack {
-                Button(action: onShare) {
-                    Label(NSLocalizedString("brag.share", comment: "Share"), systemImage: "square.and.arrow.up")
-                        .font(.callout.weight(.semibold))
+                layout {
+                    Button(action: onShare) {
+                        Label(NSLocalizedString("brag.share", comment: "Share"), systemImage: "square.and.arrow.up")
+                            .font(.callout.weight(.semibold))
+                    }
+                    .accessibilityLabel(Text(NSLocalizedString("brag.share.a11y", comment: "Share this card")))
+                    Spacer()
+                    Button(action: onWallpaper) {
+                        Label(NSLocalizedString("brag.wallpaper", comment: "Wallpaper"), systemImage: "iphone")
+                            .font(.callout)
+                            .foregroundColor(CompanionHomeStyle.secondaryInk)
+                    }
+                    .accessibilityLabel(Text(NSLocalizedString("brag.wallpaper.a11y", comment: "Save the card to use as a wallpaper")))
+                    Spacer()
+                    // Video recap has no shipped capability yet — the old
+                    // "Video · $1.99" button implied a purchase that does not
+                    // exist. Shown as an honest preview chip, not an action.
+                    Label(
+                        NSLocalizedString("brag.video.preview", comment: "Video · preview"),
+                        systemImage: "video"
+                    )
+                    .font(.callout)
+                    .foregroundColor(CompanionHomeStyle.secondaryInk)
+                    .accessibilityLabel(Text(NSLocalizedString("brag.video.preview.a11y", comment: "Video recap, preview only")))
                 }
-                .accessibilityLabel(Text(NSLocalizedString("brag.share.a11y", comment: "Share this card")))
-                Spacer()
-                Button(action: onWallpaper) {
-                    Label(NSLocalizedString("brag.wallpaper", comment: "Wallpaper"), systemImage: "iphone")
-                        .font(.callout)
-                        .foregroundColor(CT.fgMuted)
-                }
-                .accessibilityLabel(Text(NSLocalizedString("brag.wallpaper.a11y", comment: "Save the card to use as a wallpaper")))
-                Spacer()
-                // Video recap has no shipped capability yet — the old
-                // "Video · $1.99" button implied a purchase that does not
-                // exist. Shown as an honest preview chip, not an action.
-                Label(
-                    NSLocalizedString("brag.video.preview", comment: "Video · preview"),
-                    systemImage: "video"
-                )
-                .font(.callout)
-                .foregroundColor(CT.fgMuted)
-                .accessibilityLabel(Text(NSLocalizedString("brag.video.preview.a11y", comment: "Video recap, preview only")))
+                .padding(.horizontal, 20)
             }
-            .padding(.horizontal, 20)
         }
         .padding(24)
-        .background(CT.surfaceWhite)
+        .background(CompanionHomeStyle.composerSurface)
         .cornerRadius(24)
         .shadow(color: .black.opacity(0.08), radius: 14, y: 8)
         .padding(20)
@@ -89,12 +97,13 @@ public struct BragCardView: View {
     private func metric(value: String, label: String) -> some View {
         VStack {
             Text(value)
-                .font(.system(size: 30, weight: .bold, design: .rounded))
-                .foregroundColor(CT.fgPrimary)
+                .font(.title.weight(.semibold).monospacedDigit())
+                .foregroundColor(CompanionHomeStyle.ink)
             Text(label)
                 .font(.caption)
-                .foregroundColor(CT.fgMuted)
+                .foregroundColor(CompanionHomeStyle.secondaryInk)
         }
+        .accessibilityElement(children: .combine)
     }
 }
 

@@ -21,13 +21,19 @@ public struct CityCodexView: View {
     public let isPro: Bool
     public let onUpsell: () -> Void
 
-    private let columns = [GridItem(.adaptive(minimum: 110), spacing: 12)]
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var columns: [GridItem] {
+        typeSize.isAccessibilitySize ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 146), spacing: 12)]
+    }
 
     public init(entries: [Entry], isPro: Bool, onUpsell: @escaping () -> Void) {
         self.entries = entries
         self.isPro = isPro
         self.onUpsell = onUpsell
     }
+
+    @Environment(\.isEnabled) private var isEnabled
 
     public var body: some View {
         ScrollView {
@@ -38,14 +44,14 @@ public struct CityCodexView: View {
             }
             .padding(20)
 
-            if !isPro {
+            if isEnabled && !isPro {
                 upsellBar
                     .padding(.horizontal, 20)
                     .padding(.bottom, 20)
             }
         }
-        .background(CT.pageAdaptive)
-        .navigationTitle("City Codex")
+        .background(CompanionHomeStyle.paper)
+        .navigationTitle(NSLocalizedString("archive.codex.title", comment: "City collection"))
     }
 
     @ViewBuilder
@@ -54,25 +60,26 @@ public struct CityCodexView: View {
             Text(entry.cityCode.uppercased())
                 .font(.caption.weight(.semibold))
                 .tracking(1.2)
-                .foregroundColor(CT.omenGold)
+                .foregroundColor(CompanionHomeStyle.accent)
             Text(entry.line)
                 .font(.footnote)
-                .foregroundColor(CT.fgPrimary)
+                .foregroundColor(CompanionHomeStyle.ink)
                 .multilineTextAlignment(.center)
-                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
             Text(entry.id, format: .dateTime.day().month(.abbreviated))
                 .font(.caption2)
-                .foregroundColor(CT.fgSubtle)
+                .foregroundColor(CompanionHomeStyle.secondaryInk)
         }
         .padding(10)
-        .frame(minHeight: 108)
-        .background(entry.completed ? CT.accentSoft : CT.surfaceSunken)
+        .frame(maxWidth: .infinity, minHeight: 108)
+        .background(entry.completed ? CompanionHomeStyle.incoming : CompanionHomeStyle.composerSurface)
         .cornerRadius(14)
         .overlay(
             RoundedRectangle(cornerRadius: 14)
-                .stroke(entry.completed ? CT.omenGold : CT.borderSubtle, lineWidth: 1)
+                .stroke(entry.completed ? CompanionHomeStyle.accent : CompanionHomeStyle.line, lineWidth: 1)
         )
-        .opacity(entry.completed ? 1.0 : 0.55)
+        .accessibilityElement(children: .combine)
+        .privacySensitive()
     }
 
     private var upsellBar: some View {
@@ -80,22 +87,22 @@ public struct CityCodexView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(NSLocalizedString("archive.codex.upsell.free", comment: "City Codex free-tier explanation"))
                     .font(.footnote.weight(.semibold))
-                    .foregroundColor(CT.fgPrimary)
+                    .foregroundColor(CompanionHomeStyle.ink)
                 Text(NSLocalizedString("archive.codex.upsell.pro", comment: "City Codex Pro-tier explanation"))
                     .font(.caption)
-                    .foregroundColor(CT.fgMuted)
+                    .foregroundColor(CompanionHomeStyle.secondaryInk)
             }
             Spacer()
-            Button("Unlock", action: onUpsell)
+            Button(NSLocalizedString("me.entitlement.upsell.title", comment: "View Pro plans"), action: onUpsell)
                 .font(.callout.weight(.semibold))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .background(CT.omenGold)
-                .foregroundColor(.white)
+                .background(CompanionHomeStyle.accent)
+                .foregroundColor(CompanionHomeStyle.paper)
                 .cornerRadius(16)
         }
         .padding(14)
-        .background(CT.surfaceWhite)
+        .background(CompanionHomeStyle.composerSurface)
         .cornerRadius(14)
     }
 }

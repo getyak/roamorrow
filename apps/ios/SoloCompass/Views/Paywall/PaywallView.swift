@@ -89,6 +89,14 @@ public struct PaywallView: View {
     /// path can race or re-enter the other.
     private var isStoreBusy: Bool { purchaseInFlight || restoreInFlight }
 
+    /// StoreKit may return a partial catalog. Highlight the exact plan that
+    /// the existing purchase fallback would use, including a yearly-only result.
+    private var selectedProduct: Product? {
+        subscription.products.first(where: { $0.id == selectedProductID }) ?? subscription.products.first
+    }
+
+    private var subscriptionsURL: URL? { URL(string: "https://apps.apple.com/account/subscriptions") }
+
     public init(onUnlocked: @escaping () -> Void = {}) {
         self.onUnlocked = onUnlocked
     }
@@ -101,28 +109,41 @@ public struct PaywallView: View {
                 // re-opening the paywall (from MeSheet) should see "X days
                 // left" + manage, not the upsell pitch again.
                 if subscription.entitlement == .proTrial {
-                    midTrialBanner
-                } else if introOfferEligible && selectedProductID == SubscriptionService.monthlyProductID {
+                    if let subscriptionsURL {
+                        Link(destination: subscriptionsURL) { midTrialBanner }
+                            .buttonStyle(.plain)
+                            .accessibilityHint(NSLocalizedString("paywall.manage", comment: "Manage subscription"))
+                    } else {
+                        midTrialBanner
+                    }
+                } else if introOfferEligible && selectedProduct?.id == SubscriptionService.monthlyProductID {
                     trialBanner
                 }
                 bullets
                 productCards
-                ctaButton
-                continueFreeButton
+                VStack(spacing: 6) {
+                    ctaButton
+                    continueFreeButton
+                }
                 fineprint
-                actionLinks
-                LegalDocumentLinks()
-                if let restoreMessage {
-                    Text(restoreMessage)
-                        .font(.caption)
-                        .foregroundStyle(CT.bannerError)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityAddTraits(.isStaticText)
+                VStack(alignment: .leading, spacing: 8) {
+                    actionLinks
+                    if let restoreMessage {
+                        Label(restoreMessage, systemImage: "info.circle")
+                            .font(.footnote)
+                            .foregroundStyle(CompanionHomeStyle.issue)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Divider()
+                    LegalDocumentLinks()
                 }
             }
             .padding(20)
+            .frame(maxWidth: 580, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
-        .background(Color(.systemBackground))
+        .background(CompanionHomeStyle.paper)
+        .tint(CompanionHomeStyle.accent)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -150,7 +171,10 @@ public struct PaywallView: View {
         }
         .alert(
             NSLocalizedString(errorTitleKey, comment: "Contextual plan-loading or purchase error"),
-            isPresented: .constant(purchaseError != nil),
+            isPresented: Binding(
+                get: { purchaseError != nil },
+                set: { if !$0 { purchaseError = nil } }
+            ),
             actions: {
                 Button(NSLocalizedString("common.ok", comment: "OK")) {
                     purchaseError = nil
@@ -164,11 +188,10 @@ public struct PaywallView: View {
 
     private var hero: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Image(systemName: "sparkles")
-                .font(.system(size: 36))
-                .foregroundStyle(CT.sunGold)
             Text(NSLocalizedString("paywall.hero.title", comment: "Unlock Roamorrow Pro"))
-                .font(.title.bold())
+                .font(.system(.largeTitle, design: .serif))
+                .foregroundStyle(CompanionHomeStyle.ink)
+                .accessibilityAddTraits(.isHeader)
             Text(NSLocalizedString("paywall.hero.subtitle", comment: "Subtitle"))
                 .font(.body)
                 .foregroundStyle(.secondary)
@@ -184,7 +207,8 @@ public struct PaywallView: View {
             Image(systemName: "gift.fill")
                 .font(.title3)
                 .foregroundStyle(amber)
-                .frame(width: 28)
+                .frame(minWidth: 28)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(NSLocalizedString("paywall.offer.headline",
                                        comment: "Confirmed introductory offer exists"))
@@ -234,7 +258,8 @@ public struct PaywallView: View {
             Image(systemName: "checkmark.seal.fill")
                 .font(.title3)
                 .foregroundStyle(amber)
-                .frame(width: 28)
+                .frame(minWidth: 28)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(headline)
                     .font(.subheadline.weight(.semibold))
@@ -265,8 +290,9 @@ public struct PaywallView: View {
     private func bullet(_ key: String, icon: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: icon)
-                .frame(width: 24)
-                .foregroundStyle(CT.sunGoldDeep)
+                .frame(minWidth: 24)
+                .foregroundStyle(CompanionHomeStyle.accent)
+                .accessibilityHidden(true)
             Text(NSLocalizedString(key, comment: ""))
                 .font(.subheadline)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -279,12 +305,15 @@ public struct PaywallView: View {
                 ProgressView()
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 24)
+                    .accessibilityLabel(NSLocalizedString("paywall.products.loading", comment: "Loading plans"))
             } else if subscription.products.isEmpty {
-                Text(NSLocalizedString("paywall.products.unavailable", comment: "No plan prices are available yet"))
+                Label(NSLocalizedString("paywall.products.unavailable", comment: "No plan prices are available yet"),
+                      systemImage: "info.circle")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 8)
+                    .padding(14)
+                    .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 14))
             } else {
                 ForEach(subscription.products, id: \.id) { product in
                     productCard(product)
@@ -294,67 +323,44 @@ public struct PaywallView: View {
     }
 
     private func productCard(_ product: Product) -> some View {
-        let isYearly = product.id == SubscriptionService.yearlyProductID
-        let isMonthly = product.id == SubscriptionService.monthlyProductID
-        let isSelected = selectedProductID == product.id
-        let showTrialBadge = isMonthly && introOfferEligible && subscription.entitlement != .proTrial
-        // Dark brown for badge text — same WCAG-AA-clear pairing the CTA uses
-        // on the amber fill.
-        let badgeText = CT.accent
+        let isSelected = selectedProduct?.id == product.id
         return Button {
             selectedProductID = product.id
         } label: {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Text(product.displayName)
-                            .font(.headline)
-                        if showTrialBadge {
-                            Text(NSLocalizedString("paywall.offer.badge",
-                                                   comment: "Confirmed introductory offer badge"))
-                                .font(.caption2.weight(.bold))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(CT.sunGold))
-                                .foregroundStyle(badgeText)
-                        } else if isYearly {
-                            Text(NSLocalizedString("paywall.bestValue", comment: "Best value badge"))
-                                .font(.caption2.weight(.bold))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(CT.sunGold))
-                                .foregroundStyle(badgeText)
-                        }
+            VStack(alignment: .leading, spacing: 6) {
+                // A narrow window or larger text moves the price underneath
+                // the name instead of squeezing either billing term.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        planTitle(product, selected: isSelected).fixedSize()
+                        Spacer(minLength: 0)
+                        planPrice(product).fixedSize()
                     }
-                    Text(product.description)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 6) {
+                        planTitle(product, selected: isSelected)
+                        planPrice(product)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(product.displayPrice)
-                        .font(.title3.bold())
-                    Text(periodLabel(product))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
+                planBadge(product)
+                Text(product.description)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
-            .background(
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(isSelected ? CT.sunGold.opacity(0.12) : Color(.secondarySystemBackground))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(
-                        isSelected
-                            ? CT.sunGold
-                            : Color.clear,
-                        lineWidth: 2
-                    )
-            )
+            .background(isSelected ? CompanionHomeStyle.incoming : CompanionHomeStyle.composerSurface,
+                        in: .rect(cornerRadius: 16))
+            .overlay {
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(isSelected ? CompanionHomeStyle.accent : CompanionHomeStyle.line,
+                                  lineWidth: isSelected ? 2 : 1)
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(isStoreBusy)
         // Announce the full decision: name, price, period and whether this plan
         // is the current selection (I09).
         .accessibilityElement(children: .combine)
@@ -363,6 +369,38 @@ public struct PaywallView: View {
             ? NSLocalizedString("paywall.plan.selected", comment: "Selected")
             : ""))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    private func planTitle(_ product: Product, selected: Bool) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(selected ? CompanionHomeStyle.accent : CompanionHomeStyle.secondaryInk)
+                .accessibilityHidden(true)
+            Text(product.displayName)
+        }
+        .font(.headline)
+    }
+
+    private func planPrice(_ product: Product) -> some View {
+        Text(product.displayPrice + periodLabel(product))
+            .font(.headline.monospacedDigit())
+            .foregroundStyle(CompanionHomeStyle.ink)
+    }
+
+    @ViewBuilder
+    private func planBadge(_ product: Product) -> some View {
+        let showOffer = product.id == SubscriptionService.monthlyProductID
+            && introOfferEligible && subscription.entitlement != .proTrial
+        if showOffer || product.id == SubscriptionService.yearlyProductID {
+            Text(showOffer
+                ? NSLocalizedString("paywall.offer.badge", comment: "Confirmed introductory offer badge")
+                : NSLocalizedString("paywall.bestValue", comment: "Best value badge"))
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(CT.sunGoldSoft, in: .rect(cornerRadius: 6))
+                .foregroundStyle(CT.accent)
+        }
     }
 
     /// "Monthly, $4.99/month" — the full plan meaning for VoiceOver, localized
@@ -408,7 +446,7 @@ public struct PaywallView: View {
         if subscription.products.isEmpty {
             return NSLocalizedString("paywall.products.retry", comment: "Retry loading plans before subscribing")
         }
-        let isMonthly = selectedProductID == SubscriptionService.monthlyProductID
+        let isMonthly = selectedProduct?.id == SubscriptionService.monthlyProductID
         if isMonthly && introOfferEligible && subscription.entitlement != .proTrial {
             return NSLocalizedString("paywall.cta.offer",
                                      comment: "Subscribe with the verified introductory offer")
@@ -435,11 +473,9 @@ public struct PaywallView: View {
         } label: {
             HStack {
                 if purchaseInFlight {
-                    ProgressView().tint(ctaText)
-                } else {
-                    Text(ctaTitle)
-                        .font(.headline)
+                    ProgressView().tint(ctaText).accessibilityHidden(true)
                 }
+                Text(ctaTitle).font(.headline).multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
@@ -466,34 +502,50 @@ public struct PaywallView: View {
         // A catalog/eligibility answer does not establish a free trial or
         // its duration. Only the store's actual offer/confirmation does.
         Text(NSLocalizedString("paywall.fineprint", comment: "Neutral subscription fine print"))
-            .font(.caption2)
-            .foregroundStyle(.secondary)
+            .font(.footnote)
+            .foregroundStyle(CompanionHomeStyle.secondaryInk)
             .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var actionLinks: some View {
-        HStack(spacing: 24) {
-            Button(NSLocalizedString("paywall.restore", comment: "Restore purchases")) {
-                Task { await runRestore() }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 16) {
+                restoreButton.fixedSize()
+                Spacer(minLength: 0)
+                manageLink.fixedSize()
             }
-            .font(.caption)
-            .frame(minHeight: 44)
-            // One in-flight StoreKit flow at a time (I08): a second tap must
-            // not race a running purchase or restore.
-            .disabled(isStoreBusy)
-            .opacity(isStoreBusy ? 0.5 : 1)
-            .accessibilityLabel(Text(NSLocalizedString("paywall.restore.a11y", comment: "Restore purchases")))
-
-            Spacer()
-
-            Link(
-                NSLocalizedString("paywall.manage", comment: "Manage subscription"),
-                destination: URL(string: "https://apps.apple.com/account/subscriptions")!
-            )
-            .font(.caption)
-            .frame(minHeight: 44)
+            VStack(alignment: .leading, spacing: 0) {
+                restoreButton
+                manageLink
+            }
         }
-        .frame(maxWidth: .infinity)
+        .font(.subheadline)
+    }
+
+    private var restoreButton: some View {
+        Button {
+            Task { await runRestore() }
+        } label: {
+            HStack {
+                if restoreInFlight { ProgressView().controlSize(.small) }
+                Text(NSLocalizedString("paywall.restore", comment: "Restore purchases"))
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .disabled(isStoreBusy)
+        .accessibilityLabel(Text(NSLocalizedString("paywall.restore.a11y", comment: "Restore purchases")))
+    }
+
+    @ViewBuilder private var manageLink: some View {
+        if let subscriptionsURL {
+            Link(destination: subscriptionsURL) {
+                Text(NSLocalizedString("paywall.manage", comment: "Manage subscription"))
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+        }
     }
 
     // MARK: - Actions
@@ -516,9 +568,7 @@ public struct PaywallView: View {
             if !subscription.products.isEmpty { return }
         }
 
-        guard let product = subscription.products.first(where: { $0.id == selectedProductID })
-            ?? subscription.products.first
-        else {
+        guard let product = selectedProduct else {
             purchaseError = subscription.lastError
                 ?? NSLocalizedString("paywall.error.unavailable", comment: "Products unavailable")
             return

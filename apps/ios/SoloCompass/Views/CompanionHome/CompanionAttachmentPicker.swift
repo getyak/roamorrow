@@ -11,6 +11,7 @@ struct CompanionAttachmentPicker: View {
     @Environment(UserPreferences.self) private var preferences
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var library = CompanionPhotoLibrary()
     @State private var photo: PhotosPickerItem?
     @State private var showPhotos = false
@@ -33,29 +34,42 @@ struct CompanionAttachmentPicker: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                if places { placeList } else { actions }
-            }
-            .navigationTitle(places ? companionText("companion.media.choosePlace", "选择地点") : companionText("companion.media.add", "添加内容"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(companionText("companion.cancel", "取消")) { dismiss() }
+            actions
+                .navigationTitle(companionText("companion.media.add", "添加内容"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(companionText("companion.cancel", "取消")) { dismiss() }
+                    }
                 }
-            }
-            .safeAreaInset(edge: .bottom) {
-                if importing {
-                    HStack {
-                        ProgressView()
-                        Text(companionText("companion.media.importing", "正在准备原件…")).font(.subheadline)
-                        Spacer()
-                        Button(companionText("companion.cancel", "取消")) { importTask?.cancel(); importing = false }
-                    }.padding().background(.regularMaterial)
-                } else if let error {
-                    Text(error).font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk).padding()
+                .navigationDestination(isPresented: $places) {
+                    placeList
+                        .navigationTitle(companionText("companion.media.choosePlace", "选择地点"))
+                        .navigationBarTitleDisplayMode(.inline)
                 }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if importing {
+                HStack {
+                    ProgressView()
+                    Text(companionText("companion.media.importing", "正在准备原件…")).font(.subheadline)
+                    Spacer()
+                    Button(companionText("companion.cancel", "取消")) { importTask?.cancel(); importing = false }
+                }.padding().background(.regularMaterial)
+            } else if let error {
+                HStack(spacing: 8) {
+                    Text(error).font(.subheadline)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    CompanionIconButton(symbol: "xmark", label: companionText("companion.dismiss_notice", "关闭提示")) {
+                        self.error = nil
+                    }
+                }
+                .foregroundStyle(CompanionHomeStyle.issue)
+                .padding(.leading, 16).padding(.vertical, 6)
+                .background(CompanionHomeStyle.composerSurface)
             }
         }
+        .onChange(of: places) { _, _ in error = nil }
         .sheet(item: $tripImport, onDismiss: {
             if didImportTrip { dismiss() }
         }) { target in
@@ -86,7 +100,7 @@ struct CompanionAttachmentPicker: View {
         .onAppear { library.refresh() }
         .onChange(of: scenePhase) { _, phase in if phase == .active { library.refresh() } }
         .onDisappear { importTask?.cancel() }
-        .presentationDetents([.height(470), .large])
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(470), .large])
         .presentationDragIndicator(.visible)
     }
 
@@ -96,7 +110,7 @@ struct CompanionAttachmentPicker: View {
                 CompanionRecentPhotos(library: library, importing: importing, onChoose: { asset in
                     prepare { try await CompanionMediaPreparation.image(CompanionPhotoLibrary.original(asset)) }
                 }, onAllPhotos: { showPhotos = true })
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 88), spacing: 12)], spacing: 12) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 220 : 88), spacing: 12)], spacing: 12) {
                 action("photo", "companion.media.photos", "照片") { showPhotos = true }
                 action("camera", "companion.media.camera", "拍照") {
                     Task {
@@ -129,27 +143,45 @@ struct CompanionAttachmentPicker: View {
         }.background(CompanionHomeStyle.paper)
     }
     private func action(_ icon: String, _ key: String, _ title: String, perform: @escaping () -> Void) -> some View {
-        Button(action: perform) {
-            VStack(spacing: 9) {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(HStackLayout(spacing: 14))
+            : AnyLayout(VStackLayout(spacing: 9))
+        return Button(action: perform) {
+            layout {
                 Image(systemName: icon).font(.system(size: 22, weight: .regular))
                     .frame(width: 54, height: 48)
                     .background(CompanionHomeStyle.incoming, in: RoundedRectangle(cornerRadius: 16))
-                Text(companionText(key, title)).font(.caption).multilineTextAlignment(.center)
+                    .accessibilityHidden(true)
+                Text(companionText(key, title)).font(.subheadline)
+                    .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .center)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, minHeight: 82, alignment: .top)
+            .foregroundStyle(CompanionHomeStyle.ink)
+            .frame(maxWidth: .infinity, minHeight: typeSize.isAccessibilitySize ? 56 : 82,
+                   alignment: typeSize.isAccessibilitySize ? .leading : .top)
             .contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(importing).accessibilityIdentifier(key)
     }
     private var matchingPlaces: [Experience] {
-        let candidates = favorites ? experiences.allExperiences.filter { preferences.favoritedExperiences.contains($0.id) } : experiences.filteredExperiences.filter { CompanionMediaPlaceScope.includes($0, cityCode: store.selectedSearchArea?.cityCode) }
-        return candidates.filter { search.isEmpty || $0.shortName.localizedCaseInsensitiveContains(search) || $0.id.localizedCaseInsensitiveContains(search) }
+        let candidates = favorites ? experiences.allExperiences : experiences.filteredExperiences
+        let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return candidates.filter { place in
+            guard place.coordinate != nil else { return false }
+            let inScope = favorites ? preferences.favoritedExperiences.contains(place.id)
+                : CompanionMediaPlaceScope.includes(place, cityCode: store.selectedSearchArea?.cityCode)
+            guard inScope else { return false }
+            return term.isEmpty || place.shortName.localizedStandardContains(term)
+                || place.location.placeNameLocal?.localizedStandardContains(term) == true
+                || place.location.addressHint?.localizedStandardContains(term) == true
+                || place.id.localizedCaseInsensitiveContains(term)
+        }
     }
     private var placeList: some View {
-        List {
+        let results = matchingPlaces
+        return List {
             if !favorites, let area = store.selectedSearchArea { Text(area.name).font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk) }
             Toggle(companionText("companion.media.favoritesOnly", "只看收藏"), isOn: $favorites)
-            ForEach(matchingPlaces) { place in
+            ForEach(results) { place in
                 Button {
                     guard let coordinate = place.coordinate else { return }
                     let media = CompanionMediaAttachment(kind: .place, name: place.shortName, mimeType: "application/x-roamorrow-place",
@@ -158,11 +190,36 @@ struct CompanionAttachmentPicker: View {
                     if store.stageAttachment(media) { dismiss() }
                     else { error = store.errorMessage }
                 } label: {
-                    Label(place.shortName, systemImage: "mappin").font(.body).padding(.vertical, 8)
+                    HStack(spacing: 12) {
+                        Image(systemName: "mappin.and.ellipse").accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(place.shortName).font(.body.weight(.medium))
+                            if let hint = place.location.addressHint, !hint.isEmpty {
+                                Text(hint).font(.footnote).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: "plus").accessibilityHidden(true)
+                    }
+                    .multilineTextAlignment(.leading)
+                    .padding(.vertical, 6)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }.accessibilityIdentifier("companion.media.pickPlace.\(place.id)")
             }
-            if matchingPlaces.isEmpty { Text(companionText("companion.media.noPlaces", "这里暂时没有地点，可切换城市或关闭收藏筛选。")) }
-        }.searchable(text: $search, prompt: companionText("companion.media.placeSearch", "搜索当前范围的地点"))
+            if results.isEmpty {
+                if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text(companionText("companion.media.noPlaces", "这里暂时没有地点，可切换城市或关闭收藏筛选。"))
+                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                } else {
+                    ContentUnavailableView.search(text: search)
+                }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(CompanionHomeStyle.paper)
+        .searchable(text: $search, prompt: companionText("companion.media.placeSearch", "搜索当前范围的地点"))
     }
     private func prepare(_ operation: @escaping () async throws -> CompanionMediaAttachment) {
         importTask?.cancel(); importing = true; error = nil
