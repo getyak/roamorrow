@@ -18,9 +18,11 @@ data. Suggested times are local visit windows. Walking times are estimates.
 
 ## Development
 
-The entry point needs `TELEGRAM_BOT_TOKEN`, `OPENAI_API_KEY` for transcription
-and `DEEPSEEK_API_KEY` for ranking via `@solo-compass/ai`. Keep credentials
-outside the repository.
+Set `TELEGRAM_BOT_TOKEN` and `OPENAI_API_KEY` for Telegram and transcription.
+For hosted ranking, set `ROAMORROW_MODEL_ORIGIN` to the HTTPS origin, set
+`ROAMORROW_MODEL_SERVICE=bot` and supply `ROAMORROW_MODEL_TOKEN`. For local
+DeepSeek development, leave all three unset and use `DEEPSEEK_API_KEY`.
+Keep credentials outside the repository.
 
 Run `pnpm --filter @solo-compass/bot test` for offline checks. The conversation
 suite uses Telegraf middleware with a local transport and fake providers.

@@ -141,6 +141,8 @@ test("a public starting point works without location access, and detail opens a 
 test("private voice notes respect duration limits, group boundaries, transcript privacy and reset", async () => {
   const { send, command, requests, replies } = conversation(2);
   await send({ location: { longitude: 98.97, latitude: 18.77 } });
+  assert.match(replies.at(-1)!, /AI provider receives your request and the coordinates/);
+  assert.equal(requests.length, 0);
   await send({ text: "ambient conversation" }, true);
   const voice = (duration: number) =>
     send({ voice: { file_id: "voice", file_unique_id: "sample", duration } });
