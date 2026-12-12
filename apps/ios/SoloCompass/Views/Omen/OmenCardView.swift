@@ -15,6 +15,8 @@ public struct OmenCardView: View {
         self.onMicroTaskDone = onMicroTaskDone
     }
 
+    @Environment(\.isEnabled) private var isEnabled
+
     public var body: some View {
         ZStack {
             if flipped { back } else { front }
@@ -23,7 +25,7 @@ public struct OmenCardView: View {
         .padding(24)
         .background(
             RoundedRectangle(cornerRadius: 20)
-                .fill(CT.accentSoft)
+                .fill(CompanionHomeStyle.incoming)
         )
         .rotation3DEffect(.degrees(flipped ? 180 : 0), axis: (x: 0, y: 1, z: 0))
         // The 3D flip answers a user action, but Reduce Motion users get an
@@ -37,35 +39,37 @@ public struct OmenCardView: View {
             Text(dateString)
                 .font(.caption.weight(.medium))
                 .tracking(1.5)
-                .foregroundColor(CT.omenGold)
+                .foregroundColor(CompanionHomeStyle.accent)
 
             Text(data.line)
-                .font(.system(size: 22, weight: .semibold, design: .serif))
-                .foregroundColor(CT.fgPrimary)
+                .font(.system(.title2, design: .serif, weight: .semibold))
+                .foregroundColor(CompanionHomeStyle.ink)
                 .fixedSize(horizontal: false, vertical: true)
 
             Divider().padding(.vertical, 4)
 
             Text(NSLocalizedString("omen.microTask", comment: "City omen micro-task label"))
                 .font(.caption.weight(.medium))
-                .foregroundColor(CT.fgMuted)
+                .foregroundColor(CompanionHomeStyle.secondaryInk)
             Text(data.microTask)
                 .font(.callout)
-                .foregroundColor(CT.fgPrimary)
+                .foregroundColor(CompanionHomeStyle.ink)
 
-            Button(NSLocalizedString("omen.markDone", comment: "Mark done")) {
-                flipped = true
-                onMicroTaskDone()
+            if isEnabled {
+                Button(NSLocalizedString("omen.markDone", comment: "Mark done")) {
+                    flipped = true
+                    onMicroTaskDone()
+                }
+                .font(.callout.weight(.semibold))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .frame(minHeight: HitTargetMetrics.minimum)
+                .contentShape(Rectangle())
+                .background(CompanionHomeStyle.accent)
+                .foregroundColor(CompanionHomeStyle.paper)
+                .cornerRadius(16)
+                .padding(.top, 4)
             }
-            .font(.callout.weight(.semibold))
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .frame(minHeight: HitTargetMetrics.minimum)
-            .contentShape(Rectangle())
-            .background(CT.omenGold)
-            .foregroundColor(.white)
-            .cornerRadius(16)
-            .padding(.top, 4)
         }
     }
 
@@ -73,21 +77,19 @@ public struct OmenCardView: View {
         VStack(spacing: 12) {
             Image(systemName: "checkmark.seal.fill")
                 .font(.system(size: 32))
-                .foregroundColor(CT.omenGold)
+                .foregroundColor(CompanionHomeStyle.accent)
             Text(NSLocalizedString("omen.kept", comment: "Completed city omen confirmation"))
                 .font(.title3.weight(.semibold))
-                .foregroundColor(CT.fgPrimary)
+                .foregroundColor(CompanionHomeStyle.ink)
             Text(NSLocalizedString("omen.tomorrow", comment: "Next city omen status"))
                 .font(.footnote)
-                .foregroundColor(CT.fgMuted)
+                .foregroundColor(CompanionHomeStyle.secondaryInk)
         }
         .rotation3DEffect(.degrees(180), axis: (x: 0, y: 1, z: 0))
     }
 
     private var dateString: String {
-        let f = DateFormatter()
-        f.dateFormat = "EEE, MMM d"
-        return f.string(from: data.date).uppercased()
+        data.date.formatted(.dateTime.weekday().month(.abbreviated).day())
     }
 }
 

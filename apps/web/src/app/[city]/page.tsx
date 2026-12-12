@@ -25,6 +25,7 @@ import {
 } from "@/lib/cities-data";
 import { WebLisbonMap } from "@/components/lisbon/WebLisbonMap";
 import { CommandPalette } from "@/components/lisbon/CommandPalette";
+import { formatGuideHours } from "@/lib/guide-hours";
 import { applySort, parseSortParam, sortParamFor, type SortMode } from "@/lib/city-sort";
 
 const FONT_DISPLAY = '-apple-system, "SF Pro Display", "Inter", system-ui, sans-serif';
@@ -82,7 +83,7 @@ function strings(lang: Lang, city: WebCity): Strings {
         tram: city.slug === "porto" ? "Dom Luís 桥" : "28 路",
       }
     : {
-        nearby: `${city.en} · ${city.experiences.length} experiences`,
+        nearby: `${city.en} · ${city.experiences.length} ${city.experiences.length === 1 ? "experience" : "experiences"}`,
         search: "Search places, moods, times…",
         sortBy: "Sort",
         recent: "Sample date",
@@ -116,7 +117,6 @@ export default function CityPage() {
   if (!city) notFound();
 
   const lang: Lang = searchParams.get("lang") === "zh" ? "zh" : "en";
-  const T = useMemo(() => strings(lang, city), [lang, city]);
   const fontStack = lang === "zh" ? FONT_CN : FONT_DISPLAY;
 
   const [hoverId, setHoverId] = useState<string | null>(null);
@@ -169,10 +169,12 @@ export default function CityPage() {
       : city.experiences;
     return applySort(byCat, activeSort);
   }, [activeCat, city.experiences, activeSort]);
-  const focused = useMemo(
-    () => city.experiences.find((e) => e.id === focusedId) ?? null,
-    [city.experiences, focusedId],
-  );
+  // The list, pin count, illustrated pins and detail must agree on the filter.
+  const guide = { ...city, experiences: filtered };
+  const T = strings(lang, guide);
+  const focused = focusedId
+    ? (filtered.find((e) => e.id === focusedId) ?? filtered[0] ?? null)
+    : null;
 
   const setLang = (next: Lang) => {
     const params = new URLSearchParams(searchParams.toString());
@@ -185,6 +187,7 @@ export default function CityPage() {
   return (
     <div
       className="city-guide"
+      lang={lang === "zh" ? "zh-CN" : "en"}
       style={{
         position: "fixed",
         inset: 0,
@@ -237,12 +240,15 @@ export default function CityPage() {
           lang={lang}
           exps={filtered}
           activeCat={activeCat}
-          setActiveCat={setActiveCat}
+          setActiveCat={(category) => {
+            setHoverId(null);
+            setActiveCat(category);
+          }}
           activeSort={activeSort}
           setActiveSort={setActiveSort}
           hoverId={hoverId}
           setHoverId={setHoverId}
-          focusedId={focusedId}
+          focusedId={focused?.id ?? null}
           setFocusedId={showExperience}
         />
         <RightSurface
@@ -250,10 +256,10 @@ export default function CityPage() {
           lang={lang}
           hoverId={hoverId}
           setHoverId={setHoverId}
-          focusedId={focusedId}
+          focusedId={focused?.id ?? null}
           setFocusedId={showExperience}
           focused={focused}
-          city={city}
+          city={guide}
           zoom={mapZoom}
           setZoom={setMapZoom}
           centerY={mapCenterY}
@@ -295,24 +301,17 @@ function TopBar({
         padding: "0 12px",
       }}
     >
-      <Logo />
-      <div
-        style={{
-          width: 1,
-          height: 22,
-          background: "var(--dark-border)",
-          margin: "0 12px",
-        }}
-      />
-      <div style={{ display: "flex", gap: 2 }}>
+      <Logo lang={lang} />
+      <div className="city-switcher">
         {CITY_ORDER.map((slug) => {
           const c = CITIES[slug];
           if (!c) return null;
           const active = slug === activeCitySlug;
-          const label = `${c.en} · ${c.country}`;
+          const label = lang === "zh" ? c.zh : c.en;
           return (
             <Link
               key={slug}
+              aria-current={active ? "page" : undefined}
               href={`/${slug}${lang === "zh" ? "?lang=zh" : ""}`}
               style={{
                 padding: "5px 11px",
@@ -341,7 +340,13 @@ function TopBar({
                   }}
                 />
               )}
-              <span style={{ textDecoration: "none" }}>{label}</span>
+              <span>
+                {label}
+                <span className="hidden md:inline">
+                  {" "}
+                  · {lang === "zh" ? c.countryZh : c.country}
+                </span>
+              </span>
             </Link>
           );
         })}
@@ -350,7 +355,9 @@ function TopBar({
       <button
         type="button"
         onClick={onOpenPalette}
-        aria-label="Open command palette"
+        aria-label={lang === "zh" ? "搜索城市与体验" : "Open command palette"}
+        className="city-search-button"
+        aria-haspopup="dialog"
         style={{
           height: 44,
           width: 280,
@@ -365,9 +372,14 @@ function TopBar({
           textAlign: "left",
         }}
       >
-        <svg width="11" height="11" viewBox="0 0 11 11" fill="none">
-          <circle cx="4.5" cy="4.5" r="3" stroke="#5C4F3E" strokeWidth="1.2" />
-          <path d="M7 7 L10 10" stroke="#5C4F3E" strokeWidth="1.2" strokeLinecap="round" />
+        <svg width="18" height="18" viewBox="0 0 11 11" fill="none">
+          <circle cx="4.5" cy="4.5" r="3" stroke="var(--dark-fg-secondary)" strokeWidth="1.2" />
+          <path
+            d="M7 7 L10 10"
+            stroke="var(--dark-fg-secondary)"
+            strokeWidth="1.2"
+            strokeLinecap="round"
+          />
         </svg>
         <span
           style={{
@@ -392,7 +404,7 @@ function TopBar({
           ⌘ K
         </span>
       </button>
-      <div style={{ width: 12 }} />
+      <div className="w-1 md:w-3" />
       <div
         style={{
           display: "flex",
@@ -408,6 +420,7 @@ function TopBar({
             <button
               key={l}
               type="button"
+              aria-pressed={lang === l}
               onClick={() => setLang(l)}
               style={{
                 padding: "3px 8px",
@@ -427,24 +440,15 @@ function TopBar({
           );
         })}
       </div>
-      <div
-        style={{
-          width: 24,
-          height: 24,
-          borderRadius: 12,
-          background: "linear-gradient(135deg, #FFE7C4, #C98628 50%, #5D3000)",
-          marginLeft: 10,
-          border: "1px solid rgba(229,205,160,0.2)",
-        }}
-      />
     </div>
   );
 }
 
-function Logo() {
+function Logo({ lang }: { lang: Lang }) {
   return (
     <Link
-      href="/"
+      href={lang === "zh" ? "/zh" : "/"}
+      aria-label={lang === "zh" ? "Roamorrow 首页" : "Roamorrow home"}
       style={{
         display: "flex",
         alignItems: "center",
@@ -455,6 +459,7 @@ function Logo() {
     >
       <RoamorrowMark size={22} strokeColor="#F4EFE7" />
       <span
+        className="hidden md:inline"
         style={{
           fontFamily: FONT_DISPLAY,
           fontSize: 13,
@@ -498,18 +503,13 @@ function ListColumn(p: ListColumnProps) {
         minHeight: 0,
       }}
     >
-      <div
-        style={{
-          padding: "20px 22px 12px",
-          borderBottom: "1px solid var(--dark-border)",
-        }}
-      >
+      <div className="city-filters">
         <div
           style={{
             display: "flex",
             alignItems: "baseline",
             gap: 8,
-            marginBottom: 14,
+            marginBottom: 4,
           }}
         >
           <div
@@ -539,6 +539,7 @@ function ListColumn(p: ListColumnProps) {
             display: "flex",
             alignItems: "center",
             gap: 10,
+            flexWrap: "wrap",
             marginBottom: 10,
           }}
         >
@@ -588,7 +589,11 @@ function ListColumn(p: ListColumnProps) {
             );
           })}
         </div>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+        <div
+          className="city-categories"
+          role="group"
+          aria-label={p.lang === "zh" ? "体验分类" : "Categories"}
+        >
           <CatChip
             active={p.activeCat === null}
             onClick={() => p.setActiveCat(null)}
@@ -611,6 +616,22 @@ function ListColumn(p: ListColumnProps) {
         </div>
       </div>
       <div className="lc-scroll" style={{ flex: 1, overflow: "auto", minHeight: 0 }}>
+        {p.exps.length === 0 && (
+          <div className="px-5 py-8 text-center">
+            <p role="status" className="text-base">
+              {p.lang === "zh"
+                ? "这座城市暂时没有这类示例体验。"
+                : "No sample experiences in this category yet."}
+            </p>
+            <button
+              type="button"
+              onClick={() => p.setActiveCat(null)}
+              className="mt-3 rounded-full border border-current px-4 text-sm"
+            >
+              {p.lang === "zh" ? "显示全部体验" : "Show all experiences"}
+            </button>
+          </div>
+        )}
         {p.exps.map((e, i) => (
           <ListRow
             key={e.id}
@@ -647,12 +668,12 @@ function CatChip({
       onClick={onClick}
       style={{
         padding: "6px 10px",
-        borderRadius: 4,
-        background: active ? `${color}22` : "transparent",
+        borderRadius: 12,
+        background: active ? `${color}30` : "transparent",
         border: `0.5px solid ${active ? color : "var(--dark-border-strong)"}`,
-        color: active ? color : "var(--dark-fg-subtle)",
+        color: active ? "var(--dark-fg)" : "var(--dark-fg-subtle)",
         fontFamily: FONT_DISPLAY,
-        fontSize: 11,
+        fontSize: 13,
         fontWeight: 500,
         cursor: "pointer",
       }}
@@ -691,6 +712,8 @@ function ListRow({
       aria-pressed={focused}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
+      onFocus={onMouseEnter}
+      onBlur={onMouseLeave}
       onClick={onClick}
       style={{
         width: "100%",
@@ -720,7 +743,7 @@ function ListRow({
         <span
           style={{
             fontFamily: FONT_MONO,
-            fontSize: 10,
+            fontSize: 12,
             color: "var(--dark-fg-faint)",
             minWidth: 22,
           }}
@@ -739,30 +762,30 @@ function ListRow({
           <span
             style={{
               fontFamily: FONT_MONO,
-              fontSize: 10,
-              color: cat.color,
+              fontSize: 12,
+              color: "var(--dark-fg-secondary)",
               letterSpacing: 1,
               textTransform: "uppercase",
             }}
           >
-            {cat.short}
+            {lang === "zh" ? cat.zh : cat.short}
           </span>
         </div>
         <span style={{ flex: 1 }} />
         <span
           style={{
             fontFamily: FONT_MONO,
-            fontSize: 10,
+            fontSize: 12,
             color: "var(--dark-fg-subtle)",
           }}
         >
-          {exp.walkMin} min
+          {exp.walkMin} {lang === "zh" ? "分钟" : "min"}
         </span>
       </div>
       <div
         style={{
           fontFamily: lang === "zh" ? FONT_CN : FONT_DISPLAY,
-          fontSize: 14.5,
+          fontSize: 17,
           fontWeight: 600,
           color: "var(--dark-fg)",
           lineHeight: 1.35,
@@ -775,7 +798,7 @@ function ListRow({
       <div
         style={{
           fontFamily: lang === "zh" ? FONT_CN : FONT_DISPLAY,
-          fontSize: 12,
+          fontSize: 14,
           color: "var(--dark-fg-subtle)",
           marginBottom: 8,
         }}
@@ -795,7 +818,7 @@ function ListRow({
             key={t}
             style={{
               fontFamily: lang === "zh" ? FONT_CN : FONT_DISPLAY,
-              fontSize: 10.5,
+              fontSize: 12,
               color: "var(--dark-fg-subtle)",
               padding: "1.5px 7px",
               borderRadius: 3,
@@ -810,7 +833,7 @@ function ListRow({
         <span
           style={{
             fontFamily: FONT_MONO,
-            fontSize: 9.5,
+            fontSize: 12,
             color: "var(--dark-fg-faint)",
           }}
         >
@@ -1099,20 +1122,21 @@ function DetailDock({
             style={{
               fontFamily: FONT_MONO,
               fontSize: 10,
-              color: cat.color,
+              color: "var(--dark-fg-secondary)",
               letterSpacing: 1.2,
               textTransform: "uppercase",
             }}
           >
-            {cat.short}
+            {lang === "zh" ? cat.zh : cat.short}
           </span>
         </div>
-        <MetaRow k={T.walk} v={`${exp.walkMin} min`} />
+        <MetaRow k={T.walk} v={`${exp.walkMin} ${lang === "zh" ? "分钟" : "min"}`} />
         <MetaRow
           k={T.best}
-          v={`${exp.bestHours[0]}–${exp.bestHours[exp.bestHours.length - 1]! + 1}h`}
+          v={formatGuideHours(exp.bestHours) ?? (lang === "zh" ? "待确认" : "Unknown")}
         />
-        <MetaRow k={T.stay} v={`${exp.durationMin} min`} />
+        <MetaRow k={T.stay} v={`${exp.durationMin} ${lang === "zh" ? "分钟" : "min"}`} />
+        <MetaRow k={lang === "zh" ? "独行评分" : "Solo score"} v={`${exp.soloScore}/10`} />
         <MetaRow k={T.price} v={exp.pricePill} />
         <MetaRow
           k={T.crowd}
@@ -1292,8 +1316,10 @@ function MetaRow({ k, v }: { k: string; v: string }) {
       style={{
         display: "flex",
         justifyContent: "space-between",
+        flexWrap: "wrap",
+        gap: 4,
         fontFamily: FONT_MONO,
-        fontSize: 11,
+        fontSize: 12,
       }}
     >
       <span style={{ color: "var(--dark-fg-faint)" }}>{k}</span>

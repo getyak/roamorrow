@@ -1,26 +1,24 @@
-import type { Coordinates } from "@solo-compass/core";
-
-export type Stage = "idle" | "awaiting_location" | "awaiting_intent";
+import type { Coordinates, ExperienceId } from "@solo-compass/core";
 
 export interface Session {
-  stage: Stage;
   location?: Coordinates;
-  lastIntent?: string;
-  /** Cached last ranking so callback queries can resolve detail by index. */
-  lastRankedIds?: string[];
+  fromOldCity?: boolean;
+  lastRankedIds?: ExperienceId[];
+  pending?: symbol;
 }
 
-const SESSIONS = new Map<number, Session>();
+const sessions = new Map<number, Session>();
 
 export function getSession(userId: number): Session {
-  let s = SESSIONS.get(userId);
-  if (!s) {
-    s = { stage: "idle" };
-    SESSIONS.set(userId, s);
-  }
-  return s;
+  const session = sessions.get(userId) ?? {};
+  sessions.set(userId, session);
+  return session;
 }
 
 export function resetSession(userId: number): void {
-  SESSIONS.set(userId, { stage: "idle" });
+  sessions.delete(userId);
+}
+
+export function isPending(userId: number, pending: symbol): boolean {
+  return sessions.get(userId)?.pending === pending;
 }

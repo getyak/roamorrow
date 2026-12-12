@@ -52,61 +52,60 @@ public struct CapsuleComposeView: View {
 
     public var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 16) {
-                Text(NSLocalizedString("capsule.compose.prompt", comment: "Time capsule compose prompt"))
-                    .font(.title3.weight(.semibold))
-                    .foregroundColor(CT.fgPrimary)
-
-                Text(experienceTitle)
-                    .font(.footnote)
-                    .foregroundColor(CT.fgMuted)
-
-                TextEditor(text: $text)
-                    .font(.body)
-                    .padding(8)
-                    .background(CT.chatInputBg)
-                    .cornerRadius(12)
-                    .frame(minHeight: 120)
-                    .accessibilityLabel(Text(NSLocalizedString(
-                        "capsule.compose.editor.a11y",
-                        comment: "Note to your future self"
-                    )))
-
-                Picker(NSLocalizedString("capsule.compose.surfaceIn", comment: "Surface in"), selection: $months) {
-                    ForEach(monthOptions, id: \.self) { m in
-                        Text(String(
-                            format: NSLocalizedString("capsule.compose.months", comment: "%d months"),
-                            m
-                        )).tag(m)
+            Form {
+                Section {
+                    TextEditor(text: $text)
+                        .font(.body)
+                        .frame(minHeight: 150)
+                        .privacySensitive()
+                        .accessibilityLabel(NSLocalizedString("capsule.compose.editor.a11y", comment: "Note to your future self"))
+                } header: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(NSLocalizedString("capsule.compose.prompt", comment: "Time capsule compose prompt"))
+                            .font(.system(.title2, design: .serif, weight: .semibold))
+                            .foregroundStyle(CompanionHomeStyle.ink)
+                        Label(experienceTitle, systemImage: "mappin")
+                            .font(.subheadline)
+                            .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                            .privacySensitive()
+                    }
+                    .textCase(nil)
+                    .padding(.bottom, 10)
+                } footer: {
+                    if let saveErrorMessage {
+                        Label(saveErrorMessage, systemImage: "exclamationmark.circle")
+                            .font(.footnote)
+                            .foregroundStyle(CompanionHomeStyle.issue)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .pickerStyle(.segmented)
-
-                if let saveErrorMessage {
-                    Text(saveErrorMessage)
-                        .font(.caption)
-                        .foregroundStyle(CT.bannerError)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityAddTraits(.isStaticText)
+                Section {
+                    Picker(NSLocalizedString("capsule.compose.surfaceIn", comment: "Surface in"), selection: $months) {
+                        ForEach(monthOptions, id: \.self) { months in
+                            Text(String.localizedStringWithFormat(
+                                NSLocalizedString("capsule.compose.months", comment: "%d months"), months
+                            )).tag(months)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                } footer: {
+                    if let date = Calendar.current.date(byAdding: .month, value: months, to: Date()) {
+                        Label(date.formatted(date: .long, time: .omitted), systemImage: "calendar")
+                            .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    }
                 }
-
-                Spacer()
-
-                Button(action: bury) {
-                    Text(NSLocalizedString("capsule.compose.bury", comment: "Bury time capsule button"))
-                        .font(.callout.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(canBury ? CT.capsuleGlow : CT.borderDefault)
-                        .foregroundColor(CT.fgPrimary)
-                        .cornerRadius(20)
-                }
-                .disabled(!canBury)
             }
-            .padding(20)
+            .scrollDismissesKeyboard(.interactively)
+            .scrollContentBackground(.hidden)
+            .background(CompanionHomeStyle.paper)
+            .tint(CompanionHomeStyle.accent)
             .navigationTitle(NSLocalizedString("capsule.compose.title", comment: "Time capsule"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(NSLocalizedString("capsule.compose.bury", comment: "Bury time capsule button"), action: bury)
+                        .disabled(!canBury)
+                }
                 ToolbarItem(placement: .cancellationAction) {
                     Button(NSLocalizedString("common.cancel", comment: "Cancel")) {
                         // Draft protection (I12): never drop typed text silently.

@@ -13,6 +13,7 @@ struct CompanionConversation: View {
     let onPlace: (CompanionHomeEntry, String?) -> Void
     let onCommitments: () -> Void
     let onMedia: (CompanionMediaAttachment) -> Void
+    let onPrompt: (String) -> Void
     let onQuote: (CompanionQuotedMessage) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
@@ -26,9 +27,11 @@ struct CompanionConversation: View {
          onSources: @escaping (CompanionHomeEntry) -> Void,
          onPlace: @escaping (CompanionHomeEntry, String?) -> Void,
          onCommitments: @escaping () -> Void, onMedia: @escaping (CompanionMediaAttachment) -> Void,
+         onPrompt: @escaping (String) -> Void,
          onQuote: @escaping (CompanionQuotedMessage) -> Void) {
         self.store = store; self.desktop = desktop; self.isActive = isActive; self.onSources = onSources
         self.onPlace = onPlace; self.onCommitments = onCommitments; self.onMedia = onMedia
+        self.onPrompt = onPrompt
         self.onQuote = onQuote
         _legacyAnchorID = State(initialValue: store.readingState.anchorID)
         _scrolling = State(initialValue: CompanionScrollState(reading: store.readingState))
@@ -36,7 +39,9 @@ struct CompanionConversation: View {
 
     var body: some View {
         let projection = store.timelineProjection
-        let inlineNoticeID = replyNoticeID(in: projection)
+        let notice = store.notice
+        let inlineNoticeID = projection.failedReplyID(for: notice?.replyID)
+        let retryBusy = store.isWorking
         #if targetEnvironment(macCatalyst)
         // Observe the active session outside the lazy transcript's content closures.
         let activeLocalAgent = store.activeLocalAgent
@@ -73,8 +78,9 @@ struct CompanionConversation: View {
                                     CompanionMessageRow(entry: entry,
                                         replyContext: projection.replyContexts[entry.id], isActive: isActive,
                                         desktop: desktop,
-                                        replyNotice: inlineNoticeID == entry.id ? store.errorMessage : nil,
-                                        showsRetry: store.notice?.replyID != entry.id || store.notice?.allowsRetry != false,
+                                        replyNotice: inlineNoticeID == entry.id && notice?.requiresSignIn != true ? notice?.message : nil,
+                                        showsRetry: notice?.replyID != entry.id || notice?.allowsRetry != false,
+                                        retryBusy: retryBusy,
                                         onRetry: { Task { await store.retry(id: entry.id) } },
                                         onSources: { onSources(entry) },
                                         onPlace: { id in onPlace(entry, id) },
@@ -123,7 +129,7 @@ struct CompanionConversation: View {
                     #else
                     workingIndicator
                     #endif
-                    if inlineNoticeID == nil, let notice = store.notice, !notice.requiresSignIn {
+                    if inlineNoticeID == nil, let notice, !notice.requiresSignIn {
                         HStack(spacing: 10) {
                             Image(systemName: "info.circle")
                                 .foregroundStyle(CompanionHomeStyle.issue)
@@ -339,13 +345,6 @@ struct CompanionConversation: View {
     private static let scrollLog = Logger(subsystem: "com.solocompass.chat-scroll", category: "intent")
     #endif
 
-    private func replyNoticeID(in projection: CompanionTimeline.Projection) -> UUID? {
-        guard desktop, let id = store.notice?.replyID,
-              case .message(let entry) = projection.event(forID: "message:\(id)"),
-              entry.role == .user, entry.status == .failed else { return nil }
-        return id
-    }
-
     private func timestamp(_ date: Date) -> some View {
         let style = Date.FormatStyle(locale: locale, timeZone: timeZone).month(.abbreviated).day()
         return Text(date, format: desktop ? style.hour().minute() : style)
@@ -358,42 +357,67 @@ struct CompanionConversation: View {
     }
 
     private var introduction: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            HStack(spacing: 8) {
-                Text(Date.now, format: .dateTime.month(.wide).day()).font(.subheadline)
-            }.foregroundStyle(CompanionHomeStyle.secondaryInk)
-            VStack(alignment: .leading, spacing: 14) {
-                Text(companionText("companion.welcome.title", "我在。\n你慢慢来。"))
-                    .font(.largeTitle.weight(.semibold))
-                    .lineSpacing(5).fixedSize(horizontal: false, vertical: true)
-                Text(companionText("companion.welcome.body", "想去哪里、还惦记着什么，\n都可以留在这里。"))
-                    .font(.body).lineSpacing(5).foregroundStyle(CompanionHomeStyle.secondaryInk)
+        VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(Date.now, format: .dateTime.month(.wide).day().weekday(.wide))
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                Text(companionText("companion.welcome.title", "今天想去哪儿？"))
+                    .font(.largeTitle.weight(.bold))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
             }
+            .padding(.horizontal, 4)
             VStack(alignment: .leading, spacing: 0) {
-                prompt(companionText("companion.example.care", "帮我照看暹粒这几天"), symbol: "sparkle")
-                Divider().padding(.leading, 40)
-                prompt(companionText("companion.example.coffee", "想找一家能安静坐会儿的咖啡馆"), symbol: "cup.and.saucer")
-                Divider().padding(.leading, 40)
-                prompt(companionText("companion.example.plan", "有几件事，想请你帮我理一理"), symbol: "text.badge.checkmark")
+                prompt(companionText("companion.example.care", "在附近规划一条散步路线"), symbol: "figure.walk")
+                Divider().padding(.leading, 42)
+                prompt(companionText("companion.example.coffee", "找一家能安静坐会儿的咖啡馆"), symbol: "cup.and.saucer")
+                Divider().padding(.leading, 42)
+                prompt(companionText("companion.example.plan", "帮我理一理明天的行程"), symbol: "calendar")
             }
-            .padding(.horizontal, 14)
-            .background(.background.opacity(0.65), in: RoundedRectangle(cornerRadius: 22))
-            Text(companionText("companion.welcome.hint", "点一句放进草稿，也可以直接说。"))
-                .companionMetadata().foregroundStyle(CompanionHomeStyle.secondaryInk)
+            .padding(.horizontal, 16)
+            .background(CompanionHomeStyle.composerSurface, in: .rect(cornerRadius: 22))
+            .overlay {
+                RoundedRectangle(cornerRadius: 22).strokeBorder(CompanionHomeStyle.line, lineWidth: 0.5)
+                    .allowsHitTesting(false)
+            }
+            Text(promptHint)
+                .font(.footnote)
+                .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                .padding(.horizontal, 4)
         }
         .foregroundStyle(CompanionHomeStyle.ink)
-        .padding(.top, 32).padding(.bottom, 32)
+        .padding(.vertical, desktop ? 24 : 12)
+    }
+
+    private var promptHint: String {
+        companionText("companion.welcome.hint", "选一句填入草稿，编辑好再发送。")
     }
 
     private func prompt(_ value: String, symbol: String) -> some View {
-        Button { store.composerDraft += (store.composerDraft.isEmpty ? "" : "\n\n") + value } label: {
-            HStack(spacing: 14) {
-                Image(systemName: symbol).font(.body).frame(width: 24)
-                Text(value).font(.subheadline).multilineTextAlignment(.leading)
-                Spacer(minLength: 4)
-                Image(systemName: "arrow.up.left").companionMetadata().foregroundStyle(.tertiary)
-            }.padding(.vertical, 17).frame(minHeight: 52)
-        }.buttonStyle(.plain)
+        Button { onPrompt(value) } label: {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(CompanionHomeStyle.accent)
+                    .frame(width: 32, height: 32)
+                    .background(CompanionHomeStyle.incoming, in: Circle())
+                    .accessibilityHidden(true)
+                Text(value).font(.body).multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "arrow.down.left")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    .accessibilityHidden(true)
+            }
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!isActive)
+        .accessibilityHint(promptHint)
+        .accessibilityIdentifier("companion.prompt.\(symbol)")
     }
 }
 
@@ -423,7 +447,8 @@ private struct CompanionScrollLatestControl: View {
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .fixedSize()
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, CompanionHomeStyle.inset)
             .accessibilityIdentifier("companion.stream.latest")
             .padding(.bottom, 8)
         }

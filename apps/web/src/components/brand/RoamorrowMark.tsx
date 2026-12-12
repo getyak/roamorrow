@@ -25,7 +25,7 @@ export function RoamorrowMark({
 export function RoamorrowWordmark({ size = 28 }: { size?: number }) {
   return (
     <span className="inline-flex items-center gap-2 font-display font-medium tracking-tight">
-      <RoamorrowMark size={size} />
+      <RoamorrowMark size={size} strokeColor="currentColor" />
       <span>{BRAND.name}</span>
     </span>
   );

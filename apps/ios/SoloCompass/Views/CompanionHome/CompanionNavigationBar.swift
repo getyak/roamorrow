@@ -138,9 +138,10 @@ struct CompanionDesktopNavigation: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var hovered: CompanionPrimaryTab?
     @State private var availableWidth: CGFloat = 0
+    @ScaledMetric(relativeTo: .subheadline) private var titleWidth: CGFloat = 480
 
     var body: some View {
-        let showTitles = availableWidth >= 440 && !typeSize.isAccessibilitySize
+        let showTitles = availableWidth >= titleWidth && !typeSize.isAccessibilitySize
         return HStack(spacing: 4) {
             ForEach(CompanionPrimaryTab.allCases) { tab in
                 tabButton(tab, showTitle: showTitles)

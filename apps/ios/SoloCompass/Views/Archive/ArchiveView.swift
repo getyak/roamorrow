@@ -1,24 +1,13 @@
 import SwiftUI
 import SwiftData
 
-/// Travel Archive tab (P1.1 #111).
-///
-/// Vertical bands:
-/// 1. Trip summary card — current city, days, distinct Experience count.
-/// 2. Timeline grouped by city, newest visit first.
-/// 3. Capsule triage section (P2.4 #245).
-/// 4. Rituals hub (P2/P3 goal-audit): a single row exposing every ritual
-///    surface — Omen, Blindbox, CityCodex, Brag, OST, Insight, Capsule
-///    open — so each shipped SwiftUI screen is reachable from the app,
-///    not stranded behind a Preview.
-/// 5. Year-end Travel Book banner (P3.4 #342, seasonal).
-/// 6. Codex placeholder text.
+/// A travel journal with real visits and records separated from previews.
 public struct ArchiveView: View {
 
     @State private var viewModel: ArchiveViewModel
     @State private var ritualsSheet: RitualsSheet? = nil
     private let ritualsModelContainer: ModelContainer
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     public init(modelContainer: ModelContainer, activeCityCode: String? = nil) {
         self.ritualsModelContainer = modelContainer
@@ -40,13 +29,9 @@ public struct ArchiveView: View {
 
     public var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            LazyVStack(alignment: .leading, spacing: 24) {
                 if viewModel.isEmpty {
                     emptyState
-                    // Rituals hub is available even in empty state so a
-                    // fresh install can preview each ritual surface
-                    // before any visit is recorded (goal-audit directive).
-                    ritualsHub
                 } else {
                     if let trip = viewModel.currentTrip {
                         tripCard(trip: trip)
@@ -54,31 +39,19 @@ public struct ArchiveView: View {
                     ForEach(viewModel.groups) { group in
                         citySection(group: group)
                     }
-                    // P2.4 #245: capsule triage — buried / ripe / opened.
-                    // Reads directly from `CapsuleStore.shared` so the
-                    // section reflects the same rows the LiveActivity
-                    // trigger uses. Silent when empty (no zero-state).
                     capsuleSection
-
-                    // P3.4 #342: year-end Travel Book teaser. Only in
-                    // Nov/Dec so the banner is a genuine seasonal moment
-                    // rather than a permanent upsell.
                     if Self.showsYearEndBanner(now: Date()) {
                         yearEndBookBanner
                     }
-
-                    // Rituals hub — makes every P2/P3 ritual surface
-                    // reachable so the goal audit (see the "都是有显示的"
-                    // directive) can screenshot each one.
-                    ritualsHub
-
-                    codexPlaceholder
                 }
+                ritualsHub
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 20)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
+            .frame(maxWidth: 680)
+            .frame(maxWidth: .infinity)
         }
-        .background(colorScheme == .dark ? Color(.systemBackground) : CT.bgWarm)
+        .background(CompanionHomeStyle.paper)
         .navigationTitle(NSLocalizedString("archive.title", comment: "Travel archive title"))
         .onAppear {
             viewModel.refresh()
@@ -96,68 +69,78 @@ public struct ArchiveView: View {
         .sheet(item: $ritualsSheet, content: ritualSheetContent(for:))
     }
 
-    // MARK: - Rituals hub (P2/P3 goal-audit)
+    // MARK: - Read-only records and previews
 
-    @ViewBuilder
     private var ritualsHub: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(NSLocalizedString("archive.rituals.title", comment: "Archive rituals section title"))
-                .font(.system(.headline, design: .rounded))
-                .foregroundStyle((colorScheme == .dark ? CT.fgPrimaryDark : CT.fgPrimary).opacity(0.85))
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 108), spacing: 10)],
-                spacing: 10
-            ) {
-                ritualTile(NSLocalizedString("ux.ritual.omen", comment: "Travel ritual"), "sparkles",       accent: CT.omenGold,      tap: .omen)
-                ritualTile(NSLocalizedString("ux.ritual.blindbox", comment: "Travel ritual"),     "shippingbox.fill", accent: CT.blindboxAmber, tap: .blindbox)
-                ritualTile(NSLocalizedString("ux.ritual.codex", comment: "Travel ritual"),   "square.grid.3x3.fill", accent: CT.omenGold, tap: .cityCodex)
-                ritualTile(NSLocalizedString("ux.ritual.brag", comment: "Travel ritual"),    "square.and.arrow.up.on.square.fill",
-                           accent: CT.sunGoldDeep, tap: .brag)
-                ritualTile(NSLocalizedString("ux.ritual.ost", comment: "Travel ritual"),  "music.note",     accent: CT.accent,        tap: .ost)
-                ritualTile(NSLocalizedString("ux.ritual.insight", comment: "Travel ritual"), "chart.bar.doc.horizontal.fill",
-                           accent: CT.sunGold, tap: .insight)
-                ritualTile(NSLocalizedString("ux.ritual.capsule", comment: "Travel ritual"), "envelope.open.fill",
-                           accent: CT.capsuleGlow, tap: .capsuleOpen)
-
+        VStack(alignment: .leading, spacing: 24) {
+            MeHubSection(title: NSLocalizedString("journeyRefinement.memories", comment: "Travel memories")) {
+                recordRow(.cityCodex, title: NSLocalizedString("ux.ritual.codex", comment: "Cities"),
+                          symbol: "book.closed")
+                Divider().padding(.leading, 58)
+                recordRow(.capsuleOpen, title: NSLocalizedString("ux.ritual.capsule", comment: "Capsule"),
+                          symbol: "envelope.open")
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                Text(NSLocalizedString("archive.rituals.title", comment: "Archive rituals section title"))
+                    .font(.headline)
+                    .foregroundStyle(CompanionHomeStyle.ink)
+                    .accessibilityAddTraits(.isHeader)
+                Text(NSLocalizedString("archive.ritual.preview.note", comment: "Preview only"))
+                    .font(.subheadline)
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                LazyVGrid(columns: previewColumns, spacing: 10) {
+                    ritualTile(NSLocalizedString("ux.ritual.omen", comment: "Travel ritual"), "sparkles", tap: .omen)
+                    ritualTile(NSLocalizedString("ux.ritual.blindbox", comment: "Travel ritual"), "shippingbox", tap: .blindbox)
+                    ritualTile(NSLocalizedString("ux.ritual.brag", comment: "Travel ritual"), "square.and.arrow.up", tap: .brag)
+                    ritualTile(NSLocalizedString("ux.ritual.ost", comment: "Travel ritual"), "music.note", tap: .ost)
+                    ritualTile(NSLocalizedString("ux.ritual.insight", comment: "Travel ritual"), "chart.bar", tap: .insight)
+                }
             }
         }
         .accessibilityIdentifier("archive.ritualsHub")
     }
 
-    @ViewBuilder
-    private func ritualTile(_ label: String, _ symbol: String,
-                            accent: Color, tap: RitualsSheet) -> some View {
-        Button {
-            ritualsSheet = tap
-        } label: {
-            VStack(spacing: 8) {
-                Image(systemName: symbol)
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(accent)
-                Text(label)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(colorScheme == .dark ? CT.fgPrimaryDark : CT.fgPrimary)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, minHeight: 84)
-            .padding(10)
-            .background(colorScheme == .dark ? CT.warmCardDark : Color.white)
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(accent.opacity(0.28), lineWidth: 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    private var previewColumns: [GridItem] {
+        typeSize.isAccessibilitySize
+            ? [GridItem(.flexible())]
+            : [GridItem(.adaptive(minimum: 130), spacing: 10)]
+    }
+
+    private func recordRow(_ sheet: RitualsSheet, title: String, symbol: String) -> some View {
+        Button { ritualsSheet = sheet } label: {
+            MeHubRow(symbol: symbol, title: title)
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("archive.ritualsTile.\(sheet.rawValue)")
+    }
+
+    private func ritualTile(_ label: String, _ symbol: String, tap: RitualsSheet) -> some View {
+        Button { ritualsSheet = tap } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.title3.weight(.medium))
+                    .foregroundStyle(CompanionHomeStyle.accent)
+                    .accessibilityHidden(true)
+                Text(label)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(CompanionHomeStyle.ink)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+            .padding(14)
+            .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 16))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(NSLocalizedString("archive.ritual.preview.badge", comment: "Preview only"))
         .accessibilityIdentifier("archive.ritualsTile.\(tap.rawValue)")
     }
 
     @ViewBuilder
     private func ritualSheetContent(for sheet: RitualsSheet) -> some View {
-        // Every ritual surface in this hub is an explicit PREVIEW (I14): the
-        // inner cards are noninteractive illustrations with a genuine Close.
+        // These sheets display a read-only record or an explicit preview (I14).
         // None of their buttons may pretend to share, buy, launch or send —
         // there is no backend capability behind them yet.
         RitualPreviewScaffold(
@@ -213,7 +196,8 @@ public struct ArchiveView: View {
                 onDismiss: {}
             )
         case .cityCodex:
-            if cityCodexEntries().isEmpty {
+            let entries = cityCodexEntries()
+            if entries.isEmpty {
                 ritualEmptyState(
                     text: NSLocalizedString(
                         "archive.codex.empty",
@@ -222,7 +206,7 @@ public struct ArchiveView: View {
                 )
             } else {
                 CityCodexView(
-                    entries: cityCodexEntries(),
+                    entries: entries,
                     isPro: false,
                     onUpsell: {}
                 )
@@ -284,10 +268,10 @@ public struct ArchiveView: View {
         VStack(spacing: 10) {
             Image(systemName: "tray")
                 .font(.system(size: 34, weight: .light))
-                .foregroundStyle(CT.fgMuted)
+                .foregroundStyle(CompanionHomeStyle.secondaryInk)
             Text(text)
                 .font(.subheadline)
-                .foregroundStyle(CT.fgMuted)
+                .foregroundStyle(CompanionHomeStyle.secondaryInk)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -308,22 +292,22 @@ public struct ArchiveView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text(NSLocalizedString("archive.bookManifest.title", comment: "Travel book manifest preview title"))
                     .font(.system(.headline, design: .rounded))
-                    .foregroundStyle(CT.fgPrimary)
+                    .foregroundStyle(CompanionHomeStyle.ink)
                 Text(NSLocalizedString("archive.bookManifest.subtitle", comment: "Travel book manifest preview subtitle"))
                     .font(.caption)
-                    .foregroundStyle(CT.fgMuted)
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
 
                 VStack(alignment: .leading, spacing: 6) {
-                    manifestRow("Year",         String(manifest.year))
-                    manifestRow("Chapters",     "\(manifest.chapters.count) week-blocks")
-                    manifestRow("Approx pages", "\(manifest.approxPageCount) pp")
-                    manifestRow("Cover",        manifest.coverCaption)
+                    manifestRow(NSLocalizedString("journeyRefinement.year", comment: "Book year"), String(manifest.year))
+                    manifestRow(NSLocalizedString("journeyRefinement.chapters", comment: "Book chapters"), manifest.chapters.count.formatted())
+                    manifestRow(NSLocalizedString("journeyRefinement.pages", comment: "Estimated pages"), manifest.approxPageCount.formatted())
+                    manifestRow(NSLocalizedString("journeyRefinement.cover", comment: "Cover"), manifest.coverCaption)
                 }
                 .padding(14)
-                .background(Color.white)
+                .background(CompanionHomeStyle.composerSurface)
                 .overlay(
                     RoundedRectangle(cornerRadius: 14)
-                        .stroke(CT.borderSubtle, lineWidth: 1)
+                        .stroke(CompanionHomeStyle.line, lineWidth: 1)
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 14))
 
@@ -332,17 +316,17 @@ public struct ArchiveView: View {
             }
             .padding(20)
         }
-        .background(colorScheme == .dark ? Color(.systemBackground) : CT.bgWarm)
-        .navigationTitle("Travel Book")
+        .background(CompanionHomeStyle.paper)
+        .navigationTitle(ritualTitle(for: .bookManifest))
         .navigationBarTitleDisplayMode(.inline)
     }
 
     private func manifestRow(_ label: String, _ value: String) -> some View {
         HStack {
-            Text(label).font(.callout).foregroundStyle(CT.fgPrimary)
+            Text(label).font(.callout).foregroundStyle(CompanionHomeStyle.ink)
             Spacer()
             Text(value).font(.system(.callout, design: .monospaced))
-                .foregroundStyle(CT.fgPrimary.opacity(0.72))
+                .foregroundStyle(CompanionHomeStyle.secondaryInk)
         }
     }
 
@@ -482,30 +466,33 @@ public struct ArchiveView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text(NSLocalizedString("archive.capsules.title", comment: "Archive time capsules section title"))
                     .font(.system(.subheadline, design: .rounded).weight(.semibold))
-                    .foregroundStyle(CT.fgPrimary.opacity(0.85))
-                capsuleRow(label: "Ripe to open", count: ripe.count, accent: CT.omenGold)
-                capsuleRow(label: "Still buried", count: buried.count, accent: CT.sunGold)
-                capsuleRow(label: "Already unwrapped", count: opened.count, accent: CT.fgMuted)
+                    .foregroundStyle(CompanionHomeStyle.ink)
+                capsuleRow(label: NSLocalizedString("journeyRefinement.ready", comment: "Ready capsules"),
+                           count: ripe.count, symbol: "envelope.badge")
+                capsuleRow(label: NSLocalizedString("journeyRefinement.waiting", comment: "Waiting capsules"),
+                           count: buried.count, symbol: "clock")
+                capsuleRow(label: NSLocalizedString("journeyRefinement.opened", comment: "Opened capsules"),
+                           count: opened.count, symbol: "envelope.open")
             }
         }
     }
 
     @ViewBuilder
-    private func capsuleRow(label: String, count: Int, accent: Color) -> some View {
+    private func capsuleRow(label: String, count: Int, symbol: String) -> some View {
         HStack {
-            Circle().fill(accent).frame(width: 6, height: 6)
-            Text(label).font(.callout).foregroundStyle(CT.fgPrimary.opacity(0.85))
+            Label(label, systemImage: symbol).font(.callout).foregroundStyle(CompanionHomeStyle.ink)
             Spacer()
-            Text("\(count)").font(.callout.monospacedDigit()).foregroundStyle(CT.fgMuted)
+            Text("\(count)").font(.callout.monospacedDigit()).foregroundStyle(CompanionHomeStyle.secondaryInk)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(Color.white)
+        .background(CompanionHomeStyle.composerSurface)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(CT.borderSubtle, lineWidth: 1)
+                .stroke(CompanionHomeStyle.line, lineWidth: 1)
         )
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: - P3.4 #342 year-end banner
@@ -527,151 +514,113 @@ public struct ArchiveView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(NSLocalizedString("archive.book.yearEnd.title", comment: "Year-end travel book banner title"))
                 .font(.system(.headline, design: .serif))
-                .foregroundStyle(CT.fgPrimary)
+                .foregroundStyle(CompanionHomeStyle.ink)
             Text(NSLocalizedString("archive.book.yearEnd.subtitle", comment: "Year-end travel book banner subtitle"))
                 .font(.footnote)
-                .foregroundStyle(CT.fgMuted)
+                .foregroundStyle(CompanionHomeStyle.secondaryInk)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
-        .background(CT.capsuleGlow.opacity(0.55))
+        .background(CompanionHomeStyle.incoming)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
-    // MARK: - Trip card
+    // MARK: - Trip summary and city timelines
 
-    @ViewBuilder
     private func tripCard(trip: ArchiveViewModel.TripSummary) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 18))
+        return VStack(alignment: .leading, spacing: 12) {
             Text(trip.cityCode.uppercased())
-                .font(.system(.title3, design: .rounded).weight(.semibold))
-                .foregroundStyle(CT.fgPrimary)
-            HStack(spacing: 16) {
-                statChip(
-                    value: "\(trip.dayCount)",
-                    label: NSLocalizedString("archive.trip.days", comment: "Day count label")
-                )
-                statChip(
-                    value: "\(trip.distinctExperienceCount)",
-                    label: NSLocalizedString("archive.trip.places", comment: "Place count label")
-                )
+                .font(.system(.title, design: .serif, weight: .semibold))
+                .foregroundStyle(CompanionHomeStyle.ink)
+                .accessibilityAddTraits(.isHeader)
+            layout {
+                tripStat(trip.dayCount, label: NSLocalizedString("archive.trip.days", comment: "Day count label"))
+                tripStat(trip.distinctExperienceCount, label: NSLocalizedString("archive.trip.places", comment: "Place count label"))
             }
         }
-        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(CT.accentSoft)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(20)
+        .background(CompanionHomeStyle.outgoing, in: .rect(cornerRadius: 22))
+        .privacySensitive()
     }
 
-    private func statChip(value: String, label: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(value)
-                .font(.system(.title2, design: .rounded).weight(.bold))
-                .foregroundStyle(CT.sunGold)
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(CT.fgPrimary.opacity(0.7))
+    private func tripStat(_ count: Int, label: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(count, format: .number)
+                .font(.title2.weight(.medium).monospacedDigit())
+                .foregroundStyle(CompanionHomeStyle.ink)
+            Text(label).font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
         }
+        .accessibilityElement(children: .combine)
     }
 
-    // MARK: - City section
-
-    @ViewBuilder
     private func citySection(group: ArchiveViewModel.CityGroup) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
                 Text(group.cityCode.uppercased())
-                    .font(.system(.subheadline, design: .rounded).weight(.semibold))
-                    .foregroundStyle(CT.fgPrimary.opacity(0.85))
+                    .font(.headline)
+                    .foregroundStyle(CompanionHomeStyle.ink)
                 Spacer()
-                Text(String(format: NSLocalizedString("archive.city.count", comment: "City visit count"), group.visits.count))
-                    .font(.caption)
-                    .foregroundStyle(CT.fgPrimary.opacity(0.5))
+                Text(String.localizedStringWithFormat(NSLocalizedString("archive.city.count", comment: "City visits"), group.visits.count))
+                    .font(.subheadline)
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
             }
-            VStack(spacing: 8) {
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            VStack(spacing: 0) {
                 ForEach(group.visits) { visit in
+                    if visit.id != group.visits.first?.id { Divider().padding(.leading, 34) }
                     visitRow(visit: visit)
                 }
             }
+            .background(CompanionHomeStyle.composerSurface, in: .rect(cornerRadius: 18))
         }
+        .privacySensitive()
     }
 
     private func visitRow(visit: ArchiveViewModel.VisitedExperience) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            Circle()
-                .fill(CT.sunGold)
-                .frame(width: 8, height: 8)
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Image(systemName: "circle.fill")
+                .font(.system(size: 8))
+                .foregroundStyle(CompanionHomeStyle.accent)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
                 Text(visit.title)
-                    .font(.system(.body, design: .rounded).weight(.medium))
-                    .foregroundStyle(CT.fgPrimary)
-                    .lineLimit(1)
-                Text(formattedDate(visit.visitedAt))
-                    .font(.caption)
-                    .foregroundStyle(CT.fgPrimary.opacity(0.55))
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(CompanionHomeStyle.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                let layout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                    : AnyLayout(HStackLayout(spacing: 10))
+                layout {
+                    Text(visit.visitedAt, format: .dateTime.year().month(.abbreviated).day().hour().minute())
+                    if visit.dwellSeconds >= 60 {
+                        Text(Duration.seconds(visit.dwellSeconds / 60 * 60)
+                            .formatted(.units(allowed: [.hours, .minutes], width: .abbreviated)))
+                            .monospacedDigit()
+                    }
+                }
+                .font(.footnote)
+                .foregroundStyle(CompanionHomeStyle.secondaryInk)
             }
-            Spacer()
-            if visit.dwellSeconds >= 60 {
-                Text("\(visit.dwellSeconds / 60)m")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(CT.fgPrimary.opacity(0.4))
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(12)
-        .background(Color.white)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(CT.borderSubtle, lineWidth: 1)
-        )
+        .padding(14)
+        .accessibilityElement(children: .combine)
     }
-
-    private func formattedDate(_ date: Date) -> String {
-        let fmt = DateFormatter()
-        fmt.dateStyle = .medium
-        fmt.timeStyle = .short
-        return fmt.string(from: date)
-    }
-
-    // MARK: - Codex placeholder
-
-    private var codexPlaceholder: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(NSLocalizedString("archive.codex.title", comment: "City codex title"))
-                .font(.system(.headline, design: .rounded))
-                .foregroundStyle(CT.fgPrimary.opacity(0.7))
-            Text(NSLocalizedString("archive.codex.coming", comment: "City codex coming soon"))
-                .font(.caption)
-                .foregroundStyle(CT.fgPrimary.opacity(0.45))
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(CT.borderSubtle, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-        )
-    }
-
-    // MARK: - Empty state
 
     private var emptyState: some View {
-        let fg = colorScheme == .dark ? CT.fgPrimaryDark : CT.fgPrimary
-        return VStack(spacing: 16) {
-            Image(systemName: "map.fill")
-                .font(.system(size: 48, weight: .light))
-                .foregroundStyle(CT.sunGold.opacity(0.45))
-                .padding(.bottom, 4)
-            Text(NSLocalizedString("archive.empty.title", comment: "Empty archive title"))
-                .font(.system(.title3, design: .rounded).weight(.semibold))
-                .foregroundStyle(fg.opacity(0.8))
-            Text(NSLocalizedString("archive.empty.subtitle", comment: "Empty archive subtitle"))
-                .font(.subheadline)
-                .foregroundStyle(fg.opacity(0.5))
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
+        ContentUnavailableView {
+            Label(NSLocalizedString("archive.empty.title", comment: "No visits"), systemImage: "map")
+                .foregroundStyle(CompanionHomeStyle.accent)
+        } description: {
+            Text(NSLocalizedString("journeyRefinement.empty", comment: "What the archive contains"))
+                .foregroundStyle(CompanionHomeStyle.secondaryInk)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 56)
+        .padding(.vertical, 12)
     }
 }
 
@@ -704,7 +653,8 @@ struct RitualPreviewScaffold<Content: View>: View {
             HStack(spacing: 8) {
                 Text(title)
                     .font(.headline)
-                    .foregroundStyle(CT.textPrimaryAdaptive)
+                    .foregroundStyle(CompanionHomeStyle.ink)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button(NSLocalizedString("common.close", comment: "Close"), action: onClose)
                     .font(.subheadline)
@@ -720,14 +670,14 @@ struct RitualPreviewScaffold<Content: View>: View {
                     .fontWeight(.semibold)
             }
             .font(.caption)
-            .foregroundStyle(CT.textMutedAdaptive)
+            .foregroundStyle(CompanionHomeStyle.secondaryInk)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .background(CT.sheetAdaptive, in: Capsule())
+            .background(CompanionHomeStyle.incoming, in: Capsule())
 
             Text(NSLocalizedString(isReadOnlyRecord ? "archive.record.readOnly.note" : "archive.ritual.preview.note", comment: "Available actions"))
                 .font(.caption)
-                .foregroundStyle(CT.textMutedAdaptive)
+                .foregroundStyle(CompanionHomeStyle.secondaryInk)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 16)
@@ -742,6 +692,6 @@ struct RitualPreviewScaffold<Content: View>: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(CT.pageAdaptive.ignoresSafeArea())
+        .background(CompanionHomeStyle.paper.ignoresSafeArea())
     }
 }

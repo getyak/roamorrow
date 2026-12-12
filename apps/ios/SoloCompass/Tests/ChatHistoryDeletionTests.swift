@@ -6,6 +6,21 @@ import XCTest
 final class ChatHistoryDeletionTests: XCTestCase {
     private enum StorageFailure: Error { case full }
 
+    func testHistorySearchUsesDisplayTitlesAndSwipesDeleteOnlyVisibleRows() {
+        let records = ["keep", "first", "second"].map {
+            ChatSessionRecord(id: $0, scopedExperienceId: nil, title: "internal context",
+                              createdAt: "", updatedAt: "", messageCount: 2)
+        }
+        let titles = ["keep": "Kyoto", "first": "Lisbon café", "second": "Lisbon walks"]
+        let filtered = ChatHistoryRows(sessions: records, titles: titles, query: "  LISBON\n")
+        XCTAssertEqual(filtered.sessions.map(\.id), ["first", "second"])
+        XCTAssertEqual(filtered.ids(at: IndexSet(integer: 0)), ["first"])
+        XCTAssertEqual(filtered.ids(at: IndexSet(integersIn: 1...3)), ["second"])
+        XCTAssertTrue(ChatHistoryRows(sessions: records, titles: titles, query: "internal").sessions.isEmpty)
+        XCTAssertEqual(ChatHistoryRows(sessions: records, titles: titles, query: "  ").sessions.map(\.id),
+                       ["keep", "first", "second"])
+    }
+
     private func isolate(_ store: ChatHistoryStore) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("history-delete-\(UUID().uuidString)")
         store.recoveryJournal = FileAgentExecutionJournal(url: root.appendingPathComponent("journal.json"))

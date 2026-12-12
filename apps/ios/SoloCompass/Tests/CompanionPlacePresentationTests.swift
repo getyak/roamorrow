@@ -91,3 +91,28 @@ final class CompanionPlacePresentationTests: XCTestCase {
         }
     }
 }
+
+final class CompanionMapRefinementTests: XCTestCase {
+    func testCitySearchAcceptsCopiedNamesAndCodes() {
+        for query in ["", "  \n", " cMi ", "\nChiang Mai ", "mai"] {
+            XCTAssertTrue(CompanionPlacePresentation.matchesCity(query: query, name: "Chiang Mai", code: "cmi"))
+        }
+        XCTAssertTrue(CompanionPlacePresentation.matchesCity(query: "SaO", name: "São Paulo", code: "gru"))
+        XCTAssertFalse(CompanionPlacePresentation.matchesCity(query: "Lisbon", name: "Chiang Mai", code: "cmi"))
+    }
+
+    func testLinkBadgesRequireAnOpenableWebSource() throws {
+        let date = Date(timeIntervalSince1970: 0)
+        for address in ["https://example.org/note", "http://example.org", "HTTPS://example.org/path"] {
+            let url = try XCTUnwrap(URL(string: address))
+            let source = InformationSource(type: .blog, url: url, verifiedAt: date)
+            XCTAssertEqual(CompanionPlacePresentation.sourceURL(source), url)
+        }
+        for address in ["file:///note", "solocompass://route", "/relative", "https:missing-host"] {
+            let url = try XCTUnwrap(URL(string: address))
+            let source = InformationSource(type: .blog, url: url, verifiedAt: date)
+            XCTAssertNil(CompanionPlacePresentation.sourceURL(source))
+        }
+        XCTAssertNil(CompanionPlacePresentation.sourceURL(.init(type: .fieldVisit, verifiedAt: date)))
+    }
+}

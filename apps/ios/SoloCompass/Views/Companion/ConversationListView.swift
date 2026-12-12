@@ -264,33 +264,32 @@ struct ConversationSummary: Identifiable {
 
 private struct ConversationRow: View {
     let summary: ConversationSummary
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack(spacing: 12) {
             Text(summary.emoji)
                 .font(.system(size: 26))
                 .frame(width: 44, height: 44)
-                .background(Circle().fill(CT.accentSoft))
+                .background(Circle().fill(CompanionHomeStyle.incoming))
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 3) {
-                // Semantic colors so the row stays legible against the system
-                // List background in both light and dark mode (CT.* are fixed
-                // light-surface tokens and would wash out on a dark background).
                 Text(summary.title)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
+                    .font(.body.weight(summary.hasUnread ? .semibold : .medium))
+                    .foregroundStyle(CompanionHomeStyle.ink)
+                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 Text(summary.preview)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
             }
 
             Spacer(minLength: 8)
 
             if summary.hasUnread {
                 Circle()
-                    .fill(CT.accent)
+                    .fill(CompanionHomeStyle.accent)
                     .frame(width: 10, height: 10)
                     .accessibilityLabel(
                         Text(NSLocalizedString("messages.unread.a11y", comment: "Unread"))

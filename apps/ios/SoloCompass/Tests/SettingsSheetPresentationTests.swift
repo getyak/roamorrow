@@ -94,3 +94,22 @@ final class SettingsSheetPresentationTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(1.0))
     }
 }
+
+@MainActor
+final class SettingsPresentationPolicyTests: XCTestCase {
+    func testDiscoverySliderPreservesHalfKilometreStepsAndLocalUnits() {
+        let metric = Locale(identifier: "en_CA")
+        XCTAssertEqual(SettingsView.distanceLabel(10, locale: metric), "10 km")
+        XCTAssertEqual(SettingsView.distanceLabel(10.5, locale: metric), "10.5 km")
+        XCTAssertEqual(SettingsView.distanceLabel(24.5, locale: metric), "24.5 km")
+        XCTAssertEqual(SettingsView.distanceLabel(10.5, locale: Locale(identifier: "fr_FR")), "10,5 km")
+        XCTAssertEqual(SettingsView.distanceLabel(10.5, locale: Locale(identifier: "en_US")), "6.5 mi")
+    }
+
+    func testConsentAndAccountActionsStayReachableOnShortOrLargeTextScreens() {
+        XCTAssertTrue(OnboardingLayout.pinsActions(verticalSizeClass: .regular, typeSize: .large))
+        XCTAssertFalse(OnboardingLayout.pinsActions(verticalSizeClass: .compact, typeSize: .large))
+        XCTAssertFalse(OnboardingLayout.pinsActions(verticalSizeClass: .regular, typeSize: .accessibility1))
+        XCTAssertFalse(OnboardingLayout.pinsActions(verticalSizeClass: nil, typeSize: .accessibility5))
+    }
+}

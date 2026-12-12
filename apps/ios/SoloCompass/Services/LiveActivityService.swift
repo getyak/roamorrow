@@ -194,6 +194,7 @@ public final class LiveActivityService {
 
     // MARK: - Footprint Walk
 
+    /// Starts a Live Activity for this walk or returns true if the same walk is already active.
     @discardableResult
     public func startFootprintWalk(
         id: UUID,
@@ -231,6 +232,7 @@ public final class LiveActivityService {
 
     private static let journeyFreshness: TimeInterval = 180
 
+    /// Refreshes the matching walk's progress without moving its freshness deadline backward.
     public func updateFootprintWalk(
         id: UUID,
         stage: FootprintWalkActivityStage,
@@ -249,6 +251,7 @@ public final class LiveActivityService {
         await activity.update(.init(state: state, staleDate: staleDate, relevanceScore: 1))
     }
 
+    /// Immediately dismisses Live Activities associated with this walk.
     public func endFootprintWalk(id: UUID) async {
         let contextID = Self.footprintWalkContext(id)
         for activity in Activity<SoloCompassActivityAttributes>.activities
@@ -602,11 +605,16 @@ public final class LiveActivityService {
     @discardableResult
     public func startDailyOmen(line: String, microTask: String = "", maxPerDay: Int = 1) -> Bool { false }
 
+    /// Returns false because Mac Catalyst cannot start a walk Live Activity.
     @discardableResult
     public func startFootprintWalk(id: UUID, startedAt: Date, stage: FootprintWalkActivityStage = .walking,
                                    distanceMeters: Double? = nil, neighborhoodName: String? = nil) -> Bool { false }
+
+    /// Ignores walk progress on Mac Catalyst, where Live Activities are unavailable.
     public func updateFootprintWalk(id: UUID, stage: FootprintWalkActivityStage, distanceMeters: Double? = nil,
                                     stageStartedAt: Date? = nil, observedAt: Date = .now) async {}
+
+    /// Accepts walk completion on Mac Catalyst without dismissing any activity.
     public func endFootprintWalk(id: UUID) async {}
     func removeOrphanedFootprintWalks(keeping id: UUID?) async {}
     func hasFootprintWalk(id: UUID) -> Bool { false }

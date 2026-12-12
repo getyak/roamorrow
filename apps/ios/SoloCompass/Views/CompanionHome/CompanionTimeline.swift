@@ -29,6 +29,14 @@ enum CompanionTimeline {
             return events[index]
         }
 
+        /// Route failure details to their original outgoing bubble. Without a
+        /// matching failed turn, the notice must remain visible in the stream.
+        func failedReplyID(for id: UUID?) -> UUID? {
+            guard let id, case .message(let entry) = event(forID: "message:\(id)"),
+                  entry.role == .user, entry.status == .failed else { return nil }
+            return id
+        }
+
         func readingAnchor(visibleIDs: [String], retaining previous: String?) -> String? {
             if let previous, visibleIDs.contains(previous) { return previous }
             var latest: String?

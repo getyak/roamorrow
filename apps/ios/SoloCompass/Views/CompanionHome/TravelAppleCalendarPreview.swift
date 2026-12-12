@@ -15,10 +15,17 @@ import EventKitUI
     var body: some View {
         List {
             if service.currentScope.reference == reference.scopeRef {
-            Text(stop.title).font(.headline)
-            Text((stop.time.instant ?? "") + " · " + (stop.time.timezone ?? ""))
-            if let minutes = stop.durationMinutes { Text(String(format: travelText("travel.duration", "时长 %d 分钟"), minutes)) }
-            if let place = stop.place { Text(place.name) }
+            VStack(alignment: .leading, spacing: 8) {
+                Text(stop.title).font(.headline)
+                Label(travelTimeLabel(stop.time), systemImage: "calendar")
+                if let minutes = stop.durationMinutes {
+                    Label(String(format: travelText("travel.duration", "时长 %d 分钟"), minutes), systemImage: "clock")
+                }
+                if let place = stop.place { Label(place.name, systemImage: "mappin") }
+            }
+            .font(.subheadline)
+            .padding(.vertical, 4)
+            .accessibilityElement(children: .combine)
             Text(travelText("travel.appleExplanation", "系统编辑器会让你选择日历并最终保存。你可以在系统中修改内容；本 App 无法读回核验，不会自动更新该活动。"))
                 .font(.subheadline).foregroundStyle(.secondary)
             Button(travelText("travel.appleOpen", "打开系统日历编辑器")) {

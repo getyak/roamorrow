@@ -151,7 +151,7 @@ public struct ExperienceDetailView: View {
                 // Skip the Solo Score for un-enriched OSM entries. Their score
                 // is a flat 7.0 placeholder from skeletonExperience, not a real
                 // estimate — showing it as "Solo Score (AI estimate)" misleads.
-                if !(viewModel.experience.isFromOpenStreetMap && !viewModel.experience.isAIEnriched) {
+                if hasSoloAssessment {
                     soloScoreSection
                 }
                 locationStripSection
@@ -615,9 +615,12 @@ public struct ExperienceDetailView: View {
 
     // MARK: - Quiet meta baseline
 
-    /// A single mono baseline row under the hero: walk time · distance ↗ · Solo
-    /// X.X · 此刻最佳. Replaces the scattered distance pill + confidence badge
-    /// (styles.css .sc-meta-row). Distance items appear only with a GPS fix.
+    // Match the score section. A template score on an unassessed place
+    // should not surface in the compact metadata either.
+    private var hasSoloAssessment: Bool {
+        !viewModel.experience.isFromOpenStreetMap || viewModel.experience.isAIEnriched
+    }
+
     private var metaBaselineRow: some View {
         let now = bestNowClock.tick
         let isNow = viewModel.experience.isBestNow(at: now)
@@ -649,7 +652,7 @@ public struct ExperienceDetailView: View {
                 }
             }
             HStack(spacing: 5) {
-                Text(viewModel.displaySoloScore.overall > 0
+                Text(hasSoloAssessment && viewModel.displaySoloScore.overall > 0
                     ? String(format: NSLocalizedString("experience.soloScore.short", comment: "Compact Solo Score value"), viewModel.displaySoloScore.overall)
                     : NSLocalizedString("soloScore.unassessed", comment: "No solo assessment available"))
             }
@@ -1293,7 +1296,7 @@ public struct ExperienceDetailView: View {
                 multiSourceIndicator
                 ratingRow
                 priceLevelRow
-                ForEach(viewModel.experience.sources) { source in
+                ForEach(Array(viewModel.experience.sources.enumerated()), id: \.offset) { _, source in
                     sourceRow(source)
                 }
             }
@@ -1302,9 +1305,9 @@ public struct ExperienceDetailView: View {
 
     @ViewBuilder
     private func sourceRow(_ source: InformationSource) -> some View {
-        let label = source.attribution ?? source.type.rawValue
+        let label = source.attribution ?? CompanionPlacePresentation.sourceName(source)
         let iconName = symbol(for: source.type)
-        if let url = source.url {
+        if let url = CompanionPlacePresentation.sourceURL(source) {
             Link(destination: url) {
                 sourceRowContent(label: label, iconName: iconName, date: source.verifiedAt, isLink: true)
             }
@@ -1318,27 +1321,37 @@ public struct ExperienceDetailView: View {
         }
     }
 
-    /// One mono source row: list glyph · name · date · optional open chevron
-    /// (styles.css .sc-source).
+    /// Give long source names the full column when the date no longer fits alongside.
     private func sourceRowContent(label: String, iconName: String, date: Date, isLink: Bool) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Image(systemName: iconName)
-                .font(.system(size: 12))
+                .font(.subheadline)
                 .foregroundStyle(CT.fgMuted)
-            Text(label)
-                .ctBody(12.5)
-                .foregroundStyle(CT.fgMuted)
-            Spacer(minLength: 8)
-            Text(date, style: .date)
-                .ctMono(10.5)
-                .foregroundStyle(CT.fgMuted)
+                .frame(width: 22)
+                .accessibilityHidden(true)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    Text(label).font(.subheadline.weight(.medium))
+                    Spacer(minLength: 0)
+                    Text(date, style: .date).font(.caption).foregroundStyle(CT.fgMuted)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(label).font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+                    Text(date, style: .date).font(.caption).foregroundStyle(CT.fgMuted)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
             if isLink {
                 Image(systemName: "arrow.up.right")
-                    .font(.system(size: 9))
-                    .foregroundStyle(CT.fgMuted)
+                    .font(.caption.weight(.semibold))
+                    .accessibilityHidden(true)
             }
         }
+        .foregroundStyle(isLink ? CT.actionTintAdaptive : CT.fgPrimary)
         .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 
     private func symbol(for type: InformationSource.SourceType) -> String {
@@ -1523,7 +1536,7 @@ public struct ExperienceDetailView: View {
                 visibleLabel: NSLocalizedString(viewModel.isFavorited ? "ux.saved" : "ux.save", comment: "Save action")
             ) {
                 let willFavorite = !viewModel.isFavorited
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.7)) {
                     viewModel.toggleFavorite()
                 }
                 if willFavorite {
@@ -1638,8 +1651,8 @@ public struct ExperienceDetailView: View {
                 .ctDisplay(11, .bold)
                 .tracking(1.6)
                 .foregroundStyle(CT.fgMuted)
-                .minimumScaleFactor(0.85)
-                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
             content()
         }
     }

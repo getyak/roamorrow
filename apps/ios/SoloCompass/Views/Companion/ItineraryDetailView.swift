@@ -32,6 +32,7 @@ public struct ItineraryDetailView: View {
     let itinerary: Itinerary
 
     @Environment(UserPreferences.self) private var preferences
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(ExperienceService.self) private var experienceService
 
     private let store: ItineraryStore
@@ -73,12 +74,12 @@ public struct ItineraryDetailView: View {
     }
 
     private var formattedStart: String {
-        guard let d = iso8601Date(itinerary.startDate) else { return itinerary.startDate }
+        guard let d = CivilDay.parse(itinerary.startDate) else { return itinerary.startDate }
         return Self.dateFormatter.string(from: d)
     }
 
     private var formattedEnd: String {
-        guard let d = iso8601Date(itinerary.endDate) else { return itinerary.endDate }
+        guard let d = CivilDay.parse(itinerary.endDate) else { return itinerary.endDate }
         return Self.dateFormatter.string(from: d)
     }
 
@@ -119,10 +120,11 @@ public struct ItineraryDetailView: View {
             // MARK: Experiences section (drag-to-reorder)
             Section {
                 if experienceIds.isEmpty {
-                    Text(NSLocalizedString("itinerary.detail.experiences.empty", comment: "No experiences pinned yet"))
-                        .font(.body)
+                    Label(NSLocalizedString("itinerary.detail.experiences.empty", comment: "No experiences pinned yet"),
+                          systemImage: "mappin.and.ellipse")
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .italic()
+                        .padding(.vertical, 8)
                 } else {
                     ForEach(experienceIds, id: \.self) { expId in
                         experienceRow(expId)
@@ -130,23 +132,11 @@ public struct ItineraryDetailView: View {
                     .onMove(perform: moveExperience)
                 }
             } header: {
-                HStack {
-                    Text(String(
-                        format: NSLocalizedString("itinerary.detail.experiences.header", comment: "Experiences header with count"),
-                        experienceIds.count
-                    ))
-                    Spacer()
-                    if !preferences.favoritedExperiences.subtracting(Set(experienceIds)).isEmpty {
-                        Button {
-                            showingImportConfirm = true
-                        } label: {
-                            Text(NSLocalizedString("itinerary.detail.importFavorites", comment: "Import from favorites button"))
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(CT.accent)
-                        }
-                        .buttonStyle(.plain)
-                    }
+                ViewThatFits(in: .horizontal) {
+                    HStack { experienceCount; Spacer(minLength: 12); importAction }
+                    VStack(alignment: .leading, spacing: 2) { experienceCount; importAction }
                 }
+                .textCase(nil)
             }
         }
         .listStyle(.insetGrouped)
@@ -266,47 +256,65 @@ public struct ItineraryDetailView: View {
         .background(Capsule().fill(Color(.systemBackground)).shadow(radius: 4))
     }
 
+    private var experienceCount: some View {
+        Text(String(
+            format: NSLocalizedString("itinerary.detail.experiences.header", comment: "Experiences header with count"),
+            experienceIds.count
+        ))
+        .font(.subheadline.weight(.semibold))
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder private var importAction: some View {
+        if !preferences.favoritedExperiences.subtracting(Set(experienceIds)).isEmpty {
+            Button { showingImportConfirm = true } label: {
+                Label(NSLocalizedString("itinerary.detail.importFavorites", comment: "Import from favorites button"),
+                      systemImage: "heart")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(CompanionHomeStyle.accent)
+                    .frame(minHeight: HitTargetMetrics.minimum)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
     // MARK: - Experience row
 
     @ViewBuilder
     private func experienceRow(_ expId: String) -> some View {
         if let exp = experienceService.getExperience(id: expId) {
             HStack(spacing: 12) {
-                Image(systemName: "line.3.horizontal")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                ZStack {
-                    Circle()
-                        .fill(exp.category.color.opacity(0.15))
-                        .frame(width: 36, height: 36)
+                if !dynamicTypeSize.isAccessibilitySize {
                     Image(systemName: exp.category.symbol)
                         .font(.footnote)
                         .foregroundStyle(exp.category.color)
+                        .frame(width: 36, height: 36)
+                        .background(exp.category.color.opacity(0.15), in: Circle())
+                        .accessibilityHidden(true)
                 }
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(exp.title)
-                        .font(.subheadline.weight(.medium))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
-                        .lineLimit(1)
                     Text(exp.oneLiner)
-                        .font(.caption)
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                 }
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 4)
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel(Text("\(exp.title), \(exp.oneLiner)"))
         } else {
             HStack(spacing: 12) {
-                Image(systemName: "line.3.horizontal")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
                 Image(systemName: "mappin.circle.fill")
                     .foregroundStyle(.secondary)
                 Text(NSLocalizedString("itinerary.detail.experience.unavailable", comment: "Unavailable experience fallback"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -508,9 +516,6 @@ public struct ItineraryDetailView: View {
     private func experienceRow(for expId: String) -> some View {
         if let exp = experienceService.getExperience(id: expId) {
             HStack(spacing: 10) {
-                Image(systemName: "line.3.horizontal")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
                 Circle()
                     .fill(exp.category.color.opacity(0.15))
                     .frame(width: 32, height: 32)
@@ -533,9 +538,6 @@ public struct ItineraryDetailView: View {
             .accessibilityLabel("\(exp.title). \(exp.oneLiner)")
         } else {
             HStack(spacing: 8) {
-                Image(systemName: "line.3.horizontal")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
                 Image(systemName: "mappin.circle.fill")
                     .foregroundStyle(.secondary)
                 Text(String(
@@ -710,15 +712,6 @@ private struct LabeledDetailRow: View {
                 .multilineTextAlignment(.trailing)
         }
     }
-}
-
-// MARK: - Helpers
-
-private func iso8601Date(_ string: String) -> Date? {
-    let f = DateFormatter()
-    f.dateFormat = "yyyy-MM-dd"
-    f.timeZone = TimeZone(identifier: "UTC")
-    return f.date(from: string)
 }
 
 // MARK: - Preview

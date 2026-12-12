@@ -141,55 +141,41 @@ public struct DiscoverRecruitingRoutesView: View {
                     .buttonStyle(.plain)
                 }
             }
+            .frame(maxWidth: 700)
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
         }
         .background(CT.pageAdaptive)
     }
 
     private var emptyState: some View {
-        VStack(spacing: 16) {
-            RecruitingEmptyIllustration()
-            Text(
-                NSLocalizedString(
-                    "discover.recruiting.empty.title",
-                    comment: "Empty state title — no recruiting routes"
-                )
-            )
-            .font(.headline)
-            .foregroundStyle(CT.textPrimaryAdaptive)
-            .multilineTextAlignment(.center)
+        ContentUnavailableView {
+            Label(NSLocalizedString("discover.recruiting.empty.title", comment: "No recruiting routes"),
+                  systemImage: "location.north.circle")
+        } description: {
             Text(emptyDescription)
-                .font(.subheadline)
-                .foregroundStyle(CT.textMutedAdaptive)
-                .multilineTextAlignment(.center)
+        } actions: {
             if effectiveCityCode != nil, !sameCityCandidates.isEmpty {
-                // Real create is possible: same-city candidates exist.
                 Button {
                     showingCreateRoute = true
                 } label: {
-                    Text(
-                        NSLocalizedString(
-                            "discover.recruiting.empty.create",
-                            comment: "Empty state secondary action — start your own route"
-                        )
-                    )
+                    Label(NSLocalizedString("discover.recruiting.empty.create", comment: "Start a route"),
+                          systemImage: "plus")
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
             }
-            // Real recovery action (review closure 2): never a dead/disabled
-            // Create. With no city — or no same-city candidates — the traveler
-            // goes back to the map; the root-owned CompassMapView handler
-            // closes presenting surfaces and opens the city picker.
             Button {
                 RouteNavigationRequest.requestCitySelection()
             } label: {
                 Text(emptyRecoveryLabel)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: HitTargetMetrics.minimum)
             }
-            .buttonStyle(.borderedProminent)
+            .foregroundStyle(CT.actionTintAdaptive)
         }
-        .padding(32)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(CT.pageAdaptive)
     }
 
@@ -257,46 +243,6 @@ public struct DiscoverRecruitingRoutesView: View {
         // group departs, not a UTC midnight instant — the old UTC parse
         // shifted negative-offset devices a day early.
         CivilDay.isWithinNext(window.from, days: 7)
-    }
-}
-
-// MARK: - RecruitingEmptyIllustration
-
-private struct RecruitingEmptyIllustration: View {
-    @State private var floating = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [CT.accentSoft, CT.accentSoft.opacity(0)],
-                        center: .center,
-                        startRadius: 0,
-                        endRadius: 52
-                    )
-                )
-                .frame(width: 104, height: 104)
-                .opacity(reduceMotion ? 0.6 : (floating ? 0.9 : 0.4))
-                .animation(
-                    reduceMotion ? nil : .easeInOut(duration: 2.2).repeatForever(autoreverses: true),
-                    value: floating
-                )
-
-            Image(systemName: "location.north.circle.fill")
-                .font(.system(size: 64))
-                .foregroundStyle(CT.accent)
-                .offset(y: reduceMotion ? 0 : (floating ? -6 : 6))
-                .animation(
-                    reduceMotion ? nil : .easeInOut(duration: 2.2).repeatForever(autoreverses: true),
-                    value: floating
-                )
-        }
-        .onAppear {
-            guard !reduceMotion else { return }
-            floating = true
-        }
     }
 }
 

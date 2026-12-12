@@ -34,13 +34,14 @@ export interface Copy {
   };
   problem: {
     eyebrow: string;
-    paragraphs: { text: string; muted?: string[] }[];
+    title: string;
+    body: string;
   };
   pillars: {
     eyebrow: string;
     title: string;
     sub: string;
-    items: { dot: "sun" | "omen" | "accent"; title: string; body: string }[];
+    items: { title: string; body: string }[];
   };
   trust: {
     eyebrow: string;
@@ -156,57 +157,33 @@ export const copy: Record<Locale, Copy> = {
     hero: {
       eyebrow: "Roamorrow · a map for solo travelers",
       h1Lines: ["What can you", "do nearby?"],
-      sub: "Open the map, choose an experience, and see how to get there. Browse first. Ask for help when you want it. You decide where to go.",
+      sub: "Find a quiet coffee stop or a walk before dinner. Compare nearby experiences, check the sources, and get walking directions.",
       ctaPrimaryStore: "Get on App Store",
       ctaPrimaryWeb: "Open the web map",
       iosStatus: "The iPhone app is built but not publicly listed yet — the web map is open today.",
       ctaSecondary: "See how it works",
     },
     problem: {
-      eyebrow: "Why we built this",
-      paragraphs: [
-        {
-          text: "It's 4 PM.",
-        },
-        {
-          text: "You're alone in a city you don't know.",
-        },
-        {
-          text: "You could open Google Maps — but the top-rated café will be full of couples on dates.",
-          muted: ["Google Maps"],
-        },
-        {
-          text: 'You could open 小红书 — but the "instagrammable" spot is a queue of tripods.',
-          muted: ["小红书"],
-        },
-        {
-          text: "You could ask ChatGPT — but it will confidently invent a place that closed last year.",
-          muted: ["ChatGPT"],
-        },
-        {
-          text: "We built Roamorrow because none of those felt like what an old friend who knew the city would tell you.",
-        },
-      ],
+      eyebrow: "An afternoon alone",
+      title: "It’s four o’clock in a new city. You have an hour before dinner.",
+      body: "A seat at the counter, a shady walk, a market you can linger in. Roamorrow helps you find something that fits the time you have and the company you’re keeping.",
     },
     pillars: {
-      eyebrow: "Three non-negotiables",
-      title: "How Roamorrow is different.",
-      sub: "Three design pillars from day one. If a feature pulls away from any of them, it doesn't ship.",
+      eyebrow: "How it works",
+      title: "Choose a way to spend the next hour.",
+      sub: "Start with the map. If you have something in mind, open Ask and describe it in your own words.",
       items: [
         {
-          dot: "sun",
-          title: "Map-first",
-          body: "The map is the home screen. No tabs, no drawer. A short setup picks your city and your pace — then everything happens on the map.",
+          title: "Look around",
+          body: "Move the map to a neighborhood you’re curious about, or share your location to explore close by.",
         },
         {
-          dot: "omen",
-          title: "Experience-as-unit",
-          body: 'Not places — verb-bound, time-anchored things to do. "Watch sunset paint the stupas at 5:30" beats "Wat Suan Dok."',
+          title: "Pick an experience",
+          body: "Compare the best times to visit, what it’s like to go alone, and practical details such as whether to carry cash.",
         },
         {
-          dot: "accent",
-          title: "AI doesn't decide",
-          body: "AI narrows a thousand options to five, cites its sources, and shows its uncertainty. You make the call.",
+          title: "Check before you go",
+          body: "Read the sources and see when each experience was last checked. Confirm opening hours before setting out.",
         },
       ],
     },
@@ -416,59 +393,35 @@ export const copy: Record<Locale, Copy> = {
       getApp: "App Store 下载",
     },
     hero: {
-      eyebrow: "since 2026 · 面向 iOS 17+",
+      eyebrow: "Roamorrow · 一个人的旅行地图",
       h1Lines: ["现在，", "去哪里走走？"],
-      sub: "打开地图，选一件想做的事，再看看怎么去。先浏览，需要时再提问。去哪里，由你决定。",
+      sub: "找一家能安静喝咖啡的小店，或挑一段晚饭前的散步路线。打开地图，看附近的体验、信息来源和步行导航。",
       ctaPrimaryStore: "App Store 下载",
       ctaPrimaryWeb: "打开网页地图",
       iosStatus: "iPhone 版已开发完成，尚未公开上架 —— 网页地图今天就能用。",
       ctaSecondary: "看看它是什么样",
     },
     problem: {
-      eyebrow: "为什么我们做这个",
-      paragraphs: [
-        {
-          text: "下午 4 点。",
-        },
-        {
-          text: "你独自在一座陌生的城市。",
-        },
-        {
-          text: "你可以打开 Google 地图 —— 但热门咖啡馆里全是情侣约会。",
-          muted: ["Google 地图"],
-        },
-        {
-          text: '你可以刷小红书 —— 但"出片圣地"排着三脚架的长队。',
-          muted: ["小红书"],
-        },
-        {
-          text: "你可以问 ChatGPT —— 但它会自信地给你一个去年就关门的店。",
-          muted: ["ChatGPT"],
-        },
-        {
-          text: "我们做 Roamorrow，是因为以上都不像一个熟悉这座城的本地朋友会告诉你的话。",
-        },
-      ],
+      eyebrow: "一个人的下午",
+      title: "初到一座城，下午四点。离晚饭还有一小时。",
+      body: "想找个靠窗的位子坐坐，沿着树荫散散步，或在市集里慢慢逛？Roamorrow 帮你看看附近有什么适合一个人去做的事。",
     },
     pillars: {
-      eyebrow: "三条不可动摇的原则",
-      title: "Roamorrow 和别人不一样，在哪。",
-      sub: "从第一天起就定下三条设计准则。任何功能只要偏离其一，就不会被做进产品。",
+      eyebrow: "怎么用",
+      title: "接下来的一小时，想怎么过？",
+      sub: "先在地图上逛逛。有了想法，随时打开对话，说说你想做什么。",
       items: [
         {
-          dot: "sun",
-          title: "地图为家",
-          body: "地图就是首页。没有 tab，没有抽屉。简短的初始设置选好城市和节奏 —— 之后一切都在地图上发生。",
+          title: "看看附近",
+          body: "把地图移到感兴趣的街区，也可以主动分享位置，从身边开始探索。",
         },
         {
-          dot: "omen",
-          title: '以"体验"为单位',
-          body: "不是地点，是带动词、带时间、带感官的具体事。「下午 5:30 看夕阳把白塔染成蜜色」比「双龙寺」更有信息。",
+          title: "挑一件想做的事",
+          body: "什么时候去合适？一个人坐着自在吗？要不要带现金？出发前先看看这些细节。",
         },
         {
-          dot: "accent",
-          title: "AI 不替你决定",
-          body: "AI 把一千个选项收敛到五个，标注来源，展示不确定性。选哪个，由你。",
+          title: "出门前再核对",
+          body: "点开体验，查看信息来源和上次核实的日期。出发前，记得确认当天的营业时间。",
         },
       ],
     },

@@ -20,6 +20,7 @@ struct CompanionComposer: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var recordTask: Task<Void, Never>?
     @State private var transcriber = CompanionAudioTranscriber()
     @State private var transcriptionTask: Task<Void, Never>?
@@ -144,11 +145,17 @@ struct CompanionComposer: View {
                 }
             }
             if let message = notice ?? audio.errorMessage {
-                HStack(alignment: .top, spacing: 8) {
-                    Text(message).font(.footnote).foregroundStyle(CompanionHomeStyle.secondaryInk)
-                    Spacer(minLength: 0)
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.circle")
+                        .foregroundStyle(CompanionHomeStyle.issue)
+                        .accessibilityHidden(true)
+                    Text(message).font(.footnote)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 6)
                     CompanionIconButton(symbol: "xmark", label: companionText("companion.dismiss_notice", "关闭提示")) { notice = nil; audio.clearError() }
-                }.padding(.horizontal, 8)
+                }
+                .padding(.leading, 12)
+                .background(CompanionHomeStyle.issue.opacity(0.08), in: .rect(cornerRadius: 16))
             }
             composerSurface
         }
@@ -213,12 +220,18 @@ struct CompanionComposer: View {
             }
         }
         .overlay {
-            shape.strokeBorder(isFocused ? CompanionHomeStyle.accent.opacity(desktop ? 0.62 : 0.30) : CompanionHomeStyle.line,
-                               lineWidth: desktop || isFocused ? 1 : 0.5)
+            shape.strokeBorder(composerBorder, lineWidth: contrast == .increased && isFocused ? 2 : 1)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isFocused)
                 .allowsHitTesting(false)
         }
         .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: audio.isRecording)
+    }
+
+    private var composerBorder: Color {
+        if contrast == .increased {
+            return isFocused ? CompanionHomeStyle.ink : CompanionHomeStyle.secondaryInk
+        }
+        return isFocused ? CompanionHomeStyle.accent.opacity(0.62) : CompanionHomeStyle.accent.opacity(0.20)
     }
 
     private var composerContents: some View {
@@ -303,9 +316,12 @@ struct CompanionComposer: View {
                 #endif
                 Spacer(minLength: 8)
                 if desktopFocused && !isWorking && !typeSize.isAccessibilitySize {
-                    Text(keyboardHint).font(.caption2).foregroundStyle(CompanionHomeStyle.secondaryInk)
-                        .lineLimit(1).truncationMode(.tail).accessibilityHidden(true)
-                        .padding(.trailing, 6)
+                    ViewThatFits(in: .horizontal) {
+                        Text(keyboardHint).font(.caption2).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                            .fixedSize().padding(.trailing, 6)
+                        Color.clear.frame(width: 0, height: 0)
+                    }
+                    .accessibilityHidden(true)
                 }
                 if isWorking && !acceptsFollowUp {
                     stopButton
@@ -364,21 +380,30 @@ struct CompanionComposer: View {
     }
 
     private var textInput: some View {
-        HStack(alignment: .bottom, spacing: 3) {
-            addMediaButton
-            if let store { locationButton(store) }
-            messageField
-            if isWorking && store?.acceptsNearbyFollowUp(text) != true {
-                stopButton
-            } else if hasContent {
-                Button(action: sendText) {
-                    Image(systemName: "arrow.up").font(.system(size: 18, weight: .semibold))
-                        .frame(width: 32, height: 32).foregroundStyle(CompanionHomeStyle.paper)
-                        .background(CompanionHomeStyle.ink, in: Circle()).frame(width: 44, height: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel(companionText("companion.send", "发送"))
-                    .accessibilityIdentifier("companion.send").disabled(!canSendText)
-            } else {
-                recordingButton
+        VStack(spacing: 0) {
+            if typeSize.isAccessibilitySize {
+                messageField.padding(.horizontal, 13)
+            }
+            HStack(alignment: .bottom, spacing: 3) {
+                addMediaButton
+                if let store { locationButton(store) }
+                if typeSize.isAccessibilitySize {
+                    Spacer(minLength: 0)
+                } else {
+                    messageField
+                }
+                if isWorking && !acceptsFollowUp {
+                    stopButton
+                } else if hasContent {
+                    Button(action: sendText) {
+                        Image(systemName: "arrow.up").font(.system(size: 18, weight: .semibold))
+                            .frame(width: 32, height: 32).foregroundStyle(CompanionHomeStyle.paper)
+                            .background(CompanionHomeStyle.ink, in: Circle()).frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityLabel(companionText("companion.send", "发送"))
+                        .accessibilityIdentifier("companion.send").disabled(!canSendText)
+                } else {
+                    recordingButton
+                }
             }
         }
     }
@@ -393,8 +418,11 @@ struct CompanionComposer: View {
     }
 
     private func locationButton(_ store: CompanionHomeStore) -> some View {
-        composerButton(store.nextTurnUsesCurrentLocation ? "location.fill" : "location",
-                       label: companionText("companion.location.use", "使用当前位置")) {
+        let selected = store.nextTurnUsesCurrentLocation
+        return composerButton(selected ? "location.fill" : "location",
+                       label: selected ? companionText("companion.location.remove", "取消使用当前位置")
+                           : companionText("companion.location.use", "使用当前位置"),
+                       highlighted: selected) {
             store.nextTurnUsesCurrentLocation.toggle()
         }
         .accessibilityIdentifier("companion.location.use")
@@ -408,7 +436,7 @@ struct CompanionComposer: View {
     }
 
     private var stopButton: some View {
-        composerButton("stop.fill", label: companionText("companion.cancel_response", "停止回应"), action: onCancel)
+        composerButton("stop.fill", label: companionText("companion.cancel_response", "停止回应"), highlighted: true, action: onCancel)
     }
 
     private func sendText() {
@@ -459,6 +487,7 @@ struct CompanionComposer: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+        .help(label)
     }
 
     private func pendingInput(_ label: String, cancelLabel: String, action: @escaping () -> Void) -> some View {

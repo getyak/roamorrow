@@ -16,23 +16,14 @@ struct MapWorkspaceControls<Context: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 6) {
-                    context.companionGlass(in: Capsule())
-                    modeSelector.padding(2).companionGlass(in: Capsule())
-                }
-            } else {
-                HStack(spacing: 2) {
-                    context
-                    Divider().frame(height: 15).accessibilityHidden(true)
-                    modeSelector
-                        .layoutPriority(1)
-                }
-                .padding(2)
-                .companionGlass(in: Capsule())
+            ViewThatFits(in: .horizontal) {
+                modeRow(compact: false)
+                modeRow(compact: true)
             }
+            .padding(2)
+            .companionGlass(in: Capsule())
 
-            HStack(spacing: 8) { savedControls }
+            savedControls
 
             if let sourceLabel, let onReturnToConversation {
                 Button(action: onReturnToConversation) {
@@ -53,41 +44,44 @@ struct MapWorkspaceControls<Context: View>: View {
                 .accessibilityIdentifier("map.workspace.source.return")
             }
 
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 8) { actionControls }
-            } else {
-                HStack(spacing: 8) { actionControls }
-            }
+            actionControls
         }
         .foregroundStyle(CompanionHomeStyle.ink)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("map.workspace.controls")
     }
 
-    private var modeSelector: some View {
+    // Retain the city and all three targets even in a narrow split view.
+    private func modeRow(compact: Bool) -> some View {
         HStack(spacing: 2) {
-            modeButton(.nearby, key: "map.workspace.nearby")
-            modeButton(.saved, key: "map.workspace.saved")
+            context
+            Divider().frame(height: 16).accessibilityHidden(true)
+            modeButton(.nearby, key: "map.workspace.nearby", compact: compact)
+            modeButton(.saved, key: "map.workspace.saved", compact: compact)
             if let onOpenFootprints {
                 selectorButton(label: FootprintText.text("title"), selected: false,
-                               identifier: "companion.map.footprints", action: onOpenFootprints)
+                               identifier: "companion.map.footprints", symbol: "shoeprints.fill",
+                               compact: compact, action: onOpenFootprints)
             }
         }
+        .fixedSize(horizontal: !compact, vertical: false)
     }
 
     @ViewBuilder private var savedControls: some View {
         if viewModel.mapBrowseMode == .saved {
-            savedScopeMenu
-            if let onOpenSavedList {
-                Button(action: onOpenSavedList) {
-                    Image(systemName: "list.bullet")
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+            HStack(spacing: 8) {
+                savedScopeMenu
+                if let onOpenSavedList {
+                    Button(action: onOpenSavedList) {
+                        Image(systemName: "list.bullet")
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .companionGlass(in: Circle())
+                    .accessibilityLabel(localized("map.workspace.saved.list"))
+                    .accessibilityIdentifier("map.workspace.saved.list")
                 }
-                .buttonStyle(.plain)
-                .companionGlass(in: Circle())
-                .accessibilityLabel(localized("map.workspace.saved.list"))
-                .accessibilityIdentifier("map.workspace.saved.list")
             }
         }
     }
@@ -107,33 +101,41 @@ struct MapWorkspaceControls<Context: View>: View {
         }
     }
 
-    private func modeButton(_ mode: MapWorkspaceBrowseMode, key: String) -> some View {
+    private func modeButton(_ mode: MapWorkspaceBrowseMode, key: String, compact: Bool) -> some View {
         let selected = viewModel.mapBrowseMode == mode
         let showsResults = mode == .nearby && selected && viewModel.messageResultIDs != nil
         return selectorButton(label: localized(showsResults ? "map.workspace.results" : key), selected: selected,
-                              identifier: "map.workspace.mode.\(mode.rawValue)", showsResults: showsResults) {
+                              identifier: "map.workspace.mode.\(mode.rawValue)",
+                              symbol: mode == .saved ? "heart" : "map", compact: compact, showsResults: showsResults) {
             viewModel.setMapBrowseMode(mode)
             if showsResults { viewModel.searchThisArea() }
         }
     }
 
     private func selectorButton(label: String, selected: Bool, identifier: String,
-                                showsResults: Bool = false, action: @escaping () -> Void) -> some View {
+                                symbol: String, compact: Bool, showsResults: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                Text(label)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                if showsResults { Image(systemName: "xmark.circle").accessibilityHidden(true) }
+            HStack(spacing: 5) {
+                if compact {
+                    Image(systemName: showsResults ? "xmark.circle" : symbol)
+                        .font(.system(size: 17, weight: selected ? .semibold : .regular))
+                } else {
+                    Text(label).lineLimit(1)
+                    if showsResults { Image(systemName: "xmark.circle").accessibilityHidden(true) }
+                }
             }
             .font(.subheadline.weight(selected ? .semibold : .regular))
-            .padding(.horizontal, typeSize.isAccessibilitySize ? 9 : 8)
+            .padding(.horizontal, compact ? 0 : 9)
             .frame(minWidth: 44, minHeight: 36)
-            .background(selected ? CompanionHomeStyle.accent.opacity(0.14) : .clear, in: Capsule())
+            .foregroundStyle(selected ? CompanionHomeStyle.paper : CompanionHomeStyle.ink)
+            .background(selected ? CompanionHomeStyle.accent : .clear, in: Capsule())
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .layoutPriority(1)
+        .help(showsResults ? localized("map.workspace.results.clearHint") : label)
+        .accessibilityLabel(label)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityHint(showsResults ? localized("map.workspace.results.clearHint") : "")
         .accessibilityIdentifier(identifier)
