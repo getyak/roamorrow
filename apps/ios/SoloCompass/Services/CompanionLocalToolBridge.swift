@@ -154,10 +154,15 @@ final class CompanionLocalToolBridge {
             request.region = MKCoordinateRegion(center: center.clCoordinate, latitudinalMeters: 50_000, longitudinalMeters: 50_000)
         }
         let search = MKLocalSearch(request: request)
+        let cancelSearch: @MainActor @Sendable () -> Void = { search.cancel() }
         let items: [MKMapItem]
         do {
-            items = try await withTaskCancellationHandler { try await search.start().mapItems }
-                onCancel: { Task { @MainActor in search.cancel() } }
+            items = try await withTaskCancellationHandler {
+                try Task.checkCancellation()
+                return try await search.start().mapItems
+            } onCancel: {
+                Task { @MainActor in cancelSearch() }
+            }
         } catch {
             return nil
         }
@@ -182,8 +187,13 @@ final class CompanionLocalToolBridge {
         request.destination = MKMapItem(placemark: MKPlacemark(coordinate: destination))
         request.transportType = transport
         let directions = MKDirections(request: request)
-        let response = try await withTaskCancellationHandler { try await directions.calculate() }
-            onCancel: { Task { @MainActor in directions.cancel() } }
+        let cancelDirections: @MainActor @Sendable () -> Void = { directions.cancel() }
+        let response = try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await directions.calculate()
+        } onCancel: {
+            Task { @MainActor in cancelDirections() }
+        }
         guard let route = response.routes.first else { throw CocoaError(.fileReadCorruptFile) }
         return route
     }
