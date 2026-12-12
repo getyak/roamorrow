@@ -85,7 +85,7 @@ type createCompanionRunRequest struct {
 func (s *Server) createCompanionRun(c *gin.Context) {
 	ident, _ := IdentityFrom(c)
 	var input createCompanionRunRequest
-	if decodeStrict(c, &input, maxBodyJSON) != nil {
+	if decodeStrict(c, &input, 256<<10) != nil {
 		failJSON(c, http.StatusBadRequest, "invalid companion run request")
 		return
 	}
@@ -102,9 +102,21 @@ func (s *Server) createCompanionRun(c *gin.Context) {
 	if input.Context != nil {
 		turn = *input.Context
 	}
-	if len(turn.Attachments) > 8 || len(turn.DeviceTools) > 8 {
+	if len(turn.Attachments) > 8 || len(turn.DeviceTools) > 8 || len(turn.History) >= companionHistoryLimit || len(turn.FollowUps) > 50 {
 		failJSON(c, http.StatusBadRequest, "invalid companion context")
 		return
+	}
+	for _, item := range turn.FollowUps {
+		if !briefUUID.MatchString(item.ID) || len([]rune(item.Title)) > 160 {
+			failJSON(c, http.StatusBadRequest, "invalid companion follow-ups")
+			return
+		}
+	}
+	for _, message := range turn.History {
+		if (message.Role != "user" && message.Role != "assistant") || len([]rune(message.Text)) > 600 {
+			failJSON(c, http.StatusBadRequest, "invalid companion history")
+			return
+		}
 	}
 	for _, name := range turn.DeviceTools {
 		if _, ok := companionDeviceTools[name]; !ok {
@@ -327,16 +339,11 @@ func (s *Server) processCompanionRun(lifetime context.Context, run claimedCompan
 		s.finishCompanionRun(lifetime, run, "failed", "message_unavailable", nil)
 		return
 	}
-	history, err := s.companionRuns.history(ctx, run.key.owner, run.key.conversation, companionHistoryLimit)
-	if err == nil {
-		filtered := make([]companionMessage, 0, len(history))
-		for _, msg := range history {
-			if msg.ID == run.messageID {
-				continue
-			}
-			filtered = append(filtered, msg)
-		}
-		history = filtered
+	// The device applies its memory epoch, delivery and redaction rules
+	// before freezing context. The archive is never a source of model input.
+	history := make([]companionMessage, 0, len(state.Context.History))
+	for _, message := range state.Context.History {
+		history = append(history, companionMessage{Role: message.Role, Text: message.Text})
 	}
 
 	save := func(next companionCheckpoint) error {
@@ -357,7 +364,6 @@ func (s *Server) processCompanionRun(lifetime context.Context, run claimedCompan
 	if lifetime.Err() != nil || errors.Is(err, errCompanionLease) || errors.Is(err, context.Canceled) {
 		return
 	}
-	now := s.now().UTC()
 	if err != nil {
 		code := "model_unavailable"
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -366,14 +372,7 @@ func (s *Server) processCompanionRun(lifetime context.Context, run claimedCompan
 		s.finishCompanionRun(lifetime, run, "failed", code, nil)
 		return
 	}
-	// The answer of a run is stored under an id derived from the run id, so a
-	// replay of the run writes the same message row instead of colliding
-	// with the identity of the run itself.
-	if err := s.companionRuns.appendMessage(lifetime, run.key.owner, run.key.conversation,
-		companionAssistantMessageID(run.key.id), "assistant", result.Reply, nil, now); err != nil {
-		s.finishCompanionRun(lifetime, run, "failed", "store_unavailable", nil)
-		return
-	}
+
 	s.finishCompanionRun(lifetime, run, "completed", "", &result)
 }
 

@@ -25,7 +25,6 @@ const (
 	companionOverpassLimit       = 256 << 10
 	companionWebResultsLimit     = 6
 	companionWebSnippetLimit     = 400
-	companionRecallLimit         = 50
 	companionRouteLimit          = 20
 	companionFootprintWindow     = 31 * 24 * time.Hour
 	companionFootprintPoints     = 500
@@ -857,7 +856,7 @@ var toolManageFollowUp = &toolDef{
 		now := e.s.now().UTC()
 		// A pending deletion request closes the write path: a follow-up
 		// must not come back after the account asked for its removal.
-		if err := e.s.companionWriteAllowed(ctx, store, owner); err != nil {
+		if err := companionWriteAllowed(ctx, store.db, owner); err != nil {
 			if errors.Is(err, errCompanionAccountDeleting) {
 				return toolErr("account_deleting"), nil
 			}
@@ -1319,161 +1318,3 @@ var toolGetRecentRoutes = &toolDef{
 }
 
 // companionRecallRecord is one recalled record with its reference label.
-type companionRecallRecord struct {
-	OccurredAt time.Time
-	Ref        string
-	Kind       string
-	Text       string
-	Tags       []string
-}
-
-// companionAgentMemory reads the traveler's own agent memory turns.
-func (s *Server) companionAgentMemory(ctx context.Context, store *PostgresStore, owner string,
-	limit int) ([]companionRecallRecord, error) {
-	owner = strings.ToLower(owner)
-	if !footprintUUID.MatchString(owner) {
-		return nil, errors.New("unsupported owner id")
-	}
-	rows, err := store.db.QueryContext(ctx, `SELECT session_id, turn_id, occurred_at, payload
-		FROM harness.agent_memory_turns WHERE user_id=$1
-		ORDER BY occurred_at DESC, session_id DESC, turn_id DESC LIMIT $2`, owner, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	records := make([]companionRecallRecord, 0)
-	for rows.Next() {
-		var sessionID, turnID string
-		var occurredAt time.Time
-		var payload []byte
-		if err := rows.Scan(&sessionID, &turnID, &occurredAt, &payload); err != nil {
-			return nil, err
-		}
-		plain, err := s.crypto.Open(agentMemoryAAD(owner, sessionID, turnID), payload)
-		if err != nil {
-			return nil, err
-		}
-		var record agentMemoryRecord
-		if err := json.Unmarshal(plain, &record); err != nil {
-			continue
-		}
-		records = append(records, companionRecallRecord{
-			OccurredAt: occurredAt.UTC(),
-			Ref:        "agent_memory/" + sessionID + "/" + turnID,
-			Kind:       "agent_memory",
-			Text:       record.UserText,
-		})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return records, nil
-}
-
-// toolRecallMemory is the registry entry for recall_memory.
-var toolRecallMemory = &toolDef{
-	name:        "recall_memory",
-	description: "Recall what the traveler said or noted before: earlier turns from the agent memory and the notes the device stored. Use it when the traveler refers to something earlier, asks what you remember, or when the request needs personal context. Every record carries a reference label; an incomplete sweep is marked partial.",
-	inputSchema: map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"query": map[string]any{"type": "string", "description": "Optional words to match in the stored records.", "maxLength": 120},
-			"limit": map[string]any{"type": "integer", "description": "How many records to return, 1 to 50.", "minimum": 1, "maximum": companionRecallLimit},
-		},
-		"additionalProperties": false,
-	},
-	run: func(ctx context.Context, e *toolEnv, args json.RawMessage) (ToolResult, error) {
-		var input struct {
-			Query *string `json:"query"`
-			Limit *int    `json:"limit"`
-		}
-		if err := decodeToolArgs(args, &input); err != nil {
-			return ToolResult{}, err
-		}
-		limit := 10
-		if input.Limit != nil {
-			if *input.Limit < 1 || *input.Limit > companionRecallLimit {
-				return ToolResult{}, errInvalidArgs
-			}
-			limit = *input.Limit
-		}
-		query := ""
-		if input.Query != nil {
-			query = strings.TrimSpace(*input.Query)
-			if len([]rune(query)) > 120 {
-				return ToolResult{}, errInvalidArgs
-			}
-		}
-		store, ok := e.s.companionDataStore()
-		if !ok {
-			return toolErr("store_unavailable"), nil
-		}
-		scan := limit * 4
-		if scan > companionRecallLimit {
-			scan = companionRecallLimit
-		}
-		partial := false
-		records := make([]companionRecallRecord, 0)
-		memory, memoryErr := e.s.companionAgentMemory(ctx, store, e.ident.ID, scan)
-		if memoryErr != nil {
-			partial = true
-		} else {
-			records = append(records, memory...)
-		}
-		notes, notesErr := e.s.companionNotes(ctx, store, e.ident.ID, scan)
-		if notesErr != nil {
-			partial = true
-		} else {
-			for _, note := range notes {
-				records = append(records, companionRecallRecord{
-					OccurredAt: note.UpdatedAt,
-					Ref:        "companion_note/" + note.ID,
-					Kind:       "note",
-					Text:       note.Text,
-					Tags:       note.Tags,
-				})
-			}
-		}
-		if memoryErr != nil && notesErr != nil {
-			return toolErr("store_unavailable"), nil
-		}
-		if query != "" {
-			needle := strings.ToLower(query)
-			filtered := make([]companionRecallRecord, 0, len(records))
-			for _, record := range records {
-				if strings.Contains(strings.ToLower(record.Text), needle) {
-					filtered = append(filtered, record)
-				}
-			}
-			if len(filtered) < len(records) {
-				partial = true
-			}
-			records = filtered
-		}
-		sort.SliceStable(records, func(i, j int) bool {
-			return records[i].OccurredAt.After(records[j].OccurredAt)
-		})
-		if len(records) > limit {
-			records = records[:limit]
-			partial = true
-		}
-		items := make([]map[string]any, 0, len(records))
-		for _, record := range records {
-			item := map[string]any{
-				"ref":         record.Ref,
-				"kind":        record.Kind,
-				"occurred_at": record.OccurredAt.Format(time.RFC3339),
-				"text":        record.Text,
-			}
-			if len(record.Tags) > 0 {
-				item["tags"] = record.Tags
-			}
-			items = append(items, item)
-		}
-		return toolOK(map[string]any{
-			"records": items,
-			"count":   len(items),
-			"partial": partial,
-		}, "companion_memory"), nil
-	},
-}

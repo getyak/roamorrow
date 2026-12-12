@@ -84,16 +84,6 @@ var toolRegistry = map[string]*toolDef{
 	"get_traveler_profile": toolGetTravelerProfile,
 	"list_calendar_events": toolListCalendarEvents,
 	"search_travel_mail":   toolSearchTravelMail,
-	// Companion server tools. The companion loop offers exactly these names.
-	"search_places":          toolSearchPlaces,
-	"web_search":             toolWebSearch,
-	"get_city_kit":           toolGetCityKit,
-	"find_local_events":      toolFindLocalEvents,
-	"manage_follow_up":       toolManageFollowUp,
-	"get_footprint_day":      toolGetFootprintDay,
-	"get_footprint_timeline": toolGetFootprintTimeline,
-	"get_recent_routes":      toolGetRecentRoutes,
-	"recall_memory":          toolRecallMemory,
 }
 
 // noArgSchema rejects any tool argument for tools that take none.

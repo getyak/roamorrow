@@ -185,8 +185,8 @@ func TestCompanionLoopParksOnlyOneDeviceToolPerRound(t *testing.T) {
 // that counts its executions, so a test can see which calls really ran.
 func stubCompanionServerTool(t *testing.T, name string, ran *int) {
 	t.Helper()
-	original := toolRegistry[name]
-	toolRegistry[name] = &toolDef{
+	original := companionToolRegistry[name]
+	companionToolRegistry[name] = &toolDef{
 		name:        name,
 		description: "test stub",
 		inputSchema: noArgSchema,
@@ -195,7 +195,7 @@ func stubCompanionServerTool(t *testing.T, name string, ran *int) {
 			return toolOK(map[string]any{"stub": true}, "companion_stub"), nil
 		},
 	}
-	t.Cleanup(func() { toolRegistry[name] = original })
+	t.Cleanup(func() { companionToolRegistry[name] = original })
 }
 
 // toolAnswer returns the tool message the loop wrote for one call.
@@ -356,5 +356,22 @@ func TestCompanionLoopResumesAfterADeviceResult(t *testing.T) {
 	sent := model.requests[0].Messages
 	if len(sent) != 4 || sent[3].Role != "tool" || sent[3].ToolCallID != "call_device" {
 		t.Fatalf("the resumed transcript lost the device answer: %+v", sent)
+	}
+}
+
+func TestCompanionToolsStayOutOfGeneralRegistry(t *testing.T) {
+	for name := range companionToolRegistry {
+		if name != "get_traveler_profile" && toolRegistry[name] != nil {
+			t.Errorf("companion tool %q is also registered for general dispatch", name)
+		}
+	}
+	if companionToolRegistry["recall_memory"] != nil {
+		t.Fatal("private recall must use the authorized device tool")
+	}
+	if tools := companionOfferedDeviceTools(companionTurnContext{}); len(tools) != 0 {
+		t.Fatalf("default turn requested no device tools, got %v", tools)
+	}
+	if tools := companionOfferedDeviceTools(companionTurnContext{DeviceTools: []string{"recall_memory"}}); len(tools) != 1 {
+		t.Fatalf("the explicit device recall request was dropped: %v", tools)
 	}
 }

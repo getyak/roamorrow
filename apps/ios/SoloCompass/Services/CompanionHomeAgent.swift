@@ -394,7 +394,8 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             guard !privateReplyIDs.contains(entry.id),
                   entry.id == input?.id || (entry.status == .delivered && !repliesToIncompleteTurn
                     && memoryContext.isAvailable && entry.createdAt > cutoff) else { return nil }
-            guard let quote = entry.quotedMessage, privateReplyIDs.contains(quote.entryID) else { return entry }
+            guard let quote = entry.quotedMessage,
+                  privateReplyIDs.contains(quote.entryID) || !memoryContext.isAvailable else { return entry }
             var filtered = entry
             filtered.quotedMessage?.text = ""
             return filtered
@@ -547,6 +548,23 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         localTime.timeZone = deviceZone
         // The backend owns the model turns now. The device freezes this turn's
         // context, hands it over and renders what comes back.
+        let history = entries.dropLast().suffix(19).map { entry in
+            CompanionRunContext.HistoryMessage(role: entry.role == .user ? "user" : "assistant",
+                text: String(entry.text.unicodeScalars.prefix(600)))
+        }
+        var deviceTools = Self.deviceToolNames(usesCurrentLocation: nearby != nil)
+        if privateRecall != nil, memory.permitsRead(for: session, admittedAt: currentUser.memoryEpoch) {
+            deviceTools = [AgentPrivateRecall.tool.name]
+        }
+        let followUps: [CompanionRunContext.FollowUp]
+        if let journalStore, privateRecall == nil {
+            deviceTools.append(Self.followUpTool.name)
+            followUps = journalStore.activeCommitments.prefix(50).map {
+                .init(id: $0.id.uuidString.lowercased(), title: String($0.title.unicodeScalars.prefix(160)))
+            }
+        } else {
+            followUps = []
+        }
         let turnContext = CompanionRunContext(
             locale: LanguageService.shared.effectiveLocale.identifier,
             usesCurrentLocation: nearby != nil,
@@ -560,9 +578,11 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                 return CompanionRunContext.Place(name: scope.name, latitude: latitude, longitude: longitude)
             },
             attachments: Self.attachmentTexts(currentUser),
-            deviceTools: Self.deviceToolNames(usesCurrentLocation: nearby != nil),
+            deviceTools: deviceTools,
             localTime: localTime.string(from: Date()),
-            timeZone: deviceZone.identifier)
+            timeZone: deviceZone.identifier,
+            history: history,
+            followUps: followUps)
         return .ready(.init(messageID: currentUser.id, text: Self.turnText(currentUser), context: turnContext))
     }
 
@@ -596,12 +616,71 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
     /// for until the run reaches a terminal state.
     func executeBackendTurn(_ request: CompanionTurnRequest, conversationID: UUID) async throws -> CompanionRun {
         if let backendTurn { return try await backendTurn(request, conversationID) }
+        let expectedSession = journalStore?.agentSession ?? AgentSessionDescriptor(id: "companion-home", scope: "global")
+        let memoryEpoch = memory.context(for: expectedSession).epoch
         let session = CompanionRunSession(client: CompanionRunClient(), toolExecutor: { [weak self] pending in
             guard let self else { return ["status": .string("error"), "error": .string("tool_unavailable")] }
+            guard self.scopeIsCurrent(), !Task.isCancelled,
+                  request.context.deviceTools.contains(pending.name),
+                  self.memory.permitsTurn(for: expectedSession, admittedAt: memoryEpoch) else {
+                return ["status": .string("error"), "error": .string("tool_unavailable")]
+            }
+            if pending.name == AgentPrivateRecall.tool.name {
+                return self.recallDeviceRecords(pending, for: request)
+            }
+            if pending.name == Self.followUpTool.name {
+                return await self.executeDeviceFollowUp(pending, for: request)
+            }
             return await self.executeDeviceTool(pending)
         })
-        return try await session.execute(conversationID: conversationID, messageID: request.messageID,
-                                         text: request.text, context: request.context)
+        let run = try await session.execute(conversationID: conversationID, messageID: request.messageID,
+                                            text: request.text, context: request.context)
+        try checkScopeAuthority()
+        guard memory.permitsTurn(for: expectedSession, admittedAt: memoryEpoch) else { throw CancellationError() }
+        return run
+    }
+
+    private func executeDeviceFollowUp(_ pending: CompanionRun.PendingTool,
+                                       for request: CompanionTurnRequest) async -> [String: CompanionJSONValue] {
+        let failure: [String: CompanionJSONValue] = ["status": .string("error"), "error": .string("tool_unavailable")]
+        guard request.context.deviceTools.contains(Self.followUpTool.name),
+              let journalStore,
+              let arguments = pending.arguments?.objectValue,
+              let encoded = try? JSONEncoder().encode(arguments) else { return failure }
+        let turn = AgentTurnIdentity(session: journalStore.agentSession, turnID: request.messageID)
+        let call = AgentToolCheckpoint(id: pending.callID, name: pending.name,
+                                       argumentsJSON: String(decoding: encoded, as: UTF8.self))
+        if let batch = journalStore.toolBatches(for: turn).first(where: { $0.calls.contains { $0.id == call.id } }) {
+            guard let saved = batch.calls.first(where: { $0.id == call.id }),
+                  (try? saved.hasSameIdentity(as: call)) == true else { return failure }
+        } else {
+            let batch = AgentToolBatch(assistantContent: nil, calls: [call], context: nil)
+            guard journalStore.savePlan(batch, for: turn) else { return failure }
+        }
+        guard let completed = journalStore.executeFollowUpCheckpoint(entryID: turn.turnID, callID: call.id),
+              let json = completed.resultJSON else { return failure }
+        let receipt = await journalStore.reminderToolResult(json)
+        guard self.scopeIsCurrent(), !Task.isCancelled else { return failure }
+        return (try? JSONDecoder().decode([String: CompanionJSONValue].self, from: Data(receipt.utf8))) ?? failure
+    }
+
+    private func recallDeviceRecords(_ pending: CompanionRun.PendingTool,
+                                     for request: CompanionTurnRequest) -> [String: CompanionJSONValue] {
+        guard request.context.deviceTools.contains(AgentPrivateRecall.tool.name),
+              let journalStore,
+              let entry = journalStore.entries.first(where: { $0.id == request.messageID && $0.role == .user }),
+              let authorized = Self.privateRecallAuthorization(entry),
+              memory.permitsRead(for: journalStore.agentSession, admittedAt: entry.memoryEpoch),
+              let arguments = pending.arguments?.objectValue,
+              let encoded = try? JSONEncoder().encode(arguments) else {
+            return ["status": .string("error"), "error": .string("tool_unavailable")]
+        }
+        let response = AgentPrivateRecall.read(String(decoding: encoded, as: UTF8.self), authorized: authorized,
+                                              memory: memory.context(for: journalStore.agentSession)) {
+            try TravelerNoteStore().authoredNotesForRecall(limit: 1_001)
+        }
+        return (try? JSONDecoder().decode([String: CompanionJSONValue].self, from: Data(response.modelJSON.utf8)))
+            ?? ["status": .string("error"), "error": .string("tool_unavailable")]
     }
 
     /// Runs one device tool the backend asked for. The backend never invents a
@@ -630,6 +709,16 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
                                                  title: call.name + " · " + call.status, url: nil))
         }
         var result = CompanionHomeAgentResult(text: output.reply, sourceTitles: sourceTitles)
+        if output.toolCalls?.contains(where: {
+            $0.status == "ok" && ["get_footprint_day", "get_footprint_timeline"].contains($0.name)
+        }) == true {
+            let scope = savedVisitScope()
+            result.containsPrivateFootprints = true
+            result.privateFootprintAccessIsCurrent = { [weak self] in
+                guard let self else { return false }
+                return scope == nil || self.savedVisitScope() == scope
+            }
+        }
         if let cards = output.cards, let places = cards.places, !places.isEmpty {
             result.placeIDs = places.map(\.id)
             result.placeID = places.first?.id

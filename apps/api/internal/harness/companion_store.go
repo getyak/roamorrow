@@ -84,7 +84,7 @@ const (
 	// worker. The last claim of the budget does not execute the run again: it
 	// lands the run in a terminal state, so a stuck run can never hold one of
 	// the owner's active run slots until it expires.
-	companionRunMaxAttempts = 4
+	companionRunMaxAttempts = companionMaxRounds + 4
 	// companionRunWaitWindow bounds how long a run may stay parked on a device
 	// tool call. A device that never answers (the app was killed) must not
 	// keep the run's slot forever.
@@ -134,15 +134,27 @@ func companionAssistantMessageID(runID string) string {
 // companionTurnContext is the authoritative current-turn UI state the device
 // froze when the user sent the message. Historical claims never override it.
 type companionTurnContext struct {
-	Locale              string          `json:"locale,omitempty"`
-	UsesCurrentLocation bool            `json:"uses_current_location,omitempty"`
-	Location            *companionFix   `json:"location,omitempty"`
-	SearchArea          *companionArea  `json:"search_area,omitempty"`
-	PlaceScope          *companionPlace `json:"place_scope,omitempty"`
-	Attachments         []string        `json:"attachments,omitempty"`
-	DeviceTools         []string        `json:"device_tools,omitempty"`
-	LocalTime           string          `json:"local_time,omitempty"`
-	TimeZone            string          `json:"time_zone,omitempty"`
+	FollowUps           []companionFollowUpRef    `json:"follow_ups,omitempty"`
+	History             []companionContextMessage `json:"history,omitempty"`
+	Locale              string                    `json:"locale,omitempty"`
+	UsesCurrentLocation bool                      `json:"uses_current_location,omitempty"`
+	Location            *companionFix             `json:"location,omitempty"`
+	SearchArea          *companionArea            `json:"search_area,omitempty"`
+	PlaceScope          *companionPlace           `json:"place_scope,omitempty"`
+	Attachments         []string                  `json:"attachments,omitempty"`
+	DeviceTools         []string                  `json:"device_tools,omitempty"`
+	LocalTime           string                    `json:"local_time,omitempty"`
+	TimeZone            string                    `json:"time_zone,omitempty"`
+}
+
+type companionFollowUpRef struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
+type companionContextMessage struct {
+	Role string `json:"role"`
+	Text string `json:"text"`
 }
 
 type companionFix struct {
@@ -195,6 +207,22 @@ type companionResult struct {
 	Trace   []companionTrace `json:"tool_calls"`
 	Sources []string         `json:"sources"`
 	Cards   *companionCards  `json:"cards,omitempty"`
+}
+
+// Private evidence is available for delivery from the run, never copied
+// into the long-lived conversation archive.
+func (r companionResult) readPrivateRecords() bool {
+	for _, call := range r.Trace {
+		switch call.Name {
+		case "recall_memory":
+			return true
+		case "get_footprint_day", "get_footprint_timeline":
+			if call.Status == "ok" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type companionRun struct {
@@ -439,7 +467,14 @@ func (s *companionRunStore) create(ctx context.Context, key companionKey, messag
 		return companionRun{}, err
 	}
 	defer tx.Rollback()
-	if err := s.appendMessageTx(ctx, tx, key.owner, key.conversation, messageID, "user", text, &turn, now); err != nil {
+	if err := lockCompanionWrite(ctx, tx, key.owner); err != nil {
+		if errors.Is(err, errCompanionAccountDeleting) {
+			return companionRun{}, errCompanionAccess
+		}
+		return companionRun{}, err
+	}
+
+	if err := s.appendMessageTx(ctx, tx, key.owner, key.conversation, messageID, "user", text, nil, now); err != nil {
 		return companionRun{}, err
 	}
 	if _, err := s.enqueueTx(ctx, tx, key, messageID, turn, now); err != nil {
@@ -466,14 +501,6 @@ func (s *companionRunStore) enqueueTx(ctx context.Context, tx *sql.Tx, key compa
 		return true, nil
 	case !errors.Is(err, sql.ErrNoRows):
 		return false, err
-	}
-	var deleted bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM harness.account_deletion_requests WHERE user_id=$1)`, key.owner).Scan(&deleted); err != nil {
-		return false, err
-	}
-	if deleted {
-		return false, errCompanionAccess
 	}
 	var total, active int
 	// The active count ignores rows that already outlived their window: a
@@ -739,8 +766,16 @@ func (s *companionRunStore) finish(ctx context.Context, run claimedCompanionRun,
 			return err
 		}
 	}
-	result, err := s.postgres.db.ExecContext(ctx, `UPDATE harness.companion_runs
-		SET status=$6, phase='finished', failure=$7, result_enc=$8, lease_until=NULL, updated_at=$5
+	tx, err := s.postgres.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := lockCompanionWrite(ctx, tx, run.key.owner); err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE harness.companion_runs
+		SET status=$6, phase='finished', failure=$7, result_enc=$8, checkpoint_enc=NULL, lease_until=NULL, updated_at=$5
 		WHERE `+companionClaimWhere,
 		run.key.owner, run.key.conversation, run.key.id, run.attempt, now, status, failure, sealed)
 	if err != nil {
@@ -751,7 +786,13 @@ func (s *companionRunStore) finish(ctx context.Context, run claimedCompanionRun,
 	} else if affected != 1 {
 		return errCompanionLease
 	}
-	return nil
+	if reply != nil && !reply.readPrivateRecords() {
+		if err := s.appendMessageTx(ctx, tx, run.key.owner, run.key.conversation,
+			companionAssistantMessageID(run.key.id), "assistant", reply.Reply, nil, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *companionRunStore) cancel(ctx context.Context, key companionKey, now time.Time) (companionRun, error) {
@@ -820,7 +861,7 @@ func (s *companionRunStore) submitDeviceResult(ctx context.Context, key companio
 		return companionRun{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE harness.companion_runs
-		SET status='queued', phase='tools', failure='', checkpoint_enc=$5, attempts=0, updated_at=$4
+		SET status='queued', phase='tools', failure='', checkpoint_enc=$5, updated_at=$4
 		WHERE owner_id=$1 AND conversation_id=$2 AND id=$3 AND expires_at>$4`,
 		key.owner, key.conversation, key.id, now, sealed); err != nil {
 		return companionRun{}, err

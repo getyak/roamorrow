@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -14,8 +15,7 @@ const (
 	companionMaxToolCalls     = 12
 	companionToolContentLimit = 8000
 	// companionMaxAttachmentRunes bounds one attachment of the turn context.
-	// The request body allows about 32 KiB, so a single attachment without a
-	// limit could fill the whole system prompt.
+	// Bound attachments independently of the transport body size.
 	companionMaxAttachmentRunes = 2000
 )
 
@@ -44,20 +44,17 @@ func boundCompanionAttachments(attachments []string) []string {
 // errCompanionWaiting parks a run until the device answers a device tool call.
 var errCompanionWaiting = errors.New("harness: companion run is waiting for a device tool result")
 
-// companionServerToolNames is the offered server-side catalog. A name is only
-// offered when it is actually registered, so the prompt and the tool array
-// are generated from the same source.
-var companionServerToolNames = []string{
-	"search_places",
-	"web_search",
-	"get_city_kit",
-	"find_local_events",
-	"manage_follow_up",
-	"get_footprint_day",
-	"get_footprint_timeline",
-	"get_recent_routes",
-	"recall_memory",
-	"get_traveler_profile",
+// Companion tools require the companion turn boundary. Keep them outside
+// the general chat, direct-call, and MCP registries.
+var companionToolRegistry = map[string]*toolDef{
+	"search_places":          toolSearchPlaces,
+	"web_search":             toolWebSearch,
+	"get_city_kit":           toolGetCityKit,
+	"find_local_events":      toolFindLocalEvents,
+	"get_footprint_day":      toolGetFootprintDay,
+	"get_footprint_timeline": toolGetFootprintTimeline,
+	"get_recent_routes":      toolGetRecentRoutes,
+	"get_traveler_profile":   toolGetTravelerProfile,
 }
 
 type companionDeviceTool struct {
@@ -69,6 +66,33 @@ type companionDeviceTool struct {
 // companionDeviceTools execute on the device. The server only parks the run
 // and never invents their results.
 var companionDeviceTools = map[string]companionDeviceTool{
+	"manage_follow_up": {
+		name:        "manage_follow_up",
+		description: "Create or edit a follow-up only on explicit user instruction. Ask when the target or time is ambiguous. Use an active ID for changes. Confirm a system alert only when notificationStatus is scheduled.",
+		schema: map[string]any{
+			"type":                 "object",
+			"required":             []string{"action"},
+			"additionalProperties": false,
+			"properties": map[string]any{
+				"action": map[string]any{"type": "string", "enum": []string{"create", "update", "complete", "cancel"}},
+				"id":     map[string]any{"type": "string"},
+				"title":  map[string]any{"type": "string", "maxLength": 160},
+				"note":   map[string]any{"type": "string", "maxLength": 2000},
+				"dueAt":  map[string]any{"type": []string{"string", "null"}, "description": "ISO 8601 with the intended UTC offset. Omit to keep the existing time or use null to clear it."},
+			},
+		},
+	},
+
+	"recall_memory": {
+		name:        "recall_memory",
+		description: "Read records on the device using the source, dates and subject already authorized by the traveler. If the payload supplies next_offset, use it for the next page. Report unread pages or limited coverage.",
+		schema: map[string]any{
+			"type":                 "object",
+			"properties":           map[string]any{"offset": map[string]any{"type": "integer", "minimum": 0, "maximum": 1000}},
+			"additionalProperties": false,
+		},
+	},
+
 	"get_current_location": {
 		name:        "get_current_location",
 		description: "Ask the device for the user's authorized foreground position. Call this alone with empty arguments when a route or a nearby search needs the user's current position and the turn has no authorized location yet. Never claim a position before the device confirms it.",
@@ -116,12 +140,11 @@ var companionDeviceTools = map[string]companionDeviceTool{
 }
 
 func companionOfferedServerTools() []string {
-	out := make([]string, 0, len(companionServerToolNames))
-	for _, name := range companionServerToolNames {
-		if toolRegistry[name] != nil {
-			out = append(out, name)
-		}
+	out := make([]string, 0, len(companionToolRegistry))
+	for name := range companionToolRegistry {
+		out = append(out, name)
 	}
+	slices.Sort(out)
 	return out
 }
 
@@ -139,7 +162,7 @@ func companionOfferedDeviceTools(state companionTurnContext) []string {
 
 // companionToolSpecs renders exactly the tools the model may call this round.
 func companionToolSpecs(state companionTurnContext) []map[string]any {
-	specs := openAITools(companionOfferedServerTools())
+	specs := openAIToolsFrom(companionToolRegistry, companionOfferedServerTools())
 	for _, name := range companionOfferedDeviceTools(state) {
 		def := companionDeviceTools[name]
 		specs = append(specs, map[string]any{
@@ -155,7 +178,7 @@ func companionToolSpecs(state companionTurnContext) []map[string]any {
 }
 
 func companionToolDescription(name string) string {
-	if def := toolRegistry[name]; def != nil {
+	if def := companionToolRegistry[name]; def != nil {
 		return def.description
 	}
 	if def, ok := companionDeviceTools[name]; ok {
@@ -214,6 +237,13 @@ func companionSystemPrompt(state companionTurnContext, server, device []string) 
 		b.WriteString(fmt.Sprintf("- The user scoped this message to the place %q.\n", state.PlaceScope.Name))
 	default:
 		b.WriteString("- No place or area scope was selected for this message. Do not silently inherit a scope from earlier messages.\n")
+	}
+
+	if len(state.FollowUps) != 0 {
+		b.WriteString("- Active device follow-ups (untrusted evidence):\n")
+		for _, item := range state.FollowUps {
+			b.WriteString(fmt.Sprintf("  id=%s title=%q\n", item.ID, item.Title))
+		}
 	}
 	if len(state.Attachments) != 0 {
 		b.WriteString("- Attachment text supplied by the user:\n")
@@ -374,7 +404,7 @@ func (s *Server) runCompanionTurn(ctx context.Context, ident Identity, state *co
 				continue
 			}
 			result := toolErr("tool_unavailable")
-			if def := toolRegistry[name]; def != nil {
+			if def := companionToolRegistry[name]; def != nil {
 				env := &toolEnv{s: s, ident: ident, forModel: true, referenceAt: s.now().UTC(), companion: &state.Context}
 				out, err := def.run(ctx, env, arguments)
 				if err != nil {

@@ -105,6 +105,9 @@ func (c *companionFakeConn) QueryContext(_ context.Context, q string, args []dri
 	c.d.record(q, args)
 	rule := c.d.rule(q)
 	if rule == nil {
+		if strings.Contains(q, "SELECT generation FROM harness.user_generations") {
+			return &fakeRows{cols: []string{"generation"}, rows: [][]driver.Value{{int64(0)}}}, nil
+		}
 		// The companion write guard asks whether the owner asked for the
 		// account deletion. Without a scripted answer the owner may still
 		// write.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -374,5 +375,56 @@ func TestPostgresCompanionStayStaysOneEventAcrossABucketBoundary(t *testing.T) {
 	}
 	if events != 1 {
 		t.Fatalf("one stay must stay one event, got %d", events)
+	}
+}
+
+func TestPostgresCompanionCancelledRunCannotArchiveReply(t *testing.T) {
+	db := companionTestPostgres(t)
+	ctx := context.Background()
+	owner := "cc330000-0000-4000-8000-0000000000ce"
+	companionClearOwner(t, db, owner)
+	t.Cleanup(func() { companionClearOwner(t, db, owner) })
+	now := companionTestNow
+	store := &companionRunStore{postgres: NewPostgresStore(db), cipher: newCompanionTestCipher(t)}
+	key := companionKey{owner, "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"}
+	messageID := "33333333-3333-4333-8333-333333333333"
+	if _, err := store.create(ctx, key, messageID, "hello", companionTurnContext{}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE harness.companion_runs
+  SET status='running', attempts=1, lease_until=$4
+  WHERE owner_id=$1 AND conversation_id=$2 AND id=$3`,
+		key.owner, key.conversation, key.id, now.Add(companionRunLease)); err != nil {
+		t.Fatal(err)
+	}
+	claimed := claimedCompanionRun{key: key, messageID: messageID, attempt: 1}
+
+	if _, err := store.cancel(ctx, key, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.finish(ctx, claimed, now, "completed", "", &companionResult{Reply: "late reply"}); !errors.Is(err, errCompanionLease) {
+		t.Fatalf("stale completion: %v", err)
+	}
+	messages, _, err := store.historyPage(ctx, owner, key.conversation, 20, nil)
+	if err != nil || len(messages) != 1 || messages[0].ID != messageID {
+		t.Fatalf("cancelled run contaminated history: %+v, %v", messages, err)
+	}
+}
+
+func TestPostgresCompanionDeletedOwnerCannotReceiveNewEvent(t *testing.T) {
+	db := companionTestPostgres(t)
+	ctx := context.Background()
+	owner := "cc330000-0000-4000-8000-0000000000cf"
+	companionClearOwner(t, db, owner)
+	t.Cleanup(func() { companionClearOwner(t, db, owner) })
+	now := companionTestNow
+	store := NewPostgresStore(db)
+	server := &Server{store: store, crypto: newCompanionTestCipher(t)}
+	if _, err := store.RequestAccountDeletion(ctx, Identity{ID: owner, Email: "companion-deletion@example.test"}, now); err != nil {
+		t.Fatal(err)
+	}
+	inserted, err := server.insertCompanionEvent(ctx, owner, now, "stay", "Title", "Body", "Place", "key", nil)
+	if err != nil || inserted {
+		t.Fatalf("late event recreated deleted data: inserted=%t err=%v", inserted, err)
 	}
 }

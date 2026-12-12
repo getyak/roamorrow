@@ -89,14 +89,6 @@ func (s *Server) registerCompanionEvents(r *gin.Engine) {
 func (s *Server) uploadCompanionSignals(c *gin.Context) {
 	postgres, _ := s.companionEventStore()
 	ident, _ := IdentityFrom(c)
-	if err := s.companionWriteAllowed(c.Request.Context(), postgres, ident.ID); err != nil {
-		if errors.Is(err, errCompanionAccountDeleting) {
-			failJSON(c, http.StatusGone, "account deletion requested")
-			return
-		}
-		failJSON(c, http.StatusServiceUnavailable, "companion events unavailable")
-		return
-	}
 	var input struct {
 		Signals []companionSignal `json:"signals"`
 	}
@@ -139,10 +131,20 @@ func (s *Server) uploadCompanionSignals(c *gin.Context) {
 		}
 		prepared = append(prepared, sealedSignal{signal: signal, sealed: sealed})
 	}
+	tx, err := beginCompanionWrite(c.Request.Context(), postgres, ident.ID)
+	if err != nil {
+		if errors.Is(err, errCompanionAccountDeleting) {
+			failJSON(c, http.StatusGone, "account deletion requested")
+			return
+		}
+		failJSON(c, http.StatusServiceUnavailable, "companion events unavailable")
+		return
+	}
+	defer tx.Rollback()
 	accepted := 0
 	for _, item := range prepared {
 		signal := item.signal
-		result, err := postgres.db.ExecContext(c.Request.Context(), `INSERT INTO harness.companion_signals
+		result, err := tx.ExecContext(c.Request.Context(), `INSERT INTO harness.companion_signals
 			(owner_id, id, kind, payload_enc, started_at, ended_at, dwell_seconds, created_at)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
 			ON CONFLICT (owner_id, id) DO NOTHING`,
@@ -155,6 +157,10 @@ func (s *Server) uploadCompanionSignals(c *gin.Context) {
 		if affected, err := result.RowsAffected(); err == nil && affected == 1 {
 			accepted++
 		}
+	}
+	if err := tx.Commit(); err != nil {
+		failJSON(c, http.StatusServiceUnavailable, "companion events unavailable")
+		return
 	}
 	if err := s.detectCompanionEvents(c.Request.Context(), ident.ID, now); err != nil {
 		failJSON(c, http.StatusServiceUnavailable, "companion events unavailable")
@@ -243,7 +249,7 @@ func (s *Server) listCompanionEvents(c *gin.Context) {
 func (s *Server) acknowledgeCompanionEvent(c *gin.Context) {
 	postgres, _ := s.companionEventStore()
 	ident, _ := IdentityFrom(c)
-	if err := s.companionWriteAllowed(c.Request.Context(), postgres, ident.ID); err != nil {
+	if err := companionWriteAllowed(c.Request.Context(), postgres.db, ident.ID); err != nil {
 		if errors.Is(err, errCompanionAccountDeleting) {
 			failJSON(c, http.StatusGone, "account deletion requested")
 			return
@@ -453,7 +459,15 @@ func (s *Server) insertCompanionEvent(ctx context.Context, owner string, now tim
 	if err != nil {
 		return false, err
 	}
-	result, err := postgres.db.ExecContext(ctx, `INSERT INTO harness.companion_events
+	tx, err := beginCompanionWrite(ctx, postgres, owner)
+	if errors.Is(err, errCompanionAccountDeleting) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `INSERT INTO harness.companion_events
 		(owner_id, id, type, content_enc, dedupe_key, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (owner_id, dedupe_key) DO NOTHING`,
@@ -463,7 +477,10 @@ func (s *Server) insertCompanionEvent(ctx context.Context, owner string, now tim
 	}
 	// A dedupe conflict is not a new event, so it must not spend budget.
 	affected, err := result.RowsAffected()
-	return err == nil && affected == 1, nil
+	if err != nil {
+		return false, err
+	}
+	return affected == 1, tx.Commit()
 }
 
 // newCompanionEventID returns a random UUID v4. The identity has to exist

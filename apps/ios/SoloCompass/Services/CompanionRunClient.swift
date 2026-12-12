@@ -189,28 +189,19 @@ final class CompanionRunSession {
         do {
             let run = try await client.createRun(conversationID: conversationID, runID: runID,
                                                  messageID: messageID, text: text, context: context)
-            let finished = try await drive(conversationID: conversationID, runID: runID, run: run)
+            let finished = try await loop(conversationID: conversationID, runID: runID, run: run)
             identities.finish(messageID: messageID)
             return finished
-        } catch {
-            // The device gave up on this run, so the server was told to
-            // cancel it: the turn must not be replayed against a dead run.
-            identities.finish(messageID: messageID)
-            throw error
-        }
-    }
-
-    func drive(conversationID: UUID, runID: UUID, run initial: CompanionRun) async throws -> CompanionRun {
-        do {
-            return try await loop(conversationID: conversationID, runID: runID, run: initial)
-        } catch {
-            // A device that gave up must not leave the backend running: a
-            // cancelled turn and a turn that ran out of polling budget both end
-            // the run on the server.
-            if error is CancellationError || error is CompanionRunClient.Failure {
-                _ = try? await client.cancelRun(conversationID: conversationID, runID: runID)
+        } catch let failure as CompanionRunClient.Failure {
+            switch failure {
+            case .network, .timedOut, .unavailable:
+                // The server may already have accepted the turn or its tool receipt.
+                // Retry the same identity so a delayed response cannot duplicate work.
+                break
+            default:
+                identities.finish(messageID: messageID)
             }
-            throw error
+            throw failure
         }
     }
 

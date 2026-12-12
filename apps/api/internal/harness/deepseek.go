@@ -138,9 +138,13 @@ func (d *deepseekClient) Chat(ctx context.Context, req ChatRequest) (ChatRespons
 // openAITools renders the registry as OpenAI function tools for the model.
 // The model can only ever see the three bounded read tools.
 func openAITools(names []string) []map[string]any {
+	return openAIToolsFrom(toolRegistry, names)
+}
+
+func openAIToolsFrom(registry map[string]*toolDef, names []string) []map[string]any {
 	out := make([]map[string]any, 0, len(names))
 	for _, n := range names {
-		t := toolRegistry[n]
+		t := registry[n]
 		if t == nil {
 			continue
 		}

@@ -185,6 +185,16 @@ struct CompanionRun: Decodable, Equatable, Sendable {
 /// The turn context the device freezes when the user sends a message. It is
 /// the only place a position, a scope or an attachment may travel.
 struct CompanionRunContext: Encodable, Equatable, Sendable {
+    struct FollowUp: Encodable, Equatable, Sendable {
+        let id: String
+        let title: String
+    }
+
+    struct HistoryMessage: Encodable, Equatable, Sendable {
+        let role: String
+        let text: String
+    }
+
     struct Fix: Encodable, Equatable, Sendable {
         let latitude: Double
         let longitude: Double
@@ -213,15 +223,18 @@ struct CompanionRunContext: Encodable, Equatable, Sendable {
     var deviceTools: [String]
     var localTime: String
     var timeZone: String
+    var history: [HistoryMessage] = []
+    var followUps: [FollowUp] = []
 
     enum CodingKeys: String, CodingKey {
-        case locale, location, attachments
+        case locale, location, attachments, history
         case usesCurrentLocation = "uses_current_location"
         case searchArea = "search_area"
         case placeScope = "place_scope"
         case deviceTools = "device_tools"
         case localTime = "local_time"
         case timeZone = "time_zone"
+        case followUps = "follow_ups"
     }
 
     func encode(to encoder: Encoder) throws {
@@ -235,6 +248,8 @@ struct CompanionRunContext: Encodable, Equatable, Sendable {
         try container.encode(deviceTools, forKey: .deviceTools)
         try container.encode(localTime, forKey: .localTime)
         try container.encode(timeZone, forKey: .timeZone)
+        if !history.isEmpty { try container.encode(history, forKey: .history) }
+        if !followUps.isEmpty { try container.encode(followUps, forKey: .followUps) }
     }
 }
 

@@ -28,9 +28,9 @@ var errCompanionAccountDeleting = errors.New("account deletion requested")
 // companionWriteAllowed reports whether the owner may still write companion
 // data. A pending deletion request closes the write path: the rows it
 // removed must not come back.
-func (s *Server) companionWriteAllowed(ctx context.Context, store *PostgresStore, owner string) error {
+func companionWriteAllowed(ctx context.Context, query companionQueryRow, owner string) error {
 	var deleting bool
-	if err := store.db.QueryRowContext(ctx, `SELECT EXISTS (
+	if err := query.QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM harness.account_deletion_requests WHERE user_id=$1)`, owner).Scan(&deleting); err != nil {
 		return err
 	}
@@ -38,6 +38,29 @@ func (s *Server) companionWriteAllowed(ctx context.Context, store *PostgresStore
 		return errCompanionAccountDeleting
 	}
 	return nil
+}
+
+type companionQueryRow interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func lockCompanionWrite(ctx context.Context, tx *sql.Tx, owner string) error {
+	if _, err := lockOwnerGeneration(ctx, tx, owner); err != nil {
+		return err
+	}
+	return companionWriteAllowed(ctx, tx, owner)
+}
+
+func beginCompanionWrite(ctx context.Context, store *PostgresStore, owner string) (*sql.Tx, error) {
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	if err := lockCompanionWrite(ctx, tx, owner); err != nil {
+		_ = tx.Rollback()
+		return nil, err
+	}
+	return tx, nil
 }
 
 const (
@@ -351,7 +374,8 @@ func (s *Server) upsertCompanionNotes(c *gin.Context) {
 	ident, _ := IdentityFrom(c)
 	owner := ident.ID
 	now := s.now().UTC()
-	if err := s.companionWriteAllowed(c.Request.Context(), store, owner); err != nil {
+	tx, err := beginCompanionWrite(c.Request.Context(), store, owner)
+	if err != nil {
 		if errors.Is(err, errCompanionAccountDeleting) {
 			failJSON(c, http.StatusGone, "account deletion requested")
 			return
@@ -359,6 +383,7 @@ func (s *Server) upsertCompanionNotes(c *gin.Context) {
 		failJSON(c, http.StatusServiceUnavailable, "companion data unavailable")
 		return
 	}
+	defer tx.Rollback()
 	stored := make([]companionNoteView, 0, len(body.Notes))
 	for _, note := range body.Notes {
 		clean, valid := normalizeCompanionNote(note, now)
@@ -380,7 +405,7 @@ func (s *Server) upsertCompanionNotes(c *gin.Context) {
 		// that runs ahead would otherwise hide the note from every later
 		// sync. The instants the device reported stay in the sealed
 		// payload.
-		if _, err := store.db.ExecContext(c.Request.Context(), `INSERT INTO harness.companion_notes
+		if _, err := tx.ExecContext(c.Request.Context(), `INSERT INTO harness.companion_notes
 			(owner_id,id,text_enc,tags,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6)
 			ON CONFLICT (owner_id,id) DO UPDATE SET text_enc=EXCLUDED.text_enc,
 				tags=EXCLUDED.tags, updated_at=EXCLUDED.updated_at`,
@@ -397,6 +422,10 @@ func (s *Server) upsertCompanionNotes(c *gin.Context) {
 			ClientCreatedAt: clean.CreatedAt.UTC(),
 			ClientUpdatedAt: clean.UpdatedAt.UTC(),
 		})
+	}
+	if err := tx.Commit(); err != nil {
+		failJSON(c, http.StatusServiceUnavailable, "companion data unavailable")
+		return
 	}
 	c.JSON(http.StatusOK, gin.H{"notes": stored})
 }
@@ -483,7 +512,8 @@ func (s *Server) upsertCompanionRoutes(c *gin.Context) {
 	ident, _ := IdentityFrom(c)
 	owner := ident.ID
 	now := s.now().UTC()
-	if err := s.companionWriteAllowed(c.Request.Context(), store, owner); err != nil {
+	tx, err := beginCompanionWrite(c.Request.Context(), store, owner)
+	if err != nil {
 		if errors.Is(err, errCompanionAccountDeleting) {
 			failJSON(c, http.StatusGone, "account deletion requested")
 			return
@@ -491,6 +521,7 @@ func (s *Server) upsertCompanionRoutes(c *gin.Context) {
 		failJSON(c, http.StatusServiceUnavailable, "companion data unavailable")
 		return
 	}
+	defer tx.Rollback()
 	stored := make([]companionRoute, 0, len(body.Routes))
 	for _, route := range body.Routes {
 		clean, valid := normalizeCompanionRoute(route, now)
@@ -498,17 +529,21 @@ func (s *Server) upsertCompanionRoutes(c *gin.Context) {
 			failJSON(c, http.StatusBadRequest, "invalid route")
 			return
 		}
-		if err := s.storeCompanionRoute(c.Request.Context(), store, owner, clean, now); err != nil {
+		if err := s.storeCompanionRoute(c.Request.Context(), tx, owner, clean, now); err != nil {
 			failJSON(c, http.StatusServiceUnavailable, "companion data unavailable")
 			return
 		}
 		stored = append(stored, clean)
 	}
+	if err := tx.Commit(); err != nil {
+		failJSON(c, http.StatusServiceUnavailable, "companion data unavailable")
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"routes": stored})
 }
 
 // storeCompanionRoute encrypts and upserts one route.
-func (s *Server) storeCompanionRoute(ctx context.Context, store *PostgresStore, owner string,
+func (s *Server) storeCompanionRoute(ctx context.Context, tx *sql.Tx, owner string,
 	route companionRoute, now time.Time) error {
 	payload, err := json.Marshal(route)
 	if err != nil {
@@ -518,7 +553,7 @@ func (s *Server) storeCompanionRoute(ctx context.Context, store *PostgresStore, 
 	if err != nil {
 		return err
 	}
-	_, err = store.db.ExecContext(ctx, `INSERT INTO harness.companion_routes
+	_, err = tx.ExecContext(ctx, `INSERT INTO harness.companion_routes
 		(owner_id,id,payload_enc,started_at,updated_at) VALUES ($1,$2,$3,$4,$5)
 		ON CONFLICT (owner_id,id) DO UPDATE SET payload_enc=EXCLUDED.payload_enc,
 			started_at=EXCLUDED.started_at, updated_at=EXCLUDED.updated_at`,
@@ -661,6 +696,11 @@ func (s *Server) readCompanionReminders(ctx context.Context, store *PostgresStor
 // writeCompanionReminder stores or replaces one follow-up.
 func (s *Server) writeCompanionReminder(ctx context.Context, store *PostgresStore, owner string,
 	reminder companionReminder, now time.Time) error {
+	tx, err := beginCompanionWrite(ctx, store, owner)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	sealedTitle, err := s.crypto.Seal(companionReminderTitleAAD(owner, reminder.ID), []byte(reminder.Title))
 	if err != nil {
 		return err
@@ -671,14 +711,17 @@ func (s *Server) writeCompanionReminder(ctx context.Context, store *PostgresStor
 			return err
 		}
 	}
-	_, err = store.db.ExecContext(ctx, `INSERT INTO harness.companion_reminders
+	_, err = tx.ExecContext(ctx, `INSERT INTO harness.companion_reminders
 		(owner_id,id,title_enc,note_enc,due_at,status,created_at,updated_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$7)
 		ON CONFLICT (owner_id,id) DO UPDATE SET title_enc=EXCLUDED.title_enc,
 			note_enc=EXCLUDED.note_enc, due_at=EXCLUDED.due_at, status=EXCLUDED.status,
 			updated_at=EXCLUDED.updated_at`,
 		owner, reminder.ID, sealedTitle, sealedNote, reminder.DueAt, reminder.Status, now)
-	return err
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // readCompanionReminder decrypts one stored follow-up. A follow-up that does
@@ -722,6 +765,11 @@ func (s *Server) readCompanionReminder(ctx context.Context, store *PostgresStore
 // a follow-up the traveler already has is never replaced.
 func (s *Server) createCompanionReminder(ctx context.Context, store *PostgresStore, owner string,
 	reminder companionReminder, now time.Time) error {
+	tx, err := beginCompanionWrite(ctx, store, owner)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	sealedTitle, err := s.crypto.Seal(companionReminderTitleAAD(owner, reminder.ID), []byte(reminder.Title))
 	if err != nil {
 		return err
@@ -732,7 +780,7 @@ func (s *Server) createCompanionReminder(ctx context.Context, store *PostgresSto
 			return err
 		}
 	}
-	result, err := store.db.ExecContext(ctx, `INSERT INTO harness.companion_reminders
+	result, err := tx.ExecContext(ctx, `INSERT INTO harness.companion_reminders
 		(owner_id,id,title_enc,note_enc,due_at,status,created_at,updated_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$7)
 		ON CONFLICT (owner_id,id) DO NOTHING`,
@@ -747,12 +795,17 @@ func (s *Server) createCompanionReminder(ctx context.Context, store *PostgresSto
 	if affected == 0 {
 		return errCompanionReminderExists
 	}
-	return nil
+	return tx.Commit()
 }
 
 // updateCompanionReminderStatus marks one follow-up completed or cancelled.
 func (s *Server) updateCompanionReminderStatus(ctx context.Context, store *PostgresStore, owner, id, status string, now time.Time) error {
-	result, err := store.db.ExecContext(ctx, `UPDATE harness.companion_reminders
+	tx, err := beginCompanionWrite(ctx, store, owner)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `UPDATE harness.companion_reminders
 		SET status=$3, updated_at=$4 WHERE owner_id=$1 AND id=$2`, owner, id, status, now)
 	if err != nil {
 		return err
@@ -764,42 +817,5 @@ func (s *Server) updateCompanionReminderStatus(ctx context.Context, store *Postg
 	if affected == 0 {
 		return ErrNotFound
 	}
-	return nil
-}
-
-// companionNotes reads the stored notes of one owner for the recall tool.
-func (s *Server) companionNotes(ctx context.Context, store *PostgresStore, owner string, limit int) ([]companionNote, error) {
-	if limit <= 0 || limit > companionDataMaxList {
-		limit = companionDataPageSize
-	}
-	rows, err := store.db.QueryContext(ctx, `SELECT id, text_enc, tags, created_at, updated_at
-		FROM harness.companion_notes WHERE owner_id=$1 ORDER BY updated_at DESC, id LIMIT $2`, owner, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	notes := make([]companionNote, 0)
-	for rows.Next() {
-		var note companionNote
-		var sealed, tags []byte
-		if err := rows.Scan(&note.ID, &sealed, &tags, &note.CreatedAt, &note.UpdatedAt); err != nil {
-			return nil, err
-		}
-		payload, err := s.openCompanionNote(owner, note.ID, sealed)
-		if err != nil {
-			return nil, err
-		}
-		note.Text = payload.Text
-		note.Tags = []string{}
-		if len(tags) > 0 && json.Unmarshal(tags, &note.Tags) != nil {
-			note.Tags = []string{}
-		}
-		note.CreatedAt = note.CreatedAt.UTC()
-		note.UpdatedAt = note.UpdatedAt.UTC()
-		notes = append(notes, note)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return notes, nil
+	return tx.Commit()
 }
