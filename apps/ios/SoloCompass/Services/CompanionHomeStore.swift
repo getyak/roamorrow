@@ -17,6 +17,9 @@ final class CompanionHomeStore: AgentExecutionJournal {
     private(set) var draftAttachments: [CompanionMediaAttachment] = []
     private(set) var draftQuote: CompanionQuotedMessage?
     private(set) var conversationID = UUID().uuidString
+    /// The backend conversation identity. An older local transcript id is not
+    /// always a UUID, so the backend keeps its own stable identity per account.
+    private let backendConversationID = UUID()
     private(set) var nextTurnResearchReference: TravelResearchReference?
     private(set) var nextTurnPlace: CompanionHomePlaceScope?
     private(set) var nextTurnArea: CompanionHomeAreaScope?
@@ -238,6 +241,10 @@ final class CompanionHomeStore: AgentExecutionJournal {
         production.requestNearbyPermission = CompanionHomeAgent.authorizeChatLocation
         production.nearbyAccuracyAuthorization = { LocationService.shared.accuracyAuthorization }
         production.cancelPendingNearbyFix = { LocationService.shared.cancelChatForegroundFix() }
+        production.conversationID = { [weak self] in
+            guard let self else { return nil }
+            return UUID(uuidString: self.conversationID) ?? self.backendConversationID
+        }
         productionAgent = production
         agent = production
         if !reminderSyncEnabled {
@@ -761,6 +768,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
     private func submit(text: String, attachments: [CompanionMediaAttachment], quote: CompanionQuotedMessage?,
                         consumesDraft: Bool, retryingLocationFor original: CompanionHomeEntry? = nil) async {
         guard isTranscriptAccountCurrent else { return }
+        // Cards and briefs render in the language of the message being answered.
+        LanguageService.shared.noteUserMessage(text)
         #if targetEnvironment(macCatalyst)
         let loop = original?.agentLoop ?? (original == nil ? selectedLocalAgent?.rawValue : nil)
         if loop != nil {
@@ -1651,8 +1660,9 @@ final class CompanionHomeStore: AgentExecutionJournal {
             guard self.ownsAttempt(id, attemptID, session) else { throw CancellationError() }
             // Retry a past input with only the history that preceded it.
             let context = Array(self.entries.prefix(index + 1))
-            if let nearbyLocationConsent, let production = agent as? CompanionHomeAgent {
-                return try await production.respond(to: context, acceptsLocationRequest: nearbyLocationConsent)
+            if let production = agent as? CompanionHomeAgent {
+                return try await self.runHostedTurn(context: context, production: production,
+                                                    acceptsLocationRequest: nearbyLocationConsent == true)
             }
             return try await agent.respond(to: context)
         }
@@ -1697,6 +1707,25 @@ final class CompanionHomeStore: AgentExecutionJournal {
         let waiting = result?.nearbyRequestState?.isPending == true
         activity = responded && saved ? (waiting ? .idle : .completed(id)) : .failed(id)
         if responded && saved && !waiting && entries[index].agentLoop == nil { recordCompletedTurn(id: id, memoryEpoch: memoryEpoch) }
+    }
+
+    /// The hosted turn. The backend owns the model loop: the device freezes the
+    /// turn context, creates the run, polls it, answers the device tools it
+    /// asks for and renders the reply the backend produced. The local entries
+    /// stay the mirror of that conversation.
+    private func runHostedTurn(context: [CompanionHomeEntry], production: CompanionHomeAgent,
+                                acceptsLocationRequest: Bool) async throws -> CompanionHomeAgentResult {
+        let preparation = try await production.prepareTurn(to: context, acceptsLocationRequest: acceptsLocationRequest)
+        let request: CompanionTurnRequest
+        switch preparation {
+        case .local(let result): return result
+        case .ready(let ready): request = ready
+        }
+        let conversation = UUID(uuidString: conversationID) ?? backendConversationID
+        let run = try await production.executeBackendTurn(request, conversationID: conversation)
+        // A run without a reply is a failure the traveler can read, not an
+        // empty answer: the reason the backend reported travels with it.
+        return try production.reply(for: run)
     }
 
     #if targetEnvironment(macCatalyst)
@@ -1966,7 +1995,9 @@ final class CompanionHomeStore: AgentExecutionJournal {
         }
         #endif
         switch error {
-        case AIService.AIError.authenticationRequired:
+        case AIService.AIError.authenticationRequired, CompanionRunClient.Failure.signInRequired:
+            // A signed-out turn is a sign-in, not a failed turn: the notice
+            // carries the sign-in affordance instead of a dead retry.
             return Notice(message: NSLocalizedString("companion.reply.signInRequired", value: "登录后就能继续，消息已保存。", comment: "Agent reply failure"),
                           replyID: id, requiresSignIn: true, allowsRetry: false)
         case AIService.AIError.inputTooLarge:
@@ -1976,6 +2007,14 @@ final class CompanionHomeStore: AgentExecutionJournal {
             return Notice(message: NSLocalizedString("companion.reply.rateLimited", value: "请求太频繁，请稍后重试。", comment: "Agent reply failure"), replyID: id)
         case let network as URLError where network.code == .notConnectedToInternet || network.code == .networkConnectionLost:
             return Notice(message: NSLocalizedString("companion.reply.offline", value: "网络已断开，连接后可以重试。", comment: "Agent reply failure"), replyID: id)
+        case let failure as CompanionHomeAgent.ReplyFailure:
+            return Notice(message: failure.errorDescription
+                          ?? NSLocalizedString("companion.response_failed", value: "这次没有完成，原话已保留，可以重试。", comment: "Agent reply failure"),
+                          replyID: id)
+        case let failure as CompanionRunClient.Failure:
+            return Notice(message: failure.errorDescription
+                          ?? NSLocalizedString("companion.response_failed", value: "这次没有完成，原话已保留，可以重试。", comment: "Agent reply failure"),
+                          replyID: id)
         default:
             return Notice(message: NSLocalizedString("companion.response_failed", value: "这次没有完成，原话已保留，可以重试。", comment: "Agent reply failure"), replyID: id)
         }
@@ -2069,6 +2108,10 @@ final class CompanionHomeStore: AgentExecutionJournal {
                 restored.placeScope = restored.placeScope.flatMap { $0.isValid ? $0 : nil }
                 restored.searchArea = restored.placeScope == nil ? restored.searchArea.flatMap { $0.isValid ? $0 : nil } : nil
                 return restored
+            }
+            // Restored replies keep the language of the last message they answered.
+            if let latest = entries.last(where: { $0.role == .user }) {
+                LanguageService.shared.noteUserMessage(latest.text)
             }
             commitments = snapshot.commitments ?? []
             toolJournals = snapshot.toolJournals ?? [:]

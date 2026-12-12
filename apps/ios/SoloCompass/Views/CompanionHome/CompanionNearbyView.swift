@@ -443,10 +443,10 @@ private struct CompanionNearbyMap: View {
                 } else {
                     MapWorkspaceControls(viewModel: model, context: cityButton,
                         sourceLabel: store.mapSource == nil ? nil : companionText("companion.map.sourceKept", "原对话与草稿已保留"),
-                        onReturnToConversation: store.mapSource == nil ? nil : onReturnToSource,
-                        onOpenFootprints: openFootprintsOnMap)
+                        onReturnToConversation: store.mapSource == nil ? nil : onReturnToSource)
                 }
                 Spacer(minLength: 0)
+                footprintsButton
                 searchButton
             }
             if showsSearch {
@@ -475,6 +475,20 @@ private struct CompanionNearbyMap: View {
                 }.padding(.leading, 14).companionGlass(in: Capsule())
             }
         }.padding(.top, 8)
+    }
+
+    /// Footprints opens another surface, so it sits beside search as its own
+    /// control. Inside the mode selector it squeezed the city name down to a
+    /// few letters.
+    private var footprintsButton: some View {
+        Button(action: openFootprintsOnMap) {
+            Image(systemName: "shoeprints.fill").font(.system(size: 17))
+                .frame(width: 44, height: 44).companionGlass(in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(FootprintText.text("title"))
+        .accessibilityIdentifier("companion.map.footprints")
     }
 
     private var searchButton: some View {
@@ -1111,9 +1125,10 @@ private struct CompanionNearbyMap: View {
             })
         } label: {
             HStack(spacing: 4) {
-                Text(currentCityName)
+                Text(compactCityName)
                     .font(.subheadline.weight(.medium))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .semibold))
                     .accessibilityHidden(true)
@@ -1126,6 +1141,17 @@ private struct CompanionNearbyMap: View {
         .buttonStyle(.plain)
         .accessibilityLabel(currentCityName)
         .accessibilityIdentifier("companion.nearby.city")
+    }
+
+    /// The capsule only has room for one name. A reverse-geocoded label reads
+    /// "district · city", and the district is the part that tells you where the
+    /// map is, so the pill keeps that one and leaves the full label to VoiceOver
+    /// and the city picker.
+    private var compactCityName: String {
+        let full = currentCityName
+        guard let separator = full.range(of: " · ") else { return full }
+        let district = String(full[full.startIndex..<separator.lowerBound]).trimmingCharacters(in: .whitespaces)
+        return district.isEmpty ? full : district
     }
 
     @ViewBuilder private var panelContent: some View {
@@ -1157,8 +1183,22 @@ private struct CompanionNearbyMap: View {
 
     private var panelHeader: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 4) { panelTitle; Spacer(minLength: 0); panelActions }
-            VStack(alignment: .leading, spacing: 4) { panelTitle; panelActions }
+            HStack(spacing: 4) { panelTitle; Spacer(minLength: 0); distanceNote; panelActions }
+            VStack(alignment: .leading, spacing: 4) { panelTitle; distanceNote; panelActions }
+        }
+    }
+
+    /// The rows carry a bare measurement, so the list says once what it is
+    /// measured from. Saved places are measured the same way as nearby ones,
+    /// so the note belongs to every list that shows a distance, not only to
+    /// the nearby mode.
+    @ViewBuilder private var distanceNote: some View {
+        if !model.visibleExperiences.isEmpty, distanceOrigin != nil {
+            Text(companionText(hasFreshGPS ? "companion.distance.note.gps" : "companion.distance.note.center",
+                               hasFreshGPS ? "距离从你算起" : "距离从地图中心算起"))
+                .font(.caption)
+                .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                .accessibilityIdentifier("companion.nearby.distanceNote")
         }
     }
 
@@ -1237,6 +1277,13 @@ private struct CompanionNearbyMap: View {
                                 Text(sourceStatus(experience)).font(.caption).foregroundStyle(CompanionHomeStyle.secondaryInk)
                             }
                             Spacer(minLength: 0)
+                            if let distance = CompanionPlacePresentation.distanceAmount(
+                                to: experience.coordinate, from: distanceOrigin) {
+                                Text(distance)
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                                    .layoutPriority(1)
+                            }
                             Image(systemName: "chevron.right").font(.caption)
                         }.frame(maxWidth: .infinity, minHeight: 52, alignment: .leading).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityIdentifier("companion.nearby.place.\(experience.id)")

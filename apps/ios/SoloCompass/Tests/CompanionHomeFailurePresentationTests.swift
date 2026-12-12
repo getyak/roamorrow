@@ -58,13 +58,23 @@ final class CompanionHomeFailurePresentationTests: XCTestCase {
         XCTAssertTrue(store.checkpointToolResult(entryID: entryID, result: call))
         let agent = CompanionHomeAgent(aiService: AIService(useSharedCache: false), experienceService: ExperienceService(seed: []))
         agent.journalStore = store
-        agent.messageSender = { _, _ in .init(content: "web_search: authentication_required", toolCalls: []) }
+        // The backend owns the failure wording. The device renders the reply it
+        // was given and never rewrites it into a local fallback.
+        agent.backendTurn = { _, _ in
+            CompanionRun(id: "run-failure", conversationID: "conversation-1", messageID: "message-1",
+                         status: .completed, phase: .finished, toolCalls: nil, error: nil,
+                         result: .init(reply: "web_search: authentication_required", toolCalls: nil, sources: nil, cards: nil),
+                         pendingTool: nil)
+        }
         store.configure(agent: agent)
         await store.retry(id: entryID)
         XCTAssertEqual(store.entries.first?.text, userWords)
         XCTAssertEqual(store.entries.count, 2)
-        XCTAssertTrue(store.entries.last?.text.contains("登录") == true)
-        XCTAssertFalse(store.entries.last?.text.contains("authentication_required") == true)
+        let reply = try XCTUnwrap(store.entries.last?.text)
+        XCTAssertEqual(reply, "web_search: authentication_required", "The device renders the backend reply as it is")
+        // The presentation layer is what turns the raw code into a next step.
+        XCTAssertTrue(CompanionHomeAgent.userFacingResponse(reply).contains("登录"))
+        XCTAssertFalse(CompanionHomeAgent.userFacingResponse(reply).contains("authentication_required"))
         XCTAssertEqual(store.toolJournal(for: entryID).first?.calls.first?.resultJSON, raw)
         let restarted = CompanionHomeStore(url: url)
         XCTAssertEqual(restarted.toolJournal(for: entryID).first?.calls.first?.resultJSON, raw)

@@ -7583,3 +7583,83 @@ final class CompletionCelebrationViewTests: XCTestCase {
         }
     }
 }
+
+// MARK: - Reply language
+
+@MainActor
+final class ReplyLanguageTests: XCTestCase {
+    private var suiteName: String!
+    private var defaults: UserDefaults!
+
+    override func setUp() {
+        super.setUp()
+        suiteName = "ReplyLanguageTests-\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suiteName)
+    }
+
+    override func tearDown() {
+        defaults.removePersistentDomain(forName: suiteName)
+        defaults = nil
+        suiteName = nil
+        super.tearDown()
+    }
+
+    func testDetectsChineseFromHanCharacters() {
+        XCTAssertEqual(LanguageService.detectReplyLanguage("我周边有什么好吃的吗？"), .simplifiedChinese)
+    }
+
+    func testDetectsEnglishFromLatinLetters() {
+        XCTAssertEqual(LanguageService.detectReplyLanguage("Any good food nearby?"), .english)
+    }
+
+    func testMixedMessageFollowsHanScript() {
+        XCTAssertEqual(LanguageService.detectReplyLanguage("帮我找 coffee shop"), .simplifiedChinese)
+    }
+
+    func testMessageWithoutLettersCarriesNoSignal() {
+        XCTAssertNil(LanguageService.detectReplyLanguage("123 🥹 ..."))
+        XCTAssertNil(LanguageService.detectReplyLanguage(""))
+    }
+
+    func testReplyLanguageLeavesInterfaceLanguageUntouched() {
+        let service = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "en_US"))
+        service.noteUserMessage("我周边有什么好吃的吗？")
+        XCTAssertEqual(service.current, .system)
+        XCTAssertEqual(service.interfaceLanguage, .english)
+        XCTAssertEqual(service.resolvedReplyLanguage, .simplifiedChinese)
+        XCTAssertEqual(service.replyLocale.identifier, "zh-Hans")
+        XCTAssertNil(defaults.string(forKey: LanguageService.overrideKey))
+    }
+
+    func testFallsBackToInterfaceLanguageWithoutAMessage() {
+        let service = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "zh_CN"))
+        XCTAssertNil(service.replyLanguage)
+        XCTAssertEqual(service.resolvedReplyLanguage, .simplifiedChinese)
+    }
+
+    func testLatestMessageWins() {
+        let service = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "en_US"))
+        service.noteUserMessage("我周边有什么好吃的吗？")
+        service.noteUserMessage("Any good food nearby?")
+        XCTAssertEqual(service.resolvedReplyLanguage, .english)
+    }
+
+    func testUnreadableMessageKeepsPreviousLanguage() {
+        let service = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "en_US"))
+        service.noteUserMessage("我周边有什么好吃的吗？")
+        service.noteUserMessage("123 🥹")
+        XCTAssertEqual(service.resolvedReplyLanguage, .simplifiedChinese)
+    }
+
+    func testReplyTextUsesReplyLanguageBundle() {
+        let service = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "en_US"))
+        service.noteUserMessage("我周边有什么好吃的吗？")
+        let text = service.replyText("companion.routeCard.title", "附近与路线")
+        if LanguageService.replyBundle(for: .simplifiedChinese) != nil {
+            XCTAssertEqual(text, "附近与路线",
+                           "A Chinese message must render the card in Chinese even when the interface is English")
+        } else {
+            XCTAssertFalse(text.isEmpty)
+        }
+    }
+}

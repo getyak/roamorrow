@@ -17,19 +17,27 @@ type dailyBriefWorker struct {
 	client          *http.Client
 }
 
-func newDailyBriefWorker(origin, token string) dailyBriefSuggestionRanker {
+func privateAgentWorkerOrigin(origin, token string) string {
 	u, err := url.Parse(origin)
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
 		(u.Path != "" && u.Path != "/") || len(token) < 32 {
-		return nil
+		return ""
 	}
 	hostname := u.Hostname()
 	if u.Scheme != "https" && (u.Scheme != "http" ||
 		(hostname != "agent-worker" && hostname != "127.0.0.1" && hostname != "::1")) {
+		return ""
+	}
+	return strings.TrimRight(origin, "/")
+}
+
+func newDailyBriefWorker(origin, token string) dailyBriefSuggestionRanker {
+	origin = privateAgentWorkerOrigin(origin, token)
+	if origin == "" {
 		return nil
 	}
 	return &dailyBriefWorker{
-		endpoint: strings.TrimRight(origin, "/") + "/v1/brief-suggestions",
+		endpoint: origin + "/v1/brief-suggestions",
 		token:    token, client: noRedirectClient(28 * time.Second),
 	}
 }

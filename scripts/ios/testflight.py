@@ -170,9 +170,12 @@ def main():
     parser.add_argument('--ref', default='origin/main')
     parser.add_argument('--version')
     parser.add_argument('--receipt', type=Path)
+    parser.add_argument('--preserve-existing-accounts', action='store_true',
+                        help='Build an internal beta using the production Supabase identity project')
     args = parser.parse_args()
     env = os.environ.copy()
     env.update(read_config(args.config.expanduser()))
+    env['ROAMORROW_TESTFLIGHT_PRESERVE_ACCOUNTS'] = '1' if args.preserve_existing_accounts else '0'
     env['PATH'] = env.get('ROAMORROW_RUBY_BIN', '') + os.pathsep + env['PATH']
     env.update({'FASTLANE_SKIP_UPDATE_CHECK': '1', 'FASTLANE_HIDE_CHANGELOG': '1',
                 'FASTLANE_SKIP_DOCS': '1', 'FASTLANE_OPT_OUT_USAGE': '1'})
@@ -265,7 +268,13 @@ def main():
             shutil.copy2(src, source / 'fastlane' / name)
             tooling[name] = hashlib.sha256(src.read_bytes()).hexdigest()
         runtime = Path(env['ROAMORROW_APP_ENV_FILE'])
-        shutil.copyfile(runtime, source / '.env')
+        if args.preserve_existing_accounts:
+            values = read_config(runtime)
+            values.update(SOLO_FIRST_PARTY_AUTH='false', DEEPSEEK_API_KEY='', OPENAI_API_KEY='',
+                          FOURSQUARE_API_KEY='', OPENWEATHER_API_KEY='')
+            atomic_write(source / '.env', ''.join(f'{key}={value}\n' for key, value in values.items()))
+        else:
+            shutil.copyfile(runtime, source / '.env')
         (source / '.env').chmod(0o600)
         env.update({'RELEASE_VERSION': version, 'RELEASE_BUILD_NUMBER': build,
                     'RELEASE_SOURCE_REVISION': sha,
@@ -276,6 +285,8 @@ def main():
         manifest = {'source_commit': sha, 'version': version, 'build': build,
                     'tooling_sha256': tooling, 'archive_verified': False, 'uploaded': False,
                     'created_at': datetime.datetime.now(datetime.timezone.utc).isoformat()}
+        if args.preserve_existing_accounts:
+            manifest['account_provider'] = 'supabase'
         receipt = artifact / 'release.json'
         atomic_write(receipt, json.dumps(manifest, indent=2) + '\n')
         archive_under_session(source, env)

@@ -43,6 +43,29 @@ struct Experience {
     func prepare(near coordinate: CLLocationCoordinate2D) async throws {}
     func searchCoordinate(_ coordinate: CLLocationCoordinate2D) -> CLLocationCoordinate2D? { nil }
 }
+/// The device-to-backend turn contract. The wire model itself is the production
+/// CompanionRun.swift; only the transport is replaced here, so the store still
+/// executes its real hosted-turn path in this host.
+struct CompanionTurnRequest: Sendable {
+    let messageID: UUID
+    let text: String
+    let context: CompanionRunContext
+}
+enum CompanionTurnPreparation: Sendable {
+    case ready(CompanionTurnRequest)
+    case local(CompanionHomeAgentResult)
+}
+@MainActor final class CompanionRunClient {
+    /// The production copy lives in CompanionRunClient.swift; the host only
+    /// needs the shape the store switches on, and the same nil description the
+    /// store already falls back from.
+    enum Failure: Error, LocalizedError {
+        case unconfigured, unavailable, signInRequired, permissionRequired, rejected, network
+        case timedOut, noResult, unknownStatus
+
+        var errorDescription: String? { nil }
+    }
+}
 @MainActor protocol CompanionHomeResponding {
     func respond(to entries: [CompanionHomeEntry]) async throws -> CompanionHomeAgentResult
 }
@@ -64,7 +87,18 @@ struct CompanionHomeAgentResult: Sendable {
         CompanionCurrentLocationRoute.tool.name,
     ]
 
+    /// A backend run the device cannot render as a reply. The production
+    /// copy lives in CompanionHomeAgent.swift; the host only needs the shape
+    /// the store presents.
+    enum ReplyFailure: Error, LocalizedError {
+        case noReply(status: CompanionRunStatus, reason: String?)
+        case invalidMessageID(String)
+
+        var errorDescription: String? { nil }
+    }
+
     var researchResponder: (([CompanionHomeEntry], CompanionHomeSearchArea?) async throws -> TravelResearchReference?)?
+    var conversationID: (() -> UUID?)?
 
     enum Progress: Equatable, Sendable {
         case thinking, authorizingLocation, locating, tool(String), nearbyActivity(CompanionAGUIActivitySnapshot)
@@ -97,6 +131,16 @@ struct CompanionHomeAgentResult: Sendable {
     func respond(to entries: [CompanionHomeEntry], acceptsLocationRequest: Bool) async throws -> CompanionHomeAgentResult {
         throw URLError(.notConnectedToInternet)
     }
+    /// The hosted turn is unreachable in this host: every entry point fails the
+    /// same way the old local model turn did, so the store's own recovery,
+    /// journal and transcript behaviour stays under test.
+    func prepareTurn(to entries: [CompanionHomeEntry], acceptsLocationRequest: Bool) async throws -> CompanionTurnPreparation {
+        throw URLError(.notConnectedToInternet)
+    }
+    func executeBackendTurn(_ request: CompanionTurnRequest, conversationID: UUID) async throws -> CompanionRun {
+        throw URLError(.notConnectedToInternet)
+    }
+    func reply(for run: CompanionRun) throws -> CompanionHomeAgentResult { .init(text: "") }
 }
 
 @MainActor final class NotificationService {

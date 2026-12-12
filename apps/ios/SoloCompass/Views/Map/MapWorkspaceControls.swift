@@ -10,7 +10,6 @@ struct MapWorkspaceControls<Context: View>: View {
     var onReturnToConversation: (() -> Void)? = nil
     var onAskSelected: ((Experience) -> Void)? = nil
     var onOpenSavedList: (() -> Void)? = nil
-    var onOpenFootprints: (() -> Void)? = nil
 
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -68,10 +67,6 @@ struct MapWorkspaceControls<Context: View>: View {
         HStack(spacing: 2) {
             modeButton(.nearby, key: "map.workspace.nearby")
             modeButton(.saved, key: "map.workspace.saved")
-            if let onOpenFootprints {
-                selectorButton(label: FootprintText.text("title"), selected: false,
-                               identifier: "companion.map.footprints", action: onOpenFootprints)
-            }
         }
     }
 

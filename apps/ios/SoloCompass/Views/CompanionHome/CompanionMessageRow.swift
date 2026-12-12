@@ -22,7 +22,15 @@ struct CompanionMessageRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// When this row first appeared on screen.
+    @State private var mountedAt = Date()
+    /// Whether the row has finished its entrance.
+    @State private var entered = false
     private var isUser: Bool { entry.role == .user }
+    /// A message that has only just arrived may lift into place. A row the
+    /// traveler scrolls back to must not replay the motion — replaying it
+    /// under the finger reads as a glitch, not as movement.
+    private var animatesEntrance: Bool { entry.createdAt.timeIntervalSince(mountedAt) > -5 }
     private var localAgentName: String? {
         #if targetEnvironment(macCatalyst)
         if !isUser, let raw = entry.agentLoop { return LocalACPAgent(rawValue: raw)?.name }
@@ -42,7 +50,8 @@ struct CompanionMessageRow: View {
     private var hasSources: Bool { !entry.sourceTitles.isEmpty || !entry.mapPlaceIDs.isEmpty }
 
     var body: some View {
-        let parts = self.parts.isEmpty ? [""] : self.parts
+        let prose = self.parts
+        let parts = prose.isEmpty ? [""] : prose
         return HStack(alignment: .top, spacing: 8) {
             if isUser { Spacer(minLength: typeSize.isAccessibilitySize ? 8 : 30) }
             VStack(alignment: isUser ? .trailing : .leading, spacing: 3) {
@@ -53,17 +62,39 @@ struct CompanionMessageRow: View {
                         .padding(.leading, 4)
                         .accessibilityIdentifier("companion.message.agent.\(entry.id)")
                 }
-                ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
-                    let isLast = index == parts.count - 1
-                    let selectedText = actionText(part, isLast: isLast)
-                    CompanionMessageActionsView(entryID: entry.id, partIndex: index, text: selectedText,
-                        previewQuote: isLast ? (entry.quotedMessage?.text ?? replyContext) : nil,
-                        attachmentNames: isLast ? (entry.attachments ?? []).map(\.name) : [],
-                        isOutgoing: isUser, isActive: isActive, desktop: desktop,
-                        reactions: entry.reactions(forPart: index), hasSources: hasSources,
-                        onQuote: { onQuote(quotation(partIndex: index, text: selectedText)) },
-                        onReaction: { onReaction(index, $0) }, onSources: onSources) {
-                        bubbleContent(part: part, index: index, isLast: isLast)
+                if prose.isEmpty, !isUser {
+                    if let card = entry.nearbyRouteCard {
+                        // A reply that is entirely a card leaves no prose. Its
+                        // controls belong to the card itself: wrapping them in
+                        // a bubble made an empty message with a stray label in
+                        // it, and dropping them took the reactions and the
+                        // quotation away from the traveler. The card keeps its
+                        // own shape and still answers to the same menu.
+                        let cardText = card.selection?.name ?? ""
+                        CompanionMessageActionsView(entryID: entry.id, partIndex: 0, text: cardText,
+                            previewQuote: nil, attachmentNames: [], isOutgoing: false, isActive: isActive,
+                            desktop: desktop, reactions: entry.reactions(forPart: 0), hasSources: hasSources,
+                            showsBubble: false,
+                            onQuote: { onQuote(quotation(partIndex: 0, text: cardText)) },
+                            onReaction: { onReaction(0, $0) }, onSources: onSources) {
+                            trailingContent
+                        }
+                    } else {
+                        trailingContent
+                    }
+                } else {
+                    ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
+                        let isLast = index == parts.count - 1
+                        let selectedText = actionText(part, isLast: isLast)
+                        CompanionMessageActionsView(entryID: entry.id, partIndex: index, text: selectedText,
+                            previewQuote: isLast ? (entry.quotedMessage?.text ?? replyContext) : nil,
+                            attachmentNames: isLast ? (entry.attachments ?? []).map(\.name) : [],
+                            isOutgoing: isUser, isActive: isActive, desktop: desktop,
+                            reactions: entry.reactions(forPart: index), hasSources: hasSources,
+                            onQuote: { onQuote(quotation(partIndex: index, text: selectedText)) },
+                            onReaction: { onReaction(index, $0) }, onSources: onSources) {
+                            bubbleContent(part: part, index: index, isLast: isLast)
+                        }
                     }
                 }
                 if offersRetry {
@@ -83,6 +114,19 @@ struct CompanionMessageRow: View {
         .foregroundStyle(CompanionHomeStyle.ink)
         .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
         .animation(reduceMotion || desktop ? nil : .easeInOut(duration: 0.18), value: offersRetry)
+        // A fresh message lifts into place with a soft spring; nothing moves
+        // when Reduce Motion is on.
+        .opacity(entered || !animatesEntrance ? 1 : 0)
+        .offset(y: entered || !animatesEntrance ? 0 : 8)
+        .onAppear {
+            guard animatesEntrance else {
+                entered = true
+                return
+            }
+            withAnimation(reduceMotion || desktop ? nil : .spring(response: 0.45, dampingFraction: 0.86)) {
+                entered = true
+            }
+        }
     }
 
     @ViewBuilder

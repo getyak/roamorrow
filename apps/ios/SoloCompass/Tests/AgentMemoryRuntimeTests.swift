@@ -403,66 +403,31 @@ final class AgentMemoryRuntimeTests: XCTestCase {
             .citations.map(\.id), ["京都"])
     }
 
-    func testCompanionPrivateRecallPersistsReceiptAndCitationWithoutEvidenceBody() async throws {
-        let memory = DeviceAgentMemoryStore(fileURL: url)
-        let original = turn(user: "暂停晨星项目是因为许可证尚未获批。", reply: "收到。")
-        XCTAssertTrue(memory.recordCompletedTurn(original))
-        let store = CompanionHomeStore(url: directory.appendingPathComponent("companion.json"), memory: memory)
-        let agent = CompanionHomeAgent(aiService: AIService(useSharedCache: false),
-                                       experienceService: ExperienceService(seed: []))
-        store.configure(agent: agent)
-        agent.messageSender = { messages, tools in
-            if let result = messages.first(where: { $0.role == .tool }) {
-                XCTAssertTrue(result.content?.contains("许可证尚未获批") == true)
-                return .init(content: "你之前提到了许可证。", toolCalls: [])
-            }
-            XCTAssertEqual(tools.map(\.name), ["recall_memory"])
-            return .init(content: nil, toolCalls: [.init(id: "recall-1", name: "recall_memory",
-                argumentsJSON: #"{"source":"dialogue","query":"暂停项目","exact_phrase":"暂停项目"}"#)])
-        }
-        await store.send(text: "我之前为什么暂停晨星项目？")
-        let input = try XCTUnwrap(store.entries.first)
-        let reply = try XCTUnwrap(store.entries.last(where: { $0.role == .companion }))
-        XCTAssertEqual(input.status, .delivered)
-        let receipt = try XCTUnwrap(store.toolJournal(for: input.id).first?.calls.first)
-        XCTAssertEqual(receipt.state, .completed)
-        XCTAssertEqual(receipt.resultJSON, "{}")
-        let citation = try XCTUnwrap(reply.sourceTitles.compactMap(AgentPrivateRecordReference.init(label:)).first)
-        XCTAssertEqual(citation.source, .dialogue)
-        XCTAssertEqual(citation.id, original.identity.turnID.uuidString)
-    }
-
-    func testCompanionAccountSwitchFencesLateToolAndModelDelivery() async throws {
+    func testCompanionAccountSwitchFencesLateBackendDelivery() async throws {
         let snapshot = directory.appendingPathComponent("account-companion.json")
         let ownerA = TravelScope(owner: UUID().uuidString, generation: 1)
         let ownerB = TravelScope(owner: UUID().uuidString, generation: 2)
         var active = ownerA
         let storeA = CompanionHomeStore(url: snapshot, transcriptScope: .init(owner: UUID(uuidString: active.owner)), isCurrentAccount: { [expected = active] in active == expected })
-        let toolWaiting = expectation(description: "A's actual Agent tool executor is suspended")
-        var release: CheckedContinuation<(raw: String, effect: VoiceAgentToolRouter.ToolEffect?), Never>?
-        defer { release?.resume(returning: ("{}", nil)) }
-        let executeTool: CompanionHomeAgent.ToolExecutor = { _ in
-            await withCheckedContinuation {
-                release = $0
-                toolWaiting.fulfill()
-            }
-        }
+        let turnWaiting = expectation(description: "A's backend turn is suspended")
+        var release: CheckedContinuation<CompanionRun, Never>?
+        defer { release?.resume(returning: Self.backendRun(reply: "A's late reply")) }
         let agentA = CompanionHomeAgent(aiService: AIService(useSharedCache: false),
-                                        experienceService: ExperienceService(seed: []),
-                                        toolExecutor: executeTool)
+                                        experienceService: ExperienceService(seed: []))
         storeA.configure(agent: agentA)
         let original = "Read the public opening dates of the A-only project."
         let late = "A-only provider receipt arriving after sign out"
-        var modelCalls = 0
-        agentA.messageSender = { _, _ in
-            modelCalls += 1
-            XCTAssertEqual(modelCalls, 1, "A's stale tool content must never enter a follow-up model call")
-            return .init(content: nil, toolCalls: [.init(id: "fixture-tool", name: "web_search",
-                                                        argumentsJSON: #"{"query":"public dates"}"#)])
+        var backendCalls = 0
+        agentA.backendTurn = { _, _ in
+            backendCalls += 1
+            return await withCheckedContinuation { continuation in
+                release = continuation
+                turnWaiting.fulfill()
+            }
         }
         let pending = Task { await storeA.send(text: original) }
         defer { pending.cancel() }
-        await fulfillment(of: [toolWaiting], timeout: 3)
+        await fulfillment(of: [turnWaiting], timeout: 3)
         let continuation = try XCTUnwrap(release)
 
         active = ownerB
@@ -470,27 +435,29 @@ final class AgentMemoryRuntimeTests: XCTestCase {
         XCTAssertTrue(storeB.entries.isEmpty)
         XCTAssertThrowsError(try storeA.exportedSnapshotData())
         release = nil
-        continuation.resume(returning: (#"{"ok":true,"message":"\#(late)"}"#, nil))
+        continuation.resume(returning: Self.backendRun(reply: late))
         await pending.value
-        XCTAssertEqual(modelCalls, 1)
+        XCTAssertEqual(backendCalls, 1)
 
         let agentB = CompanionHomeAgent(aiService: AIService(useSharedCache: false),
                                         experienceService: ExperienceService(seed: []))
         storeB.configure(agent: agentB)
-        agentB.messageSender = { messages, _ in
-            XCTAssertFalse(messages.compactMap(\.content).contains { $0.contains(original) || $0.contains(late) })
-            return .init(content: "B's verified test response", toolCalls: [])
+        var sentToB: [CompanionTurnRequest] = []
+        agentB.backendTurn = { request, _ in
+            sentToB.append(request)
+            return Self.backendRun(reply: "B's verified test response")
         }
         await storeB.send(text: "B's next question")
         let exportB = String(decoding: try storeB.exportedSnapshotData(), as: UTF8.self)
         XCTAssertFalse(exportB.contains(original))
         XCTAssertFalse(exportB.contains(late))
+        XCTAssertEqual(sentToB.count, 1)
+        XCTAssertFalse(sentToB[0].text.contains(original))
+        XCTAssertFalse(sentToB[0].text.contains(late))
 
         active = .init(owner: ownerA.owner, generation: 3)
         let reopenedA = CompanionHomeStore(url: snapshot, transcriptScope: .init(owner: UUID(uuidString: active.owner)), isCurrentAccount: { [expected = active] in active == expected })
-        XCTAssertEqual(reopenedA.entries.map(\.text), [original])
-        let first = try XCTUnwrap(reopenedA.entries.first)
-        XCTAssertFalse(reopenedA.toolJournal(for: first.id).flatMap(\.calls).contains { $0.resultJSON?.contains(late) == true })
+        XCTAssertEqual(reopenedA.entries.map(\.text), [original], "A's late backend reply never lands in the transcript")
         XCTAssertFalse(storeA.isTranscriptAccountCurrent)
     }
 
@@ -500,9 +467,9 @@ final class AgentMemoryRuntimeTests: XCTestCase {
         let agent = CompanionHomeAgent(aiService: AIService(useSharedCache: false),
                                        experienceService: ExperienceService(seed: []))
         store.configure(agent: agent)
-        agent.messageSender = { _, _ in
-            XCTFail("A supported explicit memory command should execute locally")
-            return .init(content: nil, toolCalls: [])
+        agent.backendTurn = { _, _ in
+            XCTFail("A supported explicit memory command must be answered on device")
+            return Self.backendRun(reply: "")
         }
         await store.send(text: "日常吃饭预算通常为 100 元")
         await store.send(text: "以后都按 50 元以内推荐")
@@ -519,9 +486,9 @@ final class AgentMemoryRuntimeTests: XCTestCase {
         let agent = CompanionHomeAgent(aiService: AIService(useSharedCache: false), experienceService: ExperienceService(seed: []))
         store.configure(agent: agent)
         var modelCalls = 0
-        agent.messageSender = { _, _ in
+        agent.backendTurn = { _, _ in
             modelCalls += 1
-            return .init(content: "收到。", toolCalls: [])
+            return Self.backendRun(reply: "收到。")
         }
         await store.send(text: "日常吃饭预算通常为 100 元")
         await store.send(text: "以后都按 50 元以内推荐")
@@ -533,12 +500,12 @@ final class AgentMemoryRuntimeTests: XCTestCase {
         await store.send(text: "忘记我的住址")
         XCTAssertEqual(modelCalls, 1)
         XCTAssertNotNil(memory.context(for: store.agentSession).homeAddressForgottenAt)
-        let inFlight = expectation(description: "model is waiting")
+        let inFlight = expectation(description: "backend turn is waiting")
         let (pause, release) = AsyncStream<Void>.makeStream()
-        agent.messageSender = { _, _ in
+        agent.backendTurn = { _, _ in
             inFlight.fulfill()
             for await _ in pause {}
-            return .init(content: "旧请求的延迟结果", toolCalls: [])
+            return Self.backendRun(reply: "旧请求的延迟结果")
         }
         let send = Task { await store.send(text: "还想了解其他选项") }
         await fulfillment(of: [inFlight], timeout: 2)
@@ -555,10 +522,11 @@ final class AgentMemoryRuntimeTests: XCTestCase {
         XCTAssertTrue(reopened.entries.contains { $0.text.contains(address) })
         XCTAssertNil(reopenedMemory.context(for: reopened.agentSession).diningBudgetCNY)
         XCTAssertNotNil(reopenedMemory.context(for: reopened.agentSession).memoryClearedAt)
-        reopenedAgent.messageSender = { messages, _ in
+        reopenedAgent.backendTurn = { request, _ in
             modelCalls += 1
-            XCTAssertFalse(messages.contains { $0.content?.contains(address) == true })
-            return .init(content: "你想从哪个区域出发？", toolCalls: [])
+            XCTAssertFalse(request.text.contains(address))
+            XCTAssertFalse(request.context.attachments?.contains { $0.contains(address) } == true)
+            return Self.backendRun(reply: "你想从哪个区域出发？")
         }
         await reopened.send(text: "帮我想个晚饭计划")
         XCTAssertEqual(modelCalls, 2)
@@ -569,7 +537,7 @@ final class AgentMemoryRuntimeTests: XCTestCase {
         let before = CompanionHomeStore(url: journal, memory: DeviceAgentMemoryStore(fileURL: url))
         let agent = CompanionHomeAgent(aiService: AIService(useSharedCache: false), experienceService: ExperienceService(seed: []))
         before.configure(agent: agent)
-        agent.messageSender = { _, _ in .init(content: "previous private reply", toolCalls: []) }
+        agent.backendTurn = { _, _ in Self.backendRun(reply: "previous private reply") }
         await before.send(text: "previous private context")
 
         try Data("unreadable memory".utf8).write(to: url)
@@ -578,16 +546,27 @@ final class AgentMemoryRuntimeTests: XCTestCase {
         let newAgent = CompanionHomeAgent(aiService: AIService(useSharedCache: false), experienceService: ExperienceService(seed: []))
         reopened.configure(agent: newAgent)
         XCTAssertFalse(unavailable.isAvailable)
-        var requests = 0
-        newAgent.messageSender = { messages, tools in
-            requests += 1
-            XCTAssertEqual(messages.filter { $0.role == .user }.compactMap(\.content), ["Tell me what makes a museum accessible."])
-            XCTAssertFalse(messages.compactMap(\.content).contains { $0.contains("previous private") })
-            XCTAssertFalse(tools.contains { $0.name == AgentPrivateRecall.tool.name })
-            return .init(content: "A public answer reached the original turn.", toolCalls: [])
+        var requests: [CompanionTurnRequest] = []
+        newAgent.backendTurn = { request, _ in
+            requests.append(request)
+            return Self.backendRun(reply: "A public answer reached the original turn.")
         }
         await reopened.send(text: "Tell me what makes a museum accessible.")
-        XCTAssertEqual(requests, 1)
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(requests[0].text, "Tell me what makes a museum accessible.")
+        XCTAssertFalse(requests[0].text.contains("previous private"))
+        XCTAssertNil(requests[0].context.attachments)
+        XCTAssertEqual(requests[0].context.deviceTools,
+                       ["get_current_location", "plan_route", "present_place", "save_place"])
+        XCTAssertFalse(requests[0].context.deviceTools.contains(AgentPrivateRecall.tool.name))
         XCTAssertEqual(reopened.entries.last?.text, "A public answer reached the original turn.")
+    }
+
+    /// A finished backend run the device renders as it is.
+    private static func backendRun(reply: String) -> CompanionRun {
+        CompanionRun(id: "run-1", conversationID: "conversation-1", messageID: "message-1",
+                     status: .completed, phase: .finished, toolCalls: nil, error: nil,
+                     result: .init(reply: reply, toolCalls: nil, sources: nil, cards: nil),
+                     pendingTool: nil)
     }
 }

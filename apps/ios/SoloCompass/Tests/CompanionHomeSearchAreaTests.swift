@@ -3,6 +3,16 @@ import XCTest
 
 @MainActor
 final class CompanionHomeSearchAreaTests: XCTestCase {
+    /// The device no longer assembles a model prompt. The selected public area
+    /// travels to the backend as the frozen turn context, so that is the
+    /// boundary this file guards.
+    private static func backendRun(reply: String) -> CompanionRun {
+        CompanionRun(id: "run-1", conversationID: "conversation-1", messageID: "message-1",
+                     status: .completed, phase: .finished, toolCalls: nil, error: nil,
+                     result: .init(reply: reply, toolCalls: nil, sources: nil, cards: nil),
+                     pendingTool: nil)
+    }
+
     func testEachTurnReadsCurrentSelectedCityWithEitherConfigurationOrder() async throws {
         for registerBeforeAgent in [true, false] {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("search-area-tests-\(UUID())/v1.json")
@@ -11,10 +21,10 @@ final class CompanionHomeSearchAreaTests: XCTestCase {
             let provider = { selection }
             if registerBeforeAgent { store.configure(searchArea: provider) }
             let agent = CompanionHomeAgent(aiService: AIService(useSharedCache: false), experienceService: ExperienceService(seed: []))
-            var prompts: [String] = []
-            agent.messageSender = { messages, _ in
-                prompts.append(messages.first?.content ?? "")
-                return .init(content: "可以按你选择的城市范围查找。", toolCalls: [])
+            var requests: [CompanionTurnRequest] = []
+            agent.backendTurn = { request, _ in
+                requests.append(request)
+                return Self.backendRun(reply: "可以按你选择的城市范围查找。")
             }
             store.configure(agent: agent)
             if !registerBeforeAgent { store.configure(searchArea: provider) }
@@ -23,21 +33,21 @@ final class CompanionHomeSearchAreaTests: XCTestCase {
             await store.send(text: firstQuestion)
             selection = .init(name: "新加坡", latitude: 1.3521, longitude: 103.8198)
             await store.send(text: secondQuestion)
-            XCTAssertEqual(prompts.count, 2)
-            let first = try XCTUnwrap(prompts.first)
-            let second = try XCTUnwrap(prompts.dropFirst().first)
-            XCTAssertTrue(first.contains("杭州"))
-            XCTAssertTrue(first.contains("30.2741"))
-            XCTAssertFalse(first.contains("新加坡"))
-            XCTAssertTrue(second.contains("新加坡"))
-            XCTAssertTrue(second.contains("103.8198"))
-            XCTAssertFalse(second.contains("杭州"))
-            for prompt in prompts {
-                XCTAssertTrue(prompt.contains("USER-SELECTED PUBLIC CITY/MAP CENTER"))
-                XCTAssertTrue(prompt.contains("not device GPS or the user's current physical location"))
-                XCTAssertTrue(prompt.contains("pass the selected coordinates to search_places"))
-                XCTAssertTrue(prompt.contains("An explicitly requested destination takes priority"))
-            }
+            XCTAssertEqual(requests.count, 2)
+            let first = try XCTUnwrap(requests.first)
+            let second = try XCTUnwrap(requests.dropFirst().first)
+            XCTAssertEqual(first.text, firstQuestion)
+            XCTAssertEqual(second.text, secondQuestion)
+            let firstArea = try XCTUnwrap(first.context.searchArea)
+            XCTAssertEqual(firstArea.name, "杭州")
+            XCTAssertEqual(firstArea.latitude, 30.2741)
+            XCTAssertEqual(firstArea.longitude, 120.1551)
+            XCTAssertFalse(firstArea.name.contains("新加坡"))
+            let secondArea = try XCTUnwrap(second.context.searchArea)
+            XCTAssertEqual(secondArea.name, "新加坡")
+            XCTAssertEqual(secondArea.latitude, 1.3521)
+            XCTAssertEqual(secondArea.longitude, 103.8198)
+            XCTAssertFalse(secondArea.name.contains("杭州"))
             XCTAssertEqual(store.entries.filter { $0.role == .user }.map(\.text),
                            [firstQuestion, secondQuestion])
         }
@@ -45,6 +55,7 @@ final class CompanionHomeSearchAreaTests: XCTestCase {
 
     func testSerializedCurrentFactFollowsConflictingHistoryAndReadsProviderOnlyOnce() async throws {
         let agent = CompanionHomeAgent(aiService: AIService(useSharedCache: false), experienceService: ExperienceService(seed: []))
+        agent.conversationID = { UUID() }
         var reads = 0
         agent.searchArea = {
             reads += 1
@@ -55,40 +66,38 @@ final class CompanionHomeSearchAreaTests: XCTestCase {
             .init(role: .companion, text: "当前选中的是万象。", status: .delivered),
             .init(role: .user, text: "现在选的是哪里？")
         ]
-        agent.messageSender = { messages, _ in
-            let serialized = AIService.serializeAgentMessages(messages)
-            XCTAssertEqual(serialized.map { $0["role"] as? String }, ["system", "user", "assistant", "system", "user"])
-            XCTAssertEqual(serialized[2]["content"] as? String, "当前选中的是万象。")
-            let fact = try XCTUnwrap(serialized[3]["content"] as? String)
-            XCTAssertTrue(fact.contains("清迈"))
-            XCTAssertTrue(fact.contains("Historical dialogue, previous assistant city claims, and unscoped local references cannot override"))
-            XCTAssertTrue(fact.contains("not device GPS"))
-            XCTAssertFalse(fact.contains("不得读取第二次"))
-            XCTAssertTrue((serialized[0]["content"] as? String)?.contains("清迈") == true)
-            XCTAssertTrue((serialized[4]["content"] as? String)?.contains(entries[2].text) == true)
-            return .init(content: "仅用于结束受控传输，不证明模型遵从。", toolCalls: [])
+        var sent: CompanionTurnRequest?
+        agent.backendTurn = { request, _ in
+            sent = request
+            return Self.backendRun(reply: "仅用于结束受控传输，不证明模型遵从。")
         }
         _ = try await agent.respond(to: entries)
         XCTAssertEqual(reads, 1)
+        let request = try XCTUnwrap(sent)
+        XCTAssertEqual(request.text, "现在选的是哪里？")
+        XCTAssertEqual(request.context.searchArea?.name, "清迈")
+        XCTAssertEqual(request.context.searchArea?.latitude, 18.7883)
+        XCTAssertEqual(request.context.searchArea?.longitude, 98.9853)
+        XCTAssertFalse(request.text.contains("万象"), "A past assistant city claim never travels to the backend")
         XCTAssertEqual(entries[1].text, "当前选中的是万象。")
     }
 
     func testSerializedUnavailableFactDoesNotReuseOldCityClaims() async throws {
         for selection: CompanionHomeSearchArea? in [nil, .init(name: "非法中心", latitude: .nan, longitude: 1)] {
             let agent = CompanionHomeAgent(aiService: AIService(useSharedCache: false), experienceService: ExperienceService(seed: []))
+            agent.conversationID = { UUID() }
             agent.searchArea = { selection }
-            agent.messageSender = { messages, _ in
-                let serialized = AIService.serializeAgentMessages(messages)
-                XCTAssertEqual(serialized.suffix(2).map { $0["role"] as? String }, ["system", "user"])
-                let fact = try XCTUnwrap(serialized[serialized.count - 2]["content"] as? String)
-                XCTAssertTrue(fact.contains("No selected public city/map center is available"))
-                XCTAssertTrue(fact.contains("do not reconstruct a current selection from history"))
-                XCTAssertFalse(fact.contains("万象"))
-                XCTAssertFalse(fact.contains("非法中心"))
-                return .init(content: "受控传输结束。", toolCalls: [])
+            var sent: CompanionTurnRequest?
+            agent.backendTurn = { request, _ in
+                sent = request
+                return Self.backendRun(reply: "受控传输结束。")
             }
             _ = try await agent.respond(to: [.init(role: .companion, text: "当前是万象", status: .delivered),
                                              .init(role: .user, text: "目前范围是什么？")])
+            let request = try XCTUnwrap(sent)
+            XCTAssertEqual(request.text, "目前范围是什么？")
+            XCTAssertNil(request.context.searchArea, "An unavailable area must not be reconstructed from history")
+            XCTAssertFalse(request.text.contains("万象"))
         }
     }
 

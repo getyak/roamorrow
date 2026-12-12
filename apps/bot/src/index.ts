@@ -40,8 +40,8 @@ if (!OPENAI_API_KEY) {
   console.error("Missing OPENAI_API_KEY");
   process.exit(1);
 }
-if (!process.env.DEEPSEEK_API_KEY) {
-  console.error("Missing DEEPSEEK_API_KEY");
+if (!process.env.ROAMORROW_MODEL_ORIGIN && !process.env.DEEPSEEK_API_KEY) {
+  console.error("Missing Roamorrow Harness or development model configuration");
   process.exit(1);
 }
 

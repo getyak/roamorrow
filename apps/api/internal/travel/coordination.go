@@ -118,7 +118,7 @@ func (s *Service) CreateCoordination(ctx context.Context, owner string, request 
 	if end.Before(draft.ExpiresAt) {
 		draft.ExpiresAt = end
 	}
-	entry, err := store.createCoordination(ctx, owner, draft)
+	entry, err := store.createCoordination(ctx, owner, draft, now)
 	if err != nil {
 		return CoordinationStatus{}, err
 	}
