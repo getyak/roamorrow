@@ -152,15 +152,17 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         description: "Request a native permission card when the user's directions question needs their current position as the starting point. Call this alone with empty arguments. The host may continue immediately if the user already approved this use. This tool never returns coordinates to the model.",
         parametersJSON: #"{"type":"object","additionalProperties":false,"properties":{}}"#
     )
-    private static let standardToolNames: Set<String> = ["search_places", "web_search", "show_details", followUpTool.name]
+    private static let standardToolNames: Set<String> = [
+        "search_places", "web_search", "show_details", "get_city_kit", "find_local_events", followUpTool.name
+    ]
     static let journalToolNames = standardToolNames.union([
         CompanionCurrentLocationRoute.tool.name, AgentPrivateRecall.tool.name, CompanionFootprintDay.toolName
     ])
 
-    init(aiService: AIService, experienceService: ExperienceService, turnTimeout: Duration = .seconds(30), toolExecutor: ToolExecutor? = nil) {
+    init(aiService: AIService, experienceService: ExperienceService, turnTimeout: Duration? = nil, toolExecutor: ToolExecutor? = nil) {
         self.aiService = aiService
         self.experienceService = experienceService
-        self.turnTimeout = turnTimeout
+        self.turnTimeout = turnTimeout ?? (aiService.usesHostedModelRelay ? .seconds(55) : .seconds(30))
         self.toolExecutor = toolExecutor
     }
 
@@ -534,7 +536,10 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
         }
         var allowedNames: Set<String> = routeEnabled ? ["search_places", CompanionCurrentLocationRoute.tool.name]
             : nearby != nil || requestsMap ? ["search_places"] : Self.standardToolNames
-        if localOnly { allowedNames.subtract(["search_places", "web_search"]) }
+        if toolRouter?.supportsCityBrief != true && toolExecutor == nil {
+            allowedNames.subtract(["get_city_kit", "find_local_events"])
+        }
+        if localOnly { allowedNames.subtract(["search_places", "web_search", "find_local_events"]) }
         var tools = toolRouter == nil && toolExecutor == nil ? [] : VoiceAgentToolRouter.allTools.filter { allowedNames.contains($0.name) }
         if journalStore != nil, privateRecall != nil,
            memory.permitsRead(for: session, admittedAt: currentUser.memoryEpoch) {
@@ -1902,7 +1907,10 @@ final class CompanionHomeAgent: CompanionHomeResponding, AgentContextProviding {
             }) { return explanation }
         }
         var presented = text
-        for (internalName, label) in [("web_search", "网页查询"), ("search_places", "地点查询"), ("show_details", "地点详情"), ("manage_follow_up", "事项记录")] {
+        for (internalName, label) in [
+            ("web_search", "网页查询"), ("search_places", "地点查询"), ("show_details", "地点详情"),
+            ("get_city_kit", "城市指南"), ("find_local_events", "本地活动"), ("manage_follow_up", "事项记录")
+        ] {
             presented = presented.replacingOccurrences(of: internalName, with: label, options: .caseInsensitive)
         }
         return presented

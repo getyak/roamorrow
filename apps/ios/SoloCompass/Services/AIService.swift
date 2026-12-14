@@ -5,8 +5,8 @@ import Observation
 import os
 import SwiftData
 
-/// Sends model requests through the authenticated Roamorrow relay in first-party
-/// builds. Local builds can use the configured OpenAI-compatible provider.
+/// Uses the authenticated Roamorrow model relay when a Harness origin is configured.
+/// Local builds can use the configured OpenAI-compatible provider.
 @Observable
 public final class AIService {
     private static let logger = Logger(subsystem: "com.solocompass", category: "AIService")
@@ -137,6 +137,7 @@ public final class AIService {
     private let session: URLSession
     private let modelContext: ModelContext?
     private let relay: ModelRelay?
+    var usesHostedModelRelay: Bool { relay != nil }
 
     /// Resolve the DeepSeek `/chat/completions` endpoint from current Secrets.
     /// We strip only a single trailing "/" — `trimmingCharacters` is wrong
@@ -179,8 +180,9 @@ public final class AIService {
     }
 
     public convenience init(session: URLSession? = nil, modelContext: ModelContext? = nil) {
-        let relay = !Secrets.usesLocalOnlyRuntime && Secrets.usesFirstPartyAccountAuth
-            ? ModelRelay(origin: Secrets.resolvedHarnessBaseURL(), account: { .shared }) : nil
+        let harnessOrigin = Secrets.resolvedHarnessBaseURL()
+        let relay = !Secrets.usesLocalOnlyRuntime && (Secrets.usesFirstPartyAccountAuth || harnessOrigin != nil)
+            ? ModelRelay(origin: harnessOrigin, account: { .shared }) : nil
         self.init(session: session, modelContext: modelContext, relay: relay)
     }
 
@@ -1133,10 +1135,15 @@ public final class AIService {
         let generation = account.identityGeneration
         let token: String
         do { token = try await account.accessToken() }
-        catch EmailAccountService.Failure.reauthenticationRequired {
+        catch let failure as EmailAccountService.Failure {
             try Task.checkCancellation()
             guard account.identityGeneration == generation else { throw CancellationError() }
-            throw AIError.authenticationRequired
+            switch failure {
+            case .reauthenticationRequired, .rejected:
+                throw AIError.authenticationRequired
+            default:
+                throw failure
+            }
         }
         try Task.checkCancellation()
         guard account.identityGeneration == generation else { throw CancellationError() }
@@ -1165,6 +1172,9 @@ public final class AIService {
         guard status == 401, let generation = request.identityGeneration, let relay,
               let header = request.request.value(forHTTPHeaderField: "Authorization") else { return }
         let token = String(header.dropFirst("Bearer ".count))
+        if !token.hasPrefix("rm_account_access_") {
+            throw AIError.authenticationRequired
+        }
         guard try await relay.account().rejectFirstPartySession(accessToken: token, expectedIdentityGeneration: generation) else {
             throw CancellationError()
         }
@@ -1351,7 +1361,7 @@ public final class AIService {
         let capped = Array(pois.prefix(Self.synthesisLimit))
         guard !capped.isEmpty else { return [] }
 
-        let modelName = Self.modelName(for: .synthesis)
+        let modelName = relay == nil ? Self.modelName(for: .synthesis) : "roamorrow-harness"
         let cacheKey = Self.synthesisCacheKey(
             pois: capped, cityCode: cityCode, locale: locale, modelName: modelName
         )
@@ -1378,7 +1388,7 @@ public final class AIService {
         // Epic E US-031: route through Supabase Edge Function instead
         // of a direct DeepSeek call when the flag is on. This is the path
         // that lets us avoid bundling DEEPSEEK_API_KEY in the iOS app.
-        if FeatureFlags.routeAIThroughEdge && FeatureFlags.backendSync {
+        if relay == nil && FeatureFlags.routeAIThroughEdge && FeatureFlags.backendSync {
             do {
                 let experiences = try await synthesizeViaEdge(
                     pois: capped, cityCode: cityCode, locale: locale, cacheKey: cacheKey

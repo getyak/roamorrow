@@ -2,6 +2,13 @@ import MapKit
 import SwiftUI
 import UIKit
 
+/// Reply-surface text follows the language of the traveler's message, not the
+/// interface language, so a Chinese question gets a Chinese card.
+@MainActor
+private func replyText(_ key: String, _ fallback: String) -> String {
+    LanguageService.shared.replyText(key, fallback)
+}
+
 struct CompanionNearbyLocationRequestCard: View {
     let request: CompanionNearbySearch.Request
     let preview: CompanionNearbySearch.LocationPreview?
@@ -42,33 +49,33 @@ struct CompanionNearbyLocationRequestCard: View {
     private var title: String {
         if let preview {
             return preview.isApproximate
-                ? companionText("companion.nearby.positionApproximate", "已提供大致位置")
-                : companionText("companion.nearby.positionCurrent", "本次提供的位置")
+                ? replyText("companion.nearby.positionApproximate", "已提供大致位置")
+                : replyText("companion.nearby.positionCurrent", "本次提供的位置")
         }
         return request.state == .cancelled
-            ? companionText("companion.nearby.requestTitle", "附近查询")
-            : companionText("companion.nearby.requestLocationTitle", "请求当前位置")
+            ? replyText("companion.nearby.requestTitle", "附近查询")
+            : replyText("companion.nearby.requestLocationTitle", "请求当前位置")
     }
 
     @ViewBuilder private var actions: some View {
         if request.state == .manual || request.state == .denied {
-            TextField(companionText("companion.nearby.manualPlaceholder", "地标、站名或地址"), text: $area)
+            TextField(replyText("companion.nearby.manualPlaceholder", "地标、站名或地址"), text: $area)
                 .textFieldStyle(.roundedBorder).submitLabel(.search).onSubmit(submitArea)
                 .accessibilityIdentifier("companion.nearby.request.area")
-            action(companionText("companion.nearby.manualSearch", "在这里查询"), id: "searchArea", run: submitArea)
+            action(replyText("companion.nearby.manualSearch", "在这里查询"), id: "searchArea", run: submitArea)
                 .buttonStyle(.borderedProminent)
                 .disabled(area.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             if request.state == .denied {
-                action(companionText("companion.location.settings", "打开定位设置"), id: "settings") {
+                action(replyText("companion.location.settings", "打开定位设置"), id: "settings") {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                 }.buttonStyle(.borderless)
-                action(companionText("companion.location.retry", "重新定位"), id: "current", run: onLocate)
+                action(replyText("companion.location.retry", "重新定位"), id: "current", run: onLocate)
                     .buttonStyle(.bordered)
             }
-            action(companionText("companion.nearby.cancelSearch", "取消查询"), id: "cancel", run: onCancel)
+            action(replyText("companion.nearby.cancelSearch", "取消查询"), id: "cancel", run: onCancel)
                 .buttonStyle(.borderless)
         } else {
-            action(companionText("companion.nearby.provideLocation", "提供当前位置"), id: "current", run: onLocate)
+            action(replyText("companion.nearby.provideLocation", "提供当前位置"), id: "current", run: onLocate)
                 .buttonStyle(.borderedProminent)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) { alternatives }
@@ -78,9 +85,9 @@ struct CompanionNearbyLocationRequestCard: View {
     }
 
     @ViewBuilder private var alternatives: some View {
-        action(companionText("companion.nearby.enterArea", "手动输入地点"), id: "manual", run: onManual)
+        action(replyText("companion.nearby.enterArea", "手动输入地点"), id: "manual", run: onManual)
             .buttonStyle(.borderless)
-        action(companionText("companion.nearby.withholdLocation", "暂不提供"), id: "withhold", run: onCancel)
+        action(replyText("companion.nearby.withholdLocation", "暂不提供"), id: "withhold", run: onCancel)
             .buttonStyle(.borderless)
     }
 
@@ -90,25 +97,25 @@ struct CompanionNearbyLocationRequestCard: View {
 
     private var status: String {
         if showsSharedPosition {
-            return companionText("companion.nearby.positionUsed", "已提供位置用于这次查询。")
+            return replyText("companion.nearby.positionUsed", "已提供位置用于这次查询。")
         }
         switch request.state {
         case .consent:
-            let purpose = companionText("companion.nearby.requestPurpose",
+            let purpose = replyText("companion.nearby.requestPurpose",
                 "提供位置后，我会用它查找附近地点或规划路线。Roamorrow 保持前台时，同一会话内的附近查询最多可复用这项授权 %lld 小时。")
             return String.localizedStringWithFormat(purpose, CompanionNearbySearch.locationGrantHours)
         case .manual:
-            return companionText("companion.nearby.requestManual", "输入一个地点，我会以那里为中心查询。")
+            return replyText("companion.nearby.requestManual", "输入一个地点，我会以那里为中心查询。")
         case .denied:
-            return companionText("companion.nearby.requestDenied", "定位权限未开启。可以输入一个地点继续查询。")
+            return replyText("companion.nearby.requestDenied", "定位权限未开启。可以输入一个地点继续查询。")
         case .needsFix:
-            return companionText("companion.nearby.requestNoFix", "还没有收到可用的当前位置。可以重新定位或输入一个地点。")
+            return replyText("companion.nearby.requestNoFix", "还没有收到可用的当前位置。可以重新定位或输入一个地点。")
         case .needsAccuracy:
-            return companionText("companion.nearby.requestAccuracy", "当前位置太模糊，无法核实步行时间。可以重新定位或输入具体地标。")
+            return replyText("companion.nearby.requestAccuracy", "当前位置太模糊，无法核实步行时间。可以重新定位或输入具体地标。")
         case .cancelled:
-            return companionText("companion.nearby.requestCancelled", "查询已取消。")
+            return replyText("companion.nearby.requestCancelled", "查询已取消。")
         case .completed:
-            return companionText("companion.nearby.positionUsed", "已提供位置用于这次查询。")
+            return replyText("companion.nearby.positionUsed", "已提供位置用于这次查询。")
         }
     }
 
@@ -143,7 +150,7 @@ private struct CompanionRequestedLocationMap: View {
                 Map(initialPosition: .region(.init(center: display, latitudinalMeters: span, longitudinalMeters: span)),
                     interactionModes: []) {
                     if preview != nil {
-                        Marker(companionText("companion.nearby.positionCurrent", "本次提供的位置"), coordinate: display)
+                        Marker(replyText("companion.nearby.positionCurrent", "本次提供的位置"), coordinate: display)
                             .tint(CompanionHomeStyle.accent)
                     }
                 }
@@ -157,7 +164,7 @@ private struct CompanionRequestedLocationMap: View {
                     }
             }
             if preview == nil {
-                Text(companionText("companion.nearby.publicMapPreview", "公开地图预览"))
+                Text(replyText("companion.nearby.publicMapPreview", "公开地图预览"))
                     .font(.caption.weight(.medium))
                     .padding(.horizontal, 9).padding(.vertical, 5)
                     .background(CompanionHomeStyle.paper, in: Capsule())
@@ -182,7 +189,7 @@ struct CompanionNearbyRouteCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label(companionText("companion.routeCard.title", "附近与路线"), systemImage: "map")
+            Label(replyText("companion.routeCard.title", "附近与路线"), systemImage: "map")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(CompanionHomeStyle.accent)
             if let selection = card.selection {
@@ -198,7 +205,7 @@ struct CompanionNearbyRouteCard: View {
             }
             if let selection = card.selection, canOpenMap {
                 Button { onMap(selection.id) } label: {
-                    Label(companionText("companion.routeCard.map", "在地图上看"), systemImage: "location")
+                    Label(replyText("companion.routeCard.map", "在地图上看"), systemImage: "location")
                         .font(.subheadline.weight(.semibold))
                         .frame(minHeight: 44)
                 }
@@ -219,18 +226,22 @@ struct CompanionNearbyRouteCard: View {
     }
 
     private func routeSummary(_ route: CompanionNearbyCardState.Route) -> some View {
-        let mode = route.mode == "drive" ? companionText("companion.routeCard.driving", "驾车") : companionText("companion.routeCard.walking", "步行")
+        let mode = route.mode == "drive" ? replyText("companion.routeCard.driving", "驾车") : replyText("companion.routeCard.walking", "步行")
+        let locale = LanguageService.shared.replyLocale
         let formatter = DateComponentsFormatter()
         formatter.unitsStyle = .abbreviated
         formatter.allowedUnits = [.hour, .minute]
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = locale
+        formatter.calendar = calendar
         let duration = formatter.string(from: max(60, Double((route.seconds + 30) / 60) * 60)) ?? ""
         let distance = Measurement(value: Double(route.meters), unit: UnitLength.meters)
-            .formatted(.measurement(width: .abbreviated, usage: .asProvided))
+            .formatted(.measurement(width: .abbreviated, usage: .asProvided).locale(locale))
         let source = route.approximate
-            ? companionText("companion.routeCard.approximate", "Apple 地图估算 · 大致起点")
-            : companionText("companion.routeCard.estimate", "Apple 地图估算")
+            ? replyText("companion.routeCard.approximate", "Apple 地图估算 · 大致起点")
+            : replyText("companion.routeCard.estimate", "Apple 地图估算")
         return VStack(alignment: .leading, spacing: 4) {
-            Text(String(format: companionText("companion.routeCard.metrics", "%@约 %@ · %@"), mode, duration, distance))
+            Text(String(format: replyText("companion.routeCard.metrics", "%@约 %@ · %@"), mode, duration, distance))
                 .font(.title3.weight(.semibold))
                 .accessibilityIdentifier("companion.routeCard.metrics")
             Text(source).font(.caption).foregroundStyle(CompanionHomeStyle.secondaryInk)
@@ -245,14 +256,14 @@ struct CompanionNearbyRouteCard: View {
                     .accessibilityIdentifier("companion.routeCard.status")
             }
             if card.phase == .needsPermission || card.phase == .needsAccuracy {
-                Button(companionText("companion.location.settings", "打开定位设置")) {
+                Button(replyText("companion.location.settings", "打开定位设置")) {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                 }.frame(minHeight: 44)
             }
             if !card.phase.isWorking, let selection = card.selection {
                 Button(card.phase == .routeUnavailable
-                    ? companionText("companion.routeCard.retry", "重算路线")
-                    : companionText("companion.location.retry", "重新定位")) { onChoose(selection.id) }
+                    ? replyText("companion.routeCard.retry", "重算路线")
+                    : replyText("companion.location.retry", "重新定位")) { onChoose(selection.id) }
                     .frame(minHeight: 44).disabled(!canChoose)
                     .accessibilityIdentifier("companion.routeCard.retry")
             }
@@ -272,7 +283,7 @@ struct CompanionNearbyRouteCard: View {
                 .accessibilityIdentifier("companion.routeCard.choose.\(candidate.id)")
             }
         } label: {
-            Text(String(format: companionText("companion.routeCard.alternatives", "其他候选（%d）"), card.candidates.count - 1))
+            Text(String(format: replyText("companion.routeCard.alternatives", "其他候选（%d）"), card.candidates.count - 1))
                 .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
         }
         .accessibilityIdentifier("companion.routeCard.alternatives")
@@ -280,13 +291,13 @@ struct CompanionNearbyRouteCard: View {
 
     private var statusText: String {
         switch card.phase {
-        case .locating: return companionText("companion.location.progress", "正在获取当前位置…")
-        case .searching: return companionText("companion.progress.search", "正在查找地点…")
-        case .routing: return companionText("companion.location.planningRoute", "正在规划路线…")
-        case .ready, .routeUnavailable: return companionText("companion.routeCard.unavailable", "路线暂时算不出来。")
-        case .needsLocation: return companionText("companion.routeCard.location", "暂时读不到当前位置。")
-        case .needsPermission: return companionText("companion.routeCard.permission", "请允许 Roamorrow 在使用期间访问位置。")
-        case .needsAccuracy: return companionText("companion.routeCard.accuracy", "路线需要更准确的起点。")
+        case .locating: return replyText("companion.location.progress", "正在获取当前位置…")
+        case .searching: return replyText("companion.progress.search", "正在查找地点…")
+        case .routing: return replyText("companion.location.planningRoute", "正在规划路线…")
+        case .ready, .routeUnavailable: return replyText("companion.routeCard.unavailable", "路线暂时算不出来。")
+        case .needsLocation: return replyText("companion.routeCard.location", "暂时读不到当前位置。")
+        case .needsPermission: return replyText("companion.routeCard.permission", "请允许 Roamorrow 在使用期间访问位置。")
+        case .needsAccuracy: return replyText("companion.routeCard.accuracy", "路线需要更准确的起点。")
         }
     }
 }

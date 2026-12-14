@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -11,6 +12,58 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+func TestClientModelUsesOpenAIAgentWorkerWithExistingAccount(t *testing.T) {
+	const token = "existing-private-peer-token-of-at-least-32-characters"
+	var calls atomic.Int32
+	worker := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var input clientModelRequest
+		if r.URL.Path != "/v1/model/completions" || r.Header.Get("Authorization") != "Bearer "+token ||
+			json.NewDecoder(r.Body).Decode(&input) != nil || input.Model != "" || len(input.Messages) != 1 {
+			t.Error("relay did not preserve account and provider boundaries")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"model":"gpt-6-luna","choices":[{"message":{"role":"assistant","content":"Hello"},"finish_reason":"stop"}]}`)
+	}))
+	defer worker.Close()
+	s := NewServer(Config{ModelProvider: "openai_agents", DailyBriefWorkerURL: worker.URL, DailyBriefWorkerToken: token,
+		RatePerMin: 10, MaxConcurrentUser: 1, MaxConcurrentTotal: 1}, nil, nil)
+	s.modelRelay.client = worker.Client()
+	s.verifier = &fakeVerifier{tokens: map[string]Identity{"signed-in-account": {ID: "test-owner"}}}
+	router := gin.New()
+	s.Register(router)
+
+	const body = `{"model":"client-choice","messages":[{"role":"user","content":"Hi"}],"stream":true,"max_tokens":512}`
+	post := func(bearer string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/v1/harness/model/completions", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		if bearer != "" {
+			r.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		return w
+	}
+	if w := post(""); w.Code != http.StatusUnauthorized || calls.Load() != 0 {
+		t.Fatalf("anonymous request reached the agent worker: %d", w.Code)
+	}
+	capabilities := httptest.NewRecorder()
+	router.ServeHTTP(capabilities, httptest.NewRequest(http.MethodGet, "/v1/harness/capabilities", nil))
+	var advertised Capabilities
+	if json.Unmarshal(capabilities.Body.Bytes(), &advertised) != nil ||
+		advertised.ModelProvider != "openai_agents" || advertised.DeepSeek {
+		t.Fatalf("wrong provider advertised by the release probe: %s", capabilities.Body)
+	}
+	if w := post("signed-in-account"); w.Code != http.StatusOK || calls.Load() != 1 ||
+		!strings.Contains(w.Header().Get("Content-Type"), "application/json") || !strings.Contains(w.Body.String(), "Hello") {
+		t.Fatalf("existing authenticated app could not use the OpenAI relay: %d %s", w.Code, w.Body.String())
+	}
+	reply, err := s.deepseek.Chat(context.Background(), ChatRequest{Messages: []ChatMsg{{Role: "user", Content: "Hi"}}})
+	if err != nil || reply.Content != "Hello" || calls.Load() != 2 {
+		t.Fatalf("server-owned account chat did not use the same provider: %+v (%v)", reply, err)
+	}
+}
 
 func TestClientModelRelayPreservesStreamingAndOwnsProviderConfig(t *testing.T) {
 	var calls atomic.Int32

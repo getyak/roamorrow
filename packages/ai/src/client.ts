@@ -19,6 +19,36 @@ import OpenAI from "openai";
 export const DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1";
 export const DEFAULT_DEEPSEEK_MODEL = "deepseek-flash";
 
+export function createHostedHarnessClient(): OpenAI | undefined {
+  const origin = process.env.ROAMORROW_MODEL_ORIGIN;
+  const service = process.env.ROAMORROW_MODEL_SERVICE;
+  const token = process.env.ROAMORROW_MODEL_TOKEN;
+  if (!origin && !service && !token) return undefined;
+
+  const url = new URL(origin ?? "");
+  if (
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash ||
+    !service ||
+    !["web", "bot", "city"].includes(service) ||
+    !token ||
+    !/^[0-9a-f]{64}$/.test(token)
+  ) {
+    throw new Error("Invalid Roamorrow model service configuration");
+  }
+  return new OpenAI({
+    baseURL: `${url.origin}/v1/harness/service-model/${service}`,
+    apiKey: token,
+    fetchOptions: { redirect: "error" },
+    maxRetries: 0,
+    timeout: 75_000,
+  });
+}
+
 /**
  * Model ids that predate the V4.1 Flash default. A saved legacy selection or
  * an old `DEEPSEEK_MODEL` env var must not silently keep a built-in default

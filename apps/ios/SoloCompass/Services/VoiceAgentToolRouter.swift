@@ -570,6 +570,7 @@ public final class VoiceAgentToolRouter {
     /// Weak so the router can't outlive the view's services; a nil service
     /// yields the standard dependency-unavailable envelope.
     private weak var cityBriefService: CityBriefService?
+    var supportsCityBrief: Bool { cityBriefService != nil }
     /// City OS v2 visa math — `get_city_kit`'s visa numbers come from here, so
     /// the model never invents day counts.
     private weak var complianceService: ComplianceService?

@@ -2,7 +2,7 @@ FROM node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde6
 
 WORKDIR /app
 COPY package.json package-lock.json ./
-COPY main.mjs server.mjs dsh-selector.mjs openai-selector.mjs ./
+COPY main.mjs server.mjs dsh-selector.mjs openai-selector.mjs openai-model.mjs openai-session.mjs ./
 ENV NODE_ENV=production
 ENV ROAMORROW_BRIEF_WORKER_HOST=0.0.0.0
 CMD ["node", "main.mjs"]

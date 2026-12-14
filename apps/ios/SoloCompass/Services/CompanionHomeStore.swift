@@ -761,6 +761,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
     private func submit(text: String, attachments: [CompanionMediaAttachment], quote: CompanionQuotedMessage?,
                         consumesDraft: Bool, retryingLocationFor original: CompanionHomeEntry? = nil) async {
         guard isTranscriptAccountCurrent else { return }
+        // Cards and briefs render in the language of the message being answered.
+        LanguageService.shared.noteUserMessage(text)
         #if targetEnvironment(macCatalyst)
         let loop = original?.agentLoop ?? (original == nil ? selectedLocalAgent?.rawValue : nil)
         if loop != nil {
@@ -2069,6 +2071,10 @@ final class CompanionHomeStore: AgentExecutionJournal {
                 restored.placeScope = restored.placeScope.flatMap { $0.isValid ? $0 : nil }
                 restored.searchArea = restored.placeScope == nil ? restored.searchArea.flatMap { $0.isValid ? $0 : nil } : nil
                 return restored
+            }
+            // Restored replies keep the language of the last message they answered.
+            if let latest = entries.last(where: { $0.role == .user }) {
+                LanguageService.shared.noteUserMessage(latest.text)
             }
             commitments = snapshot.commitments ?? []
             toolJournals = snapshot.toolJournals ?? [:]

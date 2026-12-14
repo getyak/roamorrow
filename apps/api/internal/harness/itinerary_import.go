@@ -69,7 +69,7 @@ type itineraryImportProvider interface {
 }
 
 func (s *Server) registerItineraryImport(group *gin.RouterGroup) {
-	limited := func(acquire func(string) (func(), error), handle gin.HandlerFunc) gin.HandlerFunc {
+	limited := func(acquire func(string) (func(), error), ready func() bool, handle gin.HandlerFunc) gin.HandlerFunc {
 		return func(c *gin.Context) {
 			owner, ok := IdentityFrom(c)
 			if !ok {
@@ -83,7 +83,7 @@ func (s *Server) registerItineraryImport(group *gin.RouterGroup) {
 				return
 			}
 			defer release()
-			if s.itineraryProvider == nil {
+			if !ready() {
 				failJSON(c, http.StatusServiceUnavailable, "transcription unavailable")
 				return
 			}
@@ -92,10 +92,12 @@ func (s *Server) registerItineraryImport(group *gin.RouterGroup) {
 	}
 	// The default chat quota is smaller than a full document batch. Reserve
 	// normalization capacity by limiting document reads in their own bucket.
-	group.POST("/itinerary-import/transcribe", limited(s.limiter.Acquire, s.handleItineraryTranscribe))
+	group.POST("/itinerary-import/transcribe", limited(s.limiter.Acquire, func() bool {
+		return s.modelRelay != nil || s.itineraryProvider != nil
+	}, s.handleItineraryTranscribe))
 	group.POST("/itinerary-import/read", limited(func(owner string) (func(), error) {
 		return s.limiter.acquire(owner, "\x00itinerary-read:"+owner, max(s.limiter.perMin, 8))
-	}, s.handleItineraryRead))
+	}, func() bool { return s.itineraryProvider != nil }, s.handleItineraryRead))
 }
 
 func (s *Server) handleItineraryTranscribe(c *gin.Context) {
@@ -104,12 +106,24 @@ func (s *Server) handleItineraryTranscribe(c *gin.Context) {
 		failJSON(c, http.StatusBadRequest, "invalid itinerary sources")
 		return
 	}
-	text, err := s.itineraryProvider.transcribeItinerary(c.Request.Context(), input)
+	text, err := s.transcribeItinerary(c.Request.Context(), input)
 	if err != nil || strings.TrimSpace(text) == "" || len(text) > 64_000 {
 		failJSON(c, http.StatusBadGateway, "transcription incomplete")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"markdown": text})
+}
+
+func (s *Server) transcribeItinerary(ctx context.Context, input itineraryImportRequest) (string, error) {
+	if s.modelRelay == nil {
+		return s.itineraryProvider.transcribeItinerary(ctx, input)
+	}
+	messages, err := itineraryImportMessages(input)
+	if err != nil {
+		return "", err
+	}
+	reply, err := s.modelRelay.chat(ctx, ChatRequest{Messages: messages}, 4096)
+	return reply.Content, err
 }
 
 func (r itineraryImportRequest) valid() bool {
@@ -166,20 +180,28 @@ func (r itineraryReadback) bounded() itineraryReadback {
 }
 
 func (d *deepseekClient) transcribeItinerary(ctx context.Context, input itineraryImportRequest) (string, error) {
-	sourceJSON, err := json.Marshal(input.Sources)
+	messages, err := itineraryImportMessages(input)
 	if err != nil {
 		return "", errModel
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	text, err := d.itineraryCompletion(ctx, []ChatMsg{
-		{Role: "system", Content: itineraryImportPrompt + "\nTitle locale: " + input.Language},
-		{Role: "user", Content: string(sourceJSON)},
-	}, 4096)
+	text, err := d.itineraryCompletion(ctx, messages, 4096)
 	if err != nil || text.Partial {
 		return "", errModel
 	}
 	return text.Text, nil
+}
+
+func itineraryImportMessages(input itineraryImportRequest) ([]ChatMsg, error) {
+	sourceJSON, err := json.Marshal(input.Sources)
+	if err != nil {
+		return nil, errModel
+	}
+	return []ChatMsg{
+		{Role: "system", Content: itineraryImportPrompt + "\nTitle locale: " + input.Language},
+		{Role: "user", Content: string(sourceJSON)},
+	}, nil
 }
 
 func (d *deepseekClient) readItineraryFile(ctx context.Context, file []byte, ext string) (itineraryReadback, error) {
