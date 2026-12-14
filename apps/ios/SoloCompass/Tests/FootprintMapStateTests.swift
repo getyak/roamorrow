@@ -73,6 +73,29 @@ final class FootprintMapStateTests: XCTestCase {
 }
 
 extension FootprintMapStateTests {
+    func testReopeningUsesSettledMapKitCameraUntilSelectionOrJournalChanges() throws {
+        var state = FootprintMapState()
+        let presentation = MapCoordinatePresentation()
+        let camera = MapCamera(centerCoordinate: .init(latitude: 18, longitude: 99),
+                               distance: 3_500, heading: 25, pitch: 15)
+        state.settledCamera = camera
+        state.userMovedCamera = true
+        state.restoreCamera(on: presentation)
+        let restored = try XCTUnwrap(presentation.position.camera)
+        XCTAssertEqual(restored.centerCoordinate.latitude, camera.centerCoordinate.latitude)
+        XCTAssertEqual(restored.centerCoordinate.longitude, camera.centerCoordinate.longitude)
+        XCTAssertEqual(restored.distance, camera.distance)
+        XCTAssertEqual(restored.heading, camera.heading)
+        XCTAssertEqual(restored.pitch, camera.pitch)
+        XCTAssertTrue(state.userMovedCamera)
+
+        XCTAssertTrue(state.setFilter(.init(time: .week)))
+        XCTAssertNil(state.settledCamera)
+        state.settledCamera = camera
+        state.clearHistory()
+        XCTAssertNil(state.settledCamera)
+    }
+
     func testReuseRequiresUnchangedJournalAccessDayAndFilter() throws {
         let journal = FootprintJournalIdentity(scope: "fixture", generation: 1)
         let snapshot = FootprintJournalSnapshot(journal: journal, accessRevision: 0)

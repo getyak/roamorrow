@@ -25,6 +25,9 @@ struct FootprintMapState {
     var day = FootprintMapDay()
     var places: [FootprintReview.Place] = []
     var camera: MapCameraPosition = .automatic
+    // The binding's positionedByUser value belongs to the old Map instance.
+    // Keep the settled MapKit camera separate from canonical drawing bounds.
+    var settledCamera: MapCamera?
     var drawingBounds = MKMapRect.world
     var drawing = ProjectedFootprintDrawing.empty
     var routePreview: FootprintRoutePreviewData?
@@ -39,6 +42,12 @@ struct FootprintMapState {
     var showsFilters = false
 
     private(set) var epoch = 0
+
+    @MainActor
+    func restoreCamera(on presentation: MapCoordinatePresentation) {
+        guard let settledCamera else { return }
+        presentation.position = .camera(settledCamera)
+    }
 
     mutating func setFilter(_ value: FootprintFilter) -> Bool {
         guard filter != value else { return false }
@@ -66,6 +75,7 @@ struct FootprintMapState {
         loadedFilter = nil
         loadedDay = nil
         projectedQuery = nil
+        settledCamera = nil
         selection = nil
         day = FootprintMapDay()
         places = []

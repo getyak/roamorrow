@@ -424,6 +424,7 @@ private struct CompanionNearbyMap: View {
 
     private func requestFootprintFrame(_ position: MapCameraPosition) {
         footprintLayer.userMovedCamera = false
+        footprintLayer.settledCamera = nil
         footprintLayer.camera = position
         footprintLayer.drawingBounds = position.footprintDrawingBounds ?? .world
         footprintPresentation.request(position, fallback: model.exploreAnchorCoordinate, space: coordinateSpace)
@@ -561,6 +562,7 @@ private struct CompanionNearbyMap: View {
 
     private func settleFootprintMap(_ context: MapCameraUpdateContext) {
         guard isActive, footprintLayer.isActive else { return }
+        footprintLayer.settledCamera = context.camera
         freezeNativeLocationCamera(footprintPresentation, at: context.camera)
         if footprintPresentation.finish(context.region, space: coordinateSpace) != nil,
            let bounds = coordinateSpace.canonicalRect(context.rect) {
@@ -837,10 +839,10 @@ private struct CompanionNearbyMap: View {
         searchTask?.cancel()
         revealMapChrome()
         if footprintLayer.snapshot != footprintRecorder.journalSnapshot { clearFootprintHistory() }
-        // The presentation already owns the gesture camera and the last
-        // projection. Requesting a new frame here would discard both.
         if footprintLayer.loadedFilter == nil && !footprintLayer.day.hasMap {
             requestFootprintFrame(model.cameraPosition)
+        } else {
+            footprintLayer.restoreCamera(on: footprintPresentation)
         }
         footprintLayer.isActive = true
     }
