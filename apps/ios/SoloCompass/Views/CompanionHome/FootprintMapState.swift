@@ -9,6 +9,15 @@ struct FootprintMapState {
     var days: [FootprintHistory.Day] = []
     var visibleCities: [FootprintCity] = []
     var historyRevision: Int?
+    var snapshot: FootprintJournalSnapshot?
+    var loadedDay: Date?
+    var projectedQuery: FootprintDrawingQuery?
+
+    func canReuse(revision: Int, snapshot: FootprintJournalSnapshot?, today: Date, calendar: Calendar) -> Bool {
+        snapshot != nil && self.snapshot == snapshot && historyRevision == revision && !loadFailed &&
+            loadedFilter == filter && loadedDay == today && history.calendar == calendar
+    }
+
     var loadedFilter: FootprintFilter?
     var loadFailed = false
     var loadingPhotos = false
@@ -44,6 +53,8 @@ struct FootprintMapState {
         history = FootprintHistory()
         drawingBounds = .world
         historyRevision = nil
+        snapshot = nil
+        camera = .automatic
         loadingPhotos = false
         loadedFilter = nil
         showsJournal = false
@@ -52,6 +63,9 @@ struct FootprintMapState {
 
     private mutating func resetSelection() {
         epoch &+= 1
+        loadedFilter = nil
+        loadedDay = nil
+        projectedQuery = nil
         selection = nil
         day = FootprintMapDay()
         places = []
@@ -67,5 +81,17 @@ struct FootprintMapState {
         visibleCities = []
         needsRecenter = false
         loadFailed = false
+    }
+}
+
+struct FootprintDrawingQuery: Equatable, Sendable {
+    let revision: Int
+    let calibration: UInt
+    let bounds: MKMapRect
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.revision == rhs.revision && lhs.calibration == rhs.calibration &&
+            lhs.bounds.minX == rhs.bounds.minX &&
+            lhs.bounds.minY == rhs.bounds.minY && lhs.bounds.width == rhs.bounds.width && lhs.bounds.height == rhs.bounds.height
     }
 }

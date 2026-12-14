@@ -515,18 +515,20 @@ final class FootprintDisk {
         guard sqlite3_step(query) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
     }
 
-    func saveJourneyEvidence(_ activity: FootprintActivity, from start: Date, through end: Date) throws {
+    @discardableResult
+    func saveJourneyEvidence(_ activity: FootprintActivity, from start: Date, through end: Date) throws -> Bool {
         let query = try prepare("""
             INSERT INTO journey_observations(point_id,activity)
             SELECT id,?1 FROM entries WHERE kind='point' AND deleted=0 AND at BETWEEN ?2 AND ?3
             AND NOT EXISTS (SELECT 1 FROM remote_entries WHERE remote_entries.id=entries.id)
-            ON CONFLICT(point_id) DO UPDATE SET activity=excluded.activity
+            ON CONFLICT(point_id) DO UPDATE SET activity=excluded.activity WHERE activity<>excluded.activity
             """)
         defer { sqlite3_finalize(query) }
         sqlite3_bind_text(query, 1, activity.rawValue, -1, transient)
         sqlite3_bind_int64(query, 2, FootprintEntry.timestamp(start))
         sqlite3_bind_int64(query, 3, FootprintEntry.timestamp(end))
         guard sqlite3_step(query) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
+        return sqlite3_changes(db) > 0
     }
 
     func stopMemory() throws -> FootprintStopMemory {
@@ -882,10 +884,11 @@ final class FootprintDisk {
             ? "CASE WHEN kind = 'photo' THEN json_remove(CAST(body AS TEXT), '$.preview') ELSE body END"
             : "body"
         let kinds = includePhotos ? "" : " AND kind IN ('point', 'visit')"
+        let dateIndex = range == nil ? "" : " INDEXED BY entries_date"
         let entries = """
             SELECT \(projection), at, id,
                 (SELECT activity FROM journey_observations WHERE point_id=entries.id)
-            FROM entries WHERE (deleted=0 OR kind='point')\(kinds)
+            FROM entries\(dateIndex) WHERE (deleted=0 OR kind='point')\(kinds)
             """
         let query: String
         if range != nil {
@@ -907,6 +910,75 @@ final class FootprintDisk {
                     sqlite3_bind_int64(statement, 2, range.upperBound)
                 }
             }
+        }
+    }
+
+    nonisolated static func hasPhotos(at url: URL, in range: Range<Int64>) throws -> Bool {
+        try reading(at: url) { db in
+            var query: OpaquePointer?
+            let sql = """
+                SELECT 1 FROM entries INDEXED BY entries_date
+                WHERE at>=?1 AND at<?2 AND deleted=0 AND kind='photo' LIMIT 1
+                """
+            guard sqlite3_prepare_v2(db, sql, -1, &query, nil) == SQLITE_OK, let query else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            defer { sqlite3_finalize(query) }
+            sqlite3_bind_int64(query, 1, range.lowerBound)
+            sqlite3_bind_int64(query, 2, range.upperBound)
+            switch sqlite3_step(query) {
+            case SQLITE_DONE: return false
+            case SQLITE_ROW: return true
+            default: throw CocoaError(.fileReadUnknown)
+            }
+        }
+    }
+
+    /// Keep the anchor and its points (or multiple changed days) on the
+    /// same WAL snapshot. Map windows never include previous-day visits.
+    nonisolated static func mapEntries(at url: URL, calendar: Calendar,
+                                      days: Set<Date>? = nil) throws -> [FootprintEntry] {
+        try reading(at: url) { db in
+            guard sqlite3_exec(db, "BEGIN", nil, nil, nil) == SQLITE_OK else { throw CocoaError(.fileReadUnknown) }
+            defer { sqlite3_exec(db, "ROLLBACK", nil, nil, nil) }
+            let dates: [Date]
+            if let days {
+                dates = days.sorted()
+            } else {
+                var query: OpaquePointer?
+                let sql = """
+                    SELECT at FROM entries INDEXED BY entries_date
+                    WHERE deleted=0 AND kind IN ('point','visit') ORDER BY at DESC LIMIT 1
+                    """
+                guard sqlite3_prepare_v2(db, sql, -1, &query, nil) == SQLITE_OK, let query else {
+                    throw CocoaError(.fileReadUnknown)
+                }
+                defer { sqlite3_finalize(query) }
+                switch sqlite3_step(query) {
+                case SQLITE_DONE: return []
+                case SQLITE_ROW: dates = [Date(timeIntervalSince1970: Double(sqlite3_column_int64(query, 0)) / 1000)]
+                default: throw CocoaError(.fileReadUnknown)
+                }
+            }
+            let preview = days == nil
+            let projection = preview ? "body" : "CASE WHEN kind='photo' THEN json_remove(CAST(body AS TEXT), '$.preview') ELSE body END"
+            let kinds = preview ? " AND kind IN ('point','visit')" : ""
+            let order = preview ? "at DESC, id DESC LIMIT 2048" : "at, id"
+            var entries: [FootprintEntry] = []
+            for date in dates {
+                guard let interval = calendar.dateInterval(of: .day, for: date) else { throw CocoaError(.fileReadUnknown) }
+                let rows = try read(db, """
+                    SELECT \(projection), at, id, (SELECT activity FROM journey_observations WHERE point_id=entries.id)
+                    FROM entries INDEXED BY entries_date WHERE at >= ?1 AND at < ?2
+                    AND (deleted=0 OR kind='point')\(kinds) ORDER BY \(order)
+                    """) { statement in
+                        sqlite3_bind_int64(statement, 1, FootprintEntry.timestamp(interval.start))
+                        sqlite3_bind_int64(statement, 2, FootprintEntry.timestamp(interval.end))
+                    }
+                entries.append(contentsOf: rows)
+            }
+            if preview { entries.reverse() }
+            return entries
         }
     }
 
@@ -1277,6 +1349,7 @@ final class FootprintRecorder: NSObject {
     private(set) var lastUpload: Date?
     private(set) var grantRevision = 0
     private(set) var revision = 0
+    @ObservationIgnored private var historyChanges = FootprintHistoryChanges()
     private(set) var scopeNeedsSetup = false
     private(set) var hasUnownedPendingFootprints = false
     private var hasUnclaimedHistory = false
@@ -1473,6 +1546,7 @@ final class FootprintRecorder: NSObject {
             activeStopLookup = nil
             postcardPrivacySnapshot = nil
             storageFailed = false
+            historyChanges = FootprintHistoryChanges()
             revision += 1
         }
         if scopeChanged || boundGeneration != account.identityGeneration {
@@ -1872,7 +1946,10 @@ final class FootprintRecorder: NSObject {
                 point.timestamp.timeIntervalSince(previous) <= 20 ? previous : nil
             }
             let evidenceStart = max(walk.startedAt, changed ? state.startedAt : (continuous ?? point.timestamp))
-            try? disk.saveJourneyEvidence(FootprintActivity(state.stage), from: evidenceStart, through: point.timestamp)
+            if (try? disk.saveJourneyEvidence(FootprintActivity(state.stage), from: evidenceStart, through: point.timestamp)) == true {
+                revision += 1
+                historyChanges.recordEvidence(from: evidenceStart, through: point.timestamp, revision: revision)
+            }
         }
         let shouldPublish = changed || (lastWalkUpdate.map { now.timeIntervalSince($0) >= 45 } ?? true)
         guard shouldPublish else { return }
@@ -1984,23 +2061,46 @@ final class FootprintRecorder: NSObject {
         try await readHistory { try FootprintDisk.localSummary(at: $0) }
     }
 
-    func history(cities: [FootprintCity], includePhotos: Bool) async throws -> FootprintHistory {
+    func recentMapPreview(calendar: Calendar) async throws -> FootprintHistory {
         let memory = stopMemory
         return try await readHistory { url in
-            let entries = try FootprintDisk.history(at: url, includePhotos: includePhotos)
-            return FootprintHistory(entries: entries.map { Self.displayStopLabel($0, memory: memory) }, cities: cities)
+            let entries = try FootprintDisk.mapEntries(at: url, calendar: calendar)
+            return FootprintHistory(entries: entries.map { Self.displayStopLabel($0, memory: memory) }, calendar: calendar)
         } ?? FootprintHistory()
     }
 
-    func journalDay(on date: Date, allowedEntryIDs: Set<UUID>?, includePhotos: Bool) async throws -> FootprintMapDay {
-        guard let day = Calendar.current.dateInterval(of: .day, for: date) else { return FootprintMapDay() }
+    func mapHistory(cities: [FootprintCity], calendar: Calendar, previous: FootprintHistory,
+                    since previousRevision: Int?, through revision: Int) async throws -> FootprintHistory {
+        let memory = stopMemory
+        let changes = previousRevision.flatMap { historyChanges.changes(since: $0, through: revision) }
+        return try await readHistory { url in
+            if let changes, previous.calendar == calendar, previous.catalog == cities {
+                let dates = previous.affectedDays(changes)
+                let entries = try FootprintDisk.mapEntries(at: url, calendar: calendar, days: dates)
+                return previous.replacing(dates, with: entries.map { Self.displayStopLabel($0, memory: memory) })
+            }
+            var entries = try FootprintDisk.history(at: url, includePhotos: true)
+            // Mutate just the stops, without allocating a second lifetime-sized
+            // array of points while constructing the per-day index.
+            for index in entries.indices where entries[index].kind == .visit {
+                entries[index] = Self.displayStopLabel(entries[index], memory: memory)
+            }
+            return FootprintHistory(entries: entries, cities: cities, calendar: calendar)
+        } ?? FootprintHistory()
+    }
+
+    func journalDay(on date: Date, allowedEntryIDs: Set<UUID>?, preview: Bool) async throws
+        -> (map: FootprintMapDay, hasMore: Bool) {
+        guard let day = Calendar.current.dateInterval(of: .day, for: date) else { return (FootprintMapDay(), false) }
         let range = FootprintEntry.timestamp(day.start)..<FootprintEntry.timestamp(day.end)
         let memory = stopMemory
         return try await readHistory { url in
-            let raw = try FootprintDisk.history(at: url, includePhotos: includePhotos, range: range)
-            return FootprintMapDay(entries: raw.map { Self.displayStopLabel($0, memory: memory) },
-                                   allowedEntryIDs: allowedEntryIDs)
-        } ?? FootprintMapDay()
+            let raw = try FootprintDisk.history(at: url, includePhotos: !preview, range: range)
+            let map = FootprintMapDay(entries: raw.map { Self.displayStopLabel($0, memory: memory) },
+                                      allowedEntryIDs: allowedEntryIDs)
+            let hasMore = preview ? try FootprintDisk.hasPhotos(at: url, in: range) : false
+            return (map, hasMore)
+        } ?? (FootprintMapDay(), false)
     }
 
     func reviewHistory(now: Date, calendar: Calendar) async throws -> FootprintReview {
@@ -2233,6 +2333,7 @@ final class FootprintRecorder: NSObject {
                 postcardPrivacySnapshot = try? disk.postcardPrivacy()
             }
             revision += 1
+            historyChanges.record([entry], revision: revision)
             if !hasAccount, !hasUnownedPendingFootprints, try disk.metadata("guest_owner") == nil {
                 hasUnownedPendingFootprints = !disk.hasPriorAccountJournal
             }
@@ -2736,6 +2837,7 @@ final class FootprintRecorder: NSObject {
             try disk.savePhotos(entries, pending: !Secrets.usesLocalOnlyRuntime, source: source)
             photoAccessRevision &+= 1
             revision += 1
+            historyChanges.record(entries, revision: revision)
             if !hasAccount, !hasUnownedPendingFootprints, try disk.metadata("guest_owner") == nil {
                 hasUnownedPendingFootprints = !disk.hasPriorAccountJournal && entries.contains { $0.deleted != true }
             }
@@ -3073,6 +3175,7 @@ final class FootprintRecorder: NSObject {
                     defaults.set(true, forKey: pref + ".started")
                 }
                 revision += 1
+                historyChanges.record(page.records, revision: revision)
             }
             if !page.has_more {
                 didSync()
