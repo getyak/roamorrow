@@ -342,7 +342,7 @@ private struct CompanionNearbyMap: View {
             .task(id: footprintDrawingQuery) {
                 if let query = footprintDrawingQuery { await projectFootprintDrawing(query) }
             }
-            .onChange(of: footprintRecorder.historyScope) { _, _ in clearFootprintHistory() }
+            .onChange(of: footprintRecorder.journalSnapshot) { _, _ in clearFootprintHistory() }
             .onDisappear { searchTask?.cancel(); if locationRequested { location.stopUpdating() } }
     }
 
@@ -424,6 +424,7 @@ private struct CompanionNearbyMap: View {
 
     private func requestFootprintFrame(_ position: MapCameraPosition) {
         footprintLayer.userMovedCamera = false
+        footprintLayer.settledCamera = nil
         footprintLayer.camera = position
         footprintLayer.drawingBounds = position.footprintDrawingBounds ?? .world
         footprintPresentation.request(position, fallback: model.exploreAnchorCoordinate, space: coordinateSpace)
@@ -561,6 +562,7 @@ private struct CompanionNearbyMap: View {
 
     private func settleFootprintMap(_ context: MapCameraUpdateContext) {
         guard isActive, footprintLayer.isActive else { return }
+        footprintLayer.settledCamera = context.camera
         freezeNativeLocationCamera(footprintPresentation, at: context.camera)
         if footprintPresentation.finish(context.region, space: coordinateSpace) != nil,
            let bounds = coordinateSpace.canonicalRect(context.rect) {
@@ -627,6 +629,7 @@ private struct CompanionNearbyMap: View {
             .accessibilityLabel(FootprintText.text("filterTitle"))
             .accessibilityValue(footprintLayer.history.title(for: footprintLayer.filter))
             .accessibilityIdentifier("companion.map.footprints.filter")
+            .disabled(footprintLayer.historyRevision == nil && footprintLayer.loadedFilter == nil)
             .help(FootprintText.text("filterTitle"))
             .popover(isPresented: $footprintLayer.showsFilters, attachmentAnchor: .point(.bottomTrailing), arrowEdge: .top) {
                 FootprintFilterSheet(history: footprintLayer.history, filter: footprintLayer.filter, desktop: desktop,
@@ -835,18 +838,19 @@ private struct CompanionNearbyMap: View {
         pendingLocationCenter = nil
         searchTask?.cancel()
         revealMapChrome()
-        footprintLayer.centeredOnRequest = false
-        let frame = footprintLayer.filter.isActive ? footprintLayer.fitFrame : footprintLayer.recentFrame ?? footprintLayer.fitFrame
-        let local = footprintLayer.filter.isActive ? nil : reliableLocationCoordinate.flatMap { footprintLayer.day.localRouteRegion(near: $0) }
-        let initial = local.map(MapCameraPosition.region) ?? frame?.position ?? model.cameraPosition
-        requestFootprintFrame(initial)
-        footprintLayer.needsRecenter = !footprintLayer.filter.isActive && footprintLayer.recentFrame != nil
+        if footprintLayer.snapshot != footprintRecorder.journalSnapshot { clearFootprintHistory() }
+        if footprintLayer.loadedFilter == nil && !footprintLayer.day.hasMap {
+            requestFootprintFrame(model.cameraPosition)
+        } else {
+            footprintLayer.restoreCamera(on: footprintPresentation)
+        }
         footprintLayer.isActive = true
     }
 
     private struct FootprintQuery: Equatable {
-        let scope: String
+        let snapshot: FootprintJournalSnapshot?
         let filter: FootprintFilter
+        let calendar: Calendar
         let today: Date
         let retry: Int
         let epoch: Int
@@ -854,9 +858,10 @@ private struct CompanionNearbyMap: View {
 
     private var footprintQuery: FootprintQuery? {
         guard footprintLayer.isActive, isActive, scenePhase == .active else { return nil }
-        return FootprintQuery(scope: footprintRecorder.historyScope,
-                              filter: footprintLayer.filter, today: Calendar.current.startOfDay(for: Date()), retry: footprintLayer.retry,
-                              epoch: footprintLayer.epoch)
+        let calendar = Calendar.current
+        return FootprintQuery(snapshot: footprintRecorder.journalSnapshot, filter: footprintLayer.filter,
+                              calendar: calendar, today: calendar.startOfDay(for: Date()),
+                              retry: footprintLayer.retry, epoch: footprintLayer.epoch)
     }
 
     private func setFootprintFilter(_ filter: FootprintFilter) {
@@ -878,34 +883,42 @@ private struct CompanionNearbyMap: View {
             return
         }
         #endif
+        guard let snapshot = query.snapshot else {
+            footprintLayer.loadFailed = footprintRecorder.storageFailed
+            return
+        }
         var attemptedRevision: Int?
         while !Task.isCancelled && footprintQuery == query {
             let revision = footprintRecorder.revision
             if attemptedRevision != revision {
                 attemptedRevision = revision
-                let cities = footprintCities
-                do {
-                    footprintLayer.loadFailed = false
-                    if footprintLayer.historyRevision == nil {
-                        footprintLayer.loadingPhotos = true
-                        let movement = try await footprintRecorder.history(cities: cities, includePhotos: false)
-                        await publishFootprintHistory(movement, query: query)
+                if !footprintLayer.canReuse(revision: revision, snapshot: snapshot, today: query.today, calendar: query.calendar) {
+                    do {
+                        footprintLayer.loadFailed = false
+                        let sameJournal = footprintLayer.snapshot == snapshot && footprintLayer.history.calendar == query.calendar
+                        let previousRevision = sameJournal ? footprintLayer.historyRevision : nil
+                        if previousRevision == nil && !query.filter.isActive && !footprintLayer.day.hasMap {
+                            // Only the map consumes this slice. Counts, filters
+                            // and the journal wait for the complete snapshot.
+                            if let preview = try? await footprintRecorder.recentMapPreview(calendar: query.calendar),
+                               !preview.days.isEmpty, !Task.isCancelled, footprintQuery == query {
+                                await publishFootprintHistory(preview, query: query, preview: true)
+                            }
+                        }
+                        guard !Task.isCancelled, footprintQuery == query else { return }
+                        let history: FootprintHistory
+                        if previousRevision == revision {
+                            history = footprintLayer.history
+                        } else {
+                            history = try await footprintRecorder.mapHistory(cities: footprintCities, calendar: query.calendar,
+                                previous: footprintLayer.history, since: previousRevision, through: revision)
+                        }
+                        guard !Task.isCancelled, footprintQuery == query else { return }
+                        await publishFootprintHistory(history, query: query, revision: revision)
+                    } catch {
+                        guard !Task.isCancelled, footprintQuery == query else { return }
+                        footprintLayer.loadFailed = true
                     }
-                    guard !Task.isCancelled, footprintQuery == query else { return }
-                    let history: FootprintHistory
-                    if footprintLayer.historyRevision == revision {
-                        history = footprintLayer.history
-                    } else {
-                        history = try await footprintRecorder.history(cities: cities, includePhotos: true)
-                    }
-                    await publishFootprintHistory(history, query: query)
-                    guard !Task.isCancelled, footprintQuery == query else { return }
-                    footprintLayer.historyRevision = revision
-                    footprintLayer.loadingPhotos = false
-                } catch {
-                    guard !Task.isCancelled, footprintQuery == query else { return }
-                    footprintLayer.loadFailed = true
-                    footprintLayer.loadingPhotos = false
                 }
             }
             // A photo batch arriving during a read cannot cancel that read.
@@ -914,8 +927,9 @@ private struct CompanionNearbyMap: View {
         }
     }
 
-    private func publishFootprintHistory(_ history: FootprintHistory, query: FootprintQuery) async {
-        let reframe = footprintLayer.loadedFilter != query.filter || !footprintLayer.day.hasMap
+    private func publishFootprintHistory(_ history: FootprintHistory, query: FootprintQuery,
+                                         revision: Int? = nil, preview: Bool = false) async {
+        let reframe = !footprintLayer.day.hasMap || (footprintLayer.loadedFilter != nil && footprintLayer.loadedFilter != query.filter)
         let hadRoutes = !footprintLayer.day.routes.isEmpty
         let coordinate = reliableLocationCoordinate
         let task = Task.detached(priority: .userInitiated) {
@@ -930,16 +944,18 @@ private struct CompanionNearbyMap: View {
         }
         let (selection, places, fit, recent, local, shouldFrame) = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         guard !Task.isCancelled, footprintQuery == query else { return }
-        footprintLayer.history = history
-        footprintLayer.loadedFilter = query.filter
-        if footprintLayer.day.entries != selection.map.entries ||
-            footprintLayer.day.recordedSegments != selection.map.recordedSegments {
-            footprintLayer.day = selection.map
-            footprintLayer.places = places
-            footprintLayer.drawingRevision += 1
+        footprintLayer.snapshot = query.snapshot
+        if !preview {
+            footprintLayer.history = history
+            footprintLayer.historyRevision = revision
+            footprintLayer.loadedFilter = query.filter
+            footprintLayer.loadedDay = query.today
+            footprintLayer.days = selection.days
+            footprintLayer.visibleCities = selection.cities
         }
-        footprintLayer.days = selection.days
-        footprintLayer.visibleCities = selection.cities
+        footprintLayer.day = selection.map
+        footprintLayer.places = places
+        footprintLayer.drawingRevision &+= 1
         footprintLayer.fitFrame = fit
         footprintLayer.recentFrame = recent
         if let id = footprintLayer.selection, selectedFootprint == nil {
@@ -962,18 +978,6 @@ private struct CompanionNearbyMap: View {
         }
     }
 
-    private struct FootprintDrawingQuery: Equatable, Sendable {
-        let revision: Int
-        let calibration: UInt
-        let bounds: MKMapRect
-
-        static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.revision == rhs.revision && lhs.calibration == rhs.calibration &&
-                lhs.bounds.minX == rhs.bounds.minX &&
-                lhs.bounds.minY == rhs.bounds.minY && lhs.bounds.width == rhs.bounds.width && lhs.bounds.height == rhs.bounds.height
-        }
-    }
-
     private var footprintDrawingQuery: FootprintDrawingQuery? {
         guard footprintLayer.isActive, isActive, scenePhase == .active else { return nil }
         return FootprintDrawingQuery(revision: footprintLayer.drawingRevision, calibration: coordinateSpace.revision,
@@ -981,6 +985,7 @@ private struct CompanionNearbyMap: View {
     }
 
     private func projectFootprintDrawing(_ query: FootprintDrawingQuery) async {
+        guard footprintLayer.projectedQuery != query else { return }
         let day = footprintLayer.day
         let places = footprintLayer.places
         let projection = coordinateSpace.renderProjection()
@@ -998,6 +1003,7 @@ private struct CompanionNearbyMap: View {
         }
         let (drawing, preview) = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         guard !Task.isCancelled, footprintDrawingQuery == query else { return }
+        footprintLayer.projectedQuery = query
         footprintLayer.drawing = drawing
         footprintLayer.routePreview = preview
     }
@@ -1036,7 +1042,8 @@ private struct CompanionNearbyMap: View {
     }
 
     private func entries(on date: Date) -> Set<UUID> {
-        Set(footprintLayer.day.entries.lazy.filter { Calendar.current.isDate($0.date, inSameDayAs: date) }.map(\.id))
+        guard let cityID = footprintLayer.filter.cityID else { return [] }
+        return footprintLayer.history.entryIDs(on: date, cityID: cityID)
     }
 
     private func performSearch() {
