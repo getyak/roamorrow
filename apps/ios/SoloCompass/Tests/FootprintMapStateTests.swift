@@ -1,6 +1,7 @@
 import MapKit
 import CoreLocation
 import Observation
+import SwiftUI
 import XCTest
 @testable import SoloCompass
 
