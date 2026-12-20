@@ -553,6 +553,40 @@ M18 在旧代码上复现了一次真实的 panic（`note` 越界）。它暴露
 
 - 理由是审计用的英文事实陈述，不面向旅行者（与模型理由同一性质）；没有把它翻成旅行者语言。
 - 纯服务端改动，没有 iOS 改动，因此本轮没有重新构建 iOS。
+### M28 同样的话不说第二遍
+
+问题：目标文档第 53 行把「重复发送同一提醒」列为必须修的硬失败之一，第 34 行写明「系统…处理时区与去重」。调查结论：服务端**没有任何内容层面的去重**——`item.Previous`（`companion_checks.go:57`）只在 `finishCheck` 里写入并作为 `previousMessage` 交给模型，从不被比对；已有的去重都在别的层面（`companion_events.go` 的 `dedupe_key`、`companion_messages` 同 id 重放的 `ON CONFLICT DO NOTHING`、`checkObservationDebounce` 去抖、`deliverCheck` 不重放 `sending`）。模型连续两次唤醒发出同一段文字时，服务端今天会照发。
+
+规则（按证据，不按猜测）：
+
+- 笔记（chat）绝不写第二遍：旅行者会话里已经有这句话。
+- 提醒（notify）只有在同样的话**已经到达**旅行者手里时才拦：已读（`seen`）、APNs 已接受（`accepted`）、已入队还没回执（`queued`）、结果不明（`unknown`——与推送路径「不重放模糊发送」同一条原则）。**没到达设备**（`no_device` / `sender_unavailable` / `revoked` / `rejected` / `token_invalid` / `lease_expired` / `not_authorized` / `muted_today` / `superseded` / `stale`）时不拦：那是没兑现的承诺，重发才是兑现。
+- 旅行者在那条消息之后说过话 → 不拦：那是回答，不是重复。
+- 窗口 6 小时：隔了几小时再说同样的话是「隔了一个时段」，每天的同一句话也是。
+
+改动：
+
+- 新增 `companion_check_repeat.go`：`checkDeliveries`（读本会话 wake-up 已送达的消息，只算检查写的、不算聊天回合的回复；M25 写的任务变更说明也算，所以模型不会把说明再复述一遍）、`checkRepeat`、`travelerSpokeSince`、`normalizeCheckWords`（小写 + 去掉全部空白：中文没有词间空格，逗号后多一个换行不能让它变成新消息）、`checkWordsForModel`（给模型看的每条截到 300 字，比较始终用全文）。
+- `companion_check_runner.go`：facts 增加 `alreadySaid`（最近几小时已送达的话 + 是否到达 + 是否固定提醒）；提示词写明「不要再说这些字：没变就 quiet/later，有变就说新的；之前没到达设备的提醒可以再发」；模型给出 notify / chat 后先过 `checkRepeat`，命中则把模型的判断记成 `model_decision`、把结局改成 `quiet` 并写服务端理由，**保留模型给的 recheck**（它自己负责的后续不会跟着这句话一起丢掉）。
+
+证据：`companion_check_repeat_test.go`（2 个测试 / 5 个子用例，绿）与一次反向对照：
+
+1. note：同一句笔记第二次（只多了空格和换行）不再写第二遍；结果行 `outcome=quiet`；trace 里既有 `model_decision chat`（模型自己的理由）也有 `decision quiet`（服务端理由）；模型要的 recheck 仍在（`next` 等于它给的时间，任务仍启用）。
+2. alert already read：提醒被读过后不重复提醒，第二行 `push_state=''`（没有第二次入队）。
+3. alert that never arrived：没有发送方（`sender_unavailable`）时，同一句提醒照发第二次。
+4. traveler spoke since：旅行者在那之后说过话，同一句照发。
+5. outside the window：7 小时后同一句照发。
+6. `TestWakeUpSeesWhatItAlreadySaid`：第二次唤醒的 facts 里有 `alreadySaid`（原文、`outcome=notify`、`reached=false`），第一次唤醒没有这个字段。
+7. 反向对照：把 `checkRepeat` 的命中改成不拦之后，`note` 与 `alert already read` 立刻失败（`the same note was written 2 times` / `the same alert was raised 2 times`），另外三个放行用例与事实测试照旧通过；源文件逐字节还原（`diff -q` 一致）。
+8. 最终全模块 `go test -p 1 ./...` exit 0；`gofmt -l` 空；`go vet ./...` exit 0；既有断言（赶船回放 16:55 → 16:40 → 16:50 等）全部不变。
+
+未做与限制：
+
+- 只做**逐字**去重（忽略大小写与空白）。改写措辞的重复（「该出发了」vs「现在该出发了」）仍会通过；语义去重需要真实模型或向量比较，本轮没有做。
+- 6 小时窗口是固定值，没有按任务类型区分。
+- 「已入队未回执」算已到达：如果推送 worker 一直不跑，那条提醒不会补发——与推送路径今天的行为一致（`queued` 之后由 worker 负责）。
+- 跨会话不比较：另一个会话里说过同样的话不算重复。
+- 纯服务端改动，没有 iOS 改动，因此本轮没有重新构建 iOS；与前几轮相同，证据来自脚本化 worker。
 ## PR- 分支 `codex/proactive-agent-goal-20261221`，PR <https://github.com/getyak/roamorrow/pull/816>，等用户确认，不自动合并。
 - 服务端提交已推送；M2/M3 的 iOS 改动已补进同一个 PR。
 
@@ -612,7 +646,7 @@ M18 在旧代码上复现了一次真实的 panic（`note` 越界）。它暴露
     cd apps/api && GOTOOLCHAIN=local \
       DAILY_BRIEF_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5433/daily_brief_eval_proactive?sslmode=disable' \
       TRAVEL_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5433/travel_eval_proactive?sslmode=disable' \
-      $TC/bin/go test ./internal/harness/ -count=1 -timeout 900s -run 'TestCompanionCheckJourneyWaitsRestartsAndChanges|TestCompanionCheckOfflineCatchUpAndMidnightRecheck|TestCompanionCheckTellsTheModelBothClocks|TestCheckTravelTimeReadsOnlyTheTravelersOwnLabels|TestCompanionCheckVerifiesTravelTimeOnlyWhenRoutesAreAuthorized|TestCompanionCheckRecomputesDepartureAndWithdrawsOutdatedAdvice|TestCompanionCheckDriftCostsOneWakeUpNotOnePerFlip|TestCompanionCheckModelTimeoutLeavesNoTraceAndBacksOff|TestCheckEditOnAnOlderRevisionIsRefused|TestCompanionCheckRereadsAfterAStaleEdit|TestCheckChangedUnderTheWakeUpIsNotRetried|TestCheckManageCheckInvalidArgumentsAreCorrectable|TestChatManageCheckRetiresFromTheTravelersOwnWords|TestCompanionCheckRecordsWhyItStayedQuiet|TestCompanionCheckKeepsTheReasonBoundedAndNeverInventsOne|TestCheckPanicCostsOnlyThatWakeUp|TestCompanionCheckEditKeepsWhatTheTravelerJustSaid|TestCompanionCheckEditKeepsTheTravelersNotToday|TestCompanionCheckEditKeepsARetiredTaskRetired|TestCompanionCheckAlertReasons|TestCheckPlaceStatusReadsOnlyTheTravelersOwnLabels|TestCheckPlaceStatusAcceptsTheTravelersOwnLanguageAndRefusesDigits|TestCompanionCheckOffersPlaceStatusOnlyWhenWebIsAuthorized|TestCompanionCheckGivesUpOnItsOwnUndecidableRunsAndSaysSo|TestCompanionCheckNeverGivesUpBecauseTheModelWasDown|TestCheckGaveUpMessageSpeaksTheTravelersLanguage|TestListSchedulesKeepsAnotherConversationsWordsOut|TestScheduledWakeUpReadsOnlyItsOwnConversationsTasks|TestWakeUpThatRetiresATaskSaysSoInTheConversation|TestWakeUpThatRewritesItsOwnTaskSaysSoInTheConversation|TestChatRetirementDoesNotWriteASecondMessage|TestCheckChangeNoteSpeaksTheTravelersLanguage|TestWakeUpNeverReadsFollowUpTitles|TestServerDecidedSilencesKeepTheirJudgment' -v
+      $TC/bin/go test ./internal/harness/ -count=1 -timeout 900s -run 'TestCompanionCheckJourneyWaitsRestartsAndChanges|TestCompanionCheckOfflineCatchUpAndMidnightRecheck|TestCompanionCheckTellsTheModelBothClocks|TestCheckTravelTimeReadsOnlyTheTravelersOwnLabels|TestCompanionCheckVerifiesTravelTimeOnlyWhenRoutesAreAuthorized|TestCompanionCheckRecomputesDepartureAndWithdrawsOutdatedAdvice|TestCompanionCheckDriftCostsOneWakeUpNotOnePerFlip|TestCompanionCheckModelTimeoutLeavesNoTraceAndBacksOff|TestCheckEditOnAnOlderRevisionIsRefused|TestCompanionCheckRereadsAfterAStaleEdit|TestCheckChangedUnderTheWakeUpIsNotRetried|TestCheckManageCheckInvalidArgumentsAreCorrectable|TestChatManageCheckRetiresFromTheTravelersOwnWords|TestCompanionCheckRecordsWhyItStayedQuiet|TestCompanionCheckKeepsTheReasonBoundedAndNeverInventsOne|TestCheckPanicCostsOnlyThatWakeUp|TestCompanionCheckEditKeepsWhatTheTravelerJustSaid|TestCompanionCheckEditKeepsTheTravelersNotToday|TestCompanionCheckEditKeepsARetiredTaskRetired|TestCompanionCheckAlertReasons|TestCheckPlaceStatusReadsOnlyTheTravelersOwnLabels|TestCheckPlaceStatusAcceptsTheTravelersOwnLanguageAndRefusesDigits|TestCompanionCheckOffersPlaceStatusOnlyWhenWebIsAuthorized|TestCompanionCheckGivesUpOnItsOwnUndecidableRunsAndSaysSo|TestCompanionCheckNeverGivesUpBecauseTheModelWasDown|TestCheckGaveUpMessageSpeaksTheTravelersLanguage|TestListSchedulesKeepsAnotherConversationsWordsOut|TestScheduledWakeUpReadsOnlyItsOwnConversationsTasks|TestWakeUpThatRetiresATaskSaysSoInTheConversation|TestWakeUpThatRewritesItsOwnTaskSaysSoInTheConversation|TestChatRetirementDoesNotWriteASecondMessage|TestCheckChangeNoteSpeaksTheTravelersLanguage|TestWakeUpNeverReadsFollowUpTitles|TestServerDecidedSilencesKeepTheirJudgment|TestWakeUpNeverSendsTheSameWordsTwice|TestWakeUpSeesWhatItAlreadySaid' -v
 
 复跑 eval 校验：
 
@@ -627,7 +661,7 @@ M18 在旧代码上复现了一次真实的 panic（`note` 越界）。它暴露
 回滚：
 
 - 代码：`git revert` 对应提交，或把分支整体丢弃；本轮没有改任何既有表结构，只新增列。
-- M12–M23 没有新增迁移：`checkState.Failures` 封存在既有密文里，旧数据解出为 0；`check_travel_time`、去抖/退避、revision 校验、理由记录、panic 隔离与编辑时的状态保留都是纯代码路径，回滚对应提交即可。回滚 M20 会让编辑任务重新清空 `Granted` / `MutedUntil` / `Resolved`——已存的旧行不受影响，但编辑一次就再次失忆。回滚 M21 会让「今天别提醒我」撤回的排队提醒重新记成 `superseded`。回滚 M23 会让反复失败的检查重新永不停止（`Undecidable` 是新增的封存字段，旧数据解出为 0）。回滚 M27 会让服务端自己决定的沉默（expired / waiting）重新不留理由（`read_check_results` 读回空串）；已存数据不受影响。回滚 M26 会让唤醒重新拿到账号级 follow-up 提醒的标题与 id（聊天回合本来就不受影响）。回滚 M25 会让模型自己退役 / 改写任务时重新不留任何会话说明（旅行者只能从面板里发现任务没了）；已存数据不受影响。回滚 M24 会让 `list_schedules` 重新把该账号所有会话的任务原文（含 `goal`、`resolution`、`id`）整份交给模型；已存数据不受影响，只是模型又能读到无关会话。回滚 M22 会让检查重新无法核实地点是否营业；`web` 字段是新增的 JSON 字段，旧服务端与旧 iOS 都会忽略它，已存的行不受影响。回滚 M17 会让 `manage_check` 重新接受不带 revision 的调用——旧版 iOS 与旧模型提示词都不受影响，但会失去「不覆盖旅行者编辑」的保护。
+- M12–M23 没有新增迁移：`checkState.Failures` 封存在既有密文里，旧数据解出为 0；`check_travel_time`、去抖/退避、revision 校验、理由记录、panic 隔离与编辑时的状态保留都是纯代码路径，回滚对应提交即可。回滚 M20 会让编辑任务重新清空 `Granted` / `MutedUntil` / `Resolved`——已存的旧行不受影响，但编辑一次就再次失忆。回滚 M21 会让「今天别提醒我」撤回的排队提醒重新记成 `superseded`。回滚 M23 会让反复失败的检查重新永不停止（`Undecidable` 是新增的封存字段，旧数据解出为 0）。回滚 M27 会让服务端自己决定的沉默（expired / waiting）重新不留理由（`read_check_results` 读回空串）；已存数据不受影响。回滚 M28 会让模型连续两次唤醒发出同一段文字时重新照发（服务端不再拦，模型也看不到 `alreadySaid`）；已存数据不受影响。回滚 M26 会让唤醒重新拿到账号级 follow-up 提醒的标题与 id（聊天回合本来就不受影响）。回滚 M25 会让模型自己退役 / 改写任务时重新不留任何会话说明（旅行者只能从面板里发现任务没了）；已存数据不受影响。回滚 M24 会让 `list_schedules` 重新把该账号所有会话的任务原文（含 `goal`、`resolution`、`id`）整份交给模型；已存数据不受影响，只是模型又能读到无关会话。回滚 M22 会让检查重新无法核实地点是否营业；`web` 字段是新增的 JSON 字段，旧服务端与旧 iOS 都会忽略它，已存的行不受影响。回滚 M17 会让 `manage_check` 重新接受不带 revision 的调用——旧版 iOS 与旧模型提示词都不受影响，但会失去「不覆盖旅行者编辑」的保护。
 - 迁移 0029 只加列，可安全回滚：`ALTER TABLE harness.companion_check_results DROP COLUMN push_reason, DROP COLUMN push_status;`。回滚后旧代码仍可运行（列有默认值）。
 - 测试环境：`docker rm -f roamorrow-proactive-testdb`；本轮没有触碰既有的 `roamorrow-candidate-*` 栈和任何官方服务。
 - iOS：改动集中在 `PushTokenService`、`CompanionChecks`、`DailyBriefClient`、`CompanionChecksPanel` 与两份 `Localizable.strings`，回滚这些文件即可；没有改签名、entitlement 或 Info.plist。
@@ -658,4 +692,5 @@ M18 在旧代码上复现了一次真实的 panic（`note` 越界）。它暴露
 - M25：说明总是写，哪怕同一次唤醒已经发了消息（两条：一条建议 + 一条说明）；聊天回合不写说明。说明行可以被反馈，没有单独语义。
 - M26：聊天回合仍能看到账号级 follow-up 标题；彻底隔离需要给 `companion_reminders` 加会话归属（产品决定，待用户拍板）。
 - M24：follow-up 提醒与 daily brief 条目仍按账号返回（follow-up 没有会话列），只有 `companion_checks` 里的任务按会话脱敏。
-- M12–M27 的证据来自脚本化 worker 与桩 provider：它们证明系统承诺（闸门、标签来源、trace、去抖、退避、版本校验、理由留痕、panic 隔离、编辑不失忆、撤回原因如实、只查旅行者自己提过的地点、失败要收场但不因故障放弃），不证明模型的判断质量。
+- M28：只做逐字去重（忽略大小写与空白），改写措辞的重复仍会通过；6 小时窗口是固定值；「已入队未回执」算已到达。
+- M12–M28 的证据来自脚本化 worker 与桩 provider：它们证明系统承诺（闸门、标签来源、trace、去抖、退避、版本校验、理由留痕、panic 隔离、编辑不失忆、撤回原因如实、只查旅行者自己提过的地点、失败要收场但不因故障放弃），不证明模型的判断质量。
