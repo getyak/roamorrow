@@ -144,8 +144,10 @@ func (s *Server) checkActivityWanted(ctx context.Context, owner, checkID string,
 		return time.Time{}, false, false, nil
 	}
 	// "Not today" is the traveler's own word. A countdown that keeps ticking
-	// toward a muted check is exactly the nagging they asked to stop.
-	if item.MutedUntil != nil && item.MutedUntil.After(now) {
+	// toward a muted check is exactly the nagging they asked to stop. A fixed
+	// reminder never carried that word, so a mute left on one by an older
+	// build must not hide the countdown the traveler asked for.
+	if !item.Reminder && item.MutedUntil != nil && item.MutedUntil.After(now) {
 		return time.Time{}, false, false, nil
 	}
 	if !due.Time.After(now) || due.Time.Sub(now) > checkActivityHorizon {

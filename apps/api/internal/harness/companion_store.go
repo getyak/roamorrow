@@ -26,6 +26,10 @@ var companionOwnerTables = []string{
 	"companion_events",
 	"companion_check_devices",
 	"companion_checks",
+	// A pinned island's binding declares no foreign key either, and it
+	// holds a sealed push token: an account deletion must not leave the
+	// server able to keep updating a deleted traveler's lock screen.
+	"companion_check_activities",
 }
 
 // companionCursor is the position of the last delivered row of an ordered

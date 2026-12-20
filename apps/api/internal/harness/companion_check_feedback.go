@@ -250,10 +250,11 @@ type unmuteChecksRequest struct {
 
 // unmuteChecks takes back the traveler's own "not today" for one
 // conversation. Only the mute is cleared: every task keeps its schedule, its
-// state and its retirement, a fixed reminder never had a mute, and an alert
-// that was already withdrawn because of the mute is not replayed. A mute
-// that has already run out is left exactly as it is, so undoing nothing
-// changes nothing. The revision moves with the state and the lease is
+// state and its retirement, and an alert that was already withdrawn because
+// of the mute is not replayed. A fixed reminder never keeps a mute: one left
+// on it by an older build is cleared here, so the app never shows a button
+// the server would ignore. A mute of a discretionary task that has already
+// run out is left exactly as it is, so undoing nothing changes nothing. The revision moves with the state and the lease is
 // dropped, so a decision still in flight on the old promise cannot be
 // delivered afterwards.
 func (s *Server) unmuteChecks(c *gin.Context) {
@@ -309,7 +310,12 @@ func (s *Server) unmuteChecks(c *gin.Context) {
 	}
 	now := s.now()
 	for _, m := range items {
-		if m.item.Reminder || m.item.MutedUntil == nil || !m.item.MutedUntil.After(now) {
+		if m.item.MutedUntil == nil {
+			continue
+		}
+		if !m.item.Reminder && !m.item.MutedUntil.After(now) {
+			// A mute that already ran out is left exactly as it is, so
+			// undoing nothing changes nothing.
 			continue
 		}
 		item := m.item

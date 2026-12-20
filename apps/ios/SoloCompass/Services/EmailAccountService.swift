@@ -347,6 +347,11 @@ final class EmailAccountService {
             && session?.accessToken.hasPrefix("rm_account_access_") == true)
         let token = canRevokeSession ? session?.accessToken : nil
         let signedOutUser = identity?.userID
+        // The island binding can only be dropped while this account can still
+        // authorize the request. Ending the island after the session is gone
+        // makes the unregister call fail silently, and the server would keep
+        // pushing to a lock screen that belongs to nobody.
+        if self === Self.shared { await CompanionChecks.signOut() }
         tokenRefresh?.task.cancel()
         tokenRefresh = nil
         generation &+= 1
@@ -356,7 +361,6 @@ final class EmailAccountService {
         identityGeneration &+= 1
         codeSentTo = nil
         _ = saveIdentity(nil)
-        if self === Self.shared { await CompanionChecks.signOut() }
         if self === Self.shared, let token, let signedOutUser {
             await PushTokenService.shared.disableChecksForSignOut(accessToken: token, userID: signedOutUser, origin: departing?.url)
             await PushTokenService.shared.disableDailyBriefForSignOut(accessToken: token, userID: signedOutUser, origin: departing?.url)

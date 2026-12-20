@@ -222,7 +222,14 @@ func carryCheckState(item *checkState, before checkState) {
 	item.LastAt = before.LastAt
 	item.Failures = before.Failures
 	item.Undecidable = before.Undecidable
-	item.MutedUntil = before.MutedUntil
+	if item.Reminder {
+		// A fixed reminder is the traveler's own promise and never carries
+		// a "not today": turning a task into one must not inherit a mute
+		// the app would offer to undo and the server would refuse to clear.
+		item.MutedUntil = nil
+	} else {
+		item.MutedUntil = before.MutedUntil
+	}
 	if item.Enabled && !before.Enabled {
 		// The traveler's own reopen: a check they turned back on starts
 		// over instead of inheriting the runs that made it stop.
