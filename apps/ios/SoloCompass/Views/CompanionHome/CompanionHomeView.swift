@@ -190,6 +190,8 @@ struct CompanionHomeView: View {
                 }
             case .checks:
                 CompanionChecksPanel(checks: checks, store: store)
+            case .checkCompose:
+                CompanionChecksPanel(checks: checks, store: store, compose: true)
             case .checkDraft(let prompt, let id):
                 CompanionChecksPanel(checks: checks, store: store, prompt: prompt, target: id)
             case .checkTask(let id):
@@ -766,7 +768,7 @@ struct CompanionHomeView: View {
             sheet = footprintRecorder.isEnabled || desktop ? .footprintJournal : .footprintSetup
         case .checks:
             showingGuide = false
-            sheet = EmailAccountService.shared.identity == nil ? .signIn : .checks
+            sheet = EmailAccountService.shared.identity == nil ? .signIn : .checkCompose
         case .brief(let time):
             guard EmailAccountService.shared.identity != nil else { sheet = .signIn; return }
             let draft = DailyBriefScheduleDraft(localTime: time, destination: dailyBriefDestination)

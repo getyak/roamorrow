@@ -5,6 +5,9 @@ struct CompanionChecksPanel: View {
     let store: CompanionHomeStore
     var prompt: String?
     var target: String?
+    /// Opened from the guide's "ask for a timely check-in": start on the
+    /// sentence the traveler would type, not on an empty task list.
+    var compose = false
     @State private var autoDraft = false
     @State private var openedDraft = false
     @Environment(\.dismiss) private var dismiss
@@ -113,6 +116,9 @@ struct CompanionChecksPanel: View {
                 } else if let prompt, !prompt.isEmpty {
                     openedDraft = true
                     autoDraft = true
+                    create("custom")
+                } else if compose {
+                    openedDraft = true
                     create("custom")
                 }
             }

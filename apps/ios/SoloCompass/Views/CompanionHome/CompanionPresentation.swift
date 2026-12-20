@@ -13,6 +13,7 @@ enum CompanionHomePresentation: Identifiable {
     case checkDraft(String, String?)
     case checkTask(String)
     case checks
+    case checkCompose
     case dailyBrief(DailyBriefPresentation)
     case routeDetail(Route)
     case calendarCoordination(CalendarCoordinationPresentation)
@@ -22,6 +23,7 @@ enum CompanionHomePresentation: Identifiable {
         case .checkDraft: return "checkDraft"
         case .checkTask: return "checkTask"
         case .checks: return "checks"
+        case .checkCompose: return "checkCompose"
         case .addMedia: return "addMedia"
         case .media(let attachment): return "media-\(attachment.id)"
         case .people: return "people"
