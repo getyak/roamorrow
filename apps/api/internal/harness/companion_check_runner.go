@@ -450,6 +450,9 @@ func (s *Server) RunCompanionChecks(ctx context.Context) {
 	if s.checkPush != nil {
 		workers.Go(func() { s.checkPushWorker(ctx) })
 	}
+	if s.checkActivityPush != nil {
+		workers.Go(func() { s.checkActivityWorker(ctx) })
+	}
 	// Match the chat pool. SKIP LOCKED allows more replicas to share the queue.
 	for range 2 {
 		workers.Go(func() { s.checkWorker(ctx) })

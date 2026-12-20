@@ -237,6 +237,8 @@ func (s *Server) registerChecks(r *gin.Engine) {
 		}
 	})
 	g.PUT("/devices/:id", s.checkDevice)
+	g.PUT("/activity", s.putCheckActivity)
+	g.POST("/activity/unregister", s.dropCheckActivity)
 	g.GET("/delivery", s.checkDeliveryStatus)
 	g.PUT("/feedback/:id", s.putCheckFeedback)
 	g.GET("", func(c *gin.Context) {

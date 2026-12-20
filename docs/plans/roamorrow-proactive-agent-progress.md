@@ -106,15 +106,36 @@
 2. 工作进程在回答前中断、租约到期后由另一个进程接管，恰好投递一次。
 3. 中断进程的迟到决定被拒绝，不写入会话也不入推送队列。
 
+### M6 灵动岛跟着任务走（服务端）
+
+问题：钉在灵动岛/锁屏上的检查只在 App 运行时同步（`LiveActivityService.syncCheck`）。App 一关，改期不会同步、任务做完或取消也不会结束，锁屏会一直倒计时到一个已经不成立的时间。
+
+改动：
+
+- apps/api/migrations/harness/0030_companion_check_activity.sql（新）：`harness.companion_check_activities`，记录 activity id、ActivityKit push token、`shown_due`（岛上已经显示的时间）与 `ended`。
+- apps/api/internal/harness/companion_check_activity.go（新）：`PUT /v1/harness/companion-checks/activity` 注册/刷新令牌，`POST /v1/harness/companion-checks/activity/unregister` 注销；`reconcileCheckActivity` 用 `FOR UPDATE SKIP LOCKED` 认领一条绑定，把 `due` 与岛上已显示的时间对比，只在真的变了时推一次。
+- daily_brief_apns.go：`sendPayload` 拆成 `sendTo`，新增 `sendActivity`（`apns-push-type: liveactivity`、topic 加 `.push-type.liveactivity`）。同一个 provider token 签名，路由不同。
+- 岛上文案不由服务端决定：content-state 只带 `contextID` / `checkDate` / `checkReminder`，由 widget 自己本地化。
+- `checkDate` 按 Swift `Date` 的默认 Codable 编码发**秒数**（自 2001-01-01 起），不是 ISO 字符串——否则系统解码会失败并保留旧时间。
+
+已证明的行为（companion_check_activity_test.go，4 个测试全绿）：
+
+1. 任务没变 → 不发推送（注册时记录 `shown_due`）；改期 → 恰好一次 `update`，`checkDate` 与 `stale-date` 都跟着新时间；再对账 → 仍不重复推。
+2. 任务关掉、已退役（resolved）、已删除、已过时间、超过 8 小时、今天静音 → 一律 `end`。
+3. 令牌失效（410）→ 绑定被删除而不是无限重试；同一 activity 重复注册不会分叉；不能给别的账号的任务挂岛；注销不需要推送。
+4. `TestCheckActivityStateShape` 解析 Swift 源里的 `SoloCompassActivityState`，断言服务端 JSON 覆盖全部非可选键、且不发明未知键（`checkReminder` 在 `checkActivityAhead` 里显式登记为"客户端尚未上线"）。
+
+未完成：iOS 半边（`pushType: .token`、`pushTokenUpdates` 上传、`checkReminder` 字段与 widget 文案）需要构建验证，见下。
+
 ## PR
 
 - 分支 `codex/proactive-agent-goal-20261221`，PR <https://github.com/getyak/roamorrow/pull/816>，等用户确认，不自动合并。
-- 服务端 7 个提交已推送；iOS 改动在模拟器构建通过后补进同一个 PR。
+- 服务端提交已推送；iOS 改动在模拟器构建通过后补进同一个 PR。
 
 ## 下一步（按用户影响排序）
 
-1. iOS 构建验证 M2 + M3（构建仍在拉取 Swift 包，完成后自动继续）。
-2. 灵动岛远程生命周期（ActivityKit push token）。
+1. **解除 iOS 构建阻塞**（当前最优先）：`/Volumes/AgentColdStore` 128 GiB 已 100% 满（仅剩 70 MiB），而 `~/Library/Caches/org.swift.swiftpm/artifacts` 软链指向它，Sentry 的 xcframework 下载完搬不进去，`xcodebuild` 以 `exit=74` 失败在包解析阶段——**一个编译错误都还没跑到**。需要决定是清这个卷，还是把 SwiftPM 产物缓存改指到 `/Volumes/DataSSD`（剩 901 GiB）。
+2. iOS 构建通过后：提交 M2/M3 的 7 个 iOS 改动，再做 M6 的 iOS 半边（`pushType: .token`、令牌上传、`checkReminder` 与 widget 文案）。
 3. 真实模型回放（需要可用的 DSH worker）与对照实验、盲评材料。
 4. 真机验收：区分 API 成功 / APNs 接受 / 真机横幅 / 物理锁屏 / 灵动岛 / 点击回流；开发签名与正式签名分开报告。
 5. 测量定位唤醒、请求量与耗电变化。
@@ -163,7 +184,9 @@
 ## 已知限制
 
 - 真实模型回放（ROAMORROW_LIVE_CHECK_URL）尚未接入；M1–M5 的证据来自可复现的脚本化 worker。
-- iOS 侧 M2/M3 改动尚未编译通过验证（构建仍在拉取 Swift 包）；真机与模拟器验证待做。
+- iOS 侧 M2/M3 改动尚未编译通过验证：构建在包解析阶段就因磁盘满失败，没有产生任何编译诊断；真机与模拟器验证待做。
+- M6 的 iOS 半边未实现：服务端已能对账并推送，但客户端还没有 `pushType: .token` 与令牌上传，所以线上不会真的收到远程更新。
+- M6 未接入远程**启动**（push-to-start）：目前只有对已存在 activity 的更新与结束。App 长时间未启动时岛不会凭空出现，这一点与目标文档 P1 的"按需接入"一致，但需要在真机上确认可接受。
 - APNs 接受 ≠ 真机横幅 ≠ 物理锁屏 ≠ 灵动岛；本轮只验证到「服务端原因分类」，端到端投递仍需真机验收。
 - M2 遗留：`CompanionCheckMessage` 增加 `checkId` 时没有给默认值，`DailyBriefTests` 的两处构造会编译失败，已在 M3 一并修复。
 - `cases.json` 曾被上一轮压成单行并打乱键顺序，已恢复为原格式（01–36 与原文件逐字节一致）。

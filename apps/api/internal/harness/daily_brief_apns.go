@@ -161,6 +161,19 @@ func (s *briefAPNs) sendCheck(ctx context.Context, delivery dailybrief.Delivery)
 }
 
 func (s *briefAPNs) sendPayload(ctx context.Context, delivery dailybrief.Delivery, payload []byte) briefPushOutcome {
+	return s.sendTo(ctx, delivery.Token, delivery.Environment, "alert", s.topic, delivery.ID, delivery.ExpiresAt, payload)
+}
+
+// sendActivity drives a Live Activity. The provider token is the same, but
+// Apple routes these on their own topic and push type, and the token belongs
+// to the activity rather than to the device.
+func (s *briefAPNs) sendActivity(ctx context.Context, delivery checkActivityDelivery) briefPushOutcome {
+	return s.sendTo(ctx, delivery.Token, delivery.Environment, "liveactivity",
+		s.topic+".push-type.liveactivity", delivery.ActivityID, delivery.ExpiresAt, delivery.Payload)
+}
+
+func (s *briefAPNs) sendTo(ctx context.Context, deviceToken, environment, pushType, topic, id string, expires time.Time, payload []byte) briefPushOutcome {
+	delivery := dailybrief.Delivery{Token: deviceToken, Environment: environment, ID: id, ExpiresAt: expires}
 	baseURL := s.productionURL
 	provider := s.providerToken
 	if delivery.Environment == "development" {
@@ -179,8 +192,8 @@ func (s *briefAPNs) sendPayload(ctx context.Context, delivery dailybrief.Deliver
 	}
 	request.Header.Set("authorization", "bearer "+token)
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("apns-topic", s.topic)
-	request.Header.Set("apns-push-type", "alert")
+	request.Header.Set("apns-topic", topic)
+	request.Header.Set("apns-push-type", pushType)
 	request.Header.Set("apns-priority", "10")
 	request.Header.Set("apns-id", delivery.ID)
 	request.Header.Set("apns-collapse-id", delivery.ID)

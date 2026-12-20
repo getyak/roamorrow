@@ -24,6 +24,7 @@ func (s *Server) initCompanionRuns() {
 	if ok && postgres != nil && postgres.db != nil && (s.agentModel != nil || s.dshCompanionEnabled()) && s.crypto != nil {
 		if apns := newBriefAPNs(s.cfg); apns != nil {
 			s.checkPush = apns.sendCheck
+			s.checkActivityPush = apns.sendActivity
 		}
 		s.companionRuns = &companionRunStore{postgres: postgres, cipher: s.crypto}
 	}

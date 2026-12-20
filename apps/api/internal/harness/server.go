@@ -41,6 +41,7 @@ type Server struct {
 	dailyBrief            *dailyBriefService
 	agentRuns             *agentRunStore
 	checkPush             checkPushSender
+	checkActivityPush     checkActivitySender
 	companionRuns         *companionRunStore
 	dailyBriefCafes       dailyBriefCafeProvider
 	dailyBriefRanker      dailyBriefSuggestionRanker
