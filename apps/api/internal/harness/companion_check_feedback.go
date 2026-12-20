@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -95,6 +96,14 @@ func (s *Server) putCheckFeedback(c *gin.Context) {
 			return
 		}
 	}
+	if b.Choice == "done" {
+		// "Done" is a decision, not a hint: the errand this message was
+		// about is over, so the task that keeps watching it stops.
+		if err = s.retireCheckOfResult(ctx, tx, owner.ID, id); err != nil {
+			dailyBriefError(c, err)
+			return
+		}
+	}
 	// Discard any in-flight inference that used an earlier preference.
 	_, err = tx.ExecContext(ctx, `UPDATE harness.companion_checks c SET lease=NULL,leased_until=NULL FROM harness.companion_check_results r
  JOIN harness.companion_checks src ON src.id=r.check_id AND src.owner_id=r.owner_id
@@ -173,6 +182,64 @@ func (s *Server) muteConversationChecks(ctx context.Context, tx *sql.Tx, owner, 
  WHERE owner_id=$2 AND id=$3`, blob, owner, p.id); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// retireCheckOfResult applies the traveler's "done" to the one task that
+// produced the message they reacted to. Only that task is retired: a fixed
+// reminder is the traveler's own promise and keeps its alert, a task that is
+// already retired or switched off is left exactly as it is, and no other task
+// of the conversation is touched. It is reversible — reopening the task in
+// the app brings it back — and it is announced in the conversation, so a
+// task never disappears without a word.
+func (s *Server) retireCheckOfResult(ctx context.Context, tx *sql.Tx, owner, resultID string) error {
+	var checkID string
+	err := tx.QueryRowContext(ctx, `SELECT check_id::text FROM harness.companion_check_results WHERE owner_id=$1 AND id=$2`, owner, resultID).Scan(&checkID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var blob []byte
+	err = tx.QueryRowContext(ctx, `SELECT settings_enc FROM harness.companion_checks WHERE owner_id=$1 AND id=$2 FOR UPDATE`, owner, checkID).Scan(&blob)
+	if errors.Is(err, sql.ErrNoRows) {
+		// The task is already gone; the reaction itself still stands.
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	item, err := s.openCheck(owner, checkID, blob)
+	if err != nil {
+		return err
+	}
+	if item.Reminder || item.Resolved != nil || !item.Enabled {
+		return nil
+	}
+	now := s.now()
+	before := item
+	if err = applyCheckChangeToState(&item, checkGoalChange{ID: checkID, Action: checkActionResolve, Reason: "done"}, now); err != nil {
+		return err
+	}
+	item.Revision++
+	sealed, err := s.sealCheck(owner, item)
+	if err != nil {
+		return err
+	}
+	// Any decision still in flight for this task was made on the old goal,
+	// and an alert still queued for it was decided on a task that is gone.
+	res, err := tx.ExecContext(ctx, `UPDATE harness.companion_checks SET revision=revision+1,settings_enc=$1,due=$2,lease=NULL,leased_until=NULL
+ WHERE owner_id=$3 AND id=$4`, sealed, item.Next, owner, checkID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return dailybrief.ErrConflict
+	}
+	if note := checkChangeNote(item.Locale, before, item); note != "" {
+		return s.appendCheckNoteTx(ctx, tx, owner, item, note, now.Add(time.Millisecond))
 	}
 	return nil
 }

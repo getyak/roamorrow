@@ -92,15 +92,19 @@ func TestCompanionCheckFeedbackVocabulary(t *testing.T) {
 	}
 	id := feed.Messages[0].ID
 	f.check("PUT", "/feedback/"+id, map[string]string{"choice": "nonsense"}, 400, nil)
-	for _, choice := range []string{"late", "done", "less"} {
+	for _, choice := range []string{"late", "less"} {
 		f.check("PUT", "/feedback/"+id, map[string]string{"choice": choice, "note": "测试"}, 204, nil)
 	}
 	<-worker.runBody
 	f.tick(*v.Next)
 	run := <-worker.runBody
-	for _, want := range []string{"late", "done", "less"} {
+	for _, want := range []string{"late", "less"} {
 		if !strings.Contains(run, want) {
 			t.Fatalf("the next wake-up did not see %q: %s", want, run)
 		}
 	}
+	// "done" is accepted as well, but it retires the task, so that task has
+	// no next wake-up left to reach: see
+	// TestFeedbackDoneRetiresTheTaskItWasGivenOn.
+	f.check("PUT", "/feedback/"+id, map[string]string{"choice": "done", "note": "测试"}, 204, nil)
 }
