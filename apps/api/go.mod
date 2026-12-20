@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/gin-gonic/gin v1.12.0
 	github.com/lib/pq v1.12.3
-	github.com/modelcontextprotocol/go-sdk v1.9.0
+	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/tkrajina/gpxgo v1.5.1
 	golang.org/x/crypto v0.61.0
 	golang.org/x/net v0.65.0
