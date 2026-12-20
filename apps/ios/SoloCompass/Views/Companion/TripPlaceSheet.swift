@@ -43,8 +43,12 @@ struct TripPlaceTarget: Identifiable {
 }
 
 struct TripPlaceSheet: View {
+    @Environment(\.tripLink) private var chat
     let target: TripPlaceTarget
     let record: TripRecord
+    let library: TripVenueLibrary
+    let edit: (TripStop) -> Void
+    let toggle: (TripStop) -> Void
     let onAdd: (TripGuidePlace, String) -> Void
     let onProposal: (TripProposal) -> Void
 
@@ -52,6 +56,7 @@ struct TripPlaceSheet: View {
     @State private var weather = WeatherService()
     @State private var brief = CityBriefService()
     @State private var localToday = false
+    @State private var mapCenter: CLLocationCoordinate2D?
     @State private var weatherStatus: WeatherStatus = .loading
     @State private var eventsReady = false
     @State private var searchRequest = 0
@@ -66,11 +71,39 @@ struct TripPlaceSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     title
+                    if let chat {
+                        Button {
+                            chat.ask(target.day, target.stop.map { [$0] } ?? [], target.place?.name ?? target.title)
+                        } label: {
+                            Label(tripText("ask.place", "Ask AI about this stop"), systemImage: "sparkles")
+                        }.buttonStyle(.bordered).tint(CompanionHomeStyle.accent).accessibilityIdentifier("trip.ask.place")
+                    }
+                    if let stop = target.stop {
+                        HStack {
+                            if !stop.locked {
+                                Button { edit(stop) } label: {
+                                    Label(stop.place == nil ? tripText("edit.match", "Find location") : tripText("edit.stop", "Edit stop"),
+                                          systemImage: stop.place == nil ? "mappin.and.ellipse" : "pencil")
+                                }.accessibilityIdentifier("trip.place.edit")
+                            }
+                            Button { toggle(stop) } label: {
+                                Label(stop.locked ? tripText("edit.unlock", "Unlock") : tripText("edit.lock", "Lock this stop"),
+                                      systemImage: stop.locked ? "lock.open" : "lock")
+                            }.accessibilityIdentifier("trip.place.lock")
+                        }.buttonStyle(.bordered).tint(CompanionHomeStyle.accent)
+                    }
                     if let place = target.place {
                         if !record.isExample || target.id != "jp-tea" { map(place) }
-                        weatherCard
-                        eventsCard(place)
+                        TripVenueInfo(city: target.day.city.name, place: place,
+                                      kind: target.stop?.dayKind ?? .visit, library: library, questionDay: target.day, questionStop: target.stop)
+                        DisclosureGroup(tripText("venue.more", "Weather & nearby events")) {
+                            weatherCard
+                            eventsCard(place)
+                        }
                     } else {
+                        if let stop = target.stop, stop.dayKind != .free {
+                            TripVenueInfo(city: target.day.city.name, place: nil, kind: stop.dayKind, library: library, venueName: stop.title, questionDay: target.day, questionStop: stop)
+                        }
                         Text(tripText("place.noCoordinates", "Add a verified location to check weather and nearby events."))
                             .font(.subheadline)
                     }
@@ -106,18 +139,30 @@ struct TripPlaceSheet: View {
     private var title: some View {
         VStack(alignment: .leading, spacing: 7) {
             Text(target.title).font(.system(.largeTitle, design: .serif, weight: .semibold)).accessibilityAddTraits(.isHeader)
-            Text([target.day.city.name, tripDateLabel(target.day), target.stop?.time].compactMap { $0 }.joined(separator: " · "))
+            Text([target.day.city.name, tripDateLabel(target.day), target.stop.map { $0.time + " – " + $0.endLabel }, target.stop?.dayKind.label].compactMap { $0 }.joined(separator: " · "))
                 .font(.subheadline.weight(.medium)).foregroundStyle(CompanionHomeStyle.secondaryInk)
+            if let place = target.place, place.name != target.title {
+                Text(place.name).font(.headline)
+            }
             if let note = target.note { Text(note).font(.subheadline) }
         }
     }
 
     private func map(_ place: TripPlace) -> some View {
-        Map(initialPosition: .region(.init(center: place.coordinate, latitudinalMeters: 1_200, longitudinalMeters: 1_200)),
-            interactionModes: []) {
-            Marker(place.name, coordinate: place.coordinate).tint(CompanionHomeStyle.accent)
+        Group {
+            if let mapCenter {
+                Map(initialPosition: .region(.init(center: mapCenter, latitudinalMeters: 1_200, longitudinalMeters: 1_200)),
+                    interactionModes: [.pan, .zoom]) {
+                    Marker(place.name, coordinate: mapCenter).tint(CompanionHomeStyle.accent)
+                }.frame(height: 153)
+            } else { Color.clear.frame(height: 1) }
         }
-        .frame(height: 153)
+        .task(id: target.id) {
+            let space = MapKitCoordinateSpace.shared
+            try? await space.prepare(near: place.coordinate)
+            guard !Task.isCancelled else { return }
+            mapCenter = space.mapCoordinate(place.coordinate)
+        }
         .clipShape(.rect(cornerRadius: 16))
         .accessibilityHidden(true)
     }

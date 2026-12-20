@@ -1,27 +1,61 @@
-# Real file is private and ignored: deploy/travel.runtime-env (mode 0600).
+# TRAVEL_RUNTIME_ENV for deploy/compose.travel.yml. Copy outside Git, mode 0600.
+# See docs/operations/travel-beta-backend.md for the separate Worker and
+# HARNESS_TOKEN_KEY injection needed for Companion. The legacy config.py
+# allowlist does not accept HARNESS_TOKEN_KEY in this file.
+# Use the same newly generated URL-safe password in both places on first setup.
 POSTGRES_USER=travel
 POSTGRES_DB=travel
 POSTGRES_PASSWORD=replace-with-generated-url-safe-value
 HARNESS_DATABASE_URL=postgres://travel:replace-with-generated-url-safe-value@db:5432/travel?sslmode=disable
-SUPABASE_URL=https://your-approved-project.supabase.co
-SUPABASE_ANON_KEY=your-approved-project-public-anon-key
-# Public-beta configuration does not enable a paid model relay or Google OAuth.
-# Native model settings and existing Pro entitlement remain in force.
+HARNESS_FIRST_PARTY_AUTH=true
+# Do not combine first-party authentication with SUPABASE_URL or SUPABASE_ANON_KEY.
+# Optional Apple sign-in for a configured app and linked accounts.
+# HARNESS_APPLE_CLIENT_ID=
 HARNESS_RATE_LIMIT_PER_MIN=6
 HARNESS_MAX_CONCURRENT_PER_USER=2
 HARNESS_MAX_CONCURRENT_TOTAL=8
 # Opt-in authenticated travel brief and persistent scheduler.
 HARNESS_DAILY_BRIEF_ENABLED=false
-# Optional, operators supply a verified HTTPS Overpass /api/interpreter endpoint.
+# Required for Companion search_places even if Daily Brief is off.
+# Use an approved HTTPS Overpass /api/interpreter endpoint. No Mapbox key.
 # HARNESS_DAILY_BRIEF_OVERPASS_URL=
 # Optional, use a reviewed regional interpreter only if the primary is unavailable.
 # HARNESS_DAILY_BRIEF_OVERPASS_FALLBACK_URL=
 # HARNESS_DAILY_BRIEF_OVERPASS_FALLBACK_DESTINATIONS=
-# Optional private Daily Brief worker origin and peer token. Both are required together.
+# Optional nearby fallback for a geographic rectangle (west,south,east,north).
+# Configure both only if this endpoint may receive the authorized search center.
+# HARNESS_COMPANION_OVERPASS_REGION_URL=https://regional.example.org/api/interpreter
+# HARNESS_COMPANION_OVERPASS_BOUNDS=67,0,146,49
+# Required together for DSH Companion and optional for Daily Brief ranking.
+# Match ROAMORROW_BRIEF_PEER_TOKEN in travel-agent.runtime-env.example.
 # HARNESS_DAILY_BRIEF_WORKER_URL=http://agent-worker:4368
 # HARNESS_DAILY_BRIEF_WORKER_TOKEN=
+# Route authenticated client model calls through the private OpenAI Agents worker.
+# HARNESS_MODEL_PROVIDER=openai_agents
+# With the private worker, new Companion runs follow the configured provider.
+# Override to dsh_deepseek or dsh_openai. Supply model keys on the worker.
+# HARNESS_COMPANION_RUNTIME=dsh_openai
+# Optional Go file reader for itinerary imports (separate from the Worker).
+# DEEPSEEK_API_KEY=
+# The social and web connectors run on the API only.
+# TIKHUB_API_KEY=
+# TAVILY_API_KEY=
+# Optional, account-scoped Doubao flash transcription. Set all three on the API only.
+# DOUBAO_ASR_APP_ID=
+# DOUBAO_ASR_ACCESS_TOKEN=
+# HARNESS_DOUBAO_ACCOUNT=
+# Optional Google Maps Routes API for named public stops. Set an account UUID
+# to scope the key to a single traveler during a candidate rollout.
+# GOOGLE_ROUTES_API_KEY=
+# HARNESS_GOOGLE_ROUTES_ACCOUNT=
+# Personal data sync needs a stable, independent 32-byte base64 key.
+# Preserve it when updating the API or restoring the database.
+# HARNESS_PERSONAL_SYNC_KEY=
 # Optional APNs alert sender. Requires a signed app with the APNs entitlement.
 # HARNESS_DAILY_BRIEF_APNS_TEAM=
 # HARNESS_DAILY_BRIEF_APNS_KEY_ID=
 # HARNESS_DAILY_BRIEF_APNS_TOPIC=
 # HARNESS_DAILY_BRIEF_APNS_KEY_BASE64=
+# For topic-specific keys use the production pair above and the sandbox pair below.
+# HARNESS_DAILY_BRIEF_APNS_SANDBOX_KEY_ID=
+# HARNESS_DAILY_BRIEF_APNS_SANDBOX_KEY_BASE64=

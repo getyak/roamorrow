@@ -46,9 +46,14 @@ public enum KeychainStore {
     /// truth is StoreKit's Transaction.currentEntitlements).
     @discardableResult
     public static func write(account: String, value: String) -> Bool {
-        // Delete then insert so we don't have to handle SecItemUpdate
-        // separately. The double-call is cheap.
-        delete(account: account)
+        let match: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+        let update = [kSecValueData as String: Data(value.utf8)]
+        let result = SecItemUpdate(match as CFDictionary, update as CFDictionary)
+        guard result == errSecItemNotFound else { return result == errSecSuccess }
         let attributes: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

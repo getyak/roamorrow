@@ -1,8 +1,10 @@
 package harness
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"log"
 	"net/netip"
 	"os"
 	"strconv"
@@ -42,35 +44,49 @@ const (
 // disabled (visible via GET /v1/harness/capabilities) instead of failing
 // startup when their environment variables are missing.
 type Config struct {
-	FirstPartyAuth       bool
-	AuthProxyIP          netip.Addr
-	AppleClientID        string
-	TavilyAPIKey         string
-	SupabaseURL          string
-	SupabaseAnonKey      string
-	GoogleClientID       string
-	GoogleClientSecret   string
-	GoogleRedirectURI    string
-	TokenKey             []byte // AES-256 key for provider token encryption
-	DeepSeekAPIKey       string
-	DeepSeekBaseURL      string
-	DatabaseDSN          string
-	MigrationsDir        string
-	AllowedOrigins       []string
-	FootprintOAuthOrigin string
-	CalendarAgentOrigin  string
-	RatePerMin           int
-	MaxConcurrentUser    int
-	MaxConcurrentTotal   int
+	FirstPartyAuth                                bool
+	PrivateServer                                 bool
+	GoogleLoginRedirect                           string
+	AuthProxyIP                                   netip.Addr
+	AppleClientID                                 string
+	DoubaoAppID, DoubaoAccessToken, DoubaoAccount string
+	TikHubAPIKey                                  string
+	GoogleRoutesAPIKey                            string
+	GoogleRoutesAccount                           string
+	CompanionRuntime                              string
+	TavilyAPIKey                                  string
+	SupabaseURL                                   string
+	SupabaseAnonKey                               string
+	GoogleClientID                                string
+	GoogleClientSecret                            string
+	GoogleRedirectURI                             string
+	PersonalSyncKey                               []byte
+	TokenKey                                      []byte // AES-256 key for provider token encryption
+	DeepSeekAPIKey                                string
+	DeepSeekBaseURL                               string
+	DatabaseDSN                                   string
+	MigrationsDir                                 string
+	AllowedOrigins                                []string
+	FootprintOAuthOrigin                          string
+	CalendarAgentOrigin                           string
+	RatePerMin                                    int
+	MaxConcurrentUser                             int
+	MaxConcurrentTotal                            int
 	// Activity booking stays disabled unless the host installs an account-scoped provider.
 	BookingProvider travel.BookingProvider
 
 	DailyBriefEnabled                      bool
+	CompanionOverpassRegionURL             string
+	CompanionOverpassBounds                string
 	DailyBriefOverpassURL                  string
 	DailyBriefOverpassFallbackURL          string
 	DailyBriefOverpassFallbackDestinations string
 	DailyBriefWorkerURL                    string
 	DailyBriefWorkerToken                  string
+	ModelProvider                          string
+	ModelServiceTokens                     map[string]string
+	DailyBriefAPNsSandboxKeyID             string
+	DailyBriefAPNsSandboxKey               string
 	DailyBriefAPNsTeam                     string
 	DailyBriefAPNsKeyID                    string
 	DailyBriefAPNsTopic                    string
@@ -91,12 +107,21 @@ type Config struct {
 // malformed values are a hard startup error (never silently ignored).
 func LoadConfig() (Config, error) {
 	authMode := strings.TrimSpace(os.Getenv("HARNESS_FIRST_PARTY_AUTH"))
-	if authMode != "" && authMode != "true" && authMode != "false" {
-		return Config{}, fmt.Errorf("harness: HARNESS_FIRST_PARTY_AUTH must be true or false")
+	if authMode != "" && authMode != "true" {
+		return Config{}, fmt.Errorf("harness: HARNESS_FIRST_PARTY_AUTH must be true")
 	}
 	cfg := Config{
-		FirstPartyAuth:       authMode == "true",
+		FirstPartyAuth:       true,
+		PrivateServer:        os.Getenv("HARNESS_PRIVATE_SERVER") == "true",
+		GoogleLoginRedirect:  strings.TrimSpace(os.Getenv("HARNESS_GOOGLE_LOGIN_REDIRECT")),
 		AppleClientID:        strings.TrimSpace(os.Getenv("HARNESS_APPLE_CLIENT_ID")),
+		DoubaoAppID:          strings.TrimSpace(os.Getenv("DOUBAO_ASR_APP_ID")),
+		DoubaoAccessToken:    strings.TrimSpace(os.Getenv("DOUBAO_ASR_ACCESS_TOKEN")),
+		DoubaoAccount:        strings.TrimSpace(os.Getenv("HARNESS_DOUBAO_ACCOUNT")),
+		TikHubAPIKey:         strings.TrimSpace(os.Getenv("TIKHUB_API_KEY")),
+		GoogleRoutesAPIKey:   strings.TrimSpace(os.Getenv("GOOGLE_ROUTES_API_KEY")),
+		GoogleRoutesAccount:  strings.TrimSpace(os.Getenv("HARNESS_GOOGLE_ROUTES_ACCOUNT")),
+		CompanionRuntime:     strings.TrimSpace(os.Getenv("HARNESS_COMPANION_RUNTIME")),
 		TavilyAPIKey:         strings.TrimSpace(os.Getenv("TAVILY_API_KEY")),
 		SupabaseURL:          strings.TrimSpace(os.Getenv("SUPABASE_URL")),
 		SupabaseAnonKey:      strings.TrimSpace(os.Getenv("SUPABASE_ANON_KEY")),
@@ -114,11 +139,16 @@ func LoadConfig() (Config, error) {
 		MaxConcurrentTotal:   getenvInt("HARNESS_MAX_CONCURRENT_TOTAL", 8),
 
 		DailyBriefEnabled:                      strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_ENABLED")) == "true",
+		CompanionOverpassRegionURL:             strings.TrimSpace(os.Getenv("HARNESS_COMPANION_OVERPASS_REGION_URL")),
+		CompanionOverpassBounds:                strings.TrimSpace(os.Getenv("HARNESS_COMPANION_OVERPASS_BOUNDS")),
 		DailyBriefOverpassURL:                  strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_OVERPASS_URL")),
 		DailyBriefOverpassFallbackURL:          strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_OVERPASS_FALLBACK_URL")),
 		DailyBriefOverpassFallbackDestinations: strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_OVERPASS_FALLBACK_DESTINATIONS")),
 		DailyBriefWorkerURL:                    strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_WORKER_URL")),
 		DailyBriefWorkerToken:                  strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_WORKER_TOKEN")),
+		ModelProvider:                          strings.TrimSpace(os.Getenv("HARNESS_MODEL_PROVIDER")),
+		DailyBriefAPNsSandboxKeyID:             strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_APNS_SANDBOX_KEY_ID")),
+		DailyBriefAPNsSandboxKey:               strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_APNS_SANDBOX_KEY_BASE64")),
 		DailyBriefAPNsTeam:                     strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_APNS_TEAM")),
 		DailyBriefAPNsKeyID:                    strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_APNS_KEY_ID")),
 		DailyBriefAPNsTopic:                    strings.TrimSpace(os.Getenv("HARNESS_DAILY_BRIEF_APNS_TOPIC")),
@@ -134,6 +164,46 @@ func LoadConfig() (Config, error) {
 	}
 	if cfg.FirstPartyAuth && (cfg.SupabaseURL != "" || cfg.SupabaseAnonKey != "") {
 		return Config{}, fmt.Errorf("harness: first-party account auth cannot be combined with hosted auth configuration")
+	}
+	// Existing checkpoints keep their original runtime, including legacy sessions.
+	if cfg.CompanionRuntime == "" && privateAgentWorkerOrigin(cfg.DailyBriefWorkerURL, cfg.DailyBriefWorkerToken) != "" {
+		switch cfg.ModelProvider {
+		case "openai_agents":
+			cfg.CompanionRuntime = "dsh_openai"
+		case "deepseek", "":
+			cfg.CompanionRuntime = "dsh_deepseek"
+		}
+	}
+	if cfg.CompanionRuntime != "" && ((cfg.CompanionRuntime != "dsh_openai" && cfg.CompanionRuntime != "dsh_deepseek") || privateAgentWorkerOrigin(cfg.DailyBriefWorkerURL, cfg.DailyBriefWorkerToken) == "") {
+		return Config{}, fmt.Errorf("HARNESS_COMPANION_RUNTIME needs dsh_openai or dsh_deepseek and a private worker")
+	}
+	if cfg.ModelProvider != "" && cfg.ModelProvider != "openai_agents" && cfg.ModelProvider != "deepseek" {
+		return Config{}, fmt.Errorf("harness: unsupported HARNESS_MODEL_PROVIDER")
+	}
+	if cfg.ModelProvider == "openai_agents" && privateAgentWorkerOrigin(cfg.DailyBriefWorkerURL, cfg.DailyBriefWorkerToken) == "" {
+		return Config{}, fmt.Errorf("harness: OpenAI model relay requires the private agent worker configuration")
+	}
+	for _, service := range []string{"web", "bot", "city"} {
+		token := strings.TrimSpace(os.Getenv("HARNESS_MODEL_" + strings.ToUpper(service) + "_TOKEN"))
+		if token == "" {
+			continue
+		}
+		// One unusable capability must never stop the whole server: the
+		// token is dropped and the rest of the configuration keeps working.
+		if cfg.ModelProvider != "openai_agents" {
+			log.Printf("harness: model service credential for %s is ignored: the model provider is %q",
+				service, cfg.ModelProvider)
+			continue
+		}
+		if len(token) != 64 {
+			log.Printf("harness: model service credential for %s is ignored: it must be 64 characters, got %d",
+				service, len(token))
+			continue
+		}
+		if cfg.ModelServiceTokens == nil {
+			cfg.ModelServiceTokens = make(map[string]string)
+		}
+		cfg.ModelServiceTokens[service] = token
 	}
 	if raw := strings.TrimSpace(os.Getenv("HARNESS_AUTH_PROXY_IP")); raw != "" {
 		peer, err := netip.ParseAddr(raw)
@@ -157,6 +227,13 @@ func LoadConfig() (Config, error) {
 			cfg.AllowedOrigins = append(cfg.AllowedOrigins, o)
 		}
 	}
+	if raw := strings.TrimSpace(os.Getenv("HARNESS_PERSONAL_SYNC_KEY")); raw != "" {
+		key, err := base64.StdEncoding.DecodeString(raw)
+		if err != nil || len(key) != 32 {
+			return Config{}, fmt.Errorf("invalid personal data encryption key")
+		}
+		cfg.PersonalSyncKey = key
+	}
 	if raw := strings.TrimSpace(os.Getenv("HARNESS_TOKEN_KEY")); raw != "" {
 		key, err := base64.StdEncoding.DecodeString(raw)
 		if err != nil {
@@ -173,20 +250,33 @@ func LoadConfig() (Config, error) {
 // Capabilities reports which optional sections are configured. Database
 // reflects actual store readiness, not just the presence of a DSN.
 type Capabilities struct {
-	EmailAuth bool `json:"email_auth"`
-	Google    bool `json:"google"`
-	DeepSeek  bool `json:"deepseek"`
-	Database  bool `json:"database"`
+	EmailAuth                 bool   `json:"email_auth"`
+	Google                    bool   `json:"google"`
+	DeepSeek                  bool   `json:"deepseek"`
+	Database                  bool   `json:"database"`
+	ModelProvider             string `json:"model_provider,omitempty"`
+	AccountProjectFingerprint string `json:"account_project_fingerprint,omitempty"`
 }
 
 // Capabilities returns the /v1/harness/capabilities payload. It never exposes
 // credentials or partial configuration details.
 func (c Config) Capabilities(dbReady bool) Capabilities {
+	modelProvider := ""
+	accountProjectFingerprint := ""
+	if c.ModelProvider == "openai_agents" && privateAgentWorkerOrigin(c.DailyBriefWorkerURL, c.DailyBriefWorkerToken) != "" {
+		modelProvider = c.ModelProvider
+		if !c.FirstPartyAuth && c.SupabaseURL != "" && c.SupabaseAnonKey != "" {
+			configuration := strings.TrimRight(c.SupabaseURL, "/") + "\n" + c.SupabaseAnonKey
+			accountProjectFingerprint = fmt.Sprintf("%x", sha256.Sum256([]byte(configuration)))
+		}
+	}
 	return Capabilities{
-		EmailAuth: c.FirstPartyAuth && dbReady || !c.FirstPartyAuth && c.SupabaseURL != "" && c.SupabaseAnonKey != "",
-		Google:    c.googleConfigured(),
-		DeepSeek:  c.DeepSeekAPIKey != "",
-		Database:  dbReady,
+		EmailAuth:                 c.FirstPartyAuth && dbReady || !c.FirstPartyAuth && c.SupabaseURL != "" && c.SupabaseAnonKey != "",
+		Google:                    c.googleConfigured(),
+		DeepSeek:                  c.deepseekConfigured(),
+		Database:                  dbReady,
+		ModelProvider:             modelProvider,
+		AccountProjectFingerprint: accountProjectFingerprint,
 	}
 }
 

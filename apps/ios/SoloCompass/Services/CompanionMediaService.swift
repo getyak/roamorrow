@@ -230,60 +230,194 @@ final class CompanionAudioSession {
     #endif
 }
 
-/// Explicit transcription action; its result is editable and never a substitute for audio.
+/// Explicit transcription action; the original recording stays on the device.
+struct CompanionSpeechMode: Hashable, Sendable {
+    var cloud: Bool
+    var language: String?
+    var id: String { (cloud ? "doubao" : "apple") + "/" + (language ?? "") }
+    init(cloud: Bool, language: String? = nil) { self.cloud = cloud; self.language = language }
+    init(id: String?) {
+        let parts = (id ?? "").split(separator: "/")
+        cloud = parts.first == "doubao"
+        language = parts.count == 2 ? String(parts[1]) : nil
+    }
+    var title: String {
+        let provider = cloud ? companionText("companion.voice.doubao", "豆包") : companionText("companion.voice.local", "本机")
+        let name = language.map { Locale.current.localizedString(forIdentifier: $0) ?? $0 }
+        return provider + " · " + (name ?? companionText("companion.voice.auto", "中英自动"))
+    }
+
+    @MainActor static var key: String {
+        "companion.voice.mode." + (EmailAccountService.shared.identity?.userID ?? "local")
+    }
+    @MainActor static var current: Self { Self(id: UserDefaults.standard.string(forKey: key)) }
+}
+
+/// Strip container metadata and downsample only the upload, never the original.
+enum CompanionVoiceUpload {
+    static func convert(_ url: URL) async throws -> Data {
+        let target = FileManager.default.temporaryDirectory.appendingPathComponent("voice-\(UUID()).m4a")
+        defer { try? FileManager.default.removeItem(at: target) }
+        try encode(url, to: target)
+        return try Data(contentsOf: target)
+    }
+
+    private static func encode(_ url: URL, to target: URL) throws {
+        let file = try AVAudioFile(forReading: url)
+        guard let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true),
+              let converter = AVAudioConverter(from: file.processingFormat, to: format),
+              let input = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 8192),
+              let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096) else { throw CompanionVoiceFailure.cloud }
+        let upload = try AVAudioFile(forWriting: target, settings: [
+            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16000,
+            AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 32000
+        ], commonFormat: .pcmFormatInt16, interleaved: true)
+        try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: target.path)
+        var framesWritten = 0
+        while true {
+            try Task.checkCancellation()
+            var error: NSError?
+            let status = converter.convert(to: output, error: &error) { frames, result in
+                guard file.framePosition < file.length else { result.pointee = .endOfStream; return nil }
+                do {
+                    try file.read(into: input, frameCount: min(frames, input.frameCapacity))
+                    result.pointee = input.frameLength == 0 ? .endOfStream : .haveData
+                    return input.frameLength == 0 ? nil : input
+                } catch {
+                    result.pointee = .noDataNow
+                    return nil
+                }
+            }
+            guard status != .error, status != .inputRanDry, error == nil else { throw CompanionVoiceFailure.cloud }
+            if output.frameLength > 0 {
+                framesWritten += Int(output.frameLength)
+                guard framesWritten <= 180 * 16000 else { throw CompanionVoiceFailure.cloud }
+                try upload.write(from: output)
+            }
+            if status == .endOfStream { break }
+            guard output.frameLength > 0 else { throw CompanionVoiceFailure.cloud }
+        }
+        guard framesWritten > 0 else { throw CompanionVoiceFailure.incomplete }
+    }
+}
+
 @MainActor
 final class CompanionAudioTranscriber {
+    private struct Candidate: Sendable {
+        let text: String
+        let score: Double
+    }
     private var task: SFSpeechRecognitionTask?
-    private var continuation: CheckedContinuation<String, Error>?
+    private var continuation: CheckedContinuation<Candidate, Error>?
     private var timeout: Task<Void, Never>?
-    private var url: URL?
     private var generation = UUID()
+    private var attempt = UUID()
 
+    // Trip imports remain local even when chat has opted in to cloud voice.
     func transcribe(_ attachment: CompanionMediaAttachment) async throws -> String {
+        try await recognizeMessage(attachment, using: .init(cloud: false), forAgent: false).text
+    }
+
+    func recognizeMessage(_ attachment: CompanionMediaAttachment, using selection: CompanionSpeechMode? = nil,
+                          forAgent: Bool = true) async throws -> CompanionRecognition {
         cancel()
-        let id = UUID(); generation = id
+        let id = generation
+        let mode = selection ?? .current
+        let account = EmailAccountService.shared
+        let owner = account.identity?.userID
+        let epoch = account.identityGeneration
+        guard attachment.kind == .audio, let data = attachment.data else { throw CompanionVoiceFailure.incomplete }
+        let ext = UTType(mimeType: attachment.mimeType)?.preferredFilenameExtension ?? "m4a"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("companion-transcription-\(UUID()).\(ext)")
+        try data.write(to: url, options: .completeFileProtection)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Task.checkCancellation()
+        let duration = attachment.duration ?? 0
+        let checkedDuration = forAgent ? duration : 0
+        if mode.cloud {
+            guard let owner else { throw CompanionVoiceFailure.cloud }
+            let text: String
+            do {
+                let audio = try await CompanionVoiceUpload.convert(url)
+                try Task.checkCancellation()
+                guard id == generation, account.identityGeneration == epoch else { throw CancellationError() }
+                text = try await TravelerHarnessClient().transcribeVoice(audio: audio, language: mode.language, owner: owner)
+            } catch {
+                if error is CancellationError || Task.isCancelled { throw CancellationError() }
+                throw CompanionVoiceFailure.cloud
+            }
+            guard id == generation, account.identityGeneration == epoch else { throw CancellationError() }
+            guard CompanionRecognition.isUsable(text, seconds: checkedDuration) else { throw CompanionVoiceFailure.incomplete }
+            return .init(text: text, source: mode.id)
+        }
+
         let granted = await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
             SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0 == .authorized) }
         }
         try Task.checkCancellation()
-        guard generation == id else { throw CancellationError() }
-        guard granted, let data = attachment.data,
-              let recognizer = SFSpeechRecognizer(locale: Locale.current), recognizer.isAvailable, recognizer.supportsOnDeviceRecognition else { throw CompanionMediaPreparation.Failure.invalidFile }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("companion-transcription-\(UUID()).m4a")
-        try data.write(to: url, options: .completeFileProtectionUntilFirstUserAuthentication)
-        self.url = url
+        guard id == generation else { throw CancellationError() }
+        guard granted else { throw CompanionVoiceFailure.permission }
+        let locales = mode.language.map { [$0] } ?? ["zh-CN", "en-US"]
+        var best: (Candidate, String)?
+        var available = false
+        for code in locales {
+            try Task.checkCancellation()
+            guard id == generation else { throw CancellationError() }
+            let locale = Locale(identifier: code)
+            guard let r = SFSpeechRecognizer(locale: locale), r.isAvailable, r.supportsOnDeviceRecognition,
+                  r.locale.language.languageCode == locale.language.languageCode else { continue }
+            available = true
+            guard let candidate = try? await recognize(url, recognizer: r, duration: duration),
+                  CompanionRecognition.isUsable(candidate.text, seconds: checkedDuration) else { continue }
+            if best == nil || candidate.score > (best?.0.score ?? 0) { best = (candidate, code) }
+        }
+        try Task.checkCancellation()
+        guard id == generation, account.identityGeneration == epoch else { throw CancellationError() }
+        guard let (result, code) = best else { throw available ? CompanionVoiceFailure.incomplete : CompanionVoiceFailure.missingLanguage }
+        return .init(text: result.text, source: CompanionSpeechMode(cloud: false, language: code).id)
+    }
+
+    private func recognize(_ url: URL, recognizer: SFSpeechRecognizer, duration: Double) async throws -> Candidate {
+        let id = UUID()
+        attempt = id
         let request = SFSpeechURLRecognitionRequest(url: url)
         request.shouldReportPartialResults = false
         request.requiresOnDeviceRecognition = true
+        request.addsPunctuation = true
+        request.taskHint = .dictation
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { c in
                 continuation = c
                 task = recognizer.recognitionTask(with: request) { [weak self] result, error in
-                    let text = result?.isFinal == true ? result?.bestTranscription.formattedString : nil
-                    Task { @MainActor [weak self] in
-                        if let text { self?.finish(id: id, .success(String(text.prefix(12_000)))) }
-                        else if let error { self?.finish(id: id, .failure(error)) }
+                    if let result, result.isFinal {
+                        let transcription = result.bestTranscription
+                        let segments = transcription.segments
+                        let spoken = segments.reduce(0.0) { $0 + $1.duration }
+                        let confidence = segments.reduce(0.0) { $0 + Double($1.confidence) * $1.duration } / max(spoken, 0.001)
+                        let candidate = Candidate(text: transcription.formattedString, score: spoken * (0.5 + confidence))
+                        Task { @MainActor [weak self] in self?.finish(id: id, .success(candidate)) }
+                    } else if let error {
+                        Task { @MainActor [weak self] in self?.finish(id: id, .failure(error)) }
                     }
                 }
                 timeout = Task { [weak self] in
-                    try? await Task.sleep(for: .seconds(45))
+                    try? await Task.sleep(for: .seconds(max(45, duration + 15)))
                     guard !Task.isCancelled else { return }
                     self?.finish(id: id, .failure(URLError(.timedOut)))
                 }
             }
-        } onCancel: { Task { @MainActor [weak self] in self?.cancel(id: id) } }
+        } onCancel: { Task { @MainActor [weak self] in self?.finish(id: id, .failure(CancellationError())) } }
     }
-    func cancel() { cancel(id: generation) }
-    private func cancel(id: UUID) {
-        guard generation == id else { return }
-        finish(id: id, .failure(CancellationError()))
+
+    func cancel() {
         generation = UUID()
+        finish(id: attempt, .failure(CancellationError()))
     }
-    private func finish(id: UUID, _ result: Result<String, Error>) {
-        guard generation == id, let continuation else { return }
+
+    private func finish(id: UUID, _ result: Result<Candidate, Error>) {
+        guard attempt == id, let continuation else { return }
         self.continuation = nil
         task?.cancel(); task = nil; timeout?.cancel(); timeout = nil
-        if let url { try? FileManager.default.removeItem(at: url) }; url = nil
         continuation.resume(with: result)
     }
 }

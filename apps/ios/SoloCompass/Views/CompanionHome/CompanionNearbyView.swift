@@ -65,12 +65,12 @@ private struct CompanionNearbyMap: View {
     @State private var consumedMessageRevealToken = 0
     @State private var viewport = MapInteractionCoordinator()
     @State private var coordinateSpace = MapKitCoordinateSpace.shared
+    @State private var mapLocation = CompanionMapLocation()
     @State private var nearbyPresentation = MapCoordinatePresentation()
     @State private var footprintPresentation = MapCoordinatePresentation(allowUnalignedFraming: true)
     @State private var locationRequested = false
     @State private var hasOpenedNearby = false
     @State private var pendingLocationCenter: LocationCenter?
-    @State private var locationClock = Date.distantPast
     @State private var explicitLocationRequest = false
     @State private var locationTimedOut = false
     @State private var areaLabels: [AreaCell: String] = [:]
@@ -83,6 +83,8 @@ private struct CompanionNearbyMap: View {
     @FocusState private var searchFocused: Bool
     @State private var searchTask: Task<Void, Never>?
     @State private var footprintLayer = FootprintMapState()
+    @State private var stopToEdit: FootprintEntry?
+    @State private var footprintDetail: FootprintMapDetail?
     @State private var footprintRecorder = FootprintRecorder.shared
     @State private var workspaceHeaderHeight: CGFloat = 160
     @State private var mapControlsHeight: CGFloat = 44
@@ -104,7 +106,9 @@ private struct CompanionNearbyMap: View {
     private var isActive: Bool { placement.isVisible }
 
     private var place: Experience? {
-        selectedPlaceID.flatMap { id in model.allExperiences.first { $0.id == id } ?? experiences.getExperience(id: id) }
+        selectedPlaceID.flatMap { id in
+            model.visibleExperiences.first { $0.id == id } ?? experiences.getExperience(id: id)
+        }
     }
     private var panelHeight: CGFloat {
         if keyboardVisible { return 290 }
@@ -129,8 +133,6 @@ private struct CompanionNearbyMap: View {
 
     var body: some View {
         mapLifecycle
-            .onChange(of: location.latestForegroundSample) { _, _ in centerOnPendingLocation() }
-            .onChange(of: location.accuracyAuthorization) { _, _ in centerOnPendingLocation() }
             .onChange(of: location.authorizationStatus) { _, status in
                 if status == .denied || status == .restricted {
                     locationTimedOut = explicitLocationRequest && pendingLocationCenter != nil
@@ -144,12 +146,6 @@ private struct CompanionNearbyMap: View {
                 } else if desktop && !isActive {
                     location.stopUpdating(keepingChatRequest: scenePhase == .active)
                 }
-            }
-            .task(id: foregroundFix?.expiresAt) {
-                guard let deadline = foregroundFix?.expiresAt else { return }
-                do { try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow))) }
-                catch { return }
-                locationClock = deadline
             }
             .task(id: isActive && scenePhase == .active && locationAuthorized ? pendingLocationCenter : nil) {
                 guard isActive, let target = pendingLocationCenter, locationAuthorized, scenePhase == .active else { return }
@@ -220,6 +216,7 @@ private struct CompanionNearbyMap: View {
     private var mapWorkspace: some View {
         Group {
         if hasActivatedMap || isActive {
+        let bottomInset: CGFloat = desktop ? 32 : 8
         mapSurface
             .ignoresSafeArea(edges: desktop ? [] : [.top, .bottom])
             .overlay { GeometryReader { proxy in
@@ -252,7 +249,8 @@ private struct CompanionNearbyMap: View {
                         .allowsHitTesting(showsMapChrome)
                         .accessibilityHidden(!showsMapChrome)
                     CompanionMapPanel(level: $level, expandedHeight: panelHeight,
-                                      availableHeight: max(86, proxy.size.height - workspaceHeaderHeight - mapControlsHeight - 24)) {
+                                      availableHeight: max(86, proxy.size.height - workspaceHeaderHeight - mapControlsHeight - 16 - bottomInset),
+                                      desktop: desktop) {
                         collapsedSummary
                     } header: {
                         panelHeader
@@ -268,7 +266,7 @@ private struct CompanionNearbyMap: View {
                 }
                 .onPreferenceChange(CompanionMapHeaderHeight.self) { workspaceHeaderHeight = $0 }
                 .onPreferenceChange(CompanionMapControlsHeight.self) { mapControlsHeight = $0 }
-                .padding(.horizontal, 12).padding(.bottom, 8)
+                .padding(.horizontal, 12).padding(.bottom, bottomInset)
                 .frame(maxHeight: .infinity, alignment: .bottom)
                 .opacity(sheet == nil ? 1 : 0)
                 .allowsHitTesting(sheet == nil)
@@ -322,8 +320,12 @@ private struct CompanionNearbyMap: View {
                 nearbyPresentation.request(position, fallback: model.exploreAnchorCoordinate, space: coordinateSpace)
             }
             .onChange(of: coordinateSpace.revision) { _, _ in recoverPresentedMaps() }
-            .task(id: calibrationTargets) {
-                await MapCalibrationTarget.refresh(calibrationTargets, using: coordinateSpace)
+            .background {
+                CompanionMapLocationFeed(service: location, display: mapLocation, showsLocation: showsUserLocation,
+                                         awaitsLocation: isActive && scenePhase == .active && pendingLocationCenter != nil,
+                                         calibrationCoordinates: calibrationCoordinates, coordinateSpace: coordinateSpace) {
+                    centerOnPendingLocation()
+                }
             }
             .task(id: viewportAreaCell) {
                 if let cell = viewportAreaCell { await readAreaLabel(cell) }
@@ -333,13 +335,18 @@ private struct CompanionNearbyMap: View {
             .onChange(of: footprintLayer.isActive) { _, active in
                 if !active { footprintLayer.presentedRoutePreview = nil }
             }
+            .sheet(item: $stopToEdit) { FootprintStopEditor(entry: $0) }
+            .sheet(item: $footprintDetail) { detail in
+                FootprintMapDetailSheet(detail: detail, photos: relatedFootprintPhotos(for: detail),
+                                        journal: footprintRecorder.journalIdentity)
+            }
             .task(id: footprintQuery) {
                 if let query = footprintQuery { await loadFootprints(query) }
             }
             .task(id: footprintDrawingQuery) {
                 if let query = footprintDrawingQuery { await projectFootprintDrawing(query) }
             }
-            .onChange(of: footprintRecorder.historyScope) { _, _ in clearFootprintHistory() }
+            .onChange(of: footprintRecorder.journalSnapshot) { _, _ in clearFootprintHistory() }
             .onDisappear { searchTask?.cancel(); if locationRequested { location.stopUpdating() } }
     }
 
@@ -363,7 +370,8 @@ private struct CompanionNearbyMap: View {
                     }
                 }
             }
-            mapUserLocation
+            CompanionMapUserLocation(isVisible: showsUserLocation, fix: showsUserLocation ? mapLocation.fix : nil,
+                                     coordinateSpace: coordinateSpace)
         }
         .mapStyle(MapStyleChoice.standard.mapStyle)
         .accessibilityIdentifier("companion.nearby.map")
@@ -408,17 +416,19 @@ private struct CompanionNearbyMap: View {
         }
     }
 
-    private var calibrationTargets: [MapCalibrationTarget] {
+    private var calibrationCoordinates: [CLLocationCoordinate2D]? {
         #if DEBUG
-        if FootprintRoutePreviewFixture.skipsCalibration { return [] }
+        if FootprintRoutePreviewFixture.skipsCalibration { return nil }
         #endif
-        guard isActive, scenePhase == .active else { return [] }
+        guard isActive, scenePhase == .active else { return nil }
         let target = footprintLayer.isActive ? footprintPresentation.target : nearbyPresentation.target
         let footprintRegions = footprintLayer.isActive ? footprintLayer.day.calibrationCoordinates : []
-        return MapCalibrationTarget.targets(for: [target, foregroundFix?.location.coordinate].compactMap { $0 } + footprintRegions)
+        return [target].compactMap { $0 } + footprintRegions
     }
 
     private func requestFootprintFrame(_ position: MapCameraPosition) {
+        footprintLayer.userMovedCamera = false
+        footprintLayer.settledCamera = nil
         footprintLayer.camera = position
         footprintLayer.drawingBounds = position.footprintDrawingBounds ?? .world
         footprintPresentation.request(position, fallback: model.exploreAnchorCoordinate, space: coordinateSpace)
@@ -446,10 +456,10 @@ private struct CompanionNearbyMap: View {
                 } else {
                     MapWorkspaceControls(viewModel: model, context: cityButton,
                         sourceLabel: store.mapSource == nil ? nil : companionText("companion.map.sourceKept", "原对话与草稿已保留"),
-                        onReturnToConversation: store.mapSource == nil ? nil : onReturnToSource,
-                        onOpenFootprints: openFootprintsOnMap)
+                        onReturnToConversation: store.mapSource == nil ? nil : onReturnToSource)
                 }
                 Spacer(minLength: 0)
+                footprintsButton
                 searchButton
             }
             if showsSearch {
@@ -499,6 +509,21 @@ private struct CompanionNearbyMap: View {
         }.padding(.top, 8)
     }
 
+    /// Footprints opens another surface, so it sits beside search as its own
+    /// control. Inside the mode selector it squeezed the city name down to a
+    /// few letters.
+    private var footprintsButton: some View {
+        Button(action: openFootprintsOnMap) {
+            Image(systemName: "shoeprints.fill").font(.system(size: 17))
+                .frame(width: 44, height: 44).companionGlass(in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(FootprintText.text("title"))
+        .help(FootprintText.text("title"))
+        .accessibilityIdentifier("companion.map.footprints")
+    }
+
     private var searchButton: some View {
         let closesSearch = showsSearch && !desktop
         let label = closesSearch ? companionText("companion.desktop.closeSearch", "关闭搜索")
@@ -524,40 +549,31 @@ private struct CompanionNearbyMap: View {
     }
 
     private var footprintMap: some View {
-        Map(position: Binding(get: { footprintPresentation.position }, set: { position in
-            _ = footprintPresentation.receive(position, space: coordinateSpace)
-        })) {
-            FootprintMapContent(drawing: footprintLayer.drawing, selectedID: footprintLayer.selection,
-                                title: FootprintText.title, selectionHint: "showOnMap") { id in
-                footprintLayer.selection = footprintLayer.selection == id ? nil : id
-            }
-            mapUserLocation
-        }
-        .mapStyle(MapStyleChoice.standard.mapStyle)
-        .accessibilityIdentifier("companion.map.footprints")
-        #if DEBUG
-        .accessibilityValue(Text(verbatim: String(footprintLayer.drawing.trails.count)))
-        #endif
-        .onMapCameraChange(frequency: .continuous) { context in
-            guard isActive, footprintLayer.isActive, footprintLayer.lastCamera != context.camera else { return }
-            footprintLayer.lastCamera = context.camera
-            if footprintPresentation.isGestureCamera {
-                pendingLocationCenter = nil
-                footprintLayer.needsRecenter = footprintLayer.day.hasMap
-                hideMapChrome()
-            }
-        }
-        .onMapCameraChange(frequency: .onEnd) { context in
-            guard isActive && footprintLayer.isActive else { return }
-            freezeNativeLocationCamera(footprintPresentation, at: context.camera)
-            if footprintPresentation.finish(context.region, space: coordinateSpace) != nil,
-               let bounds = coordinateSpace.canonicalRect(context.rect) {
-                footprintLayer.drawingBounds = bounds
-            } else if footprintPresentation.isGestureCamera {
-                // Used only to choose nearby saved entries. Projection still owns the overlay coordinates.
-                footprintLayer.drawingBounds = context.rect
-            }
-            revealMapChrome()
+        CompanionFootprintMapSurface(drawing: footprintLayer.drawing, selectedID: footprintLayer.selection,
+                                     presentation: footprintPresentation, coordinateSpace: coordinateSpace,
+                                     location: mapLocation, showsLocation: showsUserLocation,
+                                     onSelect: { id in footprintLayer.selection = footprintLayer.selection == id ? nil : id },
+                                     onPan: beginFootprintPan, onSettle: settleFootprintMap)
+    }
+
+    private func beginFootprintPan() {
+        guard isActive, footprintLayer.isActive else { return }
+        if pendingLocationCenter != nil { pendingLocationCenter = nil }
+        footprintLayer.userMovedCamera = true
+        let needsRecenter = footprintLayer.day.hasMap
+        if footprintLayer.needsRecenter != needsRecenter { footprintLayer.needsRecenter = needsRecenter }
+    }
+
+    private func settleFootprintMap(_ context: MapCameraUpdateContext) {
+        guard isActive, footprintLayer.isActive else { return }
+        footprintLayer.settledCamera = context.camera
+        freezeNativeLocationCamera(footprintPresentation, at: context.camera)
+        if footprintPresentation.finish(context.region, space: coordinateSpace) != nil,
+           let bounds = coordinateSpace.canonicalRect(context.rect) {
+            footprintLayer.drawingBounds = bounds
+        } else if footprintPresentation.isGestureCamera {
+            // Used only to choose nearby saved entries. Projection still owns the overlay coordinates.
+            footprintLayer.drawingBounds = context.rect
         }
     }
 
@@ -617,6 +633,7 @@ private struct CompanionNearbyMap: View {
             .accessibilityLabel(FootprintText.text("filterTitle"))
             .accessibilityValue(footprintLayer.history.title(for: footprintLayer.filter))
             .accessibilityIdentifier("companion.map.footprints.filter")
+            .disabled(footprintLayer.historyRevision == nil && footprintLayer.loadedFilter == nil)
             .help(FootprintText.text("filterTitle"))
             .popover(isPresented: $footprintLayer.showsFilters, attachmentAnchor: .point(.bottomTrailing), arrowEdge: .top) {
                 FootprintFilterSheet(history: footprintLayer.history, filter: footprintLayer.filter, desktop: desktop,
@@ -639,7 +656,7 @@ private struct CompanionNearbyMap: View {
 
     private var footprintPanel: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if footprintLayer.visibleCities.count > 1 {
+            if footprintLayer.visibleCities.count > 1 && footprintLayer.selection == nil {
                 ScrollView(.horizontal) {
                     HStack(spacing: 6) {
                         ForEach(footprintLayer.visibleCities) { city in
@@ -668,15 +685,26 @@ private struct CompanionNearbyMap: View {
                 .frame(height: 44)
             }
             if let selection = selectedFootprint {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(FootprintText.title(selection)).font(.footnote.weight(.semibold)).lineLimit(1)
-                    Text(footprintSelectionTime(selection)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-                .padding(.horizontal, 11).padding(.vertical, 5)
-                .companionGlass(in: RoundedRectangle(cornerRadius: 12), interactive: false)
-                .accessibilityElement(children: .combine)
+                FootprintPlaceCard(detail: selection, category: category(for: selection),
+                                   open: { footprintDetail = selection }, close: { footprintLayer.selection = nil })
+            }
+            if selectedFootprint == nil && !footprintLayer.showsJournal && stopToEdit == nil {
+                footprintRecognitionCard
             }
             footprintResultActions
+        }
+    }
+
+    @ViewBuilder private var footprintRecognitionCard: some View {
+        if let active = footprintRecorder.activeStop {
+            FootprintStopSuggestionCard(entry: active, live: true) { stopToEdit = active }
+                .id(active.id)
+        } else if let latest = footprintLayer.day.stops.reversed().first(where: {
+            $0.label == nil && Calendar.current.isDateInToday($0.date) && $0.displayedMinutes != nil
+                && (1...65).contains($0.accuracy ?? 0)
+        }) {
+            FootprintStopSuggestionCard(entry: latest) { stopToEdit = latest }
+                .id(latest.id)
         }
     }
 
@@ -770,14 +798,21 @@ private struct CompanionNearbyMap: View {
         return FootprintText.text(desktop || footprintRecorder.hasStarted || !footprintLayer.days.isEmpty ? "mapJournal" : "enable")
     }
 
-    private var selectedFootprint: FootprintEntry? {
-        footprintLayer.selection.flatMap { id in footprintLayer.day.rows.first { $0.id == id } }
+    private var selectedFootprint: FootprintMapDetail? {
+        guard let id = footprintLayer.selection else { return nil }
+        if let place = footprintLayer.places.first(where: { $0.mapID == id }) { return .place(place) }
+        return footprintLayer.day.photos.first(where: { $0.id == id }).map(FootprintMapDetail.photo)
     }
 
-    private func footprintSelectionTime(_ selection: FootprintEntry) -> String {
-        let date = footprintLayer.days.count > 1 ? selection.date.formatted(.dateTime.month(.abbreviated).day()) : nil
-        return [date, FootprintText.timeLabel(selection), selection.displayedMinutes.map(FootprintText.durationLabel)]
-            .compactMap { $0 }.joined(separator: " · ")
+    private func category(for detail: FootprintMapDetail) -> ExperienceCategory? {
+        guard case .place(let place) = detail, let name = place.name,
+              let coordinate = place.latest.entry.coordinate else { return nil }
+        return experiences.footprintCategory(named: name, near: coordinate)
+    }
+
+    private func relatedFootprintPhotos(for detail: FootprintMapDetail) -> [FootprintEntry] {
+        guard case .place(let place) = detail else { return [] }
+        return place.relatedPhotos(in: footprintLayer.day.photos)
     }
 
     private var footprintSummaryDetail: String {
@@ -807,19 +842,19 @@ private struct CompanionNearbyMap: View {
         pendingLocationCenter = nil
         searchTask?.cancel()
         revealMapChrome()
-        footprintLayer.lastCamera = nil
-        footprintLayer.centeredOnRequest = false
-        let frame = footprintLayer.filter.isActive ? footprintLayer.fitFrame : footprintLayer.recentFrame ?? footprintLayer.fitFrame
-        let local = footprintLayer.filter.isActive ? nil : reliableLocationCoordinate.flatMap { footprintLayer.day.localRouteRegion(near: $0) }
-        let initial = local.map(MapCameraPosition.region) ?? frame?.position ?? model.cameraPosition
-        requestFootprintFrame(initial)
-        footprintLayer.needsRecenter = !footprintLayer.filter.isActive && footprintLayer.recentFrame != nil
+        if footprintLayer.snapshot != footprintRecorder.journalSnapshot { clearFootprintHistory() }
+        if footprintLayer.loadedFilter == nil && !footprintLayer.day.hasMap {
+            requestFootprintFrame(model.cameraPosition)
+        } else {
+            footprintLayer.restoreCamera(on: footprintPresentation)
+        }
         footprintLayer.isActive = true
     }
 
     private struct FootprintQuery: Equatable {
-        let scope: String
+        let snapshot: FootprintJournalSnapshot?
         let filter: FootprintFilter
+        let calendar: Calendar
         let today: Date
         let retry: Int
         let epoch: Int
@@ -827,9 +862,10 @@ private struct CompanionNearbyMap: View {
 
     private var footprintQuery: FootprintQuery? {
         guard footprintLayer.isActive, isActive, scenePhase == .active else { return nil }
-        return FootprintQuery(scope: footprintRecorder.historyScope,
-                              filter: footprintLayer.filter, today: Calendar.current.startOfDay(for: Date()), retry: footprintLayer.retry,
-                              epoch: footprintLayer.epoch)
+        let calendar = Calendar.current
+        return FootprintQuery(snapshot: footprintRecorder.journalSnapshot, filter: footprintLayer.filter,
+                              calendar: calendar, today: calendar.startOfDay(for: Date()),
+                              retry: footprintLayer.retry, epoch: footprintLayer.epoch)
     }
 
     private func setFootprintFilter(_ filter: FootprintFilter) {
@@ -837,6 +873,8 @@ private struct CompanionNearbyMap: View {
     }
 
     private func clearFootprintHistory() {
+        footprintDetail = nil
+        stopToEdit = nil
         footprintLayer.clearHistory()
         requestFootprintFrame(model.cameraPosition)
     }
@@ -849,34 +887,42 @@ private struct CompanionNearbyMap: View {
             return
         }
         #endif
+        guard let snapshot = query.snapshot else {
+            footprintLayer.loadFailed = footprintRecorder.storageFailed
+            return
+        }
         var attemptedRevision: Int?
         while !Task.isCancelled && footprintQuery == query {
             let revision = footprintRecorder.revision
             if attemptedRevision != revision {
                 attemptedRevision = revision
-                let cities = footprintCities
-                do {
-                    footprintLayer.loadFailed = false
-                    if footprintLayer.historyRevision == nil {
-                        footprintLayer.loadingPhotos = true
-                        let movement = try await footprintRecorder.history(cities: cities, includePhotos: false)
-                        await publishFootprintHistory(movement, query: query)
+                if !footprintLayer.canReuse(revision: revision, snapshot: snapshot, today: query.today, calendar: query.calendar) {
+                    do {
+                        footprintLayer.loadFailed = false
+                        let sameJournal = footprintLayer.snapshot == snapshot && footprintLayer.history.calendar == query.calendar
+                        let previousRevision = sameJournal ? footprintLayer.historyRevision : nil
+                        if previousRevision == nil && !query.filter.isActive && !footprintLayer.day.hasMap {
+                            // Only the map consumes this slice. Counts, filters
+                            // and the journal wait for the complete snapshot.
+                            if let preview = try? await footprintRecorder.recentMapPreview(calendar: query.calendar),
+                               !preview.days.isEmpty, !Task.isCancelled, footprintQuery == query {
+                                await publishFootprintHistory(preview, query: query, preview: true)
+                            }
+                        }
+                        guard !Task.isCancelled, footprintQuery == query else { return }
+                        let history: FootprintHistory
+                        if previousRevision == revision {
+                            history = footprintLayer.history
+                        } else {
+                            history = try await footprintRecorder.mapHistory(cities: footprintCities, calendar: query.calendar,
+                                previous: footprintLayer.history, since: previousRevision, through: revision)
+                        }
+                        guard !Task.isCancelled, footprintQuery == query else { return }
+                        await publishFootprintHistory(history, query: query, revision: revision)
+                    } catch {
+                        guard !Task.isCancelled, footprintQuery == query else { return }
+                        footprintLayer.loadFailed = true
                     }
-                    guard !Task.isCancelled, footprintQuery == query else { return }
-                    let history: FootprintHistory
-                    if footprintLayer.historyRevision == revision {
-                        history = footprintLayer.history
-                    } else {
-                        history = try await footprintRecorder.history(cities: cities, includePhotos: true)
-                    }
-                    await publishFootprintHistory(history, query: query)
-                    guard !Task.isCancelled, footprintQuery == query else { return }
-                    footprintLayer.historyRevision = revision
-                    footprintLayer.loadingPhotos = false
-                } catch {
-                    guard !Task.isCancelled, footprintQuery == query else { return }
-                    footprintLayer.loadFailed = true
-                    footprintLayer.loadingPhotos = false
                 }
             }
             // A photo batch arriving during a read cannot cancel that read.
@@ -885,34 +931,42 @@ private struct CompanionNearbyMap: View {
         }
     }
 
-    private func publishFootprintHistory(_ history: FootprintHistory, query: FootprintQuery) async {
-        let reframe = footprintLayer.loadedFilter != query.filter || !footprintLayer.day.hasMap
+    private func publishFootprintHistory(_ history: FootprintHistory, query: FootprintQuery,
+                                         revision: Int? = nil, preview: Bool = false) async {
+        let reframe = !footprintLayer.day.hasMap || (footprintLayer.loadedFilter != nil && footprintLayer.loadedFilter != query.filter)
         let hadRoutes = !footprintLayer.day.routes.isEmpty
         let coordinate = reliableLocationCoordinate
         let task = Task.detached(priority: .userInitiated) {
             let selection = history.select(query.filter)
+            let places = FootprintReview.mapPlaces(selection.map.stops)
             let fit = selection.map.cameraFrame(focusRecent: false)
             let recent = selection.map.latestTrailFrame
             let hasNewRoutes = !hadRoutes && recent != nil
             let shouldFrame = reframe || hasNewRoutes
             let local = shouldFrame && !query.filter.isActive ? coordinate.flatMap { selection.map.localRouteRegion(near: $0) } : nil
-            return (selection, fit, recent, local, shouldFrame)
+            return (selection, places, fit, recent, local, shouldFrame)
         }
-        let (selection, fit, recent, local, shouldFrame) = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        let (selection, places, fit, recent, local, shouldFrame) = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         guard !Task.isCancelled, footprintQuery == query else { return }
-        footprintLayer.history = history
-        footprintLayer.loadedFilter = query.filter
+        footprintLayer.snapshot = query.snapshot
+        if !preview {
+            footprintLayer.history = history
+            footprintLayer.historyRevision = revision
+            footprintLayer.loadedFilter = query.filter
+            footprintLayer.loadedDay = query.today
+            footprintLayer.days = selection.days
+            footprintLayer.visibleCities = selection.cities
+        }
         footprintLayer.day = selection.map
-        footprintLayer.days = selection.days
-        footprintLayer.visibleCities = selection.cities
+        footprintLayer.places = places
+        footprintLayer.drawingRevision &+= 1
         footprintLayer.fitFrame = fit
         footprintLayer.recentFrame = recent
-        footprintLayer.drawingRevision += 1
-        if let selectionID = footprintLayer.selection, !selection.map.rows.contains(where: { $0.id == selectionID }) {
-            footprintLayer.selection = nil
+        if let id = footprintLayer.selection, selectedFootprint == nil {
+            footprintLayer.selection = places.first { $0.visits.contains { $0.id == id } }?.mapID
         }
         if shouldFrame {
-            if footprintLayer.centeredOnRequest || (footprintPresentation.isGestureCamera && !query.filter.isActive) {
+            if footprintLayer.centeredOnRequest || footprintLayer.userMovedCamera {
                 footprintLayer.needsRecenter = selection.map.hasMap
                 return
             }
@@ -928,18 +982,6 @@ private struct CompanionNearbyMap: View {
         }
     }
 
-    private struct FootprintDrawingQuery: Equatable, Sendable {
-        let revision: Int
-        let calibration: UInt
-        let bounds: MKMapRect
-
-        static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.revision == rhs.revision && lhs.calibration == rhs.calibration &&
-                lhs.bounds.minX == rhs.bounds.minX &&
-                lhs.bounds.minY == rhs.bounds.minY && lhs.bounds.width == rhs.bounds.width && lhs.bounds.height == rhs.bounds.height
-        }
-    }
-
     private var footprintDrawingQuery: FootprintDrawingQuery? {
         guard footprintLayer.isActive, isActive, scenePhase == .active else { return nil }
         return FootprintDrawingQuery(revision: footprintLayer.drawingRevision, calibration: coordinateSpace.revision,
@@ -947,11 +989,13 @@ private struct CompanionNearbyMap: View {
     }
 
     private func projectFootprintDrawing(_ query: FootprintDrawingQuery) async {
+        guard footprintLayer.projectedQuery != query else { return }
         let day = footprintLayer.day
+        let places = footprintLayer.places
         let projection = coordinateSpace.renderProjection()
         let task = Task.detached(priority: .userInitiated) {
             let drawing = day.drawing(in: query.bounds)
-            let projected = ProjectedFootprintDrawing(drawing, projection: projection)
+            let projected = ProjectedFootprintDrawing(drawing, projection: projection, places: places, in: query.bounds)
             let previewTrails = day.previewTrails(including: drawing.trails)
             let visibleIDs = Set(drawing.trails.map(\.id))
             let distantUnaligned = previewTrails.contains { trail in
@@ -963,6 +1007,7 @@ private struct CompanionNearbyMap: View {
         }
         let (drawing, preview) = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         guard !Task.isCancelled, footprintDrawingQuery == query else { return }
+        footprintLayer.projectedQuery = query
         footprintLayer.drawing = drawing
         footprintLayer.routePreview = preview
     }
@@ -984,13 +1029,13 @@ private struct CompanionNearbyMap: View {
     }
 
     @ViewBuilder private var footprintJournal: some View {
-        let selectedDate = selectedFootprint?.date
+        let entry = selectedFootprint?.latestEntry
         let singleDate = footprintLayer.days.count == 1 ? footprintLayer.days.first?.date : nil
         let constraints: ((Date) -> Set<UUID>)? = footprintLayer.filter.cityID == nil ? nil : { date in
             entries(on: date)
         }
-        if let date = selectedDate ?? singleDate {
-            FootprintJournalView(date: date, selectedID: footprintLayer.selection, fixedDay: true,
+        if let date = entry?.date ?? singleDate {
+            FootprintJournalView(date: date, selectedID: entry?.id, fixedDay: true,
                                  allowedEntryIDs: constraints?(date))
         } else if !footprintLayer.days.isEmpty {
             FootprintHistoryJournal(days: footprintLayer.days, scope: footprintLayer.history.title(for: footprintLayer.filter),
@@ -1001,7 +1046,8 @@ private struct CompanionNearbyMap: View {
     }
 
     private func entries(on date: Date) -> Set<UUID> {
-        Set(footprintLayer.day.entries.lazy.filter { Calendar.current.isDate($0.date, inSameDayAs: date) }.map(\.id))
+        guard let cityID = footprintLayer.filter.cityID else { return [] }
+        return footprintLayer.history.entryIDs(on: date, cityID: cityID)
     }
 
     private func performSearch() {
@@ -1194,9 +1240,10 @@ private struct CompanionNearbyMap: View {
             })
         } label: {
             HStack(spacing: 4) {
-                Text(currentCityName)
+                Text(compactCityName)
                     .font(.subheadline.weight(.medium))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .semibold))
                     .accessibilityHidden(true)
@@ -1209,6 +1256,17 @@ private struct CompanionNearbyMap: View {
         .buttonStyle(.plain)
         .accessibilityLabel(currentCityName)
         .accessibilityIdentifier("companion.nearby.city")
+    }
+
+    /// The capsule only has room for one name. A reverse-geocoded label reads
+    /// "district · city", and the district is the part that tells you where the
+    /// map is, so the pill keeps that one and leaves the full label to VoiceOver
+    /// and the city picker.
+    private var compactCityName: String {
+        let full = currentCityName
+        guard let separator = full.range(of: " · ") else { return full }
+        let district = String(full[full.startIndex..<separator.lowerBound]).trimmingCharacters(in: .whitespaces)
+        return district.isEmpty ? full : district
     }
 
     @ViewBuilder private var panelContent: some View {
@@ -1241,8 +1299,14 @@ private struct CompanionNearbyMap: View {
     private var panelHeader: some View {
         HStack(spacing: 8) {
             if page == .browse {
-                Text(browseTitle).font(.headline).accessibilityAddTraits(.isHeader)
-                resultCount
+                if typeSize.isAccessibilitySize {
+                    resultsTitle
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { resultsTitle; distanceNote }
+                        VStack(alignment: .leading, spacing: 2) { resultsTitle; distanceNote }
+                    }
+                }
             } else {
                 Button(action: showResultsList) {
                     Label(browseTitle, systemImage: "chevron.backward")
@@ -1271,6 +1335,26 @@ private struct CompanionNearbyMap: View {
         }
         .lineLimit(1)
         .foregroundStyle(CompanionHomeStyle.ink)
+    }
+
+    private var resultsTitle: some View {
+        HStack(spacing: 8) {
+            Text(browseTitle).font(.headline).accessibilityAddTraits(.isHeader)
+            resultCount
+        }
+    }
+
+    // Name the reference once for nearby, saved and conversation results.
+    @ViewBuilder private var distanceNote: some View {
+        if !model.isSearchingWeb, !model.visibleExperiences.isEmpty, distanceOrigin != nil {
+            Text(companionText(hasFreshGPS ? "companion.distance.note.gps" : "companion.distance.note.center",
+                               hasFreshGPS ? "距离从你算起" : "距离从地图中心算起"))
+                .font(.caption)
+                .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("companion.nearby.distanceNote")
+        }
     }
 
     private var panelActions: some View {
@@ -1310,6 +1394,7 @@ private struct CompanionNearbyMap: View {
             } else if model.visibleExperiences.isEmpty {
                 emptyResults
             } else {
+                if typeSize.isAccessibilitySize { distanceNote }
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(model.visibleExperiences) { experience in
                         resultRow(experience)
@@ -1365,8 +1450,19 @@ private struct CompanionNearbyMap: View {
         }
     }
 
+    @ViewBuilder private func resultDistance(_ value: String?) -> some View {
+        if let value {
+            Text(value)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
+        }
+    }
+
     private func resultRow(_ experience: Experience) -> some View {
-        Button { choose(experience) } label: {
+        let distance = CompanionPlacePresentation.distanceAmount(to: experience.coordinate, from: distanceOrigin)
+        return Button { choose(experience) } label: {
             HStack(spacing: 12) {
                 Image(systemName: experience.category.symbol)
                     .font(.system(size: 17, weight: .medium))
@@ -1378,11 +1474,13 @@ private struct CompanionNearbyMap: View {
                     Text(experience.shortName).font(.body.weight(.semibold))
                         .foregroundStyle(CompanionHomeStyle.ink)
                         .fixedSize(horizontal: false, vertical: true)
+                    if typeSize.isAccessibilitySize { resultDistance(distance) }
                     Text(sourceStatus(experience))
                         .font(.caption).foregroundStyle(CompanionHomeStyle.secondaryInk)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
+                if !typeSize.isAccessibilitySize { resultDistance(distance) }
                 if preferences.favoritedExperiences.contains(experience.id) {
                     Image(systemName: "heart.fill")
                         .font(.system(size: 14)).foregroundStyle(CompanionHomeStyle.reactionHeart)
@@ -1458,7 +1556,13 @@ private struct CompanionNearbyMap: View {
     private func saveButton(_ experience: Experience) -> some View {
         let saved = preferences.favoritedExperiences.contains(experience.id)
         let title = saved ? companionText("companion.place.unsave", "取消收藏") : companionText("companion.place.favorite", "收藏地点")
-        return Button { preferences.toggleFavorite(experience.id) } label: {
+        return Button {
+            if !saved, model.messageResultIDs?.contains(experience.id) == true,
+               experiences.getExperience(id: experience.id) == nil {
+                experiences.appendGenerated([experience])
+            }
+            preferences.toggleFavorite(experience.id)
+        } label: {
             Image(systemName: saved ? "heart.fill" : "heart")
                 .font(.system(size: 19, weight: .medium))
                 .foregroundStyle(saved ? CompanionHomeStyle.reactionHeart : CompanionHomeStyle.ink)
@@ -1662,9 +1766,12 @@ private struct CompanionNearbyMap: View {
         location.authorizationStatus == .authorizedWhenInUse || location.authorizationStatus == .authorizedAlways
     }
 
+    private var showsUserLocation: Bool {
+        locationRequested && locationAuthorized && isActive && scenePhase == .active
+    }
+
     private var foregroundFix: LocationService.ForegroundFix? {
-        guard locationRequested, isActive, scenePhase == .active else { return nil }
-        return location.foregroundFix(now: max(Date(), locationClock))
+        showsUserLocation ? location.foregroundFix() : nil
     }
 
     private var reliableLocationCoordinate: CLLocationCoordinate2D? {
@@ -1673,31 +1780,6 @@ private struct CompanionNearbyMap: View {
     }
 
     private var hasFreshGPS: Bool { reliableLocationCoordinate != nil }
-
-    @MapContentBuilder private var mapUserLocation: some MapContent {
-        if locationRequested, locationAuthorized, isActive, scenePhase == .active {
-            if let fix = foregroundFix, let coordinate = coordinateSpace.mapCoordinate(fix.location.coordinate) {
-                MapCircle(center: coordinate, radius: fix.location.horizontalAccuracy)
-                    .foregroundStyle(Color.blue.opacity(0.12))
-                    .stroke(Color.blue.opacity(0.35), lineWidth: 1)
-                if fix.quality == .reliable {
-                    Annotation("", coordinate: coordinate, anchor: .center) { currentLocationDot }
-                }
-            } else if !ProcessInfo.processInfo.arguments.contains("-uiTestBypassLocationPrompt") {
-                UserAnnotation()
-            }
-        }
-    }
-
-    private var currentLocationDot: some View {
-        Circle().fill(.blue)
-            .overlay { Circle().strokeBorder(.white, lineWidth: 2.5) }
-            .frame(width: 16, height: 16)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(companionText("companion.nearby.currentPosition", "当前位置"))
-            .accessibilityIdentifier("companion.map.currentPosition")
-            .allowsHitTesting(false)
-    }
 
     @ViewBuilder private var locationStatus: some View {
         if showsMapChrome {
@@ -1709,29 +1791,25 @@ private struct CompanionNearbyMap: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if explicitLocationRequest, pendingLocationCenter != nil {
-                locationStatusLabel("companion.location.finding")
-            } else if foregroundFix?.quality == .approximate {
-                locationStatusLabel("companion.location.approximate")
-            } else if locationTimedOut, foregroundFix == nil {
-                locationStatusLabel(locationAuthorized ? "companion.location.unavailable" : "companion.nearby.locationDenied")
-            } else if model.workspaceViewportUnverified && !footprintLayer.isActive {
-                locationStatusLabel("map.coordinates.unavailable")
-            } else if preview == nil, !footprintLayer.isActive || footprintLayer.drawing.trails.isEmpty,
-                      let target = footprintLayer.isActive ? footprintPresentation.target : nearbyPresentation.target,
-                      coordinateSpace.mapCoordinate(target) == nil {
-                locationStatusLabel(footprintLayer.isActive ? "footprints.mapUnavailable" : "map.coordinates.unavailable")
-            }
+            CompanionMapLocationStatus(display: mapLocation,
+                                       isFinding: explicitLocationRequest && pendingLocationCenter != nil,
+                                       timeoutKey: locationTimedOut ? locationTimeoutKey : nil,
+                                       viewportKey: mapCoordinateStatus(hasPreview: preview != nil))
         }
     }
 
-    private func locationStatusLabel(_ key: String) -> some View {
-        Text(NSLocalizedString(key, comment: "Status of the location shown on the map"))
-            .font(.caption)
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .companionGlass(in: Capsule(), interactive: false)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityIdentifier("companion.map.locationStatus")
+    private var locationTimeoutKey: String {
+        locationAuthorized ? "companion.location.unavailable" : "companion.nearby.locationDenied"
+    }
+
+    private func mapCoordinateStatus(hasPreview: Bool) -> String? {
+        if !footprintLayer.isActive && model.workspaceViewportUnverified {
+            return "map.coordinates.unavailable"
+        }
+        guard !hasPreview, !footprintLayer.isActive || footprintLayer.drawing.trails.isEmpty,
+              let target = footprintLayer.isActive ? footprintPresentation.target : nearbyPresentation.target,
+              coordinateSpace.mapCoordinate(target) == nil else { return nil }
+        return footprintLayer.isActive ? "footprints.mapUnavailable" : "map.coordinates.unavailable"
     }
 
     private func activateLocationIfNeeded() {

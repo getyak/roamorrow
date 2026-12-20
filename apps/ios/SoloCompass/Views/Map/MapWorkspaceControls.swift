@@ -10,12 +10,14 @@ struct MapWorkspaceControls<Context: View>: View {
     var onReturnToConversation: (() -> Void)? = nil
     var onAskSelected: ((Experience) -> Void)? = nil
     var onOpenSavedList: (() -> Void)? = nil
-    var onOpenFootprints: (() -> Void)? = nil
 
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if typeSize.isAccessibilitySize {
+                context.companionGlass(in: Capsule())
+            }
             ViewThatFits(in: .horizontal) {
                 modeRow(compact: false)
                 modeRow(compact: true)
@@ -51,18 +53,15 @@ struct MapWorkspaceControls<Context: View>: View {
         .accessibilityIdentifier("map.workspace.controls")
     }
 
-    // Retain the city and all three targets even in a narrow split view.
+    // Footprints has its own control beside search. Keep city names readable at large text sizes.
     private func modeRow(compact: Bool) -> some View {
         HStack(spacing: 2) {
-            context
-            Divider().frame(height: 16).accessibilityHidden(true)
+            if !typeSize.isAccessibilitySize {
+                context
+                Divider().frame(height: 16).accessibilityHidden(true)
+            }
             modeButton(.nearby, key: "map.workspace.nearby", compact: compact)
             modeButton(.saved, key: "map.workspace.saved", compact: compact)
-            if let onOpenFootprints {
-                selectorButton(label: FootprintText.text("title"), selected: false,
-                               identifier: "companion.map.footprints", symbol: "shoeprints.fill",
-                               compact: compact, action: onOpenFootprints)
-            }
         }
         .fixedSize(horizontal: !compact, vertical: false)
     }

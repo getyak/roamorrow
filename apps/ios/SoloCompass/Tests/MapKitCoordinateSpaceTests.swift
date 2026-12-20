@@ -213,6 +213,37 @@ final class MapKitCoordinateSpaceTests: XCTestCase {
         XCTAssertEqual(presentation.target?.longitude, haodian.longitude, "Echo must not reset the gesture's preparation target")
     }
 
+    func testUnrelatedCalibrationDoesNotResetMapKitsSettledCamera() async throws {
+        let space = MapKitCoordinateSpace(renderStyles: [.standard], fetchSample: { self.sample($0) })
+        let tokyo = CLLocationCoordinate2D(latitude: 35.68, longitude: 139.75)
+        let frame = MKCoordinateRegion(center: tokyo, latitudinalMeters: 1_280, longitudinalMeters: 1_280)
+        let presentation = MapCoordinatePresentation(allowUnalignedFraming: true)
+        presentation.request(.region(frame), fallback: tokyo, space: space)
+
+        let settled = MapCameraPosition.camera(.init(centerCoordinate: tokyo, distance: 1_600))
+        presentation.updateDisplayedPosition(settled)
+        try await space.prepare(near: haodian)
+        _ = presentation.recover(.region(frame), fallback: tokyo, space: space)
+        XCTAssertEqual(presentation.position, settled)
+    }
+
+    func testCalibrationDoesNotPullAnInteractiveMapBackToItsInitialFrame() async throws {
+        let space = MapKitCoordinateSpace(renderStyles: [.standard], fetchSample: { self.sample($0) })
+        let frame = MKCoordinateRegion(center: haodian, latitudinalMeters: 1_280, longitudinalMeters: 1_280)
+        let presentation = MapCoordinatePresentation(allowUnalignedFraming: true)
+        presentation.request(.region(frame), fallback: haodian, space: space)
+        let panned = MKCoordinateRegion(center: .init(latitude: 31.795, longitude: 113.76), span: frame.span)
+        presentation.noteGesture()
+        presentation.updateDisplayedPosition(.region(panned))
+        XCTAssertNil(presentation.finish(panned, space: space))
+
+        try await space.prepare(near: haodian)
+        let viewport = presentation.recover(.region(frame), fallback: haodian, space: space)
+        XCTAssertNotNil(viewport)
+        XCTAssertEqual(presentation.position, .region(panned))
+        XCTAssertTrue(presentation.isGestureCamera)
+    }
+
     func testFootprintFramingKeepsTheRequestedAreaWhenAlignmentIsUnknown() async throws {
         let space = MapKitCoordinateSpace(renderStyles: [.standard], fetchSample: { self.sample($0) })
         let point = MKMapPoint(haodian)

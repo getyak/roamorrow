@@ -17,69 +17,6 @@ final class CompanionHomeJournalTests: XCTestCase {
         return agent
     }
 
-    func testFailedContinuationCannotReplanARenamedCreateOnRetry() async throws {
-        let url = location()
-        let store = CompanionHomeStore(url: url)
-        let agent = agent(for: store)
-        let planned = try create("original-call", title: "确认集合地点")
-        var requests = 0
-        agent.messageSender = { _, _ in
-            requests += 1
-            if requests == 1 { return .init(content: nil, toolCalls: [.init(id: planned.id, name: planned.name, argumentsJSON: planned.argumentsJSON)]) }
-            throw URLError(.networkConnectionLost)
-        }
-        await store.send(text: "记下要确认集合地点")
-        let entryID = try XCTUnwrap(store.entries.first?.id)
-        let taskID = try XCTUnwrap(store.commitments.first?.id)
-        XCTAssertEqual(store.entries.first?.status, .failed)
-        XCTAssertNotNil(store.toolJournal(for: entryID).first?.calls.first?.resultJSON)
-        let restored = CompanionHomeStore(url: url)
-        let retryAgent = self.agent(for: restored)
-        let renamed = try create("replanned-call", title: "和对方核实集合位置")
-        retryAgent.messageSender = { messages, tools in
-            XCTAssertTrue(tools.isEmpty)
-            XCTAssertTrue(messages.contains { $0.name == "manage_follow_up" && ($0.content?.contains("success") ?? false) })
-            // An uncooperative model ignores unavailable tools. It still cannot execute.
-            return .init(content: nil, toolCalls: [.init(id: renamed.id, name: renamed.name, argumentsJSON: renamed.argumentsJSON)])
-        }
-        await restored.retry(id: entryID)
-        XCTAssertEqual(restored.commitments.count, 1)
-        XCTAssertEqual(restored.commitments.first?.id, taskID)
-        XCTAssertEqual(restored.toolJournal(for: entryID).count, 1)
-        retryAgent.messageSender = { _, tools in
-            XCTAssertTrue(tools.isEmpty)
-            return .init(content: "事项已保留，尚未联系对方。", toolCalls: [])
-        }
-        await restored.retry(id: entryID)
-        XCTAssertEqual(restored.entries.count, 2)
-        XCTAssertEqual(restored.commitments.count, 1)
-    }
-
-    func testMultipleCreatesResumeTheUnfinishedPlanAfterCancellationAndRestart() async throws {
-        let url = location()
-        let store = CompanionHomeStore(url: url)
-        await store.send(text: "记下两件事：确认地点，核对时间")
-        let entryID = try XCTUnwrap(store.entries.first?.id)
-        let first = try create("first", title: "确认地点")
-        let second = try create("second", title: "核对时间")
-        XCTAssertTrue(store.checkpointToolPlan(entryID: entryID, batch: .init(calls: [first, second])))
-        XCTAssertNotNil(store.executeFollowUpCheckpoint(entryID: entryID, callID: first.id))
-        let firstID = try XCTUnwrap(store.commitments.first?.id)
-        store.cancel() // Suspension boundary after one persisted result, before the next call.
-        let restored = CompanionHomeStore(url: url)
-        let agent = self.agent(for: restored)
-        agent.messageSender = { messages, tools in
-            XCTAssertTrue(tools.isEmpty)
-            XCTAssertEqual(messages.filter { $0.role == .tool }.count, 2)
-            return .init(content: "两件事均已记下。", toolCalls: [])
-        }
-        await restored.retry(id: entryID)
-        XCTAssertEqual(restored.commitments.count, 2)
-        XCTAssertEqual(restored.commitments.first?.id, firstID)
-        XCTAssertTrue(restored.toolJournal(for: entryID).flatMap(\.calls).allSatisfy { $0.resultJSON != nil })
-        XCTAssertEqual(CompanionHomeStore(url: url).commitments, restored.commitments)
-    }
-
     func testCheckpointWriteFailurePreventsEffectsAndAtomicResultFailureRollsBack() async throws {
         let url = location()
         let store = CompanionHomeStore(url: url)

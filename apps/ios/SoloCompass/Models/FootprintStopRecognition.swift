@@ -1,0 +1,230 @@
+import CoreLocation
+import Foundation
+
+enum FootprintPrivatePlace: String, Codable, CaseIterable, Sendable, Identifiable {
+    case home, work
+
+    var id: Self { self }
+    var symbol: String { self == .home ? "house" : "briefcase" }
+    var title: String { FootprintText.text("recognition." + rawValue) }
+}
+
+enum FootprintStopIcon: String, Codable, CaseIterable, Identifiable, Sendable {
+    case home, work, lodging, coffee, food, bakery, bar, outdoors, landmark, shopping, transit, pin
+
+    var id: Self { self }
+    var title: String { FootprintText.text("place.icon." + rawValue) }
+    var asset: String {
+        switch self {
+        case .home: "home"
+        case .work: "commercial"
+        case .lodging: "lodging"
+        case .coffee: "cafe"
+        case .food: "restaurant"
+        case .bakery: "bakery"
+        case .bar: "bar"
+        case .outdoors: "park"
+        case .landmark: "museum"
+        case .shopping: "shop"
+        case .transit: "rail"
+        case .pin: "marker"
+        }
+    }
+
+    static func forCategory(_ category: ExperienceCategory) -> Self? {
+        switch category {
+        case .coffee: .coffee
+        case .food: .food
+        case .culture: .landmark
+        case .nature: .outdoors
+        case .work: .work
+        case .nightlife: .bar
+        case .wellness, .hidden: nil
+        }
+    }
+
+    static func forPOI(_ tags: [String: String]) -> Self? {
+        switch tags["tourism"] {
+        case "hotel", "hostel", "motel", "guest_house", "resort": return .lodging
+        case "museum", "gallery", "attraction": return .landmark
+        default: break
+        }
+        switch tags["amenity"] {
+        case "cafe": return .coffee
+        case "restaurant", "fast_food", "food_court": return .food
+        case "bar", "pub": return .bar
+        case "bus_station", "ferry_terminal": return .transit
+        default: break
+        }
+        if tags["shop"] == "bakery" { return .bakery }
+        if tags["shop"] != nil { return .shopping }
+        if tags["railway"] == "station" || tags["public_transport"] == "station" { return .transit }
+        if tags["leisure"] == "park" { return .outdoors }
+        return nil
+    }
+}
+
+struct FootprintStopAnchor: Codable, Equatable, Identifiable, Sendable {
+    let id: UUID
+    let sourceVisit: UUID
+    let latitude: Double
+    let longitude: Double
+    let name: String?
+    let privatePlace: FootprintPrivatePlace?
+    let isCafe: Bool?
+    let suggestedIcon: FootprintStopIcon?
+
+    init?(entry: FootprintEntry, name: String? = nil, privatePlace: FootprintPrivatePlace? = nil,
+          isCafe: Bool = false, suggestedIcon: FootprintStopIcon? = nil) {
+        guard let coordinate = entry.coordinate, let accuracy = entry.accuracy, (1...60).contains(accuracy) else {
+            return nil
+        }
+        id = UUID()
+        sourceVisit = entry.id
+        latitude = coordinate.latitude
+        longitude = coordinate.longitude
+        self.name = name
+        self.privatePlace = privatePlace
+        self.isCafe = isCafe
+        self.suggestedIcon = suggestedIcon
+    }
+
+    var coordinate: CLLocationCoordinate2D { .init(latitude: latitude, longitude: longitude) }
+
+    func distance(to entry: FootprintEntry) -> Double {
+        guard let coordinate = entry.coordinate else { return .infinity }
+        return CLLocation(latitude: latitude, longitude: longitude)
+            .distance(from: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude))
+    }
+}
+
+struct FootprintStopMemory: Codable, Equatable, Sendable {
+    var anchors: [FootprintStopAnchor] = []
+    var skipped: [UUID] = []
+    var icons: [UUID: FootprintStopIcon]?
+
+    private func rememberedStopID(for entry: FootprintEntry) -> UUID? {
+        if let privatePlace = matchingPrivatePlace(for: entry) { return privatePlace.sourceVisit }
+        if let known = matchingPublicPlace(for: entry),
+           entry.label == nil || entry.label?.localizedCaseInsensitiveCompare(known.name ?? "") == .orderedSame {
+            return known.sourceVisit
+        }
+        return nil
+    }
+
+    func icon(for entry: FootprintEntry) -> FootprintStopIcon? {
+        icons?[entry.id] ?? rememberedStopID(for: entry).flatMap { icons?[$0] }
+    }
+
+    func automaticIcon(for entry: FootprintEntry) -> FootprintStopIcon? {
+        if let role = matchingPrivatePlace(for: entry)?.privatePlace {
+            return role == .home ? .home : .work
+        }
+        guard !protects(entry) else { return nil }
+        let exact = anchors.first { $0.privatePlace == nil && $0.sourceVisit == entry.id }
+        let match = exact ?? matchingPublicPlace(for: entry)
+        guard let match, entry.label == nil || entry.label?.localizedCaseInsensitiveCompare(match.name ?? "") == .orderedSame
+        else { return nil }
+        return match.suggestedIcon ?? (match.isCafe == true ? .coffee : nil)
+    }
+
+    mutating func setIcon(_ icon: FootprintStopIcon?, for entry: FootprintEntry) {
+        if icons == nil { icons = [:] }
+        let owner = rememberedStopID(for: entry) ?? entry.id
+        if owner != entry.id { icons?[entry.id] = nil }
+        icons?[owner] = icon
+    }
+
+    func matchingPrivatePlace(for entry: FootprintEntry) -> FootprintStopAnchor? {
+        let privateAnchors = anchors.filter { $0.privatePlace != nil }
+        if let exact = privateAnchors.first(where: { $0.sourceVisit == entry.id }) { return exact }
+        guard let accuracy = entry.accuracy, (1...45).contains(accuracy) else { return nil }
+        let matches = privateAnchors.filter { $0.distance(to: entry) + accuracy <= 70 }
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    func protects(_ entry: FootprintEntry) -> Bool {
+        anchors.contains { $0.privatePlace != nil &&
+            ($0.sourceVisit == entry.id || $0.distance(to: entry) <= 85) }
+    }
+
+    func matchingPublicPlace(for entry: FootprintEntry) -> FootprintStopAnchor? {
+        guard let accuracy = entry.accuracy, (1...25).contains(accuracy), !protects(entry),
+              !skipped.contains(entry.id) else { return nil }
+        var names: [String: FootprintStopAnchor] = [:]
+        for anchor in anchors where anchor.privatePlace == nil && anchor.distance(to: entry) <= 45 + accuracy {
+            guard let name = anchor.name else { continue }
+            let key = name.lowercased()
+            if let current = names[key], current.distance(to: entry) <= anchor.distance(to: entry) { continue }
+            names[key] = anchor
+        }
+        guard names.count == 1, let anchor = names.values.first, anchor.distance(to: entry) + accuracy <= 35
+        else { return nil }
+        return anchor
+    }
+
+    mutating func remember(_ anchor: FootprintStopAnchor) {
+        if let role = anchor.privatePlace {
+            anchors.removeAll { $0.privatePlace == role }
+        } else {
+            anchors.removeAll { $0.privatePlace == nil && $0.sourceVisit == anchor.sourceVisit }
+        }
+        anchors.append(anchor)
+        skipped.removeAll { $0 == anchor.sourceVisit }
+    }
+
+    mutating func skip(_ id: UUID) {
+        if !skipped.contains(id) { skipped = Array((skipped + [id]).suffix(256)) }
+    }
+
+    func suggestedPrivatePlace(for entry: FootprintEntry, history: [FootprintEntry],
+                               calendar: Calendar) -> FootprintPrivatePlace? {
+        guard let anchor = FootprintStopAnchor(entry: entry), let role = Self.privatePattern(entry, calendar: calendar),
+              !anchors.contains(where: { $0.privatePlace == role }) else { return nil }
+        let matchingDays = Set(history.compactMap { past -> Date? in
+            let elapsed = entry.date.timeIntervalSince(past.date)
+            guard elapsed > 0, elapsed <= 28 * 86_400, let accuracy = past.accuracy, (1...55).contains(accuracy),
+                  anchor.distance(to: past) + accuracy <= 85, Self.privatePattern(past, calendar: calendar) == role
+            else { return nil }
+            return calendar.startOfDay(for: past.date)
+        })
+        return matchingDays.count >= 2 ? role : nil
+    }
+
+    private static func privatePattern(_ entry: FootprintEntry, calendar: Calendar) -> FootprintPrivatePlace? {
+        guard let minutes = entry.displayedMinutes, let end = entry.end else { return nil }
+        let departure = Date(timeIntervalSince1970: Double(end) / 1_000)
+        let arrivalHour = calendar.component(.hour, from: entry.date)
+        let departureHour = calendar.component(.hour, from: departure)
+        if minutes >= 240, (arrivalHour >= 18 || arrivalHour <= 4), (4...11).contains(departureHour) {
+            return .home
+        }
+        if minutes >= 180, (6...12).contains(arrivalHour), (13...21).contains(departureHour),
+           !calendar.isDateInWeekend(entry.date), calendar.isDate(entry.date, inSameDayAs: departure) {
+            return .work
+        }
+        return nil
+    }
+}
+
+struct FootprintStopSuggestion: Equatable, Sendable {
+    var places: [FootprintPlaceCandidate] = []
+    var privatePlace: FootprintPrivatePlace?
+    var leadingPlace: FootprintPlaceCandidate? { places.count == 1 ? places.first : nil }
+
+    static func ranked(_ candidates: [FootprintPlaceCandidate], accuracy: Double) -> [FootprintPlaceCandidate] {
+        var ranked: [FootprintPlaceCandidate] = []
+        let ordered = candidates.sorted { $0.distance == $1.distance ? $0.id < $1.id : $0.distance < $1.distance }
+        for candidate in ordered where candidate.distance <= max(30, accuracy + 25) {
+            let repeated = ranked.contains { previous in
+                guard previous.name.localizedCaseInsensitiveCompare(candidate.name) == .orderedSame,
+                      let left = previous.coordinate, let right = candidate.coordinate else { return false }
+                return CLLocation(latitude: left.latitude, longitude: left.longitude)
+                    .distance(from: CLLocation(latitude: right.latitude, longitude: right.longitude)) <= 12
+            }
+            if !repeated { ranked.append(candidate) }
+            if ranked.count == 3 { break }
+        }
+        return ranked
+    }
+}

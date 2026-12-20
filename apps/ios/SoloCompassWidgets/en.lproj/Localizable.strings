@@ -22,6 +22,7 @@
 "walk.activity.stop_elapsed" = "Time stopped";
 "walk.activity.leg_elapsed" = "This leg";
 
+"walk.activity.confirm_stop" = "Tap to confirm";
 "activity.recording" = "Recording voice note";
 "activity.hint.title" = "A tip from Roamorrow";
 "activity.capsule.title" = "A time capsule awaits";

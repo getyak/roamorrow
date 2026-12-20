@@ -48,7 +48,8 @@ struct SoloCompassLiveActivity: Widget {
     }
 
     private func returnURL(for state: SoloCompassActivityState) -> URL? {
-        state.footprintWalk?.returnURL ?? (state.isCompanionWalk ? URL(string: "solocompass://companion/route") : nil)
+        if state.checkDate != nil { return URL(string: "solocompass://companion/checks") }
+        return state.footprintWalk?.returnURL ?? (state.isCompanionWalk ? URL(string: "solocompass://companion/route") : nil)
     }
 
     // MARK: - Expanded regions
@@ -100,7 +101,7 @@ private struct ExpandedLeading: View {
         case .countdown:      IslandIconTile(systemName: "person.2.fill")
         case .recording:      IslandIconTile(systemName: "mic.fill", fill: IP.recTile, tint: IP.rec)
         case .compile:        IslandIconTile(systemName: "sparkles")
-        case .soloAgentHint:  IslandIconTile(systemName: "sparkle")
+        case .soloAgentHint:  IslandIconTile(systemName: state.checkDate == nil ? "sparkle" : "clock.badge.checkmark")
         case .timeCapsule:    IslandIconTile(systemName: "hourglass")
         case .dailyOmen:      IslandIconTile(systemName: "sun.max.fill")
         }
@@ -145,7 +146,10 @@ private struct ExpandedTrailing: View {
         case .countdown:      EmptyView()
         case .recording:      RecPill(start: state.recordingStartDate)
         case .compile:        IslandCompileDots()
-        case .soloAgentHint:  IslandPill(text: NSLocalizedString("activity.hint.short", comment: "Island badge"))
+        case .soloAgentHint:
+            if let date = state.checkDate {
+                CountdownText(date: date, font: .islandMono(15, .medium)).foregroundStyle(IP.sunGoldSoft).frame(width: 80)
+            } else { IslandPill(text: NSLocalizedString("activity.hint.short", comment: "Island badge")) }
         case .timeCapsule:    IslandPill(text: NSLocalizedString("activity.capsule.short", comment: "Island badge"))
         case .dailyOmen:      IslandPill(text: NSLocalizedString("activity.omen.short", comment: "Island badge"))
         }
@@ -159,7 +163,7 @@ private struct ExpandedCenter: View {
     var body: some View {
         switch kind {
         case .footprintWalk:
-            WalkActivityTitle(walk: walk)
+            WalkActivityTitle(walk: walk, showsStop: true)
         case .route:
             if state.isCompanionWalk {
                 RouteActivityTitle(state: state)
@@ -211,7 +215,12 @@ private struct ExpandedBottom: View {
         case .compile:
             CompileSkeleton(progress: state.compileProgress)
                 .padding(.top, 6)
-        case .soloAgentHint, .timeCapsule, .dailyOmen:
+        case .soloAgentHint:
+            if state.checkDate != nil {
+                Label("Roamorrow", systemImage: isStale ? "arrow.clockwise" : "arrow.up.forward.app")
+                    .font(.caption.weight(.medium)).foregroundStyle(IP.sunGoldSoft)
+            }
+        case .timeCapsule, .dailyOmen:
             // Passive one-shot activities: title + subtitle already carry the payload.
             // No bottom drawer to avoid the island growing taller than needed.
             EmptyView()
@@ -303,7 +312,7 @@ private struct CompactLeading: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(IP.sunGold)
         case .soloAgentHint:
-            Image(systemName: "sparkle")
+            Image(systemName: state.checkDate == nil ? "sparkle" : "clock.fill")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(IP.sunGold)
         case .timeCapsule:
@@ -353,7 +362,10 @@ private struct CompactTrailing: View {
         case .compile:
             IslandCompileDots()
         case .soloAgentHint:
-            Text("Roamorrow").font(.islandMono(11, .medium)).foregroundStyle(IP.sunGoldSoft)
+            if let date = state.checkDate {
+                CountdownText(date: date, font: .islandMono(12, .medium))
+                    .foregroundStyle(IP.sunGoldSoft).frame(width: 60).minimumScaleFactor(0.8)
+            } else { Text("Roamorrow").font(.islandMono(11, .medium)).foregroundStyle(IP.sunGoldSoft) }
         case .timeCapsule:
             Text("activity.capsule.open").font(.islandMono(11, .medium)).foregroundStyle(IP.sunGoldSoft)
         case .dailyOmen:
@@ -386,7 +398,7 @@ private struct MinimalGlyph: View {
         case .compile:
             Image(systemName: "sparkles").foregroundStyle(IP.sunGold)
         case .soloAgentHint:
-            Image(systemName: "sparkle").foregroundStyle(IP.sunGold)
+            Image(systemName: state.checkDate == nil ? "sparkle" : "clock.fill").foregroundStyle(IP.sunGold)
         case .timeCapsule:
             Image(systemName: "hourglass").foregroundStyle(IP.sunGoldSoft)
         case .dailyOmen:

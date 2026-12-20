@@ -10,7 +10,7 @@ https://roamorrow.com
   -> 127.0.0.1:14300 -> bounded Next.js container
 
 candidate checks -> 127.0.0.1:14301
-iOS research API -> existing Tailscale Funnel :10000 -> 127.0.0.1:4437
+Managed Mac/iPhone API -> Tailscale Funnel :8443 -> 127.0.0.1:4447
 ```
 
 The tunnel must route only `roamorrow.com` to the Web listener, then return 404

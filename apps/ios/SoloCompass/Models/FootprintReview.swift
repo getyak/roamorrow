@@ -42,7 +42,9 @@ struct FootprintReview: Sendable {
         var visits: [Visit]
 
         var id: UUID { visits[0].id }
+        var mapID: UUID { visits.last?.id ?? id }
         var latest: Visit { visits[0] }
+        var namedOrLatest: Visit { visits.first { FootprintReview.name(of: $0.entry) != nil } ?? latest }
 
         var longestVisit: Visit? {
             visits.filter { $0.secondsInWindow != nil }.max { ($0.secondsInWindow ?? 0) < ($1.secondsInWindow ?? 0) }
@@ -58,6 +60,30 @@ struct FootprintReview: Sendable {
                 }
             }
             return Int(intervals.reduce(0) { $0 + $1.duration })
+        }
+
+        /// Both the journal and the merged stay intervals are chronological.
+        /// Walk backwards once so the sheet can stop at the 16 newest matches.
+        func relatedPhotos(in photos: [FootprintEntry]) -> [FootprintEntry] {
+            var windows: [ClosedRange<Int64>] = []
+            for visit in visits.reversed() {
+                let start = visit.entry.at
+                guard let end = visit.entry.end, end > start else { continue }
+                if let previous = windows.last, previous.upperBound >= start {
+                    windows[windows.count - 1] = previous.lowerBound...max(previous.upperBound, end)
+                } else {
+                    windows.append(start...end)
+                }
+            }
+            var matches: [FootprintEntry] = []
+            for photo in photos.reversed() {
+                while let window = windows.last, window.lowerBound > photo.at { windows.removeLast() }
+                guard let window = windows.last else { break }
+                guard photo.at <= window.upperBound, (latest.entry.distance(to: photo) ?? .infinity) <= 75 else { continue }
+                matches.append(photo)
+                if matches.count == 16 { break }
+            }
+            return matches
         }
 
         func matches(_ entry: FootprintEntry) -> Bool {
@@ -107,27 +133,72 @@ struct FootprintReview: Sendable {
         }
 
         let recentVisits = visits.reversed().compactMap { Self.visit($0, from: window.recentStart, to: window.now) }
-        let namedVisits = recentVisits.filter { Self.name(of: $0.entry) != nil }
-        let unnamedVisits = recentVisits.filter { Self.name(of: $0.entry) == nil }
+        let places = Self.groupPlaces(recentVisits)
+        recentPlaces = places
+        longestPlaces = places.map { ($0, $0.totalSeconds) }.filter { $0.1 > 0 }.sorted {
+            $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.latest.entry.at > $1.0.latest.entry.at
+        }.map(\.0)
+    }
+
+    static func mapPlaces(_ entries: [FootprintEntry]) -> [Place] {
+        groupPlaces(entries.filter { $0.kind == .visit && $0.deleted != true && $0.coordinate != nil }.map { entry in
+            let interval = entry.end.flatMap { $0 > entry.at ? DateInterval(start: entry.date, end: date($0)) : nil }
+            return Visit(entry: entry, intervalInWindow: interval)
+        })
+    }
+
+    private struct PlaceCell: Hashable {
+        let x: Int
+        let y: Int
+        let z: Int
+
+        init(x: Int, y: Int, z: Int) { self.x = x; self.y = y; self.z = z }
+
+        init(_ coordinate: CLLocationCoordinate2D) {
+            let latitude = coordinate.latitude * .pi / 180
+            let longitude = coordinate.longitude * .pi / 180
+            let scale = 6_371_000.0 / 150
+            self.init(x: Int(floor(scale * cos(latitude) * cos(longitude))),
+                      y: Int(floor(scale * cos(latitude) * sin(longitude))),
+                      z: Int(floor(scale * sin(latitude))))
+        }
+
+        var neighbors: [Self] {
+            (x - 1...x + 1).flatMap { x in
+                (y - 1...y + 1).flatMap { y in
+                    (z - 1...z + 1).map { Self(x: x, y: y, z: $0) }
+                }
+            }
+        }
+    }
+
+    private static func groupPlaces(_ visits: [Visit]) -> [Place] {
+        let ordered = visits.sorted {
+            $0.entry.at != $1.entry.at ? $0.entry.at > $1.entry.at : $0.id.uuidString > $1.id.uuidString
+        }
+        let namedVisits = ordered.filter { name(of: $0.entry) != nil }
+        let unnamedVisits = ordered.filter { name(of: $0.entry) == nil }
         var places: [Place] = []
+        var placeIndices: [PlaceCell: [Int]] = [:]
         for visit in namedVisits + unnamedVisits {
-            let matches = places.indices.filter { places[$0].matches(visit.entry) }
+            if Task.isCancelled { break }
+            let cell = visit.entry.coordinate.map(PlaceCell.init)
+            let matches = (cell?.neighbors.flatMap { placeIndices[$0] ?? [] } ?? [])
+                .filter { places[$0].matches(visit.entry) }
             let namedMatches = matches.filter { places[$0].name != nil }
             let candidates = namedMatches.count == 1 ? namedMatches : matches.filter { places[$0].name == nil }
             if candidates.count == 1, let index = candidates.first {
                 places[index].visits.append(visit)
             } else {
-                places.append(Place(name: Self.name(of: visit.entry), visits: [visit]))
+                if let cell { placeIndices[cell, default: []].append(places.count) }
+                places.append(Place(name: name(of: visit.entry), visits: [visit]))
             }
         }
         for index in places.indices {
             places[index].visits.sort { $0.entry.at > $1.entry.at }
         }
         places.sort { $0.latest.entry.at > $1.latest.entry.at }
-        recentPlaces = places
-        longestPlaces = places.map { ($0, $0.totalSeconds) }.filter { $0.1 > 0 }.sorted {
-            $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.latest.entry.at > $1.0.latest.entry.at
-        }.map(\.0)
+        return places
     }
 
     func position(at date: Date) -> Position {

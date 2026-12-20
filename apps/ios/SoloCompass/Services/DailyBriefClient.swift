@@ -31,13 +31,18 @@ final class DailyBriefClient {
     }
 
     private let account: EmailAccountService
-    private let baseURL: URL?
+    private let configuredOrigin: URL?
+    private let fixed: Bool
+    private var baseURL: URL? {
+        !fixed && account === EmailAccountService.shared ? Secrets.resolvedHarnessBaseURL() : configuredOrigin
+    }
     private let transport: URLSession
 
-    init(account: EmailAccountService = .shared, baseURL: URL? = Secrets.resolvedHarnessBaseURL(),
+    init(account: EmailAccountService = .shared, baseURL: URL? = Secrets.resolvedHarnessBaseURL(), fixed: Bool = false,
          transport: URLSession = AccountHTTP.transport()) {
         self.account = account
-        self.baseURL = baseURL.flatMap { TravelerHarnessClient.validatedOrigin($0.absoluteString) }
+        self.fixed = fixed
+        self.configuredOrigin = baseURL.flatMap { TravelerHarnessClient.validatedOrigin($0.absoluteString) }
         self.transport = transport
     }
 
@@ -102,6 +107,25 @@ final class DailyBriefClient {
         catch { throw Failure.invalid }
     }
 
+    func setCheckDevice(id: UUID, token: String, environment: String, enabled: Bool, departingToken: String? = nil) async throws {
+        let path = ["companion-checks", "devices", id.uuidString.lowercased()]
+        let body = try JSONEncoder().encode(DeviceSettings(token: token, environment: environment, enabled: enabled))
+        if let departingToken {
+            _ = try await perform(path, method: "PUT", body: body, timeout: 8, token: departingToken)
+        } else {
+            _ = try await request(path, method: "PUT", body: body, timeout: 15)
+        }
+    }
+
+    func reactToCheck(_ id: UUID, feedback: CheckFeedback) async throws {
+        _ = try await request(["companion-checks", "feedback", id.uuidString.lowercased()], method: "PUT",
+                              body: JSONEncoder().encode(feedback), timeout: 12)
+    }
+
+    func checkRequest(_ path: [String], method: String = "GET", body: Data? = nil, query: [URLQueryItem] = []) async throws -> Data {
+        try await request(["companion-checks"] + path, method: method, body: body, timeout: 90, query: query)
+    }
+
     private func request(_ path: [String], method: String, body: Data?, timeout: TimeInterval,
                          query: [URLQueryItem] = []) async throws -> Data {
         guard let owner = account.identity else { throw Failure.signInRequired }
@@ -126,7 +150,8 @@ final class DailyBriefClient {
     private func perform(_ path: [String], method: String, body: Data?, timeout: TimeInterval,
                          token: String, query: [URLQueryItem] = []) async throws -> Data {
         guard let baseURL else { throw Failure.unconfigured }
-        let endpoint = (["v1", "agent", "daily-brief"] + path).reduce(baseURL) { url, component in
+        let prefix = path.first == "companion-checks" ? ["v1", "harness"] : ["v1", "agent", "daily-brief"]
+        let endpoint = (prefix + path).reduce(baseURL) { url, component in
             url.appendingPathComponent(component)
         }
         guard var parts = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) else { throw Failure.invalid }
@@ -141,7 +166,7 @@ final class DailyBriefClient {
 
         let data: Data
         let response: URLResponse
-        do { (data, response) = try await transport.data(for: request) }
+        do { (data, response) = try await PrivateRoute.data(request, via: transport) }
         catch {
             try Task.checkCancellation()
             throw Failure.unavailable

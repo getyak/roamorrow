@@ -141,7 +141,7 @@ final class DetailHeroBadgeRenderTest: XCTestCase {
         guard let data = image.pngData() else {
             XCTFail("PNG encoding failed for \(name)"); return
         }
-        try data.write(to: URL(fileURLWithPath: "/tmp/\(name).png"))
+        try data.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("\(name).png"))
         XCTAssertTrue(hasVisibleForeground(image), "PNG \(name) has no contrasting rendered foreground")
     }
 

@@ -22,6 +22,7 @@
 "walk.activity.stop_elapsed" = "已停留";
 "walk.activity.leg_elapsed" = "本段用时";
 
+"walk.activity.confirm_stop" = "轻点确认地点";
 "activity.recording" = "正在录制语音";
 "activity.hint.title" = "Roamorrow 的旅行建议";
 "activity.capsule.title" = "有一个时空胶囊等你开启";

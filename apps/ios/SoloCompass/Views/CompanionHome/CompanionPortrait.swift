@@ -43,3 +43,34 @@ struct CompanionPortrait: View {
         .accessibilityHidden(true)
     }
 }
+
+/// Decorative, never a recorded or suggested route.
+struct CompanionRoutePortrait: View {
+    @Environment(UserPreferences.self) private var preferences
+
+    var body: some View {
+        ZStack {
+            Canvas { canvas, size in
+                let w = size.width, h = size.height
+                var line = Path()
+                line.move(to: CGPoint(x: 9, y: h * 0.65))
+                line.addCurve(to: CGPoint(x: w - 12, y: h * 0.35),
+                              control1: CGPoint(x: w * 0.32, y: -h * 0.12),
+                              control2: CGPoint(x: w * 0.68, y: h * 1.12))
+                let tint = CompanionHomeStyle.accent.opacity(0.4)
+                canvas.stroke(line, with: .color(tint),
+                              style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [3, 6]))
+                canvas.stroke(Path(ellipseIn: CGRect(x: 1, y: h * 0.65 - 4, width: 8, height: 8)),
+                              with: .color(tint), lineWidth: 2)
+            }
+            Image(systemName: "location.north.fill")
+                .font(.system(size: 16)).rotationEffect(.degrees(38))
+                .foregroundStyle(CompanionHomeStyle.accent)
+                .frame(maxWidth: .infinity, alignment: .trailing).offset(y: -18)
+            CompanionPortrait(style: preferences.agentIdentity.portrait, size: 106)
+                .shadow(color: .black.opacity(0.09), radius: 6, y: 4)
+        }
+        .frame(width: 258, height: 106)
+        .accessibilityHidden(true)
+    }
+}

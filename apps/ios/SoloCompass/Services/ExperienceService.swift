@@ -13,7 +13,12 @@ import SwiftData
 @Observable
 @MainActor
 public final class ExperienceService {
-    public private(set) var allExperiences: [Experience]
+    public private(set) var allExperiences: [Experience] {
+        didSet { experienceNames = nil }
+    }
+    // Reuse the catalog index across camera updates. It contains no journal
+    // labels or coordinates and is discarded when the catalog changes.
+    @ObservationIgnored private var experienceNames: [String: [Int]]?
     public private(set) var filteredExperiences: [Experience]
 
     private let repository: ExperienceRepository
@@ -90,6 +95,21 @@ public final class ExperienceService {
             .filter { $0.1 <= radiusMeters }
             .sorted { $0.1 < $1.1 }
             .map { $0.0 }
+    }
+
+    func footprintCategory(named name: String, near coordinate: CLLocationCoordinate2D) -> ExperienceCategory? {
+        let catalog = allExperiences
+        if experienceNames == nil {
+            experienceNames = Dictionary(grouping: catalog.indices) { catalog[$0].shortName.lowercased() }
+        }
+        var category: ExperienceCategory?
+        for index in experienceNames?[name.lowercased()] ?? [] {
+            let item = catalog[index]
+            guard let location = item.coordinate, distanceMeters(from: location, to: coordinate) <= 100 else { continue }
+            if let category, category != item.category { return nil }
+            category = item.category
+        }
+        return category
     }
 
     /// Look up a single experience by its identifier, if loaded.

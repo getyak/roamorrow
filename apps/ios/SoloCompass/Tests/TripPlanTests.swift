@@ -1,10 +1,148 @@
 #if DEBUG
 import CoreLocation
+import MapKit
 import XCTest
 @testable import SoloCompass
 
 @MainActor
 final class TripPlanTests: XCTestCase {
+    func testIllustratedPinsStayOnTheirCoordinates() throws {
+        // The hotel and station are only a few points apart at the overview zoom.
+        let base = FootprintPostcardViewport(center: MKMapPoint(x: 215_000_000, y: 105_000_000), span: 39_300)
+        let points = [("hotel", MKMapPoint(x: base.x - 2300, y: base.y + 9400)),
+                      ("station", MKMapPoint(x: base.x - 2100, y: base.y + 9100)),
+                      ("market", MKMapPoint(x: base.x + 2300, y: base.y - 9400))]
+        let size = CGSize(width: 393, height: 534)
+        for factor in [0.55, 0.8, 1.0, 1.3, 1.65, 2.72] {
+            let camera = TripPaperCamera(zoom: factor)
+            let view = camera.viewport(base, size: size)
+            for selection in ["hotel", "station", "market"] {
+                let pins = TripPaperPin.layout(points: points, viewport: view, size: size, selected: selection)
+                for (id, point) in points {
+                    XCTAssertEqual(try XCTUnwrap(pins[id]).anchor, view.position(point, in: size))
+                }
+                let station = try XCTUnwrap(pins["station"])
+                let hotel = try XCTUnwrap(pins["hotel"])
+                XCTAssertGreaterThan(station.anchor.x, hotel.anchor.x)
+                if factor < 2 {
+                    let first = try XCTUnwrap(station.label)
+                    let second = try XCTUnwrap(hotel.label)
+                    XCTAssertGreaterThanOrEqual(abs(first.y - second.y), 44)
+                    XCTAssertGreaterThan(first.x, second.x)
+                }
+            }
+        }
+        let edge = MKMapPoint(x: base.x + 19250, y: base.y - 23400)
+        let pin = try XCTUnwrap(TripPaperPin.layout(points: [("edge", edge)], viewport: base,
+                                                   size: size, selected: "edge")["edge"])
+        XCTAssertEqual(pin.anchor, CGPoint(x: 389, y: 33))
+        XCTAssertLessThan(try XCTUnwrap(pin.label).x, size.width - 57)
+    }
+
+    func testTripCameraPreservesFingerPositionAndDrag() {
+        let center = MKMapPoint(x: 210_000_000, y: 115_000_000)
+        let base = FootprintPostcardViewport(center: center, span: 40_000)
+        let location = MKMapPoint(x: center.x + 3400, y: center.y - 5100)
+        for size in [CGSize(width: 393, height: 534), CGSize(width: 700, height: 245)] {
+            let camera = TripPaperCamera()
+            let finger = camera.viewport(base, size: size).position(location, in: size)
+            let zoomed = camera.applying(.init(factor: 2.4, point: finger), size: size)
+            let fixed = zoomed.viewport(base, size: size).position(location, in: size)
+            XCTAssertEqual(fixed.x, finger.x, accuracy: 0.001)
+            XCTAssertEqual(fixed.y, finger.y, accuracy: 0.001)
+            var pan = TripMapMotion()
+            pan.translation = CGSize(width: -37, height: 61)
+            let moved = zoomed.applying(pan, size: size).viewport(base, size: size).position(location, in: size)
+            XCTAssertEqual(moved.x, finger.x - 37, accuracy: 0.001)
+            XCTAssertEqual(moved.y, finger.y + 61, accuracy: 0.001)
+        }
+    }
+
+    func testChatTripApprovalAndPace() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let scope = TravelScope(owner: "chat-trip", generation: 1)
+        let key = Data(repeating: 7, count: 32)
+        let file = folder.appending(path: "trips.sealed")
+        let workspace = try TripWorkspace(url: file, scope: scope, key: key)
+        let input = """
+        {"title":"Kyoto","summary":"tea","days":[{"date":"2025-05-01","city":"Kyoto","timezone":"Asia/Tokyo","stops":[
+          {"title":"walk","time":"09:00","minutes":60},{"title":"tea","time":"15:00","minutes":60,"locked":true}]}]}
+        """
+        let source = try JSONDecoder().decode(ChatTrip.Create.self, from: Data(input.utf8)).proposal()
+        try workspace.stageChat(source, session: "a", message: UUID(), call: "draft")
+        XCTAssertTrue(workspace.trips.isEmpty)
+        let card = try XCTUnwrap(workspace.chatTrip("a"))
+        XCTAssertThrowsError(try workspace.approveChat(card, session: "b"))
+        let saved = try workspace.approveChat(card, session: "a")
+        XCTAssertThrowsError(try workspace.approveChat(card, session: "a"))
+        let reopened = try TripWorkspace(url: file, scope: scope, key: key)
+        let (plan, revision) = try reopened.chatSource("a")
+        XCTAssertEqual(plan.tripId, saved.id)
+        let stops = plan.plan.days[0].stops
+        func edit(_ id: String, _ time: String) throws -> TripProposal {
+            let raw = """
+            {"summary":"later","revision":"\(revision)","changes":[{"action":"update","id":"\(id)","time":"\(time)"}]}
+            """
+            return try JSONDecoder().decode(ChatTrip.Edit.self, from: Data(raw.utf8)).applying(to: plan)
+        }
+        XCTAssertThrowsError(try edit(stops[1].id, "16:00"))
+        XCTAssertThrowsError(try edit(stops[0].id, "14:30"))
+        let revised = try edit(stops[0].id, "10:00")
+        XCTAssertEqual(revised.plan.days[0].stops[1], stops[1])
+        try reopened.stageChat(revised, session: "a", message: UUID(), call: "edit")
+        let stale = try XCTUnwrap(reopened.chatTrip("a"))
+        try reopened.applyTrip(try edit(stops[0].id, "11:00"))
+        XCTAssertThrowsError(try reopened.approveChat(stale, session: "a"))
+        XCTAssertEqual(try reopened.chatSource("a").0.plan.days[0].stops.first?.time, "11:00")
+        var mapped = plan.plan.days[0]
+        var dinner = TripStop(id: "dinner", time: "18:00", title: "Dinner", durationMinutes: 75, activity: .indoor, locked: false)
+        dinner.kind = .food
+        dinner.place = TripPlace(name: "Example", latitude: 35, longitude: 135, address: "Example branch")
+        mapped.stops.append(dinner)
+        let moved = try mapped.assigning(["dinner", stops[0].id])
+        XCTAssertEqual(moved[0].time, "09:00")
+        XCTAssertEqual(moved[1], stops[1])
+        XCTAssertEqual(moved[2].time, "18:00")
+        XCTAssertEqual(try JSONDecoder().decode([TripStop].self, from: JSONEncoder().encode(moved)), moved)
+        XCTAssertThrowsError(try mapped.assigning([stops[1].id, "dinner"]))
+        let scopeDay = plan.plan.days[0]
+        let selection = TripChatFocus(tripID: saved.id, version: saved.version, date: scopeDay.date, stopIDs: [stops[0].id])
+        try selection.validate(plan)
+        XCTAssertThrowsError(try reopened.chatSource(selection.key("a"), selection: selection))
+        let currentTrip = try XCTUnwrap(reopened.trip(saved.id))
+        let focused = TripChatFocus(tripID: saved.id, version: currentTrip.version, date: scopeDay.date, stopIDs: [stops[0].id])
+        let selected = try reopened.chatSource(focused.key("a"), selection: focused)
+        XCTAssertEqual(selected.0.plan, currentTrip.plan)
+        XCTAssertEqual(try reopened.chatSource("a").0.plan, currentTrip.plan)
+        func operation(_ id: String, date: String) throws -> ChatTrip.Change {
+            let raw = """
+            {"action":"update","id":"\(id)","date":"\(date)","time":"13:00"}
+            """
+            return try JSONDecoder().decode(ChatTrip.Change.self, from: Data(raw.utf8))
+        }
+        try focused.check([operation(stops[0].id, date: scopeDay.date)])
+        XCTAssertThrowsError(try focused.check([operation(stops[1].id, date: scopeDay.date)]))
+        XCTAssertThrowsError(try focused.check([operation(stops[0].id, date: "2025-05-02")]))
+        var tight = currentTrip
+        tight.plan.days[0].stops[0].time = "14:00"
+        let pair = tight.plan.days[0]
+        let repair = try XCTUnwrap(TripGapRepair.proposal(tight, day: pair, from: pair.stops[0], to: pair.stops[1],
+                                                         requiredMinutes: 15, summary: "buffer"))
+        XCTAssertEqual(repair.plan.days[0].stops[0].time, "13:45")
+        XCTAssertEqual(repair.plan.days[0].stops[1], stops[1])
+        XCTAssertNil(TripGapRepair.proposal(currentTrip, day: currentTrip.plan.days[0], from: currentTrip.plan.days[0].stops[0],
+                                            to: stops[1], requiredMinutes: 15, summary: "buffer"))
+        tight.plan.days[0].stops[0].locked = true
+        XCTAssertNil(TripGapRepair.proposal(tight, day: tight.plan.days[0], from: tight.plan.days[0].stops[0],
+                                            to: stops[1], requiredMinutes: 15, summary: "buffer"))
+        var example = saved
+        example.isExample = true
+        let pace = TripPace.summary(trips: [saved, example], durations: [5, 48, 60, 76, 720], now: Date(timeIntervalSince1970: 1_800_000_000))
+        XCTAssertEqual(pace, TripPace(plannedDays: 1, stopsPerDay: 2, sampledStops: 3, typicalMinutes: 60))
+        XCTAssertNil(TripPace.summary(trips: nil, durations: [60], now: Date()).typicalMinutes)
+    }
+
     func testExamplesAndRainPreview() throws {
         let examples = TripExamples.records
         XCTAssertEqual(examples.map { $0.plan.cityRoute.count }, [3, 2, 2])

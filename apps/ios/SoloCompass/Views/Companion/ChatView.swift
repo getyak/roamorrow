@@ -300,13 +300,13 @@ private struct ChatMessageRow: View {
     }
 
     private var textBubble: some View {
-        Text(message.body)
-            .font(.body)
+        CompanionFormattedMessageText(response: message.body, isUser: isFromMe)
+            .equatable()
             .foregroundStyle(CompanionHomeStyle.ink)
             .textSelection(.enabled)
             .padding(.horizontal, 13)
             .padding(.vertical, 9)
-            .background(isFromMe ? CompanionHomeStyle.outgoing : CompanionHomeStyle.incoming,
+            .background(isFromMe ? CompanionHomeStyle.sentBubble : CompanionHomeStyle.receivedBubble,
                         in: CompanionHomeStyle.messageShape(outgoing: isFromMe))
     }
 

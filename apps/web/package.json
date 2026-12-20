@@ -17,25 +17,25 @@
     "security:browser": "playwright test --config playwright.security.config.ts"
   },
   "dependencies": {
-    "@sentry/nextjs": "11.23.0",
+    "@sentry/nextjs": "11.26.0",
     "@solo-compass/ai": "workspace:*",
     "@solo-compass/core": "workspace:*",
     "@solo-compass/data": "workspace:*",
     "@solo-compass/routing": "workspace:*",
     "@supabase/supabase-js": "^2.120.0",
-    "@tanstack/react-query": "^5.108.4",
-    "mapbox-gl": "^3.36.1",
-    "next": "16.5.0",
-    "posthog-js": "1.457.5",
+    "@tanstack/react-query": "^5.108.7",
+    "mapbox-gl": "^3.37.0",
+    "next": "16.5.1",
+    "posthog-js": "1.458.7",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "vaul": "^1.1.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.2",
+    "@playwright/test": "^1.66.0",
     "@types/mapbox-gl": "^3.4.1",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.7.1",
@@ -43,8 +43,8 @@
     "tailwindcss": "^3.4.15",
     "typescript": "5.9.3",
     "vitest": "5.1.2",
-    "@next/eslint-plugin-next": "16.5.0",
-    "@typescript-eslint/parser": "8.74.0",
+    "@next/eslint-plugin-next": "16.5.1",
+    "@typescript-eslint/parser": "8.75.0",
     "eslint": "10.16.0"
   }
 }

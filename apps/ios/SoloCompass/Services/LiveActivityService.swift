@@ -194,7 +194,8 @@ public final class LiveActivityService {
 
     // MARK: - Footprint Walk
 
-    /// Starts a Live Activity for this walk or returns true if the same walk is already active.
+    /// Starts the Live Activity for one recorded walk. A walk that is already
+    /// running keeps its activity; a second journey is refused.
     @discardableResult
     public func startFootprintWalk(
         id: UUID,
@@ -232,26 +233,29 @@ public final class LiveActivityService {
 
     private static let journeyFreshness: TimeInterval = 180
 
-    /// Refreshes the matching walk's progress without moving its freshness deadline backward.
+    /// Moves the running walk's activity to a new stage. An observation that
+    /// is older than the activity's freshness window never shortens it.
     public func updateFootprintWalk(
         id: UUID,
         stage: FootprintWalkActivityStage,
         distanceMeters: Double? = nil,
         stageStartedAt: Date? = nil,
-        observedAt: Date = .now
+        observedAt: Date = .now,
+        stop: FootprintWalkStopPresentation? = nil
     ) async {
         let contextID = Self.footprintWalkContext(id)
         guard let activity = activeFootprintWalk, activity.content.state.contextID == contextID else { return }
         var state = activity.content.state
         guard var progress = state.footprintWalk else { return }
         progress.update(stage: stage, distanceMeters: distanceMeters, stageStartedAt: stageStartedAt)
+        progress.stop = stage == .stop || stage == .cafe ? stop : nil
         let staleDate = observedAt.addingTimeInterval(Self.journeyFreshness)
         guard staleDate >= (activity.content.staleDate ?? .distantPast) else { return }
         state.footprintWalk = progress
         await activity.update(.init(state: state, staleDate: staleDate, relevanceScore: 1))
     }
 
-    /// Immediately dismisses Live Activities associated with this walk.
+    /// Ends and dismisses every Live Activity that belongs to this walk.
     public func endFootprintWalk(id: UUID) async {
         let contextID = Self.footprintWalkContext(id)
         for activity in Activity<SoloCompassActivityAttributes>.activities
@@ -293,6 +297,44 @@ public final class LiveActivityService {
 
     private static func isOngoing(_ activity: Activity<SoloCompassActivityAttributes>) -> Bool {
         activity.activityState == .active || activity.activityState == .stale
+    }
+
+    private var lastCheckProjection: String?
+
+    /// The foreground app reconciles an explicitly pinned check. Never displace a walk, route or recording.
+    func syncCheck(id: String?, date: Date?, reminder: Bool) async {
+        let running = Activity<SoloCompassActivityAttributes>.activities.filter(Self.isOngoing)
+        let tracked = current.flatMap { $0.content.state.checkDate != nil && Self.isOngoing($0) ? $0 : nil }
+        let pinned = tracked ?? running.first { $0.content.state.checkDate != nil }
+        guard let id, let date, date > .now, date.timeIntervalSinceNow <= 8 * 3600 else {
+            if let pinned {
+                if current?.id == pinned.id { current = nil; currentKind = nil }
+                await pinned.end(nil, dismissalPolicy: .immediate)
+            }
+            if id == nil { lastCheckProjection = nil }
+            return
+        }
+        guard isEnabled, !running.contains(where: { $0.content.state.checkDate == nil }),
+              current == nil || current?.content.state.checkDate != nil else { return }
+        var state = SoloCompassActivityState(hintText: checkText(reminder ? "islandReminder" : "islandCheck"),
+                                            hintAnchorName: date.formatted(date: .omitted, time: .shortened))
+        state.contextID = "check-" + id
+        state.checkDate = date
+        let content = ActivityContent(state: state, staleDate: date)
+        let signature = id + String(date.timeIntervalSince1970)
+        if let pinned {
+            current = pinned
+            currentKind = .soloAgentHint
+            lastCheckProjection = signature
+            if pinned.content.state != state { await pinned.update(content) }
+        } else if lastCheckProjection != signature {
+            if let activity = try? Activity.request(attributes: SoloCompassActivityAttributes(kind: .soloAgentHint),
+                                                    content: content, pushType: nil) {
+                current = activity
+                currentKind = .soloAgentHint
+                lastCheckProjection = signature
+            }
+        }
     }
 
     // MARK: - Solo Agent Hint — 主动一句话建议 (Phase 2 P2.2 #222)
@@ -605,16 +647,15 @@ public final class LiveActivityService {
     @discardableResult
     public func startDailyOmen(line: String, microTask: String = "", maxPerDay: Int = 1) -> Bool { false }
 
-    /// Returns false because Mac Catalyst cannot start a walk Live Activity.
+    /// Reports that a walk cannot start as a Live Activity on Mac Catalyst.
     @discardableResult
     public func startFootprintWalk(id: UUID, startedAt: Date, stage: FootprintWalkActivityStage = .walking,
                                    distanceMeters: Double? = nil, neighborhoodName: String? = nil) -> Bool { false }
-
-    /// Ignores walk progress on Mac Catalyst, where Live Activities are unavailable.
+    /// Accepts walk progress updates when Mac Catalyst has no Live Activity.
     public func updateFootprintWalk(id: UUID, stage: FootprintWalkActivityStage, distanceMeters: Double? = nil,
-                                    stageStartedAt: Date? = nil, observedAt: Date = .now) async {}
-
-    /// Accepts walk completion on Mac Catalyst without dismissing any activity.
+                                    stageStartedAt: Date? = nil, observedAt: Date = .now,
+                                    stop: FootprintWalkStopPresentation? = nil) async {}
+    /// Accepts walk end requests when Mac Catalyst has no Live Activity.
     public func endFootprintWalk(id: UUID) async {}
     func removeOrphanedFootprintWalks(keeping id: UUID?) async {}
     func hasFootprintWalk(id: UUID) -> Bool { false }

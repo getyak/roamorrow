@@ -1,4 +1,5 @@
 import Foundation
+import MapKit
 import XCTest
 @testable import SoloCompass
 
@@ -126,5 +127,97 @@ final class FootprintReviewTests: XCTestCase {
         XCTAssertEqual(longest.longestVisit?.id, first.id)
         XCTAssertFalse(review.longestPlaces.contains { $0.name == "Current" })
         XCTAssertFalse(review.recentPlaces.contains { $0.name == "Old" })
+    }
+
+    func testMapPlacesGroupOldVisitsWithoutCountingTheSameTimeTwice() throws {
+        let first = visit(-240, -239, "Library")
+        let overlap = visit(-239.5, -238, "Library", latitude: 31.2301)
+        let next = visit(-20, -19, "Library")
+        let adjacent = visit(-20, -19, "Bakery", latitude: 31.2301)
+        var deleted = visit(-8, -5, "Library")
+        deleted.deleted = true
+
+        let places = FootprintReview.mapPlaces([next, overlap, adjacent, first, deleted])
+        let library = try XCTUnwrap(places.first { $0.name == "Library" })
+        XCTAssertEqual(places.count, 2)
+        XCTAssertEqual(library.mapID, first.id)
+        XCTAssertEqual(library.visits.map(\.id), [next.id, overlap.id, first.id])
+        XCTAssertEqual(library.totalSeconds, 10_800)
+    }
+
+    func testPlacePhotosRespectOverlapsGapsDistanceAndLimit() throws {
+        let place = try XCTUnwrap(FootprintReview.mapPlaces([
+            visit(1, 4, "Library"), visit(2, 3, "Library"), visit(6, 7, "Library"), visit(8, nil, "Library")
+        ]).first)
+        func photo(_ hour: Double, latitude: Double = 31.23) -> FootprintEntry {
+            FootprintEntry(kind: .photo, at: FootprintEntry.timestamp(date(hour)), latitude: latitude, longitude: 121.47)
+        }
+        let inside = [photo(1), photo(2.5), photo(3.8), photo(6), photo(7)]
+        let outside = [photo(0), photo(5), photo(6.5, latitude: 31.3), photo(8.5)]
+        let journal = (inside + outside).sorted { $0.at < $1.at }
+        XCTAssertEqual(place.relatedPhotos(in: journal), Array(inside.reversed()))
+        let burst = (0..<40).map { photo(2 + Double($0) / 100) }
+        XCTAssertEqual(place.relatedPhotos(in: burst), Array(burst.suffix(16).reversed()))
+    }
+
+    @MainActor
+    func testJournalResamplesPhotoMarkersWhenZoomingAndPanning() throws {
+        let first = FootprintEntry(kind: .photo, at: 1, latitude: 35.68, longitude: 139.75)
+        let second = FootprintEntry(kind: .photo, at: 2, latitude: 35.68, longitude: 139.76)
+        let day = FootprintMapDay(entries: [first, second])
+        let projection = MapKitCoordinateSpace(renderStyles: [.standard]).renderProjection()
+        let point = MKMapPoint(try XCTUnwrap(first.coordinate))
+        let city = MKMapRect(x: point.x - 2_000, y: point.y - 5_000, width: 12_000, height: 10_000)
+        let street = MKMapRect(x: point.x - 500, y: point.y - 500, width: 1_000, height: 1_000)
+
+        XCTAssertEqual(day.journalDrawing(in: .world, projection: projection).drawing.markers.map(\.id), [second.id])
+        XCTAssertEqual(day.journalDrawing(in: city, projection: projection).drawing.markers.map(\.id), [second.id, first.id])
+        XCTAssertEqual(day.journalDrawing(in: street, projection: projection).drawing.markers.map(\.id), [first.id])
+    }
+
+    @MainActor
+    func testJournalKeepsUnverifiedRoutesInTheIndependentPreviewOnly() throws {
+        let day = FootprintMapDay(entries: [
+            .init(kind: .point, at: 0, latitude: 32.147, longitude: 114.091),
+            .init(kind: .point, at: 60_000, latitude: 32.149, longitude: 114.091)
+        ])
+        let projection = MapKitCoordinateSpace(renderStyles: [.standard]).renderProjection()
+        let bounds = try XCTUnwrap(day.latestTrailFrame?.position.rect)
+        let output = day.journalDrawing(in: bounds, projection: projection)
+        XCTAssertTrue(output.drawing.trails.isEmpty)
+        XCTAssertEqual(output.preview?.trails.count, 1)
+        XCTAssertEqual(output.preview?.bounds.width, bounds.width)
+        XCTAssertNil(day.journalDrawing(in: bounds.offsetBy(dx: 100_000, dy: 0), projection: projection).preview)
+    }
+
+    func testPhotoRequestsDistinguishEqualVersionsAndAccountChanges() {
+        let journal = FootprintJournalIdentity(scope: "one", generation: 1)
+        let first = FootprintEntry(kind: .photo, at: 1, version: 10)
+        let second = FootprintEntry(kind: .photo, at: 2, version: 10)
+        let request = FootprintPhotoRequest(entry: first, journal: journal)
+        XCTAssertNotEqual(request, FootprintPhotoRequest(entry: second, journal: journal))
+        XCTAssertNotEqual(request, FootprintPhotoRequest(entry: first, journal: .init(scope: "one", generation: 2)))
+        XCTAssertNotEqual(request, FootprintPhotoRequest(entry: first, journal: .init(scope: "two", generation: 1)))
+        XCTAssertNotEqual(request, FootprintPhotoRequest(entry: first, journal: nil))
+        var updated = first
+        updated.version += 1
+        XCTAssertNotEqual(request, FootprintPhotoRequest(entry: updated, journal: journal))
+    }
+
+    func testVisitDetailReadSeesEditsAndRespectsJournalAndDeletion() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let disk = try FootprintDisk(scope: "one", directory: folder)
+        let other = try FootprintDisk(scope: "two", directory: folder)
+        var entry = visit(-5, -4, "Library")
+        try disk.save(entry)
+        XCTAssertEqual(try FootprintDisk.visit(at: disk.url, id: entry.id), entry)
+        XCTAssertNil(try FootprintDisk.visit(at: other.url, id: entry.id))
+        entry.label = "Cafe"
+        entry.version += 1
+        try disk.save(entry)
+        XCTAssertEqual(try FootprintDisk.visit(at: disk.url, id: entry.id)?.label, "Cafe")
+        XCTAssertEqual(try disk.removeEntries([entry.id], kind: .visit, pending: false), 1)
+        XCTAssertNil(try FootprintDisk.visit(at: disk.url, id: entry.id))
     }
 }

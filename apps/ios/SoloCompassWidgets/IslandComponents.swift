@@ -54,7 +54,8 @@ struct WalkActivityPresentation {
         return stage?.islandTitle ?? "walk.activity.title"
     }
 
-    var symbol: String? { isStale ? "location.slash" : stage?.statusSymbol }
+    var stop: FootprintWalkStopPresentation? { isStale ? nil : progress?.stop }
+    var symbol: String? { isStale ? "location.slash" : stop?.isCafe == true ? "cup.and.saucer.fill" : stage?.statusSymbol }
     var neighborhood: String? { isStale ? nil : progress?.neighborhoodName }
 
     var timer: (start: Date, label: LocalizedStringKey)? {
@@ -95,6 +96,7 @@ struct WalkIslandMark: View {
 struct WalkActivityTitle: View {
     let walk: WalkActivityPresentation
     var size: CGFloat = 15
+    var showsStop = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -108,7 +110,10 @@ struct WalkActivityTitle: View {
                             .foregroundStyle(WalkActivityPalette.ochre)
                             .accessibilityHidden(true)
                     }
-                    Text(walk.title)
+                    Group {
+                        if showsStop, let stop = walk.stop { Text(verbatim: stop.name) }
+                        else { Text(walk.title) }
+                    }
                         .font(.islandDisplay(size))
                         .foregroundStyle(WalkActivityPalette.cream)
                         .lineLimit(1)
@@ -117,7 +122,12 @@ struct WalkActivityTitle: View {
                 .id(walk.symbol)
                 .transition(reduceMotion ? .identity : .opacity)
             }
-            if let neighborhood = walk.neighborhood {
+            if showsStop, walk.stop?.isConfirmed == false {
+                Text("walk.activity.confirm_stop")
+                    .font(.islandDisplay(size * 0.76, .medium))
+                    .foregroundStyle(WalkActivityPalette.cream.opacity(0.82))
+                    .lineLimit(1)
+            } else if let neighborhood = walk.neighborhood {
                 Text(neighborhood)
                     .font(.islandDisplay(size * 0.76, .medium))
                     .foregroundStyle(WalkActivityPalette.cream.opacity(0.82))

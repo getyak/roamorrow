@@ -1,0 +1,289 @@
+import Foundation
+import UserNotifications
+
+struct CompanionCheckRule: Codable, Identifiable, Equatable {
+    var id = UUID().uuidString.lowercased()
+    var conversation: String
+    var revision: Int64 = 0
+    var goal = ""
+    var mode = "daily"
+    var zone = TimeZone.current.identifier
+    var clock = "09:00"
+    var minutes = 60
+    var at: Date?
+    var enabled = true
+    var notify = false
+    var routes = false
+    var nearby = false
+    var regions: Bool? = false
+    var calendar = false
+    var reminder = false
+    var locale = Locale.preferredLanguages.first ?? "en"
+
+    var localZone: TimeZone { TimeZone(identifier: zone) ?? .current }
+    var clockDate: Date {
+        get {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = localZone
+            let parts = clock.split(separator: ":").compactMap { Int($0) }
+            guard parts.count == 2 else { return .now }
+            return calendar.date(bySettingHour: parts[0], minute: parts[1], second: 0, of: .now) ?? .now
+        }
+        set {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = localZone
+            clock = String(format: "%02d:%02d", calendar.component(.hour, from: newValue), calendar.component(.minute, from: newValue))
+        }
+    }
+}
+
+struct CompanionCheckItem: Decodable, Identifiable {
+    let rule: CompanionCheckRule
+    let granted: Date?
+    let next: Date?
+    let last: String?
+    let observation: Observation?
+    var id: String { rule.id }
+    struct Observation: Decodable {
+        let region: CheckRegion?
+        let stage: String
+        let start: Date
+        let observed: Date
+    }
+    enum Keys: String, CodingKey { case next, last, observation, granted }
+    init(from decoder: Decoder) throws {
+        rule = try CompanionCheckRule(from: decoder)
+        let fields = try decoder.container(keyedBy: Keys.self)
+        granted = try fields.decodeIfPresent(Date.self, forKey: .granted)
+        next = try fields.decodeIfPresent(Date.self, forKey: .next)
+        last = try fields.decodeIfPresent(String.self, forKey: .last)
+        observation = try fields.decodeIfPresent(Observation.self, forKey: .observation)
+    }
+}
+
+struct CompanionCheckMessage: Decodable {
+    let id: UUID
+    let at: Date
+    let text: String
+    let notify: Bool
+}
+
+struct CheckRegion: Codable, Equatable {
+    let city: String?
+    let country: String?
+    let zone: String
+}
+
+struct CheckFeedback: Codable, Equatable {
+    let choice: String
+    var note: String?
+}
+
+struct CheckHistory: Decodable, Identifiable {
+    let id: UUID
+    let text: String
+    let at: Date
+    let feedback: CheckFeedback?
+}
+
+struct CompanionCheckFeed: Decodable {
+    var history: [CheckHistory]?
+    var items: [CompanionCheckItem]
+    var messages: [CompanionCheckMessage]
+
+    static func decode<T: Decodable>(_ data: Data) throws -> T {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { source in
+            let value = try source.singleValueContainer().decode(String.self)
+            let iso = ISO8601DateFormatter()
+            if let date = iso.date(from: value) { return date }
+            iso.formatOptions.insert(.withFractionalSeconds)
+            if let date = iso.date(from: value) { return date }
+            throw DecodingError.dataCorrupted(.init(codingPath: source.codingPath, debugDescription: "Invalid date"))
+        }
+        return try decoder.decode(T.self, from: data)
+    }
+
+    static func encode<T: Encodable>(_ value: T) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        return try encoder.encode(value)
+    }
+}
+
+@MainActor @Observable
+final class CompanionChecks {
+    struct Draft: Encodable { let text: String; let rule: CompanionCheckRule }
+    struct Sample: Encodable {
+        let revision: Int64
+        let stage: String
+        let start: Date
+        let observed: Date
+        let suggestions: [String]
+        var region: CheckRegion?
+        var source = "activity"
+    }
+    private(set) var history: [CheckHistory] = []
+    private(set) var items: [CompanionCheckItem] = []
+    private(set) var failure: String?
+    private var revision = UUID()
+    private var owner: UInt64?
+    private var conversation = ""
+    private let client = DailyBriefClient()
+    private let account = EmailAccountService.shared
+    private let notices = NotificationService.shared
+    private static let prefix = "companion-check-"
+    private static let islandKey = "companion-check-island"
+    var activeIsland: String? { UserDefaults.standard.string(forKey: Self.islandKey) }
+
+    func monitor(_ store: CompanionHomeStore, active: Bool) async {
+        if owner != account.identityGeneration || conversation != store.conversationID {
+            revision = UUID()
+            items = []
+            history = []
+            failure = nil
+            owner = account.identityGeneration
+            conversation = store.conversationID
+        }
+        guard active, account.identity != nil, !Secrets.usesLocalOnlyRuntime else { return }
+        while !Task.isCancelled {
+            if store.canResolveCompanionReminder && !store.isWorking { await refresh(store) }
+            let imminent = items.contains { $0.rule.enabled && ($0.rule.mode == "journey" || ($0.next?.timeIntervalSinceNow ?? .infinity) < 60) }
+            do { try await Task.sleep(for: .seconds(imminent ? 10 : 60)) } catch { return }
+        }
+    }
+
+    private func valid(_ store: CompanionHomeStore) -> Bool {
+        owner == account.identityGeneration && account.identity != nil && store.canResolveCompanionReminder &&
+            store.conversationID == conversation && !Task.isCancelled
+    }
+
+    func refresh(_ store: CompanionHomeStore) async {
+        guard valid(store) else { return }
+        let version = UUID()
+        revision = version
+        do {
+            let data = try await client.checkRequest([], query: [URLQueryItem(name: "conversation", value: conversation)])
+            let feed: CompanionCheckFeed = try CompanionCheckFeed.decode(data)
+            guard version == revision, valid(store) else { return }
+            items = feed.items
+            history = feed.history ?? []
+            CompanionTravelSignals.shared.configure(items, conversation: conversation)
+            failure = nil
+            await syncIsland()
+            for message in feed.messages {
+                guard version == revision, valid(store), !store.isWorking else { return }
+                let fresh = !store.entries.contains { $0.id == message.id }
+                guard store.acceptScheduledMessage(message) else { return }
+                if fresh && message.notify { _ = await notices.showCheck(id: message.id.uuidString, due: nil) }
+                guard valid(store) else { return }
+                _ = try await client.checkRequest(["seen", message.id.uuidString], method: "POST")
+            }
+            FootprintRecorder.shared.refreshTravelEvidence()
+            let journal = FootprintRecorder.shared
+            for item in items where item.rule.enabled && item.rule.mode == "journey" && item.rule.regions != true {
+                guard valid(store), version == revision, journal.isAccountReady, journal.isEnabled,
+                      journal.accountID == account.identity?.userID, let walk = journal.walkSession,
+                      let observed = walk.lastObservedAt, abs(observed.timeIntervalSinceNow) < 120 else { return }
+                let start = max(walk.stageStartedAt, item.granted ?? walk.stageStartedAt)
+                guard observed >= start else { continue }
+                if let old = item.observation, old.stage == walk.stage.rawValue,
+                   abs(old.start.timeIntervalSince(start)) < 1,
+                   item.last != "waiting" || observed <= old.observed { continue }
+                let sample = Sample(revision: item.rule.revision, stage: walk.stage.rawValue,
+                                    start: start, observed: observed, suggestions: item.rule.nearby ? journal.checkSuggestions() : [])
+                _ = try await client.checkRequest(["observe", item.id], method: "POST", body: CompanionCheckFeed.encode(sample))
+            }
+        } catch DailyBriefClient.Failure.notFound {
+            if version == revision && valid(store) { failure = checkText("unavailable") }
+        } catch {
+            if version == revision && valid(store) { failure = error.localizedDescription }
+        }
+    }
+
+    func react(_ id: UUID, feedback: CheckFeedback, store: CompanionHomeStore) async throws {
+        guard valid(store), history.contains(where: { $0.id == id }) else { throw CancellationError() }
+        try await client.reactToCheck(id, feedback: feedback)
+        await refresh(store)
+    }
+
+    func preview(_ rule: CompanionCheckRule, text: String, store: CompanionHomeStore) async throws -> CompanionCheckRule {
+        guard valid(store) else { throw CancellationError() }
+        let data = try await client.checkRequest(["preview"], method: "POST", body: CompanionCheckFeed.encode(Draft(text: text, rule: rule)))
+        let result: CompanionCheckRule = try CompanionCheckFeed.decode(data)
+        guard valid(store), result.id == rule.id, result.revision == rule.revision,
+              (result.regions ?? false) == (rule.regions ?? false), result.calendar == rule.calendar, result.notify == rule.notify, result.routes == rule.routes, result.nearby == rule.nearby else { throw DailyBriefClient.Failure.invalid }
+        return result
+    }
+
+    func save(_ rule: CompanionCheckRule, island: Bool, store: CompanionHomeStore, deleting: Bool = false) async throws {
+        guard valid(store) else { throw CancellationError() }
+        // Persist the initial conversation ID before a first-run schedule can outlive onboarding.
+        if rule.revision == 0 && !store.savePresentation() { throw DailyBriefClient.Failure.unavailable }
+        if !deleting && rule.enabled && rule.notify {
+            await notices.requestAuthorization()
+            guard valid(store), notices.isAuthorized else { throw CheckError.permission }
+        }
+        revision = UUID()
+        if deleting {
+            _ = try await client.checkRequest([rule.id], method: "DELETE", body: CompanionCheckFeed.encode(["revision": rule.revision]))
+        } else {
+            _ = try await client.checkRequest([], method: "PUT", body: CompanionCheckFeed.encode(rule))
+        }
+        guard valid(store) else { throw CancellationError() }
+        let enabled = !deleting && rule.enabled
+        if enabled && rule.mode == "journey" { ProactiveNudgeScheduler.shared.setCompanionEventsEnabled(false) }
+        if island && enabled { UserDefaults.standard.set(rule.id, forKey: Self.islandKey) }
+        else if activeIsland == rule.id { UserDefaults.standard.removeObject(forKey: Self.islandKey) }
+        let center = UNUserNotificationCenter.current()
+        let identifier = Self.prefix + rule.id
+        center.removePendingNotificationRequests(withIdentifiers: [identifier])
+        if enabled && rule.reminder && rule.notify, let at = rule.at {
+            if !(await notices.showCheck(id: rule.id, due: at)) {
+                await refresh(store)
+                throw CheckError.local
+            }
+            guard valid(store) else { center.removePendingNotificationRequests(withIdentifiers: [identifier]); throw CancellationError() }
+        }
+        await refresh(store)
+    }
+
+    private func syncIsland() async {
+        #if !targetEnvironment(macCatalyst)
+        let next = items.first { $0.id == activeIsland && $0.rule.enabled }
+        await LiveActivityService.shared.syncCheck(id: next?.id, date: next?.next, reminder: next?.rule.reminder == true)
+        #endif
+    }
+
+    static func notificationReaction(action: String, payload: [AnyHashable: Any]) -> (UUID, CheckFeedback)? {
+        guard payload["type"] as? String == "companion_check", let raw = payload["messageId"] as? String,
+              let id = UUID(uuidString: raw),
+              let choice = ["helpful", "bad_time", "less"].first(where: { "sc.check." + $0 == action }) else { return nil }
+        return (id, CheckFeedback(choice: choice))
+    }
+
+    static func signOut() async {
+        CompanionTravelSignals.shared.reset()
+        UserDefaults.standard.removeObject(forKey: islandKey)
+        let center = UNUserNotificationCenter.current()
+        let ids = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(prefix) }
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+        #if !targetEnvironment(macCatalyst)
+        await LiveActivityService.shared.syncCheck(id: nil, date: nil, reminder: false)
+        #endif
+    }
+
+    enum CheckError: LocalizedError {
+        case permission, local
+        var errorDescription: String? {
+            switch self {
+            case .permission: return checkText("permission")
+            case .local: return checkText("localFailed")
+            }
+        }
+    }
+}
+
+func checkText(_ key: String) -> String {
+    NSLocalizedString("companion.check." + key, comment: "Travel companion schedules")
+}

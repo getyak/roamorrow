@@ -581,3 +581,46 @@ func TestEvalP04ActualSenderRetriesOnlyDefiniteFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestCompanionCheckAppleEnvironmentKeys(t *testing.T) {
+	makeKey := func() (*ecdsa.PublicKey, string) {
+		k, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if e != nil {
+			t.Fatal(e)
+		}
+		raw, e := x509.MarshalPKCS8PrivateKey(k)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return &k.PublicKey, base64.StdEncoding.EncodeToString(raw)
+	}
+	prod, p := makeKey()
+	dev, d := makeKey()
+	cfg := Config{DailyBriefAPNsTeam: "EVALTEAM01", DailyBriefAPNsTopic: "example.roamorrow", DailyBriefAPNsKeyID: "EVALKEY001", DailyBriefAPNsKey: p, DailyBriefAPNsSandboxKeyID: "EVALKEY001"}
+	if newBriefAPNs(cfg) != nil {
+		t.Fatal("partial sandbox pair enabled")
+	}
+	cfg.DailyBriefAPNsSandboxKey = d
+	sender := newBriefAPNs(cfg)
+	if sender == nil {
+		t.Fatal("could not initialize APNs")
+	}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := prod
+		if strings.HasPrefix(r.URL.Path, "/dev/") {
+			key = dev
+		}
+		if !verifyEvalBriefAppleSignature(key, r.Header.Get("Authorization")) {
+			t.Error("wrong APNs credential")
+		}
+		w.WriteHeader(200)
+	}))
+	defer ts.Close()
+	sender.developmentURL = ts.URL + "/dev"
+	sender.productionURL = ts.URL + "/prod"
+	for _, env := range []string{"development", "production", "development"} {
+		if sender.sendCheck(context.Background(), dailybrief.Delivery{Environment: env, Token: "aaaa"}).state != dailybrief.DeliveryAccepted {
+			t.Fatal(env)
+		}
+	}
+}

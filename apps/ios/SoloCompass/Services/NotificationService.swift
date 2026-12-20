@@ -26,6 +26,7 @@ public final class NotificationService {
         /// Open the route detail / preview for `routeId`. Routed from
         /// `solocompass://route/<id>`.
         case routePreview(routeId: String)
+        case companionChecks
         case activeCompanionRoute
         case activeFootprintJourney(sessionID: UUID)
         case dailyBrief(reportID: UUID)
@@ -52,7 +53,13 @@ public final class NotificationService {
     private let center = UNUserNotificationCenter.current()
     @ObservationIgnored private let companionReminders = CompanionReminderQueue()
 
-    private init() {}
+    private init() {
+        // The companion-event feed is polled by a foreground-safe coordinator.
+        // Starting it here keeps the app entry untouched: `NotificationService.shared`
+        // is created while the app is being set up, so the first pull happens at
+        // launch and the loop resumes whenever the app returns to the front.
+        CompanionEventCoordinator.shared.start()
+    }
 
     // MARK: - US-023: Remote (APNs) payload routing
 
@@ -106,6 +113,9 @@ public final class NotificationService {
         case "friends":
             pendingDeepLink = .friendRequestInbox(requestId: nil)
             return true
+        case "companion" where id == "checks":
+            pendingDeepLink = .companionChecks
+            return true
         case "companion" where id == "route":
             pendingDeepLink = .activeCompanionRoute
             return true
@@ -117,6 +127,7 @@ public final class NotificationService {
     /// Routes a remote-notification payload to the matching deep link.
     public func handleRemotePayload(_ userInfo: [AnyHashable: Any]) {
         switch userInfo["type"] as? String {
+        case "companion_check": pendingDeepLink = .companionChecks
         case "friend_request":
             let requestId = userInfo["requestId"] as? String
             pendingDeepLink = .friendRequestInbox(requestId: requestId)
@@ -153,7 +164,8 @@ public final class NotificationService {
     /// Refreshes whether notifications are currently allowed for the app.
     public func checkAuthorizationStatus() async {
         let settings = await center.notificationSettings()
-        isAuthorized = settings.authorizationStatus == .authorized
+        let authorized = settings.authorizationStatus == .authorized
+        if isAuthorized != authorized { isAuthorized = authorized }
     }
 
     // MARK: - Scheduling
@@ -352,6 +364,43 @@ public final class NotificationService {
         await deliver(content, id: "formed-\(routeId)", after: 2)
     }
 
+    // MARK: - Companion events
+
+    /// Surface a companion event pulled from the harness feed as a local
+    /// notification.
+    ///
+    /// Uses the shared `deliver` path, so the banner keeps the same
+    /// replace-then-add semantics as every other local notification. Returns
+    /// false when the traveler has not granted notification permission, so the
+    /// caller can leave the event unacknowledged and try again later.
+    @discardableResult
+    func deliverCompanionEvent(_ event: CompanionFeedEvent) async -> Bool {
+        guard isAuthorized else { return false }
+        let content = UNMutableNotificationContent()
+        // Even an older server may have composed its copy from a private
+        // stop label. Keep that text off the lock screen.
+        content.title = companionText("companion.event.title", "旅伴提醒")
+        content.body = event.kind == .walking
+            ? companionText("companion.event.walking", "走了一会儿，要找个地方歇歇吗？")
+            : companionText("companion.event.stay", "停留了一会儿，要看看附近有什么吗？")
+        content.sound = .default
+        content.threadIdentifier = "companion-events"
+        content.categoryIdentifier = SCNotificationCategory.companionEvent
+        content.userInfo = [
+            "kind": "companion_event",
+            "event_id": event.id,
+            "dedupe_key": event.dedupeIdentity,
+        ]
+        return await deliver(content, id: Self.companionEventIdentifier(event.dedupeIdentity), after: 1)
+    }
+
+    /// One stable OS request per event, so a re-delivered event replaces its
+    /// own banner instead of stacking a second one.
+    static func companionEventIdentifier(_ key: String) -> String {
+        let safe = key.map { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" ? $0 : "-" }
+        return "companion-event-" + String(safe.prefix(80))
+    }
+
     /// US-026: route a quick-action tap. "我已出发" is fire-and-forget (no nav);
     /// "查看路线" / "接受" / "查看申请" deep-link into the matching surface via the
     /// existing pendingDeepLink mechanism.
@@ -377,11 +426,27 @@ public final class NotificationService {
     /// Shared scheduling tail — removes any prior request with the same id, then
     /// adds a short-delay one-shot trigger. Errors are non-critical (the in-app
     /// surface is primary).
-    private func deliver(_ content: UNMutableNotificationContent, id: String, after seconds: TimeInterval) async {
+    func showCheck(id: String, due: Date?) async -> Bool {
+        await checkAuthorizationStatus()
+        guard isAuthorized else { return false }
+        let content = UNMutableNotificationContent()
+        content.title = "Roamorrow"
+        content.body = checkText(due == nil ? "message" : "due")
+        content.sound = .default
+        content.userInfo = ["type": "companion_check"]
+        if due == nil {
+            content.categoryIdentifier = SCNotificationCategory.companionCheck
+            content.userInfo["messageId"] = id
+        }
+        return await deliver(content, id: "companion-check-" + id, after: due?.timeIntervalSinceNow ?? 1)
+    }
+
+    @discardableResult
+    private func deliver(_ content: UNMutableNotificationContent, id: String, after seconds: TimeInterval) async -> Bool {
         await center.removePendingNotificationRequests(withIdentifiers: [id])
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, seconds), repeats: false)
         let request = UNNotificationRequest(identifier: id, content: content, trigger: trigger)
-        try? await center.add(request)
+        do { try await center.add(request); return true } catch { return false }
     }
 
     // MARK: - Helpers
@@ -562,3 +627,7 @@ final class CompanionReminderQueue {
         return task
     }
 }
+
+/// The notification service is the production seam of the companion-event
+/// feed: it is the only thing that may show an event.
+extension NotificationService: CompanionEventNotifying {}

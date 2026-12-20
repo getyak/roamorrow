@@ -42,10 +42,14 @@ public struct ItineraryListView: View {
         self.store = store
     }
 
+    private var isEmpty: Bool {
+        itineraries.isEmpty && trips.isEmpty && (workspace?.importedTrips.isEmpty ?? true)
+    }
+
     public var body: some View {
         NavigationStack {
             Group {
-                if itineraries.isEmpty && trips.isEmpty && (workspace?.importedTrips.isEmpty ?? true) {
+                if isEmpty {
                     EmptyItineraryView(
                         canPlan: workspace != nil,
                         onPlan: startPlanning,
@@ -119,8 +123,10 @@ public struct ItineraryListView: View {
                 }
             }
             .animation(reduceMotion ? nil : .easeInOut, value: itineraries.isEmpty)
-            .navigationTitle(NSLocalizedString("itinerary.list.title", comment: "My Itineraries nav title"))
-            .navigationBarTitleDisplayMode(.large)
+            .navigationTitle(ProcessInfo.processInfo.isMac && isEmpty ? "" :
+                NSLocalizedString("itinerary.list.title", comment: "My Itineraries nav title"))
+            .navigationBarTitleDisplayMode(ProcessInfo.processInfo.isMac ? .inline : .large)
+            .desktopToolbarTitle()
             .toolbar {
                 if let onClose {
                     ToolbarItem(placement: .cancellationAction) {
@@ -578,102 +584,192 @@ private struct EmptyItineraryView: View {
     let onManual: () -> Void
     let onImport: () -> Void
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                Button {
-                    onPlan(.nearby)
-                } label: {
-                    HStack(spacing: 16) {
-                        VStack(alignment: .leading, spacing: 7) {
-                            Label(tripText("agent.open", "Plan with Roamorrow"), systemImage: "sparkles")
-                                .font(.system(.title3, design: .serif, weight: .semibold))
-                            Text(tripText("agent.emptyHint", "Sketch a day out with places from our catalog."))
-                                .font(.subheadline)
-                                .foregroundStyle(CompanionHomeStyle.secondaryInk)
+        Group {
+            if ProcessInfo.processInfo.isMac {
+                GeometryReader { proxy in
+                    let wide = proxy.size.width >= 880 && !typeSize.isAccessibilitySize
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 24) {
+                            Text(NSLocalizedString("itinerary.list.title", comment: ""))
+                                .font(.system(.largeTitle, design: .serif, weight: .semibold))
+                                .accessibilityAddTraits(.isHeader)
+                            if wide {
+                                HStack(alignment: .top, spacing: 28) {
+                                    planning
+                                    sampleCover.frame(width: min(400, proxy.size.width * 0.38))
+                                }
+                            } else {
+                                planning
+                                sampleRow
+                            }
                         }
-                        Spacer(minLength: 0)
-                        Image(systemName: "arrow.forward")
-                            .font(.subheadline.weight(.semibold))
+                        .padding(32)
+                        .frame(maxWidth: wide ? 1_050 : 644, alignment: .leading)
+                        .frame(maxWidth: .infinity)
+                    }
+                    .centerShortScrollContent()
+                }
+                .background(CompanionHomeStyle.desktopCanvas.ignoresSafeArea())
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        planningActions
+                        sampleRow
+                        library
+                    }
+                    .frame(maxWidth: 580, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+                    .padding(.bottom, 24)
+                    .frame(maxWidth: .infinity)
+                }
+                .background(CompanionHomeStyle.paper.ignoresSafeArea())
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .foregroundStyle(CompanionHomeStyle.ink)
+    }
+
+    private var planning: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            planningActions
+            library
+        }
+    }
+
+    private var library: some View {
+        researchLink.font(.subheadline.weight(.medium)).foregroundStyle(CompanionHomeStyle.accent)
+    }
+
+    @ViewBuilder private var planningActions: some View {
+        Button {
+            onPlan(.nearby)
+        } label: {
+            HStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 7) {
+                    Label(tripText("agent.open", "Plan with Roamorrow"), systemImage: "sparkles")
+                        .font(.system(.title3, design: .serif, weight: .semibold))
+                    Text(tripText("agent.emptyHint", "Sketch a day out with places from our catalog."))
+                        .font(.subheadline)
+                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.forward")
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityHidden(true)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, minHeight: 96, alignment: .leading)
+            .background(CompanionHomeStyle.outgoing, in: .rect(cornerRadius: 19))
+            .contentShape(.rect(cornerRadius: 19))
+        }
+        .buttonStyle(.plain)
+        .multilineTextAlignment(.leading)
+        .disabled(!canPlan)
+        .accessibilityIdentifier("trip.agent.open")
+
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { importButton; manualButton }
+            VStack(spacing: 8) { importButton; manualButton }
+        }
+        .buttonStyle(.plain)
+
+        VStack(alignment: .leading, spacing: 8) {
+            Text(tripText("agent.scenarios", "Ideas to start with"))
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            VStack(spacing: 0) {
+                ForEach(TripAgentScenario.allCases) { scenario in
+                    if scenario.id != TripAgentScenario.allCases.first?.id {
+                        Divider().padding(.leading, 56)
+                    }
+                    Button { onPlan(scenario) } label: { scenarioRow(scenario) }
+                        .buttonStyle(.plain)
+                        .disabled(!canPlan)
+                        .accessibilityIdentifier("trip.scenario.\(scenario.id)")
+                }
+            }
+            .background(CompanionHomeStyle.composerSurface, in: .rect(cornerRadius: 16))
+        }
+    }
+
+    private var sampleRow: some View {
+        NavigationLink {
+            TripDetailView(preview: TripExamples.preview)
+        } label: {
+            HStack(spacing: 13) {
+                if let image = TripDetailView.kyotoCover {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 54, height: 57)
+                        .clipped()
+                        .clipShape(.rect(cornerRadius: 9))
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(tripText("example.open", "Explore a sample itinerary")).font(.subheadline.weight(.semibold))
+                    Text(tripText("example.route", "Osaka, Kyoto and Kobe"))
+                        .font(.caption)
+                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).accessibilityHidden(true)
+            }
+            .padding(10)
+            .frame(minHeight: 63)
+            .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 15))
+            .contentShape(.rect(cornerRadius: 15))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("trip.example.open")
+    }
+
+    private var sampleCover: some View {
+        NavigationLink {
+            TripDetailView(preview: TripExamples.preview)
+        } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                Spacer()
+                HStack {
+                    Text(tripText("example.open", "Explore a sample itinerary"))
+                        .font(.subheadline.weight(.medium))
+                    Spacer()
+                    Image(systemName: "arrow.up.right").font(.headline).accessibilityHidden(true)
+                }
+                Text(tripText("example.route", "Osaka, Kyoto and Kobe"))
+                    .font(.system(.title, design: .serif, weight: .semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(24)
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, minHeight: 428, alignment: .bottomLeading)
+            .background {
+                if let image = TripDetailView.kyotoCover {
+                    GeometryReader { proxy in
+                        Image(uiImage: image).resizable().scaledToFill()
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+                            .overlay {
+                                LinearGradient(colors: [.clear, .black.opacity(0.82)],
+                                               startPoint: .center, endPoint: .bottom)
+                            }
                             .accessibilityHidden(true)
                     }
-                    .padding(16)
-                    .frame(maxWidth: .infinity, minHeight: 96, alignment: .leading)
-                    .background(CompanionHomeStyle.outgoing, in: .rect(cornerRadius: 19))
-                    .contentShape(.rect(cornerRadius: 19))
                 }
-                .buttonStyle(.plain)
-                .multilineTextAlignment(.leading)
-                .disabled(!canPlan)
-                .accessibilityIdentifier("trip.agent.open")
-
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) { importButton; manualButton }
-                    VStack(spacing: 8) { importButton; manualButton }
-                }
-                .buttonStyle(.plain)
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(tripText("agent.scenarios", "Ideas to start with"))
-                        .font(.headline)
-                        .accessibilityAddTraits(.isHeader)
-                    VStack(spacing: 0) {
-                        ForEach(TripAgentScenario.allCases) { scenario in
-                            if scenario.id != TripAgentScenario.allCases.first?.id {
-                                Divider().padding(.leading, 56)
-                            }
-                            Button { onPlan(scenario) } label: { scenarioRow(scenario) }
-                                .buttonStyle(.plain)
-                                .disabled(!canPlan)
-                                .accessibilityIdentifier("trip.scenario.\(scenario.id)")
-                        }
-                    }
-                    .background(CompanionHomeStyle.composerSurface, in: .rect(cornerRadius: 16))
-                }
-
-                NavigationLink {
-                    TripDetailView(preview: TripExamples.preview)
-                } label: {
-                    HStack(spacing: 13) {
-                        if let image = TripDetailView.kyotoCover {
-                            Image(uiImage: image)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: 54, height: 57)
-                                .clipped()
-                                .clipShape(.rect(cornerRadius: 9))
-                                .accessibilityHidden(true)
-                        }
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(tripText("example.open", "Explore a sample itinerary")).font(.subheadline.weight(.semibold))
-                            Text(tripText("example.route", "Osaka, Kyoto and Kobe"))
-                                .font(.caption)
-                                .foregroundStyle(CompanionHomeStyle.secondaryInk)
-                        }
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).accessibilityHidden(true)
-                    }
-                    .padding(10)
-                    .frame(minHeight: 63)
-                    .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 15))
-                    .contentShape(.rect(cornerRadius: 15))
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("trip.example.open")
-
-                researchLink
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(CompanionHomeStyle.accent)
             }
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: 580, alignment: .leading)
-            .padding(.horizontal, 20)
-            .padding(.top, 8)
-            .padding(.bottom, 24)
-            .frame(maxWidth: .infinity)
+            .background(Color.black)
+            .overlay {
+                RoundedRectangle(cornerRadius: 22).strokeBorder(.white.opacity(0.2), lineWidth: 1)
+            }
+            .modifier(CompanionDesktopPane())
+            .contentShape(.rect(cornerRadius: 22))
         }
-        .foregroundStyle(CompanionHomeStyle.ink)
-        .background(CompanionHomeStyle.paper.ignoresSafeArea())
+        .buttonStyle(.plain)
+        .hoverEffect(.highlight)
+        .accessibilityIdentifier("trip.example.open")
     }
 
     private func scenarioRow(_ scenario: TripAgentScenario) -> some View {

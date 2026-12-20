@@ -4,7 +4,7 @@ The brief uses the resident Go API and its dedicated PostgreSQL store. The clien
 
 ## Enable on a reviewed deployment
 
-The existing deployment leaves `HARNESS_DAILY_BRIEF_ENABLED` off by default. Enable it in the private travel runtime configuration after migration and test-account acceptance. The authenticated endpoint `GET /v1/agent/daily-brief/capabilities` exposes the configured providers and push capability without secrets. The old harness capability reply keeps its own model configuration.
+The [hosted template](../../deploy/travel.runtime-env.example) defaults `HARNESS_DAILY_BRIEF_ENABLED` to false. The [Mac Host](../../apps/mac-host/compose.yaml) enables generation by default. The café provider and push credentials are separate. Companion place search uses the same Overpass URL even with the scheduler disabled. See the [provider guide](companion-deployment.md). The authenticated endpoint `GET /v1/agent/daily-brief/capabilities` exposes the configured providers and push capability without secrets. The old harness capability reply keeps its own model configuration.
 
 | Optional dependency | Configuration                                                                                                                                                                                                                                                                                                                                                                                                        |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -18,8 +18,8 @@ Set `TRAVEL_AGENT_WORKER_REVISION` to the reviewed worker commit when building
 or starting a release image. When deploying the worker independently of the
 API's revision, set `TRAVEL_AGENT_WORKER_SOURCE` to the absolute path to the
 reviewed checkout's `apps/agent-worker` directory.
-Set `TRAVEL_AGENT_WORKER_TARGET=openai` to build an image containing only the
-OpenAI provider's SDK.
+Set `TRAVEL_AGENT_WORKER_TARGET=openai` for the OpenAI default or `deepseek` for
+the DeepSeek default. Both targets include DSH for Companion.
 
 If the primary Overpass interpreter is unavailable, configure
 `HARNESS_DAILY_BRIEF_OVERPASS_FALLBACK_URL` and

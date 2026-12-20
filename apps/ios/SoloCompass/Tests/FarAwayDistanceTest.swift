@@ -28,7 +28,7 @@ final class FarAwayDistanceTest: XCTestCase {
         XCTAssertNotNil(image, "NearbyExperienceRow should render with far distance")
 
         if let data = image?.pngData() {
-            try data.write(to: URL(fileURLWithPath: "/tmp/card_far_distance.png"))
+            try data.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("card_far_distance.png"))
         }
     }
 
@@ -55,7 +55,7 @@ final class FarAwayDistanceTest: XCTestCase {
         XCTAssertNotNil(image, "NearbyExperienceRow should render with nearby distance")
 
         if let data = image?.pngData() {
-            try data.write(to: URL(fileURLWithPath: "/tmp/card_near_distance.png"))
+            try data.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("card_near_distance.png"))
         }
     }
 }

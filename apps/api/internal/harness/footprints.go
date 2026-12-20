@@ -25,23 +25,27 @@ var oldestFootprintPhoto = time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
 var footprintUUID = regexp.MustCompile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 type footprint struct {
-	ID        string   `json:"id"`
-	Kind      string   `json:"kind"`
-	At        int64    `json:"at"`
-	End       *int64   `json:"end,omitempty"`
-	Latitude  *float64 `json:"latitude,omitempty"`
-	Longitude *float64 `json:"longitude,omitempty"`
-	Accuracy  *float64 `json:"accuracy,omitempty"`
-	Segment   string   `json:"segment,omitempty"`
-	Label     string   `json:"label,omitempty"`
-	City      string   `json:"city,omitempty"`
-	District  string   `json:"district,omitempty"`
-	Preview   []byte   `json:"preview,omitempty"`
-	Deleted   bool     `json:"deleted,omitempty"`
-	Version   int64    `json:"version"`
+	ID            string   `json:"id"`
+	Kind          string   `json:"kind"`
+	At            int64    `json:"at"`
+	End           *int64   `json:"end,omitempty"`
+	Latitude      *float64 `json:"latitude,omitempty"`
+	Longitude     *float64 `json:"longitude,omitempty"`
+	Accuracy      *float64 `json:"accuracy,omitempty"`
+	Segment       string   `json:"segment,omitempty"`
+	Label         string   `json:"label,omitempty"`
+	City          string   `json:"city,omitempty"`
+	District      string   `json:"district,omitempty"`
+	Preview       []byte   `json:"preview,omitempty"`
+	Deleted       bool     `json:"deleted,omitempty"`
+	ManualRemoval bool     `json:"manualRemoval,omitempty"`
+	Version       int64    `json:"version"`
 }
 
 func (p footprint) valid(now time.Time) bool {
+	if p.ManualRemoval && (p.Kind != "photo" || !p.Deleted) {
+		return false
+	}
 	if len(p.City) > 120 || len(p.District) > 120 ||
 		(p.City != "" || p.District != "") && p.Kind != "visit" {
 		return false
@@ -196,7 +200,8 @@ func (s *Server) syncFootprints(c *gin.Context) {
 			version=GREATEST(EXCLUDED.version,f.version),captured_at=EXCLUDED.captured_at,
 			received_at=clock_timestamp(),change_id=EXCLUDED.change_id
 			WHERE f.kind=EXCLUDED.kind AND (
-				(f.kind='photo' AND EXCLUDED.version>f.version) OR
+				(f.kind='photo' AND NOT (f.payload ? 'manualRemoval') AND
+					(EXCLUDED.payload ? 'manualRemoval' OR EXCLUDED.version>f.version)) OR
 				(f.kind<>'photo' AND NOT (f.payload ? 'deleted') AND
 					(EXCLUDED.payload ? 'deleted' OR EXCLUDED.version>f.version))
 			)`,
@@ -347,6 +352,7 @@ func (s *Server) deleteFootprints(c *gin.Context) {
 	}
 	for _, query := range []string{
 		`DELETE FROM harness.footprint_grants WHERE user_id=$1`,
+		`DELETE FROM harness.personal_sync WHERE user_id=$1 AND domain='places'`,
 		`DELETE FROM harness.footprints WHERE user_id=$1`,
 		`DELETE FROM harness.footprint_day_receipt_transitions WHERE user_id=$1`,
 	} {

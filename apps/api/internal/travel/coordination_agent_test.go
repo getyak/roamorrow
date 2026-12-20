@@ -65,7 +65,7 @@ func TestPostgresCoordinationAgentAdmissionRechecksBothOwnersAtomically(t *testi
 		Snapshots:   [2]coordinationSnapshot{{Revision: "1", CapturedAt: now}, {Revision: "1", CapturedAt: now}},
 		AgentGrants: [2]coordinationAgentGrant{{Digest: digest, ExpiresAt: now.Add(15 * time.Minute)}},
 	}
-	if _, err := store.createCoordination(ctx, a, entry); err != nil {
+	if _, err := store.createCoordination(ctx, a, entry, now); err != nil {
 		t.Fatal(err)
 	}
 	s := NewService(store)

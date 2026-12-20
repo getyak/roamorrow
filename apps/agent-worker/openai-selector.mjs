@@ -1,4 +1,6 @@
+import { agentModel, reasoningEffort } from "./agent-model.mjs";
 import OpenAI from "openai";
+import { deleteOpenAISession } from "./openai-session.mjs";
 
 const instructions =
   "Choose one supplied café for a travel brief. Prefer an identifiable name and a usable provided address. " +
@@ -24,9 +26,9 @@ export function createOpenAISelector({ apiKey, fetch }) {
       const stream = await sessions.create(
         {
           agent: {
-            model: "gpt-6-luna",
+            model: agentModel,
             instructions,
-            reasoning: { effort: "none" },
+            reasoning: { effort: reasoningEffort },
             tools: [],
             text: {
               format: {
@@ -49,15 +51,15 @@ export function createOpenAISelector({ apiKey, fetch }) {
       );
       const result = await stream.finalResult();
       sessionId = result.session_id;
-      console.info(JSON.stringify({ event: "daily_brief_openai_completed", model: "gpt-6-luna" }));
+      console.info(JSON.stringify({ event: "daily_brief_openai_completed", model: agentModel }));
       return result.output_text;
     } catch (error) {
-      sessionId = error?.session_id;
+      sessionId ??= error?.session_id;
       throw error;
     } finally {
       if (sessionId) {
         try {
-          await sessions.delete(sessionId, { signal: AbortSignal.timeout(2_000) });
+          await deleteOpenAISession(sessions, sessionId);
         } catch {
           console.warn("Daily Brief could not delete its OpenAI agent session");
         }

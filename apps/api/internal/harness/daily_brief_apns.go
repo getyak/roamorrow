@@ -34,6 +34,7 @@ type briefAPNs struct {
 	productionURL  string
 	topic          string
 	providerToken  func() (string, error)
+	sandboxToken   func() (string, error)
 }
 
 type briefAppleSigner struct {
@@ -44,12 +45,11 @@ type briefAppleSigner struct {
 	issuedAt      time.Time
 }
 
-func newBriefAPNs(cfg Config) *briefAPNs {
-	if !briefAppleID.MatchString(cfg.DailyBriefAPNsTeam) || !briefAppleID.MatchString(cfg.DailyBriefAPNsKeyID) ||
-		!briefAppleTopic.MatchString(cfg.DailyBriefAPNsTopic) {
+func newAppleSigner(team, keyID, encoded string) *briefAppleSigner {
+	if !briefAppleID.MatchString(team) || !briefAppleID.MatchString(keyID) {
 		return nil
 	}
-	decoded, err := base64.StdEncoding.DecodeString(cfg.DailyBriefAPNsKey)
+	decoded, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
 		return nil
 	}
@@ -61,9 +61,29 @@ func newBriefAPNs(cfg Config) *briefAPNs {
 	if err != nil || !ok || key.Curve.Params().Name != "P-256" {
 		return nil
 	}
-	signer := &briefAppleSigner{teamID: cfg.DailyBriefAPNsTeam, keyID: cfg.DailyBriefAPNsKeyID, key: key}
+	return &briefAppleSigner{teamID: team, keyID: keyID, key: key}
+}
+
+func newBriefAPNs(cfg Config) *briefAPNs {
+	if !briefAppleTopic.MatchString(cfg.DailyBriefAPNsTopic) {
+		return nil
+	}
+	signer := newAppleSigner(cfg.DailyBriefAPNsTeam, cfg.DailyBriefAPNsKeyID, cfg.DailyBriefAPNsKey)
+	if signer == nil {
+		return nil
+	}
+	// Older dual-environment credentials keep working. Never fall back when
+	// an explicitly configured sandbox credential is malformed.
+	var sandbox func() (string, error)
+	if cfg.DailyBriefAPNsSandboxKeyID != "" || cfg.DailyBriefAPNsSandboxKey != "" {
+		dev := newAppleSigner(cfg.DailyBriefAPNsTeam, cfg.DailyBriefAPNsSandboxKeyID, cfg.DailyBriefAPNsSandboxKey)
+		if dev == nil {
+			return nil
+		}
+		sandbox = dev.get
+	}
 	return &briefAPNs{
-		client: noRedirectClient(10 * time.Second), topic: cfg.DailyBriefAPNsTopic, providerToken: signer.get,
+		client: noRedirectClient(10 * time.Second), topic: cfg.DailyBriefAPNsTopic, providerToken: signer.get, sandboxToken: sandbox,
 		developmentURL: "https://api.sandbox.push.apple.com", productionURL: "https://api.push.apple.com",
 	}
 }
@@ -93,10 +113,7 @@ func (s *briefAppleSigner) get() (string, error) {
 }
 
 func (s *briefAPNs) send(ctx context.Context, delivery dailybrief.Delivery) briefPushOutcome {
-	baseURL := s.productionURL
-	if delivery.Environment == "development" {
-		baseURL = s.developmentURL
-	}
+
 	payload, _ := json.Marshal(map[string]any{
 		"aps": map[string]any{
 			"alert": map[string]string{
@@ -107,7 +124,27 @@ func (s *briefAPNs) send(ctx context.Context, delivery dailybrief.Delivery) brie
 		},
 		"type": "daily_travel_brief", "reportId": delivery.ReportID,
 	})
-	token, err := s.providerToken()
+	return s.sendPayload(ctx, delivery, payload)
+}
+
+func (s *briefAPNs) sendCheck(ctx context.Context, delivery dailybrief.Delivery) briefPushOutcome {
+	payload, _ := json.Marshal(map[string]any{
+		"aps":  map[string]any{"alert": map[string]string{"title": "Roamorrow", "loc-key": "companion.check.message"}, "sound": "default", "category": "sc.check"},
+		"type": "companion_check", "messageId": delivery.ID,
+	})
+	return s.sendPayload(ctx, delivery, payload)
+}
+
+func (s *briefAPNs) sendPayload(ctx context.Context, delivery dailybrief.Delivery, payload []byte) briefPushOutcome {
+	baseURL := s.productionURL
+	provider := s.providerToken
+	if delivery.Environment == "development" {
+		baseURL = s.developmentURL
+		if s.sandboxToken != nil {
+			provider = s.sandboxToken
+		}
+	}
+	token, err := provider()
 	if err != nil {
 		return briefPushOutcome{state: dailybrief.DeliveryFailed}
 	}

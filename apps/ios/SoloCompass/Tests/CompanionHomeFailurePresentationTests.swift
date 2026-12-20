@@ -3,23 +3,25 @@ import XCTest
 
 @MainActor
 final class CompanionHomeFailurePresentationTests: XCTestCase {
-    func testKnownFailuresHaveChineseNextStepsWithoutRawCodes() {
-        let cases = [
-            ("authentication_required", "登录"), ("quota_exceeded", "稍后"),
-            ("network_error", "网络"), ("backend_disabled", "稍后"),
-            ("access_denied", "权限"), ("request_failed", "重试"),
-            ("not_saved", "保留"), ("invalid_query", "补充")
-        ]
-        for (code, nextStep) in cases {
-            let presented = CompanionHomeAgent.userFacingResponse("web_search failed: \(code)")
-            XCTAssertFalse(presented.contains(code))
-            XCTAssertFalse(presented.contains("web_search"))
-            XCTAssertTrue(presented.contains(nextStep))
-            XCTAssertFalse(presented.contains("没有找到"))
-            XCTAssertFalse(presented.contains("已核实"))
+    func testAgentWordingSurvivesRouteCardAndValidationDiagnostics() throws {
+        let agent = CompanionHomeAgent(aiService: AIService(useSharedCache: false), experienceService: ExperienceService(seed: []))
+        let raw = #"{"name":"plan_route","status":"error","validation":{"field":"$.mode","rule":"enum"}}"#
+        let call = try JSONDecoder().decode(CompanionRun.ToolCall.self, from: Data(raw.utf8))
+        for original in ["web_search failed: authentication_required", "web_search 暂时没有完成。",
+                         "Tickets are unavailable today. Try Thursday.", "Your tour was cancelled. Keep the hotel.",
+                         "示例 https://example.com/web_search?q=quota_exceeded", "web_search: unauthorized\n已有两个候选。"] {
+            let run = CompanionRun(id: "r", conversationID: "c", messageID: "m", status: .completed, phase: .finished,
+                toolCalls: 1, error: nil, result: .init(reply: original, toolCalls: [call], sources: nil, cards: nil), pendingTool: nil)
+            let result = try agent.reply(for: run)
+            XCTAssertEqual(result.text, original)
+            XCTAssertTrue(result.sourceTitles.contains { $0.contains("$.mode") && $0.contains("enum") })
+            var card = CompanionNearbyCardState(id: UUID())
+            card.addCandidates([.init(id: "a", name: "Cafe")])
+            card.route = .init(meters: 200, seconds: 180, mode: "walk", approximate: false)
+            let entry = CompanionHomeEntry(role: .companion, text: result.text, nearbyRouteCard: card)
+            XCTAssertTrue(CompanionHomeAgent.messageContent(entry).hasPrefix(original))
+            XCTAssertEqual(CompanionReplyLayout.parts(entry.text), [original])
         }
-        XCTAssertEqual(CompanionHomeAgent.userFacingResponse("可以先保留这个安排，出发前再确认。"), "可以先保留这个安排，出发前再确认。")
-        XCTAssertEqual(CompanionHomeAgent.userFacingResponse("web_search 暂时没有完成。"), "网页查询 暂时没有完成。")
     }
 
     func testReplyFailureNoticeBelongsToTheTurnAndClearsWithTheError() async throws {
@@ -58,13 +60,21 @@ final class CompanionHomeFailurePresentationTests: XCTestCase {
         XCTAssertTrue(store.checkpointToolResult(entryID: entryID, result: call))
         let agent = CompanionHomeAgent(aiService: AIService(useSharedCache: false), experienceService: ExperienceService(seed: []))
         agent.journalStore = store
-        agent.messageSender = { _, _ in .init(content: "web_search: authentication_required", toolCalls: []) }
+        // The backend owns the failure wording. The device renders the reply it
+        // was given and never rewrites it into a local fallback.
+        agent.backendTurn = { _, _ in
+            CompanionRun(id: "run-failure", conversationID: "conversation-1", messageID: "message-1",
+                         status: .completed, phase: .finished, toolCalls: nil, error: nil,
+                         result: .init(reply: "web_search: authentication_required", toolCalls: nil, sources: nil, cards: nil),
+                         pendingTool: nil)
+        }
         store.configure(agent: agent)
         await store.retry(id: entryID)
         XCTAssertEqual(store.entries.first?.text, userWords)
         XCTAssertEqual(store.entries.count, 2)
-        XCTAssertTrue(store.entries.last?.text.contains("登录") == true)
-        XCTAssertFalse(store.entries.last?.text.contains("authentication_required") == true)
+        let reply = try XCTUnwrap(store.entries.last?.text)
+        XCTAssertEqual(reply, "web_search: authentication_required", "The device renders the backend reply as it is")
+        XCTAssertEqual(CompanionReplyLayout.parts(reply), [reply])
         XCTAssertEqual(store.toolJournal(for: entryID).first?.calls.first?.resultJSON, raw)
         let restarted = CompanionHomeStore(url: url)
         XCTAssertEqual(restarted.toolJournal(for: entryID).first?.calls.first?.resultJSON, raw)

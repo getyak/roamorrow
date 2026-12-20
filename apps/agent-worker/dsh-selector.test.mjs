@@ -30,6 +30,7 @@ test("uses a pinned tool-less profile, sanitizes the model relay, and reaps the 
       const { env, patches, profile } = this.options;
       assert.equal(profile, "sdk-minimal");
       assert.notEqual(env.DEEPSEEK_API_KEY, "upstream-fixture-key");
+      assert.equal(env.NARB_DISABLE_NATIVE_CACHE, "1");
       assert.equal(env.ROAMORROW_BRIEF_PEER_TOKEN, undefined);
       assert.doesNotMatch(input, /^\//u);
       const patch = JSON.parse(await readFile(patches[0], "utf8"));
@@ -42,14 +43,22 @@ test("uses a pinned tool-less profile, sanitizes the model relay, and reaps the 
         "sessions",
         "llm-retry",
       ]) {
-        assert.ok(patch.some((entry) => entry.id === id && entry.disabled === true), id);
+        assert.ok(
+          patch.some((entry) => entry.id === id && entry.disabled === true),
+          id,
+        );
       }
       const baseURL = patch.find(({ id }) => id === "llm-deepseek").config.baseURL;
       const call = (tools) =>
         fetch(baseURL + "/v1/messages", {
           method: "POST",
           headers: { "x-api-key": env.DEEPSEEK_API_KEY, "Content-Type": "application/json" },
-          body: JSON.stringify({ model: "deepseek-flash", stream: true, metadata: { secret: "x" }, tools }),
+          body: JSON.stringify({
+            model: "deepseek-flash",
+            stream: true,
+            metadata: { secret: "x" },
+            tools,
+          }),
         });
       assert.equal((await call([])).status, 200);
       assert.equal((await call([])).status, 429);
@@ -141,4 +150,16 @@ test("a misconfigured SDK exposing a tool is refused before model dispatch", asy
   });
   await assert.rejects(select(evidence, AbortSignal.timeout(2000)), /tool profile refused/);
   assert.deepEqual(await readdir(root), []);
+});
+
+test("DSH routes reject unknown providers and non-local credential destinations", async () => {
+  const { dshModelRoute } = await import("./dsh-model-route.mjs");
+  assert.throws(() => dshModelRoute("auto", "http://127.0.0.1:4200"), /Unsupported/);
+  for (const origin of [
+    "https://example.com",
+    "http://127.0.0.1:4200/other",
+    "http://127.0.0.1:4200@example.com",
+  ]) {
+    assert.throws(() => dshModelRoute("openai", origin), /loopback/);
+  }
 });

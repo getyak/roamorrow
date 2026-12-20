@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -21,6 +23,25 @@ import (
 var buildRevision = "unknown"
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "private-pair" {
+		cfg, e := harness.LoadConfig()
+		if e != nil || !cfg.FirstPartyAuth || !cfg.PrivateServer {
+			log.Fatal("private mode required")
+		}
+		var input struct{ Password, Ticket string }
+		if json.NewDecoder(io.LimitReader(os.Stdin, 4096)).Decode(&input) != nil {
+			log.Fatal("invalid pairing input")
+		}
+		db, e := harness.OpenHarnessDB(cfg.DatabaseDSN)
+		if e != nil {
+			log.Fatal("private store not ready")
+		}
+		defer db.Close()
+		if harness.ProvisionPrivateOwner(context.Background(), db, input.Password, input.Ticket) != nil {
+			log.Fatal("private pairing failed")
+		}
+		return
+	}
 	db, err := reviews.OpenDB(os.Getenv("DATABASE_URL"))
 	if err != nil {
 		log.Printf("warn: database unavailable (%v) — /v1 endpoints will return 503", err)
@@ -31,7 +52,7 @@ func main() {
 		log.Fatalf("harness config: %v", err)
 	}
 
-	if cfg.FirstPartyAuth && cfg.DatabaseDSN == "" {
+	if !cfg.FirstPartyAuth || cfg.DatabaseDSN == "" {
 		log.Fatal("first-party accounts require a reachable Harness database")
 	}
 
@@ -124,6 +145,13 @@ func main() {
 		defer close(chatWorkerDone)
 		srv.RunAgentChats(lifetime)
 	}()
+	go srv.RunCompanionEvents(lifetime)
+	go srv.RunCompanionChecks(lifetime)
+	companionWorkerDone := make(chan struct{})
+	go func() {
+		defer close(companionWorkerDone)
+		srv.RunCompanionChats(lifetime)
+	}()
 	drained := make(chan struct{})
 	go func() {
 		<-lifetime.Done()
@@ -139,4 +167,5 @@ func main() {
 	stop()
 	<-drained
 	<-chatWorkerDone
+	<-companionWorkerDone
 }

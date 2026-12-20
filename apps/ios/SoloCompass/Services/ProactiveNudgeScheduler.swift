@@ -43,6 +43,16 @@ public final class ProactiveNudgeScheduler {
         case lonelyHours = "com.solocompass.nudge.lonelyHours.enabled.v1"
         case cityOmen    = "com.solocompass.nudge.cityOmen.enabled.v1"
         case capsule     = "com.solocompass.nudge.capsule.enabled.v1"
+        /// Companion events pulled from the harness feed — the "事件提醒" switch.
+        case companionEvents = "com.solocompass.nudge.companionEvents.owner.v2"
+    }
+
+    /// Only the account that explicitly enabled journey reminders on this
+    /// device may send intervals. An older device-wide toggle is not consent.
+    private var companionEventOwner: String?
+    public var companionEventsEnabled: Bool {
+        guard let owner = EmailAccountService.shared.identity?.userID, !owner.isEmpty else { return false }
+        return companionEventOwner == owner
     }
 
     public init(
@@ -51,18 +61,33 @@ public final class ProactiveNudgeScheduler {
     ) {
         self.center = center
         self.calendar = calendar
+        self.companionEventOwner = UserDefaults.standard.string(forKey: Toggle.companionEvents.rawValue)
     }
 
     // MARK: - Toggles
 
-    /// Whether the given nudge category is enabled (defaults to on).
+    /// Only journey reminders require a separate account opt-in.
     public func isEnabled(_ toggle: Toggle) -> Bool {
-        UserDefaults.standard.object(forKey: toggle.rawValue) as? Bool ?? true
+        switch toggle {
+        case .companionEvents: return companionEventsEnabled
+        default: return UserDefaults.standard.object(forKey: toggle.rawValue) as? Bool ?? true
+        }
     }
 
     /// Persists the enabled state for the given nudge category.
     public func setEnabled(_ toggle: Toggle, _ value: Bool) {
+        if toggle == .companionEvents {
+            setCompanionEventsEnabled(value)
+            return
+        }
         UserDefaults.standard.set(value, forKey: toggle.rawValue)
+    }
+
+    public func setCompanionEventsEnabled(_ value: Bool) {
+        let owner = value ? EmailAccountService.shared.identity?.userID : nil
+        guard owner != companionEventOwner else { return }
+        companionEventOwner = owner
+        UserDefaults.standard.set(owner, forKey: Toggle.companionEvents.rawValue)
     }
 
     // MARK: - Rate limit

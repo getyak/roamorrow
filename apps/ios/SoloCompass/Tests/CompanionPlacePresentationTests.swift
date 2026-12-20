@@ -51,6 +51,19 @@ final class CompanionPlacePresentationTests: XCTestCase {
         }
     }
 
+    func testDistanceAmountIsTheMeasurementAloneAndNeverInventsWalkingTime() throws {
+        let origin = CLLocationCoordinate2D(latitude: 18.785, longitude: 98.985)
+        let destination = CLLocationCoordinate2D(latitude: 18.786, longitude: 98.985)
+        let amount = try XCTUnwrap(CompanionPlacePresentation.distanceAmount(to: destination, from: origin))
+        XCTAssertTrue(amount.contains("m") || amount.contains("米"))
+        XCTAssertNil(amount.range(of: #"\d+\s*(分钟|mins?\b|minutes?\b)"#,
+                                   options: [.regularExpression, .caseInsensitive]),
+                     "Coordinate distance alone cannot supply a walking-time estimate.")
+        XCTAssertNil(CompanionPlacePresentation.distanceAmount(to: nil, from: origin))
+        XCTAssertNil(CompanionPlacePresentation.distanceAmount(
+            to: destination, from: CLLocationCoordinate2D(latitude: 91, longitude: 98.985)))
+    }
+
     func testSourceLabelsRetainProvenanceWithoutClaimingLiveVerification() {
         let oldRecord = Date(timeIntervalSince1970: 1_577_836_800)
         let user = InformationSource(type: .user, attribution: "Mina & Jun", verifiedAt: oldRecord)

@@ -52,7 +52,10 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
         let actionId = response.actionIdentifier
         Task { @MainActor in
             let notifications = NotificationService.shared
-            if !notifications.routeCompanionReminderTap(action: actionId, identifier: identifier,
+            if let reaction = CompanionChecks.notificationReaction(action: actionId, payload: userInfo) {
+                do { try await DailyBriefClient().reactToCheck(reaction.0, feedback: reaction.1) }
+                catch { notifications.handleRemotePayload(userInfo) }
+            } else if !notifications.routeCompanionReminderTap(action: actionId, identifier: identifier,
                 isCalendarTrigger: isCalendarTrigger, identityGeneration: EmailAccountService.shared.identityGeneration) {
                 notifications.handleActionResponse(actionIdentifier: actionId, userInfo: userInfo)
             }
@@ -100,6 +103,7 @@ struct SoloCompassApp: App {
         // US-026: register the departure / join-request categories so their quick
         // actions ("我已出发 / 查看路线", "接受 / 查看申请") attach to the banners.
         SCNotificationCategory.registerAll()
+        _ = CompanionTravelSignals.shared
     }
 
     @State private var locationService = LocationService.shared
@@ -142,6 +146,7 @@ struct SoloCompassApp: App {
         var id: Int { self == .terms ? 0 : 1 }
     }
 
+    @State private var dismissingOnboarding = false
     @State private var firstLaunchCover: FirstLaunchCover? = {
         #if DEBUG
         // Reopen the account setup for debug launch audits.
@@ -173,7 +178,8 @@ struct SoloCompassApp: App {
                 }
             }
                 .id(memoryAccount.identityGeneration)
-                .modifier(FootprintSession(ready: firstLaunchCover == nil && TermsConsentSheet.hasAccepted && preferences.hasCompletedOnboarding))
+                .modifier(FootprintSession(ready: !dismissingOnboarding && firstLaunchCover == nil &&
+                    TermsConsentSheet.hasAccepted && preferences.hasCompletedOnboarding))
                 .environment(locationService)
                 .environment(experienceService)
                 .environment(travelerNoteStore)
@@ -191,7 +197,7 @@ struct SoloCompassApp: App {
                 .onOpenURL { url in
                     notificationService.handleURL(url)
                 }
-                .fullScreenCover(item: $firstLaunchCover) { cover in
+                .fullScreenCover(item: $firstLaunchCover, onDismiss: { dismissingOnboarding = false }) { cover in
                     // Terms + data-use disclosure — App Store 5.1.1 / PIPL /
                     // GDPR require affirmative consent before any data is
                     // collected. fullScreenCover (not sheet) so the user
@@ -221,6 +227,7 @@ struct SoloCompassApp: App {
                         )
                     case .onboarding:
                         AccountSetupView {
+                            dismissingOnboarding = true
                             preferences.completeOnboarding()
                             firstLaunchCover = nil
                         }
@@ -269,13 +276,16 @@ struct SoloCompassApp: App {
                 }
                 .onChange(of: memoryAccount.identityGeneration) { _, _ in
                     DeviceAgentMemoryStore.shared.accountStateChanged()
+                    configurePersonalSync()
                 }
                 .task(id: scenePhase) {
+                    configurePersonalSync()
                     guard scenePhase == .active else { return }
                     while !Task.isCancelled {
                         DeviceAgentMemoryStore.shared.refresh()
                         do { try await Task.sleep(for: .seconds(30)) }
                         catch { return }
+                        PersonalSync.shared.pollIfIdle()
                     }
                 }
                 .onChange(of: scenePhase) { _, phase in
@@ -287,7 +297,13 @@ struct SoloCompassApp: App {
         .modelContainer(SoloCompassModelContainer.shared)
     }
 
-    /// Cold-start bootstrap, deferred until after the Terms gate clears.
+    /// Bind personal records to the signed-in account after consent.
+    @MainActor
+    private func configurePersonalSync() {
+        guard TermsConsentSheet.hasAccepted, preferences.hasCompletedOnboarding else { return }
+        PersonalSync.shared.configure(preferences, notes: travelerNoteStore, active: scenePhase == .active)
+    }
+
     /// Touches location, push, AI cache, Supabase session, outbox sync, seed
     /// loaders — none of which may run before affirmative consent (App Store
     /// 5.1.1 / PIPL / GDPR). Idempotent across re-entry — each Task wraps a
@@ -366,6 +382,7 @@ struct SoloCompassApp: App {
         }
         Task { await DeviceIdentityService.shared.bootstrap() }
         SyncService.shared.start()
+        configurePersonalSync()
 
         Task { @MainActor in UserDirectory.shared.loadIfNeeded() }
 

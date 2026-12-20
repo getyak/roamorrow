@@ -11,11 +11,12 @@ enum CompanionReplyLayout {
             let value = line.trimmingCharacters(in: .whitespaces)
             return line.hasPrefix("    ") || line.hasPrefix("\t")
                 || value.hasPrefix("```") || value.hasPrefix("~~~") || value.hasPrefix(">")
-                || value.hasPrefix("#") || value.hasPrefix("|") || value.hasPrefix("- ")
+                || value.hasPrefix("#") || value.hasPrefix("- ")
                 || value.hasPrefix("* ") || value.hasPrefix("+ ")
                 || value.range(of: #"^\d+[.)]\s"#, options: .regularExpression) != nil
                 || value.range(of: #"^\[[^\]]+\]:"#, options: .regularExpression) != nil
-                || value == "---" || value == "==="
+                || value.contains("|")
+                || value.range(of: #"^(?:=+|-+|(?:\*\s*){3,}|(?:_\s*){3,}|(?:-\s*){3,})$"#, options: .regularExpression) != nil
         }
         guard !structured, !text.contains("]("), !text.contains("][") else { return [text] }
         let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")

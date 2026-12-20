@@ -12,6 +12,7 @@ final class TripWorkspace {
         var revision: UUID?
         var trips: [String: TripRecord] = [:]
         var imports: [UUID: ImportedTrip]?
+        var chatTrips: [String: ChatTrip]?
     }
 
     static var currentScope: TravelScope {
@@ -60,7 +61,7 @@ final class TripWorkspace {
         return try JSONDecoder().decode(Snapshot.self, from: data)
     }
 
-    private func commit(_ candidate: Snapshot) throws {
+    private func commit(_ candidate: Snapshot, sync: Bool = true) throws {
         let diskRevision = try Self.read(url, key: key, scope: scope)?.revision
         guard diskRevision == snapshot.revision else { throw TravelResearchError.versionConflict }
         var next = candidate
@@ -73,6 +74,7 @@ final class TripWorkspace {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try bytes.write(to: url, options: [.atomic, .completeFileProtection])
         snapshot = next
+        if sync { PersonalSync.shared.changed() }
     }
 
     var importedTrips: [ImportedTrip] {
@@ -118,8 +120,85 @@ final class TripWorkspace {
 
     func trip(_ id: String) -> TripRecord? { snapshot.trips[id] }
 
+    func chatTrip(_ session: String) -> ChatTrip? { snapshot.chatTrips?[session] }
+
+    func chatSource(_ session: String) throws -> (TripProposal, String) {
+        guard let card = chatTrip(session) else { throw TravelResearchError.notFound }
+        if let draft = card.draft {
+            if let id = draft.tripId {
+                guard let record = trip(id) else { throw TravelResearchError.notFound }
+                if try ChatTrip.version(record) != card.basis { return try source(record) }
+            }
+            return (draft, card.revision)
+        }
+        guard let id = card.savedID, let record = trip(id) else { throw TravelResearchError.notFound }
+        return try source(record)
+    }
+
+    func chatSource(_ session: String, selection: TripChatFocus?) throws -> (TripProposal, String) {
+        guard let selection else { return try chatSource(session) }
+        guard let record = trip(selection.tripID), record.version == selection.version else {
+            throw TravelResearchError.versionConflict
+        }
+        let result = try chatTrip(session) == nil ? source(record) : chatSource(session)
+        try selection.validate(result.0)
+        return result
+    }
+
+    private func source(_ record: TripRecord) throws -> (TripProposal, String) {
+        (TripProposal(tripId: record.id, baseVersion: record.version, summary: "", plan: record.plan),
+         try ChatTrip.version(record))
+    }
+
+    func stageChat(_ proposal: TripProposal, session: String, message: UUID, call: String) throws {
+        guard !proposal.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              proposal.summary.count <= 600 else { throw TravelResearchError.invalidArguments }
+        let prior = proposal.tripId.flatMap(trip)
+        guard proposal.tripId == prior?.id, proposal.baseVersion == prior?.version else { throw TravelResearchError.versionConflict }
+        try proposal.plan.validate(preserving: prior?.plan)
+        var next = snapshot
+        if next.chatTrips == nil { next.chatTrips = [:] }
+        next.chatTrips?[session] = ChatTrip(message: message, call: call, draft: proposal, basis: try prior.map(ChatTrip.version))
+        try commit(next, sync: false)
+    }
+
+    func approveChat(_ card: ChatTrip, session: String) throws -> TripRecord {
+        guard chatTrip(session) == card, let proposal = card.draft,
+              try chatSource(session).1 == card.revision else { throw TravelResearchError.versionConflict }
+        return try applyTrip(proposal, chatSession: session)
+    }
+
+    func discardChat(_ card: ChatTrip, session: String) throws {
+        guard chatTrip(session) == card else { throw TravelResearchError.versionConflict }
+        var next = snapshot
+        if let id = card.draft?.tripId, let prior = trip(id) {
+            next.chatTrips?[session] = ChatTrip(message: card.message, call: card.call, savedID: id, savedVersion: prior.version)
+        } else { next.chatTrips?[session] = nil }
+        try commit(next, sync: false)
+    }
+
     @discardableResult
     func applyTrip(_ proposal: TripProposal) throws -> TripRecord {
+        try applyTrip(proposal, chatSession: nil)
+    }
+
+    // This action belongs only to the explicit editor. A model proposal cannot relax a lock.
+    func setStopLock(_ locked: Bool, stopID: String, record: TripRecord, summary: String) throws {
+        guard trip(record.id) == record,
+              let day = record.plan.days.firstIndex(where: { $0.stops.contains { $0.id == stopID } }),
+              let index = record.plan.days[day].stops.firstIndex(where: { $0.id == stopID }) else {
+            throw TravelResearchError.versionConflict
+        }
+        var plan = record.plan
+        plan.days[day].stops[index].locked = locked
+        try plan.validate()
+        var next = snapshot
+        next.trips[record.id] = TripRecord(id: record.id, version: record.version + 1, plan: plan,
+            undo: record.plan, latestSummary: summary, isExample: record.isExample)
+        try commit(next)
+    }
+
+    private func applyTrip(_ proposal: TripProposal, chatSession: String?) throws -> TripRecord {
         guard !proposal.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, proposal.summary.count <= 600 else { throw TravelResearchError.invalidArguments }
         var next = snapshot
         var records = next.trips
@@ -135,6 +214,9 @@ final class TripWorkspace {
             try proposal.plan.validate()
             saved = TripRecord(id: UUID().uuidString, version: 1, plan: proposal.plan,
                                undo: nil, latestSummary: nil, isExample: false)
+        }
+        if let session = chatSession, let card = next.chatTrips?[session] {
+            next.chatTrips?[session] = ChatTrip(message: card.message, call: card.call, savedID: saved.id, savedVersion: saved.version)
         }
         records[saved.id] = saved
         next.trips = records
@@ -182,4 +264,28 @@ final class TripWorkspace {
     }
     #endif
 
+}
+
+extension TripWorkspace {
+    func personalTrips() throws -> PersonalRecords {
+        var records = PersonalRecords()
+        for trip in snapshot.trips.values where !trip.isExample { try records.put("trip." + trip.id, trip) }
+        for trip in importedTrips { try records.put("import." + trip.id.uuidString, trip) }
+        return records
+    }
+
+    func applyPersonalTrips(_ records: PersonalRecords) throws {
+        var next = snapshot
+        next.trips = snapshot.trips.filter { $0.value.isExample }
+        for (key, trip) in try records.group("trip.", as: TripRecord.self) {
+            guard trip.id == key, !trip.isExample, next.trips[key] == nil else { throw CocoaError(.fileReadCorruptFile) }
+            next.trips[key] = trip
+        }
+        next.imports = [:]
+        for (key, trip) in try records.group("import.", as: ImportedTrip.self) {
+            guard trip.id.uuidString == key else { throw CocoaError(.fileReadCorruptFile) }
+            next.imports?[trip.id] = trip
+        }
+        try commit(next)
+    }
 }

@@ -45,12 +45,26 @@ public enum FootprintWalkActivityStage: String, Codable, Hashable, Sendable {
     case walking, cafe, park, transit, stroll, boat, flight, stop, unknown
 }
 
-/// The Lock Screen projection contains coarse progress with no location payload.
+/// A public place that can appear on the expanded island. Private places never use this projection.
+public struct FootprintWalkStopPresentation: Codable, Hashable, Sendable {
+    public let name: String
+    public let isConfirmed: Bool
+    public let isCafe: Bool
+
+    public init(name: String, isConfirmed: Bool, isCafe: Bool) {
+        self.name = String(name.prefix(80))
+        self.isConfirmed = isConfirmed
+        self.isCafe = isCafe
+    }
+}
+
+/// The Lock Screen presents coarse progress, without printing the stop name.
 public struct FootprintWalkActivityProgress: Codable, Hashable, Sendable {
     public let startedAt: Date
     public private(set) var stage: FootprintWalkActivityStage
     public private(set) var distanceMeters: Double?
     public private(set) var stageStartedAt: Date?
+    public internal(set) var stop: FootprintWalkStopPresentation?
     public let neighborhoodName: String?
     public let returnURL: URL?
 
@@ -140,6 +154,7 @@ public struct SoloCompassActivityState: Codable, Hashable, Sendable {
     // MARK: soloAgentHint — Solo Agent 建议 (Phase 2 P2.2 #220)
 
     /// Short proactive hint, e.g. "河堤傍晚人不多，要不要去坐一会".
+    public var checkDate: Date? = nil
     public var hintText: String
     /// Optional anchor Experience shortName, e.g. "湄公河河堤".
     public var hintAnchorName: String

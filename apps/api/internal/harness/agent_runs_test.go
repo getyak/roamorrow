@@ -28,7 +28,7 @@ func TestChatRunsUnavailableWithoutDurableStore(t *testing.T) {
 
 func TestPostgresChatRunResumesAndOnlyDeliversToMatchingConversation(t *testing.T) {
 	f := newDailyBriefPostgresFixture(t)
-	f.h.srv.deepseek = &fakeDeepSeek{steps: []ChatResponse{{Content: "Synthetic result"}}}
+	f.h.srv.agentModel = &fakeDeepSeek{steps: []ChatResponse{{Content: "Synthetic result"}}}
 	ctx := context.Background()
 	query := map[string]string{"message": "My original trip question"}
 	f.h.srv.initAgentRuns()
@@ -111,7 +111,7 @@ func TestPostgresChatRunResumesAndOnlyDeliversToMatchingConversation(t *testing.
 
 func TestPostgresChatRunCancellationPreventsLateCompletion(t *testing.T) {
 	f := newDailyBriefPostgresFixture(t)
-	f.h.srv.deepseek = &fakeDeepSeek{steps: []ChatResponse{{Content: "Synthetic result"}}}
+	f.h.srv.agentModel = &fakeDeepSeek{steps: []ChatResponse{{Content: "Synthetic result"}}}
 	ctx := context.Background()
 	f.h.srv.initAgentRuns()
 	t.Cleanup(func() {

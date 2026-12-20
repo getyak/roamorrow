@@ -49,14 +49,11 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         RoamorrowSourceRevision: $(ROAMORROW_SOURCE_REVISION)
-        RoamorrowFirstPartyAuth: $(ROAMORROW_FIRST_PARTY_AUTH)
+        RoamorrowPushEnvironment: $(ROAMORROW_PUSH_ENVIRONMENT)
+        RoamorrowFirstPartyAuth: "true"
         CFBundleLocalizations:
           - en
           - zh-Hans
-        # US-026: opt the app into Live Activities so LiveActivityService can
-        # start Dynamic Island activities. This is local-only — it needs no APNs
-        # / aps-environment entitlement (activities update via ActivityKit, not
-        # remote push), so it stays clear of the disabled push provisioning.
         NSSupportsLiveActivities: true
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
@@ -75,17 +72,14 @@ targets:
         NSLocationAlwaysAndWhenInUseUsageDescription: "Roamorrow uses background location to record your routes and stops when you turn on Footprints, and to notify you near saved experiences."
         UIBackgroundModes:
           - location
-          # US-021: APNs background push (`remote-notification`) is temporarily
-          # disabled until the App Store provisioning profile is regenerated with
-          # the Push Notifications capability (Apple Developer portal + `match
-          # appstore --force`). Re-add once the profile in solo-compass-certs
-          # includes aps-environment, otherwise Release archive code-signing fails.
+          # Alert pushes are delivered by iOS without a silent background mode.
         NSSpeechRecognitionUsageDescription: "Roamorrow uses speech recognition when you request dictation or transcription."
         NSMicrophoneUsageDescription: "Roamorrow uses the microphone to record voice messages you choose to send or for voice input."
         NSCameraUsageDescription: "Roamorrow uses the camera to take photos you choose to attach to a conversation or a place."
         PHPhotoLibraryPreventAutomaticLimitedAccessAlert: true
-        NSPhotoLibraryUsageDescription: "Roamorrow can add favorite photos to your Footprints and lets you choose photos to attach to conversations and places."
+        NSPhotoLibraryUsageDescription: "Roamorrow can add photos from Favorites or an album you choose to Footprints, and lets you attach selected photos to conversations and places."
         LSApplicationQueriesSchemes:
+          - roamorrow-host
           - comgooglemaps
           - iosamap
         # solocompass:// scheme — share-sheet / paste-link entry routed by
@@ -96,6 +90,7 @@ targets:
             CFBundleURLSchemes:
               - solocompass
         # Allow offline development services and the Mac ACP bridge on loopback.
+        NSLocalNetworkUsageDescription: Connect to your Roamorrow Mac over the same Wi-Fi when you pair.
         NSAppTransportSecurity:
           NSExceptionDomains:
             localhost:
@@ -116,7 +111,10 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
       configs:
+        Release:
+          ROAMORROW_PUSH_ENVIRONMENT: production
         Debug:
+          ROAMORROW_PUSH_ENVIRONMENT: development
           # UI acceptance can opt this executable out of Xcode's debug loader
           # without changing the ordinary preview or release configuration.
           ROAMORROW_DEBUG_DYLIB: "YES"
@@ -124,13 +122,7 @@ targets:
     entitlements:
       path: SoloCompass/Resources/SoloCompass.entitlements
       properties:
-        # US-021: APNs `aps-environment` entitlement is temporarily removed until
-        # the App Store provisioning profile (solo-compass-certs, pulled readonly
-        # by CI) is regenerated with the Push Notifications capability. With the
-        # entitlement present but absent from the profile, Release archive signing
-        # fails: "Provisioning profile ... doesn't include the aps-environment
-        # entitlement". Re-add `aps-environment: development` once the portal +
-        # `match appstore --force` have refreshed the profile.
+        aps-environment: $(ROAMORROW_PUSH_ENVIRONMENT)
         com.apple.developer.applesignin:
           - Default
     preBuildScripts:
@@ -154,6 +146,11 @@ targets:
         product: Sentry
       - package: swift-markdown-ui
         product: MarkdownUI
+      # Use the same GFM parser as MarkdownUI, with source and place checks on individual runs.
+      - package: swift-cmark
+        product: cmark-gfm
+      - package: swift-cmark
+        product: cmark-gfm-extensions
       # Embed the Live Activities widget extension into the app bundle. Without
       # this dependency the extension builds but is never copied into
       # SoloCompass.app/PlugIns, so iOS can't surface the Dynamic Island UI.
@@ -245,6 +242,8 @@ targets:
     sources:
       - path: SoloCompass/Tests/CompanionHomeMediaTests.swift
       - path: SoloCompass/Tests/CompanionCharacterTests.swift
+      - path: SoloCompass/Tests/CompanionMarkdownTests.swift
+      - path: SoloCompass/Tests/ChatBubbleContrastTest.swift
       - path: SoloCompass/Tests/CompanionHomeStoreTests.swift
       - path: SoloCompass/Tests/CompanionRouteSessionTests.swift
       - path: SoloCompass/Tests/CompanionHomeCommitmentTests.swift
@@ -335,6 +334,9 @@ packages:
   Sentry:
     url: https://github.com/getsentry/sentry-cocoa
     from: 8.36.0
+  swift-cmark:
+    url: https://github.com/swiftlang/swift-cmark
+    from: 0.8.0
   swift-markdown-ui:
     url: https://github.com/gonzalezreal/swift-markdown-ui
     from: 2.4.1

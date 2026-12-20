@@ -21,6 +21,12 @@ final class CustomCityStore {
     private func persist() {
         guard let data = try? JSONEncoder().encode(cities) else { return }
         UserDefaults.standard.set(data, forKey: key)
+        PersonalSync.shared.changed()
+    }
+
+    func restore(_ items: [SavedCity]) {
+        cities = items.sorted { $0.dateAdded > $1.dateAdded }
+        persist()
     }
 
     func add(_ city: SavedCity) {

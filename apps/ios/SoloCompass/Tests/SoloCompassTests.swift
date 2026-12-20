@@ -263,6 +263,15 @@ final class SoloCompassTests: XCTestCase {
         XCTAssertTrue(service.filteredExperiences.allSatisfy { $0.category == .coffee })
     }
 
+    func testFootprintCategoryRequiresBothNameAndProximity() throws {
+        let item = try XCTUnwrap(ExperienceService.hardcodedSeed.first)
+        let coordinate = try XCTUnwrap(item.coordinate)
+        let service = ExperienceService(seed: [item])
+        XCTAssertEqual(service.footprintCategory(named: item.shortName.uppercased(), near: coordinate), item.category)
+        XCTAssertNil(service.footprintCategory(named: "Unrelated", near: coordinate))
+        XCTAssertNil(service.footprintCategory(named: item.shortName, near: .init(latitude: 0, longitude: 0)))
+    }
+
     func testGetExperiencesNearReturnsSortedByDistance() throws {
         let service = ExperienceService()
         let center = CLLocationCoordinate2D(latitude: 18.7877, longitude: 98.9938)
@@ -6032,7 +6041,7 @@ final class VoiceAgentOrchestratorUnconfiguredTests: XCTestCase {
     /// US-004 visual evidence: render `ExperienceDetailView` with `onAskSolo`
     /// wired (so `askSoloSection` is shown) and `canAskSolo == true`, snapshot
     /// the hosting view, and attach the PNG to the test result. Also writes the
-    /// PNG to /tmp/sc-screens/us004-ask-solo.png so a human auditor can inspect
+    /// PNG to `sc-screens/us004-ask-solo.png` in the test temporary directory so a human auditor can inspect
     /// the button outside the xcresult bundle.
     ///
     /// This is the "screenshot saved via simctl io" acceptance criterion —
@@ -6080,7 +6089,7 @@ final class VoiceAgentOrchestratorUnconfiguredTests: XCTestCase {
         }
         let png = try XCTUnwrap(image.pngData(), "failed to encode PNG")
 
-        let outDir = URL(fileURLWithPath: "/tmp/sc-screens", isDirectory: true)
+        let outDir = FileManager.default.temporaryDirectory.appendingPathComponent("sc-screens", isDirectory: true)
         try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
         let outURL = outDir.appendingPathComponent("us004-ask-solo.png")
         try png.write(to: outURL)
@@ -6161,7 +6170,7 @@ final class VoiceAgentOrchestratorUnconfiguredTests: XCTestCase {
         }
         let png = try XCTUnwrap(image.pngData(), "failed to encode PNG")
 
-        let outDir = URL(fileURLWithPath: "/tmp/sc-screens", isDirectory: true)
+        let outDir = FileManager.default.temporaryDirectory.appendingPathComponent("sc-screens", isDirectory: true)
         try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
         let outURL = outDir.appendingPathComponent("us025-ask-solo-gated.png")
         try png.write(to: outURL)
@@ -7580,6 +7589,84 @@ final class CompletionCelebrationViewTests: XCTestCase {
                 CompletionCelebrationView.makeParticles(trigger: trigger).count, 14,
                 "Expected 14 particles for trigger \(trigger)"
             )
+        }
+    }
+}
+
+// MARK: - Reply language
+
+@MainActor
+final class ReplyLanguageTests: XCTestCase {
+    private func makeDefaults() throws -> UserDefaults {
+        let suiteName = "ReplyLanguageTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock {
+            UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
+        }
+        return defaults
+    }
+
+    func testDetectsChineseFromHanCharacters() {
+        XCTAssertEqual(LanguageService.detectReplyLanguage("我周边有什么好吃的吗？"), .simplifiedChinese)
+    }
+
+    func testDetectsEnglishFromLatinLetters() {
+        XCTAssertEqual(LanguageService.detectReplyLanguage("Any good food nearby?"), .english)
+    }
+
+    func testMixedMessageFollowsHanScript() {
+        XCTAssertEqual(LanguageService.detectReplyLanguage("帮我找 coffee shop"), .simplifiedChinese)
+    }
+
+    func testMessageWithoutLettersCarriesNoSignal() {
+        XCTAssertNil(LanguageService.detectReplyLanguage("123 🥹 ..."))
+        XCTAssertNil(LanguageService.detectReplyLanguage(""))
+    }
+
+    func testReplyLanguageLeavesInterfaceLanguageUntouched() throws {
+        let defaults = try makeDefaults()
+        let service = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "en_US"))
+        service.noteUserMessage("我周边有什么好吃的吗？")
+        XCTAssertEqual(service.current, .system)
+        XCTAssertEqual(service.interfaceLanguage, .english)
+        XCTAssertEqual(service.resolvedReplyLanguage, .simplifiedChinese)
+        XCTAssertEqual(service.replyLocale.identifier, "zh-Hans")
+        XCTAssertNil(defaults.string(forKey: LanguageService.overrideKey))
+    }
+
+    func testFallsBackToInterfaceLanguageWithoutAMessage() throws {
+        let defaults = try makeDefaults()
+        let service = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "zh_CN"))
+        XCTAssertNil(service.replyLanguage)
+        XCTAssertEqual(service.resolvedReplyLanguage, .simplifiedChinese)
+    }
+
+    func testLatestMessageWins() throws {
+        let defaults = try makeDefaults()
+        let service = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "en_US"))
+        service.noteUserMessage("我周边有什么好吃的吗？")
+        service.noteUserMessage("Any good food nearby?")
+        XCTAssertEqual(service.resolvedReplyLanguage, .english)
+    }
+
+    func testUnreadableMessageKeepsPreviousLanguage() throws {
+        let defaults = try makeDefaults()
+        let service = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "en_US"))
+        service.noteUserMessage("我周边有什么好吃的吗？")
+        service.noteUserMessage("123 🥹")
+        XCTAssertEqual(service.resolvedReplyLanguage, .simplifiedChinese)
+    }
+
+    func testReplyTextUsesReplyLanguageBundle() throws {
+        let defaults = try makeDefaults()
+        let service = LanguageService(defaults: defaults, systemLocale: Locale(identifier: "en_US"))
+        service.noteUserMessage("我周边有什么好吃的吗？")
+        let text = service.replyText("companion.routeCard.title", "附近与路线")
+        if LanguageService.replyBundle(for: .simplifiedChinese) != nil {
+            XCTAssertEqual(text, "附近与路线",
+                           "A Chinese message must render the card in Chinese even when the interface is English")
+        } else {
+            XCTAssertFalse(text.isEmpty)
         }
     }
 }

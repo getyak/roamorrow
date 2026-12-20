@@ -40,7 +40,10 @@ export function intentPrompt(fromOldCity: boolean): string {
     "",
     "What would you like to do? Pick an idea or tell me how much time you have.",
     "",
-    "You can also send a 5–30 second voice note. OpenAI transcribes the audio. /privacy",
+    "You can also send a 5–30 second voice note. OpenAI transcribes the audio.",
+    fromOldCity
+      ? "The AI provider receives your request and the public Old City pin. /privacy"
+      : "The AI provider receives your request and the coordinates of your pin. /privacy",
   ].join("\n");
 }
 

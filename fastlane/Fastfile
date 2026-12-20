@@ -203,6 +203,7 @@ platform :ios do
 
   private_lane :build_release_archive do
     source_revision = release_source_revision
+    first_party_auth = ENV["ROAMORROW_TESTFLIGHT_PRESERVE_ACCOUNTS"] == "1" ? "false" : "true"
     sh("python3", release_archive_verifier, "--check-backend",
       "--env-file", File.expand_path("../.env", __dir__), "--revision", source_revision)
     increment_build
@@ -226,7 +227,7 @@ platform :ios do
       scheme: "SoloCompass", project: XCODEPROJ_PATH, configuration: "Release",
       export_method: "app-store", clean: true,
       output_directory: output_directory, output_name: "SoloCompass.ipa",
-      xcargs: "CODE_SIGN_STYLE=Manual CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM=#{config.team} ROAMORROW_SOURCE_REVISION=#{source_revision} ROAMORROW_FIRST_PARTY_AUTH=true OTHER_CODE_SIGN_FLAGS=#{Shellwords.escape("--keychain #{Shellwords.escape(config.keychain_path)}")}",
+      xcargs: "CODE_SIGN_STYLE=Manual CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM=#{config.team} ROAMORROW_SOURCE_REVISION=#{source_revision} ROAMORROW_FIRST_PARTY_AUTH=#{first_party_auth} OTHER_CODE_SIGN_FLAGS=#{Shellwords.escape("--keychain #{Shellwords.escape(config.keychain_path)}")}",
       export_options: {
         method: "app-store", signingStyle: "manual", teamID: config.team,
         signingCertificate: config.certificate, provisioningProfiles: export_provisioning_profiles

@@ -15,6 +15,31 @@ enum CompanionLocationProblem: String, Codable, Sendable {
     case permission, accuracy, unavailable
 }
 
+/// Only public destinations named in a reply. Never store the device origin,
+/// distances from it, or unmentioned device search results here.
+struct CompanionMapPlace: Codable, Equatable, Sendable, Identifiable {
+    let id: String
+    let name: String
+    let latitude: Double
+    let longitude: Double
+    let category: String?
+
+    var provider: (type: String, number: Int64)? {
+        guard isValid else { return nil }
+        if id.hasPrefix("mapkit-"), let key = Int64(id.dropFirst(7)) { return ("mapkit", key) }
+        let parts = id.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0] == "osm", ["node", "way", "relation"].contains(String(parts[1])),
+              let key = Int64(parts[2]), key > 0 else { return nil }
+        return (String(parts[1]), key)
+    }
+
+    var isValid: Bool {
+        !id.isEmpty && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            (-90...90).contains(latitude) && (-180...180).contains(longitude) &&
+            (latitude != 0 || longitude != 0)
+    }
+}
+
 struct CompanionHomeEntry: Identifiable, Codable, Equatable, Sendable {
     enum Role: String, Codable, Sendable { case user, companion }
     enum Status: String, Codable, Sendable { case queued, working, delivered, failed }
@@ -27,10 +52,16 @@ struct CompanionHomeEntry: Identifiable, Codable, Equatable, Sendable {
     var sourceTitles: [String] = []
     /// Saved visit details are displayed only in the live device transcript.
     var containsPrivateFootprints: Bool? = nil
+    // The model never sees a device journal presentation. Preserve its
+    // independent prose when projecting this live row into the archive.
+    var publicReplyForHistory: String? = nil
+    var footprintReplay: CompanionFootprintDay.Query? = nil
+    var tripFocus: TripChatFocus? = nil
     var researchReference: TravelResearchReference? = nil
     var placeID: String?
     /// Frozen candidate identities returned for this reply, separate from map browsing.
     var placeIDs: [String]? = nil
+    var mapPlaces: [CompanionMapPlace]? = nil
     var requestsSearchArea: Bool? = nil
     var locationProblem: CompanionLocationProblem? = nil
     var nearbyRouteCard: CompanionNearbyCardState? = nil
@@ -52,6 +83,14 @@ struct CompanionHomeEntry: Identifiable, Codable, Equatable, Sendable {
     var redactingPrivateFootprints: Self {
         guard containsPrivateFootprints == true else { return self }
         var entry = self
+        entry.footprintReplay = nil
+        if let original = entry.publicReplyForHistory {
+            entry.text = original
+            entry.publicReplyForHistory = nil
+            entry.containsPrivateFootprints = nil
+            return entry
+        }
+        entry.mapPlaces = nil
         entry.text = NSLocalizedString("companion.footprints.localReply",
             value: "Open Footprints to review the saved stops on this device.",
             comment: "Placeholder for a private reply in saved or exported chat history")
@@ -258,7 +297,8 @@ struct CompanionConversationMapSource: Codable, Equatable, Sendable {
 extension CompanionHomeEntry {
     var mapPlaceIDs: [String] {
         var seen: Set<String> = []
-        return ((placeIDs ?? []) + [placeID].compactMap { $0 })
+        let mentions = (mapPlaces ?? []).filter(\.isValid).map(\.id)
+        return (mentions + (placeIDs ?? []) + [placeID].compactMap { $0 })
             .filter { !$0.isEmpty && seen.insert($0).inserted }
     }
 }

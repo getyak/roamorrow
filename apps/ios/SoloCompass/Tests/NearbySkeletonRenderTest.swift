@@ -16,7 +16,7 @@ final class NearbySkeletonRenderTest: XCTestCase {
         XCTAssertNotNil(image, "Skeleton list should render")
 
         if let data = image?.pngData() {
-            try data.write(to: URL(fileURLWithPath: "/tmp/nearby_skeleton.png"))
+            try data.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("nearby_skeleton.png"))
         }
     }
 }

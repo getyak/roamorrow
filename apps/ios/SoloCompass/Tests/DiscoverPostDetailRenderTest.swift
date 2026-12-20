@@ -6,7 +6,7 @@ import SwiftUI
 /// [Add Friend] entry point reached from a Discover post. It renders the post,
 /// a note field (capped at 120 chars), and a prominent Add Friend button.
 ///
-/// We install it in a real full-page window and dump a PNG to /tmp for the
+/// We install it in a real full-page window and dump a PNG to the test temporary directory for the
 /// "verify in Simulator" inspection step, asserting it laid out (non-uniform).
 @MainActor
 final class DiscoverPostDetailRenderTest: XCTestCase {
@@ -54,7 +54,7 @@ final class DiscoverPostDetailRenderTest: XCTestCase {
 
     private func dump(_ image: UIImage, to name: String) {
         guard let data = image.pngData() else { return }
-        try? data.write(to: URL(fileURLWithPath: "/tmp/\(name).png"))
+        try? data.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("\(name).png"))
     }
 
     private func render<Content: View>(_ content: Content) throws -> UIImage {

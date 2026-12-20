@@ -44,19 +44,6 @@ enum CalendarCoordinationLink {
     }
 }
 
-enum CalendarCoordinationIntent {
-    static func canOpenDraft(for text: String) -> Bool {
-        let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !input.isEmpty, input.utf8.count <= 1_200 else { return false }
-        let negated = #"^(?:不要|别|取消|怎么|如何|能不能解释|请解释|what\b|how\b|why\b|don't\b|cancel\b)"#
-        let shared = #"共同.{0,8}(?:空闲|有空|时间)|两个人.{0,12}(?:空闲|忙闲|有空)|双方.{0,12}(?:空闲|忙闲|有空)|\b(?:common availability|mutual availability|both free|when we are both free)\b"#
-        let request = #"找|查|选|看看|安排|约|协调|\b(?:find|check|look for|coordinate|schedule|book)\b"#
-        return input.range(of: negated, options: [.regularExpression, .caseInsensitive]) == nil &&
-            input.range(of: shared, options: [.regularExpression, .caseInsensitive]) != nil &&
-            input.range(of: request, options: [.regularExpression, .caseInsensitive]) != nil
-    }
-}
-
 struct CalendarCoordinationRange: Codable, Equatable, Sendable {
     let start: String
     let end: String

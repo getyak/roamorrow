@@ -280,8 +280,12 @@ func (a *firstPartyAuth) logout(ctx context.Context, token string, now time.Time
 func (s *Server) registerAccountAuth(r *gin.Engine) {
 	auth := r.Group("/auth/v1", s.limitAccountAuth)
 	auth.GET("/settings", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"account_provider": "roamorrow", "external": gin.H{"apple": s.accountAuth.apple != nil}})
+		c.JSON(http.StatusOK, gin.H{"account_provider": "roamorrow", "external": gin.H{"apple": s.accountAuth.apple != nil, "google": s.cfg.googleLoginEnabled()}, "private_server": s.cfg.PrivateServer, "protocol": 1, "pairing": gin.H{"enabled": s.cfg.PrivateServer}})
 	})
+	if s.cfg.googleLoginEnabled() {
+		auth.GET("/authorize", s.startGoogleLogin)
+		auth.GET("/google/callback", s.returnGoogleLogin)
+	}
 	auth.POST("/token", s.issueAccountToken)
 	auth.GET("/user", func(c *gin.Context) {
 		token := accountBearer(c)
@@ -375,6 +379,9 @@ func (s *Server) issueAccountToken(c *gin.Context) {
 		Email      string `json:"email"`
 		Password   string `json:"password"`
 		Refresh    string `json:"refresh_token"`
+		Ticket     string `json:"ticket"`
+		AuthCode   string `json:"auth_code"`
+		Verifier   string `json:"code_verifier"`
 		AppleToken string `json:"id_token"`
 	}
 	if decodeStrict(c, &input, 16<<10) != nil {
@@ -385,6 +392,14 @@ func (s *Server) issueAccountToken(c *gin.Context) {
 	var err error
 	now := s.now()
 	switch c.Query("grant_type") {
+	case "pkce":
+		tokens, err = s.googleLogin(c.Request.Context(), input.AuthCode, input.Verifier, now)
+	case "private_pair":
+		if !s.cfg.PrivateServer {
+			writeAccountError(c, errAccountRejected)
+			return
+		}
+		tokens, err = s.accountAuth.redeem(c.Request.Context(), input.Ticket, now)
 	case "password":
 		tokens, err = s.accountAuth.password(c.Request.Context(), input.Email, input.Password, now)
 	case "refresh_token":

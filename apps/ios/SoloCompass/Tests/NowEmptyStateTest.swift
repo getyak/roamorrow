@@ -16,7 +16,7 @@ final class NowEmptyStateTest: XCTestCase {
         XCTAssertNotNil(image, "Now filter empty state should render")
 
         if let data = image?.pngData() {
-            try data.write(to: URL(fileURLWithPath: "/tmp/now_empty_state.png"))
+            try data.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("now_empty_state.png"))
         }
     }
 
@@ -32,7 +32,7 @@ final class NowEmptyStateTest: XCTestCase {
         XCTAssertNotNil(image, "Regular empty state should render")
 
         if let data = image?.pngData() {
-            try data.write(to: URL(fileURLWithPath: "/tmp/regular_empty_state.png"))
+            try data.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("regular_empty_state.png"))
         }
     }
 

@@ -77,7 +77,20 @@ final class CompanionHomeV4ContinuityTests: XCTestCase {
         XCTAssertTrue(layout.showsMap)
         XCTAssertGreaterThanOrEqual(layout.conversationWidth, 420)
         XCTAssertGreaterThanOrEqual(layout.mapWidth, 500)
-        XCTAssertEqual(layout.conversationWidth + layout.mapWidth, 960)
+        XCTAssertEqual(layout.conversationWidth + layout.gutter + layout.mapWidth, 960)
+    }
+
+    func testDividerClampsToReadableWidthsAndRestoresPreferenceAfterResize() {
+        for width: CGFloat in [960, 970, 1_120, 1_410, 1_800] {
+            for preferred: CGFloat in [1, 420, 525, 640, 2_000] {
+                let layout = CompanionHomeLayout(width: width, desktop: true, largeText: false,
+                    tab: .now, preferredConversationWidth: preferred)
+                XCTAssertEqual(layout.conversationWidth, min(max(preferred, 420), 640, width - 512))
+                XCTAssertGreaterThanOrEqual(layout.mapWidth, 500)
+                XCTAssertEqual(layout.gutter, 12)
+                XCTAssertEqual(layout.conversationWidth + layout.gutter + layout.mapWidth, width)
+            }
+        }
     }
 
     func testDesktopMapGetsFullWidthAndLargeConversationStaysReadable() {
@@ -101,6 +114,7 @@ final class CompanionHomeV4ContinuityTests: XCTestCase {
         XCTAssertEqual(layouts.map(\.mapPlacement), [.collapsedConversation, .collapsedConversation, .hidden])
         for layout in layouts {
             XCTAssertFalse(layout.isSplit)
+            XCTAssertEqual(layout.gutter, 0)
             XCTAssertFalse(layout.showsMap)
             XCTAssertEqual(layout.conversationWidth, layout.mapWidth)
         }

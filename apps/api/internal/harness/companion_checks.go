@@ -1,0 +1,410 @@
+package harness
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/getyak/solo-compass/api/internal/dailybrief"
+	"github.com/gin-gonic/gin"
+)
+
+// The user owns the rule. A model may move its next observation, never rewrite
+// the original recurrence, audience, permissions or explicit reminder.
+type checkRule struct {
+	ID           string     `json:"id"`
+	Conversation string     `json:"conversation"`
+	Revision     int64      `json:"revision"`
+	Goal         string     `json:"goal"`
+	Mode         string     `json:"mode"` // once, daily, interval or journey
+	Zone         string     `json:"zone"`
+	Clock        string     `json:"clock"`
+	Minutes      int        `json:"minutes"`
+	At           *time.Time `json:"at,omitempty"`
+	Enabled      bool       `json:"enabled"`
+	Notify       bool       `json:"notify"`
+	Routes       bool       `json:"routes"`
+	Regions      bool       `json:"regions"`
+	Nearby       bool       `json:"nearby"`
+	Calendar     bool       `json:"calendar"`
+	Reminder     bool       `json:"reminder"`
+	Locale       string     `json:"locale"`
+}
+type checkRegion struct {
+	City    string `json:"city,omitempty"`
+	Country string `json:"country,omitempty"`
+	Zone    string `json:"zone,omitempty"`
+}
+type checkObservation struct {
+	Region      *checkRegion `json:"region,omitempty"`
+	Source      string       `json:"source,omitempty"`
+	Suggestions []string     `json:"suggestions,omitempty"`
+	Stage       string       `json:"stage"`
+	Start       time.Time    `json:"start"`
+	Observed    time.Time    `json:"observed"`
+}
+type checkState struct {
+	Granted   time.Time `json:"granted"`
+	Reference time.Time `json:"referenceTime"`
+	Previous  string    `json:"previousMessage,omitempty"`
+	checkRule
+	Next                *time.Time        `json:"next,omitempty"`
+	Base                *time.Time        `json:"base,omitempty"`
+	Last                string            `json:"last,omitempty"`
+	LastAt              *time.Time        `json:"lastAt,omitempty"`
+	PreviousObservation *checkObservation `json:"previousObservation,omitempty"`
+	Observation         *checkObservation `json:"observation,omitempty"`
+	Waiting             bool              `json:"waiting,omitempty"`
+}
+type checkResult struct {
+	ID     string    `json:"id"`
+	Text   string    `json:"text"`
+	Notify bool      `json:"notify"`
+	At     time.Time `json:"at"`
+}
+type checkFeed struct {
+	History  []checkHistory `json:"history,omitempty"`
+	Items    []checkState   `json:"items"`
+	Messages []checkResult  `json:"messages"`
+}
+
+func (r checkRule) first(now time.Time) (*time.Time, error) {
+	if !dailybrief.ValidID(r.ID) || !dailybrief.ValidID(r.Conversation) || strings.TrimSpace(r.Goal) == "" || len([]rune(r.Goal)) > 1200 || len(r.Locale) > 64 || r.Revision < 0 || r.Reminder && r.Mode != "once" {
+		return nil, dailybrief.ErrInvalid
+	}
+	if r.Zone == "" || r.Zone == "Local" || len(r.Zone) > 64 {
+		return nil, dailybrief.ErrInvalid
+	}
+	if _, err := time.LoadLocation(r.Zone); err != nil {
+		return nil, dailybrief.ErrInvalid
+	}
+	var next time.Time
+	switch r.Mode {
+	case "daily":
+		var err error
+		next, err = dailybrief.NextRunAt(dailybrief.Settings{LocalTime: r.Clock, TimeZone: r.Zone}, now)
+		if err != nil {
+			return nil, err
+		}
+	case "interval":
+		if r.Minutes < 1 || r.Minutes > 525600 {
+			return nil, dailybrief.ErrInvalid
+		}
+		next = now.Add(time.Duration(r.Minutes) * time.Minute)
+	case "once":
+		if r.At == nil || r.Enabled && !r.At.After(now) {
+			return nil, dailybrief.ErrInvalid
+		}
+		next = r.At.UTC()
+	case "journey":
+		return nil, nil
+	default:
+		return nil, dailybrief.ErrInvalid
+	}
+	if !r.Enabled {
+		return nil, nil
+	}
+	return &next, nil
+}
+func (s *Server) sealCheck(owner string, item checkState) ([]byte, error) {
+	raw, err := json.Marshal(item)
+	if err != nil {
+		return nil, err
+	}
+	return s.crypto.Seal(TokenAAD(owner, "check/"+item.ID), raw)
+}
+func (s *Server) openCheck(owner, id string, data []byte) (item checkState, err error) {
+	raw, err := s.crypto.Open(TokenAAD(owner, "check/"+id), data)
+	if err != nil {
+		return item, err
+	}
+	err = json.Unmarshal(raw, &item)
+	return
+}
+func (s *Server) saveCheck(ctx context.Context, owner string, r checkRule) (checkState, error) {
+	r.ID = strings.ToLower(r.ID)
+	r.Conversation = strings.ToLower(r.Conversation)
+	next, err := r.first(s.now())
+	if err != nil {
+		return checkState{}, err
+	}
+	item := checkState{Granted: s.now().UTC().Truncate(time.Second), Reference: s.now(), checkRule: r, Next: next, Base: next}
+	item.Revision++
+	blob, err := s.sealCheck(owner, item)
+	if err != nil {
+		return checkState{}, err
+	}
+	db, err := beginCompanionWrite(ctx, s.companionRuns.postgres, owner)
+	if err != nil {
+		return checkState{}, err
+	}
+	defer db.Rollback()
+	var result sql.Result
+	if r.Revision == 0 {
+		result, err = db.ExecContext(ctx, `INSERT INTO harness.companion_checks(owner_id,id,conversation_id,revision,settings_enc,due)
+ VALUES($1,$2,$3,1,$4,$5) ON CONFLICT DO NOTHING`, owner, r.ID, r.Conversation, blob, next)
+	} else {
+		result, err = db.ExecContext(ctx, `UPDATE harness.companion_checks SET revision=revision+1,settings_enc=$4,due=$5,lease=NULL,leased_until=NULL
+ WHERE owner_id=$1 AND id=$2 AND conversation_id=$3 AND revision=$6`, owner, r.ID, r.Conversation, blob, next, r.Revision)
+	}
+	if err != nil {
+		return checkState{}, err
+	}
+	if n, _ := result.RowsAffected(); n != 1 {
+		return checkState{}, dailybrief.ErrConflict
+	}
+	return item, db.Commit()
+}
+func (s *Server) checks(ctx context.Context, owner, conversation string) ([]checkState, error) {
+	rows, err := s.companionRuns.postgres.db.QueryContext(ctx, `SELECT id::text,settings_enc FROM harness.companion_checks WHERE owner_id=$1 AND ($2='' OR conversation_id::text=$2) ORDER BY due NULLS LAST,id`, owner, conversation)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []checkState{}
+	for rows.Next() {
+		var id string
+		var blob []byte
+		if err = rows.Scan(&id, &blob); err != nil {
+			return nil, err
+		}
+		item, err := s.openCheck(owner, id, blob)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+func (s *Server) checkFeed(ctx context.Context, owner, conversation string) (checkFeed, error) {
+	items, err := s.checks(ctx, owner, conversation)
+	f := checkFeed{Items: items, Messages: []checkResult{}}
+	if err != nil {
+		return f, err
+	}
+	f.History, _, err = s.checkHistory(ctx, owner, conversation, false)
+	if err != nil {
+		return f, err
+	}
+	rows, err := s.companionRuns.postgres.db.QueryContext(ctx, `SELECT r.id::text,r.outcome,r.occurred_at,m.text_enc,
+    r.local_reminder OR r.push_state NOT IN ('','failed') OR c.revision<>r.revision+1 FROM harness.companion_check_results r
+ JOIN harness.companion_checks c ON c.owner_id=r.owner_id AND c.id=r.check_id
+ JOIN harness.companion_messages m ON m.owner_id=c.owner_id AND m.conversation_id=c.conversation_id AND m.id=r.id
+ WHERE r.owner_id=$1 AND c.conversation_id=$2 AND NOT r.seen ORDER BY r.occurred_at LIMIT 50`, owner, conversation)
+	if err != nil {
+		return f, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var v checkResult
+		var outcome string
+		var localReminder bool
+		var blob []byte
+		if err = rows.Scan(&v.ID, &outcome, &v.At, &blob, &localReminder); err != nil {
+			return f, err
+		}
+		raw, err := s.crypto.Open(companionMessageAAD(owner, conversation, v.ID, "text"), blob)
+		if err != nil {
+			return f, err
+		}
+		v.Text = string(raw)
+		v.Notify = !localReminder && outcome == "notify" && s.now().Sub(v.At) < 5*time.Minute
+		f.Messages = append(f.Messages, v)
+	}
+	return f, rows.Err()
+}
+func (s *Server) registerChecks(r *gin.Engine) {
+	g := r.Group("/v1/harness/companion-checks", s.AuthMiddleware, func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		if !s.companionRuns.available() || !s.dshCompanionEnabled() {
+			c.AbortWithStatus(http.StatusServiceUnavailable)
+		}
+	})
+	g.PUT("/devices/:id", s.checkDevice)
+	g.PUT("/feedback/:id", s.putCheckFeedback)
+	g.GET("", func(c *gin.Context) {
+		id := strings.ToLower(c.Query("conversation"))
+		if !dailybrief.ValidID(id) {
+			c.AbortWithStatus(400)
+			return
+		}
+		user, _ := IdentityFrom(c)
+		f, err := s.checkFeed(c.Request.Context(), user.ID, id)
+		if err != nil {
+			dailyBriefError(c, err)
+			return
+		}
+		c.JSON(200, f)
+	})
+	g.PUT("", func(c *gin.Context) {
+		var r checkRule
+		if decodeStrict(c, &r, 16<<10) != nil {
+			c.AbortWithStatus(400)
+			return
+		}
+		user, _ := IdentityFrom(c)
+		v, err := s.saveCheck(c.Request.Context(), user.ID, r)
+		if err != nil {
+			dailyBriefError(c, err)
+			return
+		}
+		c.JSON(200, v)
+	})
+	g.DELETE("/:id", func(c *gin.Context) {
+		user, _ := IdentityFrom(c)
+		var request struct {
+			Revision int64 `json:"revision"`
+		}
+		if !dailybrief.ValidID(c.Param("id")) || decodeStrict(c, &request, 1024) != nil {
+			c.AbortWithStatus(400)
+			return
+		}
+		result, err := s.companionRuns.postgres.db.ExecContext(c.Request.Context(), `DELETE FROM harness.companion_checks WHERE owner_id=$1 AND id=$2 AND revision=$3`, user.ID, c.Param("id"), request.Revision)
+		if err != nil {
+			dailyBriefError(c, err)
+			return
+		}
+		if n, _ := result.RowsAffected(); n != 1 {
+			c.AbortWithStatus(409)
+			return
+		}
+		c.Status(204)
+	})
+	g.POST("/seen/:id", func(c *gin.Context) {
+		user, _ := IdentityFrom(c)
+		if !dailybrief.ValidID(c.Param("id")) {
+			c.AbortWithStatus(400)
+			return
+		}
+		_, err := s.companionRuns.postgres.db.ExecContext(c.Request.Context(), `UPDATE harness.companion_check_results SET seen=TRUE WHERE owner_id=$1 AND id=$2`, user.ID, c.Param("id"))
+		if err != nil {
+			dailyBriefError(c, err)
+			return
+		}
+		c.Status(204)
+	})
+	g.POST("/observe/:id", s.observeCheck)
+	g.POST("/preview", s.previewCheck)
+}
+
+func (s *Server) observeCheck(c *gin.Context) {
+	var body struct {
+		Revision int64 `json:"revision"`
+		checkObservation
+	}
+	owner, _ := IdentityFrom(c)
+	id := strings.ToLower(c.Param("id"))
+	now := s.now()
+	if !dailybrief.ValidID(id) || decodeStrict(c, &body, 2048) != nil || body.Observed.After(now.Add(time.Minute)) || now.Sub(body.Observed) > 2*time.Minute || body.Start.After(body.Observed) || body.Start.IsZero() {
+		c.AbortWithStatus(400)
+		return
+	}
+	switch body.Stage {
+	case "walking", "stroll", "park", "cafe", "stop", "transit", "boat", "flight", "ended", "unknown":
+	default:
+		c.AbortWithStatus(400)
+		return
+	}
+	ctx := c.Request.Context()
+	db := s.companionRuns.postgres.db
+	var blob []byte
+	err := db.QueryRowContext(ctx, `SELECT settings_enc FROM harness.companion_checks WHERE owner_id=$1 AND id=$2 AND revision=$3`, owner.ID, id, body.Revision).Scan(&blob)
+	if errors.Is(err, sql.ErrNoRows) {
+		c.AbortWithStatus(409)
+		return
+	}
+	if err != nil {
+		dailyBriefError(c, err)
+		return
+	}
+	v, err := s.openCheck(owner.ID, id, blob)
+	if err != nil {
+		dailyBriefError(c, err)
+		return
+	}
+	if !v.Enabled || v.Mode != "journey" {
+		c.AbortWithStatus(409)
+		return
+	}
+	switch body.Source {
+	case "", "activity", "visit", "location", "timezone":
+	default:
+		c.AbortWithStatus(400)
+		return
+	}
+	if (body.Source == "visit" || body.Source == "location" || body.Source == "timezone") && (!v.Regions || body.Region == nil) {
+		c.AbortWithStatus(400)
+		return
+	}
+	if region := body.Region; region != nil {
+		if !v.Regions || len([]rune(region.City)) > 100 || (region.Country != "" && (len(region.Country) != 2 || strings.Trim(region.Country, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") != "")) || len(region.Zone) > 64 || region.Zone == "Local" || region.Zone == "" {
+			c.AbortWithStatus(400)
+			return
+		}
+		if _, err := time.LoadLocation(region.Zone); err != nil {
+			c.AbortWithStatus(400)
+			return
+		}
+	}
+	if len(body.Suggestions) > 0 && !v.Nearby || len(body.Suggestions) > 8 {
+		c.AbortWithStatus(400)
+		return
+	}
+	for _, name := range body.Suggestions {
+		if len([]rune(name)) > 80 {
+			c.AbortWithStatus(400)
+			return
+		}
+	}
+	if body.Observed.Before(v.Granted) {
+		c.AbortWithStatus(400)
+		return
+	}
+	if body.Start.Before(v.Granted) {
+		body.Start = v.Granted
+	}
+	refresh := false
+	if old := v.Observation; old != nil {
+		if !body.Observed.After(old.Observed) {
+			c.Status(204)
+			return
+		}
+		changedRegion := body.Region != nil && (old.Region == nil || *old.Region != *body.Region)
+		if old.Start.Equal(body.Start) && old.Stage == body.Stage && !changedRegion {
+			// A recheck is still about the original transition. Retain its
+			// origin and reference time so relative waits do not restart.
+			refresh = true
+			if !v.Waiting || v.Next != nil && v.Next.After(now) {
+				c.Status(204)
+				return
+			}
+		}
+	}
+	if !refresh {
+		v.PreviousObservation = v.Observation
+		v.Reference = body.Observed
+	}
+	v.Revision++
+	v.Observation = &body.checkObservation
+	v.Next = &now
+	v.Waiting = false
+	blob, err = s.sealCheck(owner.ID, v)
+	if err != nil {
+		dailyBriefError(c, err)
+		return
+	}
+	res, err := db.ExecContext(ctx, `UPDATE harness.companion_checks SET settings_enc=$1,due=$2,revision=revision+1,lease=NULL,leased_until=NULL WHERE owner_id=$3 AND id=$4 AND revision=$5`, blob, now, owner.ID, id, body.Revision)
+	if err != nil {
+		dailyBriefError(c, err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		c.AbortWithStatus(409)
+		return
+	}
+	c.Status(204)
+}

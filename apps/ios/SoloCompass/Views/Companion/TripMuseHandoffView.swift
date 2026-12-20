@@ -172,7 +172,11 @@ struct TripProposalReview: View {
                             Text("\(tripDateLabel(day)) · \(day.city.name)").font(.subheadline.bold())
                             if day.stops.isEmpty { Text(tripText("review.freeDay", "Free day")).font(.footnote) }
                             ForEach(day.stops.sorted { $0.time < $1.time }) { stop in
-                                Text("\(stop.time)  \(stop.title)").font(.footnote)
+                                Label("\(stop.time)  \(stop.title) · " + String(format: tripText("minutes", "%d min"), stop.durationMinutes),
+                                      systemImage: stop.locked ? "lock.fill" : stop.activity.symbol).font(.subheadline)
+                                if let note = stop.note, !note.isEmpty {
+                                    Text(note).font(.footnote).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                                }
                             }
                         }
                     }

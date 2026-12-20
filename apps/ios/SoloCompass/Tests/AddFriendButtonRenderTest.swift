@@ -10,7 +10,7 @@ import SwiftUI
 /// State is driven by a fixture-backed `FriendService` (injected via the new
 /// `service:` parameter) so each branch renders without a live backend. We
 /// install the chip in a real window and assert it laid out (non-uniform band),
-/// dumping a PNG to /tmp for the "verify in Simulator" inspection step.
+/// dumping a PNG to the test temporary directory for the "verify in Simulator" inspection step.
 @MainActor
 final class AddFriendButtonRenderTest: XCTestCase {
 
@@ -98,7 +98,7 @@ final class AddFriendButtonRenderTest: XCTestCase {
 
     private func dump(_ image: UIImage, to name: String) {
         guard let data = image.pngData() else { return }
-        try? data.write(to: URL(fileURLWithPath: "/tmp/\(name).png"))
+        try? data.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("\(name).png"))
     }
 
     private func render<Content: View>(_ content: Content) throws -> UIImage {

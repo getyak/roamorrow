@@ -45,8 +45,8 @@ type ChatResponse struct {
 	ToolCalls []ToolCallReq
 }
 
-// DeepSeekClient abstracts the DeepSeek OpenAI-compatible endpoint.
-type DeepSeekClient interface {
+// AgentModel predicts one turn. Tool authorization and execution stay in the Harness.
+type AgentModel interface {
 	Chat(ctx context.Context, req ChatRequest) (ChatResponse, error)
 }
 
@@ -68,7 +68,7 @@ func newDeepSeekClient(cfg Config) *deepseekClient {
 	return &deepseekClient{
 		apiKey:        cfg.DeepSeekAPIKey,
 		url:           strings.TrimRight(cfg.DeepSeekBaseURL, "/") + "/chat/completions",
-		client:        noRedirectClient(90 * time.Second),
+		client:        noRedirectClient(0),
 		itineraryHTTP: noRedirectClient(145 * time.Second),
 		model:         ChatModel,
 	}
@@ -79,10 +79,9 @@ func (d *deepseekClient) Chat(ctx context.Context, req ChatRequest) (ChatRespons
 		return ChatResponse{}, errors.New("harness: deepseek not configured")
 	}
 	payload := map[string]any{
-		"model":      d.model,
-		"stream":     false,
-		"max_tokens": 1024,
-		// Server-owned: thinking stays disabled for the bounded harness loop.
+		"model":  d.model,
+		"stream": false,
+		// Server-owned: thinking stays disabled for the direct client.
 		"thinking":    map[string]string{"type": "disabled"},
 		"tool_choice": "none",
 		"messages":    req.Messages,
@@ -138,9 +137,13 @@ func (d *deepseekClient) Chat(ctx context.Context, req ChatRequest) (ChatRespons
 // openAITools renders the registry as OpenAI function tools for the model.
 // The model can only ever see the three bounded read tools.
 func openAITools(names []string) []map[string]any {
+	return openAIToolsFrom(toolRegistry, names)
+}
+
+func openAIToolsFrom(registry map[string]*toolDef, names []string) []map[string]any {
 	out := make([]map[string]any, 0, len(names))
 	for _, n := range names {
-		t := toolRegistry[n]
+		t := registry[n]
 		if t == nil {
 			continue
 		}

@@ -72,6 +72,22 @@ public struct SettingsView: View {
                         accountRow
                     }
                     .accessibilityIdentifier("settings.emailAccount")
+                    if account.identity != nil && !Secrets.usesLocalOnlyRuntime {
+                        let sync = PersonalSync.shared
+                        Toggle(isOn: Binding(get: { sync.enabled }, set: sync.setEnabled)) {
+                            Text(NSLocalizedString("personalSync.title", comment: ""))
+                        }
+                        .accessibilityIdentifier("settings.personalSync")
+                        Text(NSLocalizedString("personalSync.detail", comment: ""))
+                            .font(.footnote).foregroundStyle(.secondary)
+                        if sync.enabled {
+                            Button { sync.refresh() } label: {
+                                Label(NSLocalizedString(sync.status, comment: ""), systemImage: "arrow.triangle.2.circlepath")
+                            }
+                            .disabled(sync.status == "personalSync.running")
+                            .accessibilityIdentifier("settings.personalSync.status")
+                        }
+                    }
                 }
 
                 Section {
@@ -412,6 +428,7 @@ public struct SettingsView: View {
                         // false → true: gate behind safety consent
                         showingCompanionConsent = true
                     } else {
+                        if !newValue { ProactiveNudgeScheduler.shared.setCompanionEventsEnabled(false) }
                         preferences.companionEnabled = newValue
                     }
                 }
@@ -432,6 +449,8 @@ public struct SettingsView: View {
                         label: NSLocalizedString("settings.companion.hub", comment: "Companion hub link")
                     )
                 }
+
+                FootprintReminderToggle(recorder: footprints)
             }
         } header: {
             settingsSectionHeader(
@@ -548,6 +567,17 @@ public struct SettingsView: View {
 
     private var dataPage: some View {
         List {
+            if !Secrets.usesLocalOnlyRuntime {
+                let access = CompanionLocationAccess.forOwner(account.identity.flatMap { UUID(uuidString: $0.userID) })
+                Section {
+                    Toggle(isOn: Binding(get: { access.isEnabled }, set: { access.setEnabled($0) })) {
+                        Text(NSLocalizedString("settings.companionLocation", comment: "Allow location for Companion"))
+                    }
+                    .accessibilityIdentifier("settings.companionLocation")
+                } footer: {
+                    Text(NSLocalizedString("settings.companionLocation.detail", comment: "Scope of Companion location access"))
+                }
+            }
             if !Secrets.usesLocalOnlyRuntime, let owner = account.identity.flatMap({ UUID(uuidString: $0.userID) }) {
                 Section {
                     Toggle(isOn: Binding(

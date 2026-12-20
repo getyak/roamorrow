@@ -7,21 +7,44 @@ import re
 import stat
 import urllib.parse
 
-ALLOWED={'POSTGRES_USER','POSTGRES_DB','POSTGRES_PASSWORD','HARNESS_DATABASE_URL','SUPABASE_URL','SUPABASE_ANON_KEY','HARNESS_RATE_LIMIT_PER_MIN','HARNESS_MAX_CONCURRENT_PER_USER','HARNESS_MAX_CONCURRENT_TOTAL'}
+ALLOWED={'HARNESS_PERSONAL_SYNC_KEY','POSTGRES_USER','POSTGRES_DB','POSTGRES_PASSWORD','HARNESS_DATABASE_URL','SUPABASE_URL','SUPABASE_ANON_KEY','HARNESS_RATE_LIMIT_PER_MIN','HARNESS_MAX_CONCURRENT_PER_USER','HARNESS_MAX_CONCURRENT_TOTAL'}
 REQUIRED={'POSTGRES_USER','POSTGRES_DB','POSTGRES_PASSWORD','HARNESS_DATABASE_URL'}
-ALLOWED |= {'HARNESS_FIRST_PARTY_AUTH', 'HARNESS_APPLE_CLIENT_ID', 'HARNESS_AUTH_PROXY_IP', 'DEEPSEEK_API_KEY', 'TAVILY_API_KEY'}
+ALLOWED |= {'HARNESS_FIRST_PARTY_AUTH', 'HARNESS_APPLE_CLIENT_ID', 'HARNESS_AUTH_PROXY_IP', 'DEEPSEEK_API_KEY', 'TAVILY_API_KEY', 'TIKHUB_API_KEY'}
+VOICE = {'DOUBAO_ASR_APP_ID', 'DOUBAO_ASR_ACCESS_TOKEN', 'HARNESS_DOUBAO_ACCOUNT'}
+ALLOWED |= VOICE
+ALLOWED |= {'GOOGLE_ROUTES_API_KEY', 'HARNESS_GOOGLE_ROUTES_ACCOUNT'}
 BRIEF_APNS = {'HARNESS_DAILY_BRIEF_APNS_TEAM', 'HARNESS_DAILY_BRIEF_APNS_KEY_ID',
               'HARNESS_DAILY_BRIEF_APNS_TOPIC', 'HARNESS_DAILY_BRIEF_APNS_KEY_BASE64'}
+APNS_SANDBOX = {'HARNESS_DAILY_BRIEF_APNS_SANDBOX_KEY_ID', 'HARNESS_DAILY_BRIEF_APNS_SANDBOX_KEY_BASE64'}
 BRIEF_WORKER = {'HARNESS_DAILY_BRIEF_WORKER_URL', 'HARNESS_DAILY_BRIEF_WORKER_TOKEN'}
 BRIEF_OVERPASS = {'HARNESS_DAILY_BRIEF_OVERPASS_URL', 'HARNESS_DAILY_BRIEF_OVERPASS_FALLBACK_URL',
                   'HARNESS_DAILY_BRIEF_OVERPASS_FALLBACK_DESTINATIONS'}
-ALLOWED |= BRIEF_APNS | BRIEF_WORKER | BRIEF_OVERPASS | {'HARNESS_DAILY_BRIEF_ENABLED'}
+ALLOWED |= {'HARNESS_COMPANION_OVERPASS_REGION_URL', 'HARNESS_COMPANION_OVERPASS_BOUNDS'}
+ALLOWED |= APNS_SANDBOX | BRIEF_APNS | BRIEF_WORKER | BRIEF_OVERPASS | {'HARNESS_DAILY_BRIEF_ENABLED', 'HARNESS_MODEL_PROVIDER', 'HARNESS_COMPANION_RUNTIME'}
+MODEL_SERVICE_KEYS = {'HARNESS_MODEL_WEB_TOKEN', 'HARNESS_MODEL_BOT_TOKEN', 'HARNESS_MODEL_CITY_TOKEN'}
+ALLOWED |= MODEL_SERVICE_KEYS
 
 
 def validate_daily_brief(values):
+    runtime = values.get('HARNESS_COMPANION_RUNTIME', '')
+    if runtime not in {'', 'dsh_deepseek', 'dsh_openai'}:
+        raise ValueError('unsupported Companion runtime')
+    if runtime.startswith('dsh_') and not all(values.get(key) for key in BRIEF_WORKER):
+        raise ValueError('DSH needs the private Agent worker')
+    model_provider = values.get('HARNESS_MODEL_PROVIDER', '')
+    if model_provider not in {'', 'deepseek', 'openai_agents'}:
+        raise ValueError('unsupported model provider')
+    if model_provider == 'openai_agents' and not all(values.get(key) for key in BRIEF_WORKER):
+        raise ValueError('the OpenAI model relay needs the private agent worker')
+    service_tokens = [values[key] for key in MODEL_SERVICE_KEYS if values.get(key)]
+    if service_tokens and (model_provider != 'openai_agents' or len(set(service_tokens)) != len(service_tokens)
+                           or any(not re.fullmatch(r'[a-f0-9]{64}', token) for token in service_tokens)):
+        raise ValueError('model service credentials must be distinct generated tokens')
     enabled = values.get('HARNESS_DAILY_BRIEF_ENABLED', 'false')
     if enabled not in {'true', 'false'}:
         raise ValueError('daily brief enable flag must be true or false')
+    if any(values.get(k) for k in APNS_SANDBOX) and not all(values.get(k) for k in BRIEF_APNS | APNS_SANDBOX):
+        raise ValueError('sandbox APNs requires the production configuration and both sandbox fields')
     for group in (BRIEF_APNS, BRIEF_WORKER):
         configured = {key for key in group if values.get(key)}
         if configured and configured != group:
@@ -33,7 +56,15 @@ def validate_daily_brief(values):
         raise ValueError('daily brief needs a distinct fallback and its covered destinations')
     if fallback_destinations and any(not (0 < len(city.strip()) <= 100) for city in fallback_destinations.split(',')):
         raise ValueError('daily brief fallback destinations must be a comma-separated list of cities')
-    for overpass in filter(None, (primary, fallback)):
+    region = values.get('HARNESS_COMPANION_OVERPASS_REGION_URL')
+    bounds = values.get('HARNESS_COMPANION_OVERPASS_BOUNDS')
+    if bool(region) != bool(bounds) or (region and (not primary or region == primary)):
+        raise ValueError('a distinct regional endpoint and coverage bounds are required')
+    if bounds:
+        west, south, east, north = map(float, bounds.split(','))
+        if not (-180 <= west < east <= 180 and -90 <= south < north <= 90):
+            raise ValueError('invalid coverage bounds')
+    for overpass in filter(None, (primary, fallback, region)):
         endpoint = urllib.parse.urlsplit(overpass)
         if endpoint.scheme != 'https' or not endpoint.hostname or endpoint.username or endpoint.password or endpoint.query or endpoint.fragment or not endpoint.path.endswith('/interpreter'):
             raise ValueError('daily brief requires an HTTPS Overpass interpreter')
@@ -75,7 +106,7 @@ def load_runtime(path):
         if values.get('HARNESS_APPLE_CLIENT_ID') and not re.fullmatch(r'[A-Za-z0-9.\-]{1,150}', values['HARNESS_APPLE_CLIENT_ID']):
             raise ValueError('Invalid Apple application identifier')
     else:
-        if {'DEEPSEEK_API_KEY', 'TAVILY_API_KEY'}.intersection(values):
+        if {'DEEPSEEK_API_KEY', 'TAVILY_API_KEY', 'TIKHUB_API_KEY', 'GOOGLE_ROUTES_API_KEY'}.intersection(values):
             raise ValueError('Provider keys are only allowed with first-party account auth')
         if not values.get('SUPABASE_URL') or not values.get('SUPABASE_ANON_KEY'):
             raise ValueError('Legacy account configuration missing')
@@ -84,6 +115,14 @@ def load_runtime(path):
             raise ValueError('approved Supabase HTTPS origin required')
     for key,maximum in [('HARNESS_RATE_LIMIT_PER_MIN',6),('HARNESS_MAX_CONCURRENT_PER_USER',2),('HARNESS_MAX_CONCURRENT_TOTAL',8)]:
         if key in values and (not values[key].isdigit() or not 1<=int(values[key])<=maximum):raise ValueError('public beta limit exceeds reviewed maximum: '+key)
+    if VOICE.intersection(values):
+        if account_mode != 'true' or not all(values.get(k) for k in VOICE) or not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', values['HARNESS_DOUBAO_ACCOUNT']):
+            raise ValueError('Doubao requires first-party auth, both credentials and an authorized account UUID')
+    if 'HARNESS_GOOGLE_ROUTES_ACCOUNT' in values:
+        if not values.get('GOOGLE_ROUTES_API_KEY') or not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', values['HARNESS_GOOGLE_ROUTES_ACCOUNT']):
+            raise ValueError('Google Routes account requires an API key and a lowercase account UUID')
+    if 'HARNESS_PERSONAL_SYNC_KEY' in values and not re.fullmatch(r'[A-Za-z0-9+/]{43}=', values['HARNESS_PERSONAL_SYNC_KEY']):
+        raise ValueError('invalid personal data encryption key')
     validate_daily_brief(values)
     return values
 

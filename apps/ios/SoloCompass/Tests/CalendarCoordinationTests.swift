@@ -42,11 +42,7 @@ final class CalendarCoordinationTests: XCTestCase {
         }
     }
 
-    func testChatIntentOpensAnEditableDraft() {
-        XCTAssertTrue(CalendarCoordinationIntent.canOpenDraft(for: "让我们的 Agent 找下周共同空闲的 30 分钟，并安排日程。"))
-        XCTAssertTrue(CalendarCoordinationIntent.canOpenDraft(for: "Find when we are both free next week"))
-        XCTAssertFalse(CalendarCoordinationIntent.canOpenDraft(for: "不要找共同空闲的时间"))
-        XCTAssertFalse(CalendarCoordinationIntent.canOpenDraft(for: "你能做什么？"))
+    func testCoordinationDraftExtractsOnlyOneAddress() {
         let address = "ca1_" + String(repeating: "a", count: 72)
         XCTAssertEqual(CalendarCoordinationLink.address(in: "找共同空闲，这是地址 \(address)。"), address)
         XCTAssertNil(CalendarCoordinationLink.address(in: "\(address) \(address)"))

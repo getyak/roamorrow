@@ -27,14 +27,9 @@ public struct WebSearchResult: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-/// Live web search for the in-chat agent, fronting the `tavily-search` Edge
-/// Function so the Tavily key stays server-side.
-///
-/// This is the real thing the old `AIService.sendWebSearchQuery` only pretended
-/// to be: that path just asked the model what it already knew from training and
-/// never touched the network. Here the query reaches Tavily, and the agent gets
-/// back actual pages — titles, URLs, and extracted snippets — to ground its
-/// answer in current, citable sources.
+/// The app uses the active Roamorrow server for live web search. An
+/// explicitly supplied client owns the Edge Function contract instead.
+/// Provider keys stay on the server in either case.
 ///
 /// `searchOutcome` distinguishes a completed empty search from unavailable
 /// search. `search` retains the older best-effort array contract for callers
@@ -43,15 +38,15 @@ public struct WebSearchResult: Codable, Equatable, Identifiable, Sendable {
 public final class WebSearchService {
     public static let shared = WebSearchService()
 
-    private let client: SupabaseClientProtocol
+    private let edgeClient: SupabaseClientProtocol?
     private static let firstPartyTransport = AccountHTTP.transport()
     private let backendEnabled: @MainActor () -> Bool
 
     public init(
-        client: SupabaseClientProtocol = SupabaseClient.shared,
+        client: SupabaseClientProtocol? = nil,
         backendEnabled: @escaping @MainActor () -> Bool = { FeatureFlags.backendSync }
     ) {
-        self.client = client
+        edgeClient = client ?? (Secrets.usesFirstPartyAccountAuth ? nil : SupabaseClient.shared)
         self.backendEnabled = backendEnabled
     }
 
@@ -82,6 +77,8 @@ public final class WebSearchService {
         public let status: Status
         public let results: [WebSearchResult]
         public let errorCategory: ErrorCategory?
+        public struct ImageResult: Decodable, Equatable, Sendable { let url: String; let description: String }
+        var images: [ImageResult] = []
         public var available: Bool { status != .unavailable }
 
         fileprivate static func completed(_ results: [WebSearchResult]) -> Self {
@@ -114,17 +111,18 @@ public final class WebSearchService {
     public func searchOutcome(
         query: String,
         topic: Topic = .general,
-        days: Int? = nil
+        days: Int? = nil, images: Bool = false
     ) async -> SearchOutcome {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .unavailable(.invalidQuery) }
         guard !Task.isCancelled else { return .unavailable(.cancelled) }
-        guard Secrets.usesFirstPartyAccountAuth || backendEnabled() else { return .unavailable(.backendDisabled) }
+        guard edgeClient == nil || backendEnabled() else { return .unavailable(.backendDisabled) }
 
         var payload: [String: Any] = [
             "query": trimmed,
             "topic": topic.rawValue,
         ]
+        if images, edgeClient == nil { payload["images"] = true }
         if topic == .news, let days { payload["days"] = days }
 
         guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
@@ -132,10 +130,10 @@ public final class WebSearchService {
         }
 
         let result: Result<Data, SupabaseClient.SupabaseError>
-        if Secrets.usesFirstPartyAccountAuth {
-            result = await firstPartySearch(body: body)
+        if let edgeClient {
+            result = await edgeClient.invoke(function: "tavily-search", body: body)
         } else {
-            result = await client.invoke(function: "tavily-search", body: body)
+            result = await firstPartySearch(body: body)
         }
         guard !Task.isCancelled else { return .unavailable(.cancelled) }
         let data: Data
@@ -161,11 +159,14 @@ public final class WebSearchService {
 
         struct Envelope: Decodable {
             let results: [WebSearchResult]
+            let images: [SearchOutcome.ImageResult]?
         }
         guard !data.isEmpty, let decoded = try? JSONDecoder().decode(Envelope.self, from: data) else {
             return .unavailable(.invalidResponse)
         }
-        return .completed(decoded.results)
+        var outcome = SearchOutcome.completed(decoded.results)
+        outcome.images = decoded.images ?? []
+        return outcome
     }
 
     private func firstPartySearch(body: Data) async -> Result<Data, SupabaseClient.SupabaseError> {

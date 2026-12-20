@@ -137,7 +137,7 @@ struct CompanionAttachmentPicker: View {
                 }
                 action("mappin.and.ellipse", "companion.media.place", "地点") { places = true }
                 }
-                Text(companionText("companion.media.localHint", "原件保存在本机。发送后仅提供可识别文字、转写或所选地点资料；未提取的画面和文件内容不会被读取。"))
+                Text(companionText("companion.media.localHint", "发送后，助手会收到提取的文字、转写和所选地点资料。选择豆包时，录音也会发送至火山引擎转写。"))
                     .font(.footnote).foregroundStyle(CompanionHomeStyle.secondaryInk).padding(.top, 2)
             }.padding(.horizontal, 20).padding(.bottom, 20)
         }.background(CompanionHomeStyle.paper)

@@ -59,6 +59,9 @@ public enum SentryService {
             options.environment = Self.environmentString
             // Crash, hang, and signal handlers are on by default; keep them.
             options.enableAutoPerformanceTracing = true
+            // Keyboard setup reads input-mode files on the main thread. Capturing
+            // a symbolicated stack for each read blocks composer focus.
+            options.enableFileIOTracing = false
             options.enableAppHangTracking = true
             options.enableNetworkBreadcrumbs = true
             options.enableUIViewControllerTracing = true

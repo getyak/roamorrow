@@ -69,23 +69,31 @@ final class TravelerHarnessClient {
         var errorDescription: String? { accountText("harness.error.\(self)") }
     }
 
-    private let baseURL: URL?
+    private let configuredOrigin: URL?
+    private var baseURL: URL? {
+        account === EmailAccountService.shared ? Secrets.resolvedHarnessBaseURL() : configuredOrigin
+    }
     private let transport: URLSession
     private let account: EmailAccountService
 
     init(baseURL: URL? = Secrets.resolvedHarnessBaseURL(), transport: URLSession = AccountHTTP.transport(),
          account: EmailAccountService = .shared) {
-        self.baseURL = baseURL.flatMap { Self.validatedOrigin($0.absoluteString) }
+        self.configuredOrigin = baseURL.flatMap { Self.validatedOrigin($0.absoluteString) }
         self.transport = transport
         self.account = account
     }
 
-    static func validatedOrigin(_ raw: String) -> URL? {
+    nonisolated static func validatedOrigin(_ raw: String) -> URL? {
         guard let components = URLComponents(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
               components.scheme == "https", let host = components.host, !host.isEmpty,
               components.user == nil, components.password == nil, components.query == nil,
               components.fragment == nil, components.path.isEmpty || components.path == "/" else { return nil }
         return components.url
+    }
+
+    func personalSync(_ request: PersonalSyncRequest) async throws -> PersonalSyncReply {
+        try await call("personal/sync", method: "POST", body: JSONEncoder().encode(request),
+                       maxResponseBytes: 10 * 1_024 * 1_024)
     }
 
     func capabilities() async throws -> Capabilities { try await call("capabilities", authenticated: false) }
@@ -106,6 +114,23 @@ final class TravelerHarnessClient {
     }
 
     func disconnectGoogle() async throws -> Disconnection { try await call("google", method: "DELETE") }
+
+    struct VoiceOptions: Decodable {
+        let doubao: Bool
+        let languages: [String]
+    }
+
+    func voiceOptions() async throws -> VoiceOptions { try await call("voice") }
+
+    func transcribeVoice(audio: Data, language: String?, owner: String) async throws -> String {
+        struct Response: Decodable { let text: String; let provider: String }
+        guard account.identity?.userID == owner else { throw Failure.signInRequired }
+        let data = try await request("v1/harness/voice/transcribe", method: "POST", body: audio,
+                                     authenticated: true, maxResponseBytes: 128 * 1024, voiceLanguage: language)
+        let result = try JSONDecoder().decode(Response.self, from: data)
+        guard result.provider == "doubao" else { throw Failure.rejected }
+        return result.text
+    }
 
     func ask(_ message: String) async throws -> ChatResponse {
         let body = try JSONSerialization.data(withJSONObject: ["message": message])
@@ -219,12 +244,18 @@ final class TravelerHarnessClient {
     #endif
 
     private func request(_ path: String, method: String, body: Data?, authenticated: Bool,
-                         maxResponseBytes: Int) async throws -> Data {
+                         maxResponseBytes: Int, voiceLanguage: String? = nil) async throws -> Data {
         guard let baseURL else { throw Failure.unconfigured }
-        var request = URLRequest(url: baseURL.appendingPathComponent(path), timeoutInterval: path == "v1/harness/chat" ? 60 : 15)
+        var request = URLRequest(url: baseURL.appendingPathComponent(path), timeoutInterval: ["v1/harness/chat", "v1/harness/personal/sync"].contains(path) ? 60 : 15)
         request.httpMethod = method
         request.httpBody = body
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if path == "v1/harness/voice/transcribe" {
+            request.timeoutInterval = 75
+            request.setValue("audio/mp4", forHTTPHeaderField: "Content-Type")
+            request.setValue(voiceLanguage, forHTTPHeaderField: "X-Voice-Language")
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+        }
         if path == "mcp" { request.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept") }
         try Task.checkCancellation()
         let expectedIdentity = account.identity
@@ -249,7 +280,7 @@ final class TravelerHarnessClient {
         let generation = account.generation
         let data: Data
         let response: URLResponse
-        do { (data, response) = try await transport.data(for: request) }
+        do { (data, response) = try await PrivateRoute.data(request, via: transport) }
         catch { if Task.isCancelled { throw CancellationError() }; throw Failure.network }
         try Task.checkCancellation()
         guard !authenticated || (account.identity == expectedIdentity && account.generation == generation) else { throw Failure.signInRequired }
@@ -258,6 +289,7 @@ final class TravelerHarnessClient {
         case 200..<300: break
         case 401: throw Failure.signInRequired
         case 403: throw Failure.permissionRequired
+        case 409 where path == "v1/harness/personal/sync": throw PersonalSyncFailure.serverBehind
         case 410 where path == "v1/harness/agent-memory/sync": throw AgentMemoryCloudFailure.accountDeleting
         case 410 where path == "v1/harness/companion-workspace/sync": throw CompanionWorkspaceError.accountDeleting
         case 429, 503: throw Failure.unavailable
