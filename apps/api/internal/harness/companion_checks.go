@@ -306,6 +306,10 @@ func (s *Server) registerChecks(r *gin.Engine) {
 	g.POST("/preview", s.previewCheck)
 }
 
+// How close two observation-triggered wake-ups may be. Observations inside
+// this window still update the stored state; only the wake-up is deferred.
+const checkObservationDebounce = time.Minute
+
 func (s *Server) observeCheck(c *gin.Context) {
 	var body struct {
 		Revision int64 `json:"revision"`
@@ -399,20 +403,34 @@ func (s *Server) observeCheck(c *gin.Context) {
 			}
 		}
 	}
+	// A stage that flips back and forth is usually a drifting fix, not a new
+	// chapter. Every observation still lands, but a stage change inside the
+	// debounce window keeps the reference time where the transition began —
+	// relative waits must not be moved by jitter — and schedules the wake-up
+	// at the end of the window, so a burst of flips costs one look instead of
+	// one per flip. Fresh evidence for the same transition is not a flip: a
+	// check that is waiting for evidence still wakes the moment it arrives.
+	debounced := !refresh && v.LastAt != nil && now.Sub(*v.LastAt) < checkObservationDebounce
 	if !refresh {
 		v.PreviousObservation = v.Observation
-		v.Reference = body.Observed
+		if !debounced {
+			v.Reference = body.Observed
+		}
 	}
 	v.Revision++
 	v.Observation = &body.checkObservation
-	v.Next = &now
+	due := now
+	if debounced {
+		due = v.LastAt.Add(checkObservationDebounce)
+	}
+	v.Next = &due
 	v.Waiting = false
 	blob, err = s.sealCheck(owner.ID, v)
 	if err != nil {
 		dailyBriefError(c, err)
 		return
 	}
-	res, err := db.ExecContext(ctx, `UPDATE harness.companion_checks SET settings_enc=$1,due=$2,revision=revision+1,lease=NULL,leased_until=NULL WHERE owner_id=$3 AND id=$4 AND revision=$5`, blob, now, owner.ID, id, body.Revision)
+	res, err := db.ExecContext(ctx, `UPDATE harness.companion_checks SET settings_enc=$1,due=$2,revision=revision+1,lease=NULL,leased_until=NULL WHERE owner_id=$3 AND id=$4 AND revision=$5`, blob, due, owner.ID, id, body.Revision)
 	if err != nil {
 		dailyBriefError(c, err)
 		return

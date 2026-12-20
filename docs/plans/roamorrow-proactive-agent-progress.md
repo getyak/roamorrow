@@ -261,6 +261,22 @@ iOS 半边（已补齐并通过构建）：
 
 顺带核对：`checkFeed` 里消息的 `notify` 只是「这条消息是否还新鲜（<5 分钟）」的客户端标记，不是投递结果；本轮三条消息的 delivery 都是 `sender_unavailable`（测试环境没有推送发送方），与该标记无关。
 
+### M15 漂移：一串翻转只买一次唤醒
+
+目标文档的回放清单里还剩「漂移」。客户端分类器已有抖动用例，但服务端此前每次阶段变化都会把 `due` 设成现在——GPS 抖动造成的 walk→cafe→walk 翻转会让检查连续唤醒，每次都是一次模型调用，也是一次可能的无价值打扰；`referenceTime` 还会被最后一次翻转重置，而提示词要求相对时间以它为锚。
+
+改动（`companion_checks.go`）：阶段变化若落在上一次唤醒后的 `checkObservationDebounce`（1 分钟）内，观测照常落库、`previousObservation` 照常更新，但 `due` 排到窗口末尾、`referenceTime` 保持这次转换开始时的值。同一转换的新证据（refresh）不算翻转：waiting 中的检查收到新证据仍然立刻唤醒——`TestCompanionCheckObservationAndRecheck` 与 `TestCompanionCheckRefreshKeepsTravelOrigin` 编码的正是这个行为，收窄去抖后它们与新测试一起绿。
+
+证据：`companion_check_drift_test.go`（1 个测试，绿），harness 全包绿。已证明：
+
+1. 一次真实观测 → 一次唤醒。
+2. 窗口内三次翻转全部落库（阶段与 `previousObservation` 都更新），但只排了一次唤醒；窗口结束前 claim 不到任何任务。
+3. 窗口结束后的那次唤醒看到的是最新阶段，以及它前面那次翻转。
+4. 抖动没有移动模型用来算相对时间的 `referenceTime`。
+5. 10 分钟后的真实转换不被延迟。
+
+限制：这是系统层面的去重，不是业务判断——说什么仍然由模型决定；1 分钟窗口是固定值，没有按信号质量调整；阶段真的在变时客户端仍会每 10 秒上报一次，那不算抖动。
+
 ## PR
 
 - 分支 `codex/proactive-agent-goal-20261221`，PR <https://github.com/getyak/roamorrow/pull/816>，等用户确认，不自动合并。
