@@ -501,6 +501,41 @@ func (s *Server) recordCheckFailure(ctx context.Context, c checkClaim) {
  WHERE owner_id=$4 AND id=$5 AND lease=$6 AND revision=$7`, blob, due, at, c.Owner, c.Item.ID, c.Lease, c.Item.Revision)
 }
 
+// runOneCheck runs one claimed check and records a failure when it could
+// not reach a decision. The worker goroutine has no other guard, so a panic
+// that escapes here takes down the process and every other traveler's
+// checks: one bad input must never cost more than its own wake-up.
+func (s *Server) runOneCheck(ctx context.Context, c checkClaim) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			fmt.Printf("companion check panicked outside its run: %v\n", rec)
+		}
+	}()
+	run, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	err := s.runCheckSafely(run, c)
+	if err != nil && !errors.Is(err, dailybrief.ErrStale) && ctx.Err() == nil {
+		// A run that could not decide is observable and retries later,
+		// further apart each time.
+		s.recordCheckFailure(ctx, c)
+	}
+}
+
+// runCheckSafely turns a panic inside the run into an error, so the failed
+// wake-up is still recorded and backed off instead of silently retrying
+// every lease.
+func (s *Server) runCheckSafely(ctx context.Context, c checkClaim) (err error) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			fmt.Printf("companion check panicked: %v\n", rec)
+			err = errCheckPanicked
+		}
+	}()
+	return s.runCheck(ctx, c)
+}
+
+var errCheckPanicked = errors.New("harness: companion check panicked")
+
 func (s *Server) RunCompanionChecks(ctx context.Context) {
 	if !s.companionRuns.available() || !s.dshCompanionEnabled() {
 		return
@@ -523,14 +558,7 @@ func (s *Server) checkWorker(ctx context.Context) {
 	for ctx.Err() == nil {
 		c, err := s.claimCheck(ctx)
 		if err == nil {
-			run, cancel := context.WithTimeout(ctx, 2*time.Minute)
-			err = s.runCheck(run, c)
-			cancel()
-			if err != nil && !errors.Is(err, dailybrief.ErrStale) && ctx.Err() == nil {
-				// A run that could not decide is observable and retries later,
-				// further apart each time.
-				s.recordCheckFailure(ctx, c)
-			}
+			s.runOneCheck(ctx, c)
 			continue
 		}
 		if !errors.Is(err, sql.ErrNoRows) && ctx.Err() == nil {
