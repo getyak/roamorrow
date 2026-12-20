@@ -316,7 +316,7 @@ var chatManageCheckTool = &toolDef{
 
 var checkResultsTool = &toolDef{
 	name:        "read_check_results",
-	description: "Read what this conversation's checks actually did recently: outcome, the short reason that decision recorded, whether a push was accepted, why an alert did not reach a device, and whether the traveler has seen it. Use it before repeating something or before claiming a message was delivered. pushReason no_device, lease_expired, revoked, not_authorized, muted_today, sender_unavailable, token_invalid, rejected and unknown all mean the alert did not arrive; only accepted means APNs took it, and that is still not proof of a banner on the device.",
+	description: "Read what this conversation's checks actually did recently: outcome, the short reason that decision recorded, whether a push was accepted, why an alert did not reach a device, and whether the traveler has seen it. Use it before repeating something or before claiming a message was delivered. pushReason says what happened to the alert: queued means no attempt was made yet; no_device, lease_expired, revoked, not_authorized, muted_today, superseded, stale, sender_unavailable, token_invalid, rejected and unknown all mean it did not arrive (superseded: the task changed after this decision, so the alert was withdrawn); already_seen means the traveler had already read it in the app; only accepted means APNs took it, and that is still not proof of a banner on the device.",
 	inputSchema: noArgSchema,
 	run: func(ctx context.Context, e *toolEnv, raw json.RawMessage) (ToolResult, error) {
 		var args struct{}

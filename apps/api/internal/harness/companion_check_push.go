@@ -113,18 +113,18 @@ func (s *Server) deliverCheck(ctx context.Context) error {
 	}
 	var deviceID, environment sql.NullString
 	var expiresAt sql.NullTime
-	var blob []byte
+	var blob, sealed []byte
 	var seen, current bool
 	// The join is deliberately not filtered by eligibility: a missing device
 	// row, a lapsed lease, a message already read and a task edited since
 	// are four different answers for the traveler, and "skipped" said nothing.
 	err = db.QueryRowContext(ctx, `SELECT d.id::text,d.token_enc,d.environment,d.expires_at,
-   c.conversation_id::text,r.check_id::text,r.seen,c.revision=r.revision+1
+   c.conversation_id::text,r.check_id::text,r.seen,c.revision=r.revision+1,c.settings_enc
  FROM harness.companion_check_results r
  JOIN harness.companion_checks c ON c.owner_id=r.owner_id AND c.id=r.check_id
  LEFT JOIN harness.companion_check_devices d ON d.owner_id=r.owner_id AND d.binding=r.push_binding
  WHERE r.owner_id=$1 AND r.id=$2 AND r.push_state='sending'`, d.OwnerID, d.ID).
-		Scan(&deviceID, &blob, &environment, &expiresAt, &d.ConversationID, &d.CheckID, &seen, &current)
+		Scan(&deviceID, &blob, &environment, &expiresAt, &d.ConversationID, &d.CheckID, &seen, &current, &sealed)
 	if err != nil {
 		return err
 	}
@@ -138,6 +138,15 @@ func (s *Server) deliverCheck(ctx context.Context) error {
 		reason = checkPushAlreadySeen
 	case !current:
 		reason = checkPushSuperseded
+		// A task that changed under a queued alert usually means the advice
+		// is outdated. When the change was the traveler's own "not today",
+		// "superseded" tells them nothing about why they were left alone.
+		// An alert is only ever queued while the task was not muted, so a
+		// mute that holds now was given after it was queued. A state that
+		// cannot be opened keeps the plainer answer.
+		if item, e := s.openCheck(d.OwnerID, d.CheckID, sealed); e == nil && !item.Reminder && item.MutedUntil != nil && item.MutedUntil.After(now) {
+			reason = checkPushMutedToday
+		}
 	case !now.Before(d.ExpiresAt):
 		reason = checkPushStale
 	default:

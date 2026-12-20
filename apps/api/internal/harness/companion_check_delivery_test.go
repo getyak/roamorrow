@@ -23,12 +23,13 @@ func TestCompanionCheckAlertReasons(t *testing.T) {
 		"rotated":       checkPushRevoked,
 		"read":          checkPushAlreadySeen,
 		"edited":        checkPushSuperseded,
+		"muted":         checkPushMutedToday,
 		"stale":         checkPushStale,
 		"token_invalid": checkPushTokenInvalid,
 		"rejected":      checkPushRejected,
 		"unknown":       checkPushUnknown,
 	}
-	for _, scenario := range []string{"accepted", "revoked", "rotated", "read", "edited", "stale", "token_invalid", "rejected", "unknown"} {
+	for _, scenario := range []string{"accepted", "revoked", "rotated", "read", "edited", "muted", "stale", "token_invalid", "rejected", "unknown"} {
 		t.Run(scenario, func(t *testing.T) {
 			f, r := newCheckFixture(t)
 			s := f.h.srv
@@ -75,6 +76,11 @@ func TestCompanionCheckAlertReasons(t *testing.T) {
 				r.Revision = 2
 				r.Enabled = false
 				f.check("PUT", "", r, 200, nil)
+			case "muted":
+				// The traveler answers the very message this alert was queued
+				// for with "not today". The alert must not go out, and the
+				// reason must say whose decision that was.
+				f.check("PUT", "/feedback/"+c.Lease, map[string]string{"choice": "mute_today"}, 204, nil)
 			case "stale":
 				f.clock = f.clock.Add(6 * time.Minute)
 			case "unknown":
