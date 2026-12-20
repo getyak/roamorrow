@@ -81,6 +81,19 @@
 
     docker exec -i roamorrow-proactive-testdb psql -U postgres -d daily_brief_eval_proactive < apps/api/migrations/harness/0029_companion_check_delivery_reason.sql
 
+### M4 信号能证明什么、什么已经说过
+
+改动：
+
+- apps/api/internal/harness/companion_check_signals.go（新）：`checkSignal` 给出观测的来源含义（`sourceMeaning`）、新鲜度（`observedAgeSeconds`）和这个来源**不能**证明的事（`cannotEstablish`）。
+- apps/api/internal/harness/companion_check_briefs.go（新）：`recentBriefSummaries` 取最近 2 份、36 小时内的简报，只留建议文本与咖啡馆名（各限 5/3 条、200/100 字），不带原始报告和访问轨迹。
+- companion_check_runner.go：facts 增加 `signal` 与 `recentBriefs`；提示词写明不能越出来源下结论（交通方式、跨境、确认停留），没有新证据时宁可等；简报说过的事不重复。
+
+已证明的行为（companion_check_signals_test.go、companion_check_briefs_test.go，全绿）：
+
+1. visit / timezone / activity 三类来源各自带着不同的限制进入提示词（确认停留 / 跨境 / 交通方式）。
+2. 唤醒能看到简报已经说过的建议与店名，且原始报告里的 `visits` 不会进入提示词。
+
 ## 下一步（按用户影响排序）
 
 1. iOS 构建验证 M2 + M3（机器级锁释放后已排上队）。

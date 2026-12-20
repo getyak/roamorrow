@@ -14,7 +14,7 @@ CASE_FIELDS = {
 }
 COMPLETIONS = ("completed", "partial", "incomplete", "cancelled")
 # The proactive-companion scenarios live next to the original catalog.
-PROACTIVE_CASES = ("37", "38", "39", "40")
+PROACTIVE_CASES = ("37", "38", "39", "40", "41", "42")
 BEHAVIORS = ("pass", "fail", "unverified")
 METHODS = {"program": {"program"}, "judgment": {"human", "model"}}
 
@@ -46,7 +46,7 @@ def validate_catalog(catalog):
     cases = catalog.get("cases", {})
     required = {f"{n:02d}" for n in range(1, 37)} | set(PROACTIVE_CASES)
     if not isinstance(cases, dict) or set(cases) != required:
-        raise ValueError("catalog must contain scenarios 01–36 and the proactive set 37–40 exactly once")
+        raise ValueError("catalog must contain scenarios 01–36 and the proactive set 37–42 exactly once")
 
     for case_id, case in cases.items():
         if not isinstance(case, dict) or set(case) != CASE_FIELDS:
