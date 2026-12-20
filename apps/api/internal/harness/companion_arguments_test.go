@@ -19,7 +19,7 @@ func TestCompanionArgumentsCoverAdvertisedCatalog(t *testing.T) {
 		"get_city_kit":         `{"city":"Kyoto"}`,
 		"find_local_events":    `{"city":"Kyoto","from":"2027-02-01","to":"2027-02-03"}`,
 		"list_schedules":       `{}`,
-		"manage_check":         `{"id":"12345678-1234-1234-1234-123456789012","action":"resolve","reason":"已经拿了"}`,
+		"manage_check":         `{"id":"12345678-1234-1234-1234-123456789012","action":"resolve","revision":1,"reason":"已经拿了"}`,
 		"get_recent_routes":    `{"since":"2026-12-14T00:00:00Z","limit":3}`,
 		"get_traveler_profile": `{}`,
 		"plan_route":           `{"country":"JP","waypoints":["Cafe"],"destination":"Garden","mode":"walk"}`,

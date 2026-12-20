@@ -99,7 +99,7 @@ func TestCompanionCheckRecomputesDepartureAndWithdrawsOutdatedAdvice(t *testing.
 		t.Fatal(err)
 	}
 	wake(at(16, 45),
-		toolEvent("call-2", "manage_check", `{"id":"`+bag.ID+`","action":"resolve","reason":"旅行者说行李已经拿了"}`),
+		manageEvent(t, s, f.owner, bag.ID, "call-2", `"action":"resolve","reason":"旅行者说行李已经拿了"`),
 		tool,
 		completeEvent(`{"outcome":"notify","message":"行李已取，不用再留取包时间：最迟 16:50 出发去码头。","recheck":"2026-12-21T17:00:00+08:00"}`))
 	got = messages()

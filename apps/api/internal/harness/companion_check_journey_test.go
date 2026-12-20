@@ -103,7 +103,7 @@ func TestCompanionCheckJourneyWaitsRestartsAndChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	ts, worker := newScriptedCheckWorker(t,
-		toolEvent("call-1", "manage_check", `{"id":"`+bag.ID+`","action":"resolve","reason":"旅行者说行李已经拿了"}`),
+		manageEvent(t, s, f.owner, bag.ID, "call-1", `"action":"resolve","reason":"旅行者说行李已经拿了"`),
 		completeEvent(`{"outcome":"notify","message":"行李已取，路程变慢，最迟 16:40 出发去码头。","recheck":"2026-12-21T16:30:00+08:00"}`),
 	)
 	s.cfg.DailyBriefWorkerURL = ts.URL

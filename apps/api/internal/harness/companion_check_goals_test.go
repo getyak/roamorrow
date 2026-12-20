@@ -47,6 +47,17 @@ func newScriptedCheckWorker(t *testing.T, events ...string) (*httptest.Server, *
 	return ts, w
 }
 
+// manageEvent builds a manage_check call against the revision a model would
+// have just read from list_schedules.
+func manageEvent(t *testing.T, s *Server, owner, id, callID, body string) string {
+	t.Helper()
+	item, err := s.readCheck(context.Background(), owner, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return toolEvent(callID, "manage_check", fmt.Sprintf(`{"id":"%s","revision":%d,%s}`, id, item.Revision, body))
+}
+
 func toolEvent(id, name, args string) string {
 	return `{"type":"tool","id":"` + id + `","name":"` + name + `","arguments":` + args + `}`
 }
@@ -91,7 +102,7 @@ func TestCompanionCheckRetiresFinishedErrandFromChat(t *testing.T) {
 	}
 
 	ts, worker := newScriptedCheckWorker(t,
-		toolEvent("call-1", "manage_check", `{"id":"`+bag.ID+`","action":"resolve","reason":"旅行者说行李已经拿了"}`),
+		manageEvent(t, s, f.owner, bag.ID, "call-1", `"action":"resolve","reason":"旅行者说行李已经拿了"`),
 		completeEvent(`{"outcome":"quiet"}`),
 	)
 	s.cfg.DailyBriefWorkerURL = ts.URL
@@ -181,7 +192,7 @@ func TestCompanionCheckRefusesToRetireFixedReminder(t *testing.T) {
 	f.check("PUT", "", other, 200, &otherState)
 
 	ts, _ := newScriptedCheckWorker(t,
-		toolEvent("call-1", "manage_check", `{"id":"`+r.ID+`","action":"resolve","reason":"已经打过了"}`),
+		manageEvent(t, s, f.owner, r.ID, "call-1", `"action":"resolve","reason":"已经打过了"`),
 		completeEvent(`{"outcome":"quiet"}`),
 	)
 	s.cfg.DailyBriefWorkerURL = ts.URL
@@ -223,7 +234,7 @@ func TestCompanionCheckRewritesItsOwnGoal(t *testing.T) {
 	f.check("PUT", "", r, 200, &v)
 
 	ts, _ := newScriptedCheckWorker(t,
-		toolEvent("call-1", "manage_check", `{"id":"`+r.ID+`","action":"update_goal","goal":"行李已取，只在需要动身去码头时提醒","reason":"旅行者说行李已经拿了"}`),
+		manageEvent(t, s, f.owner, r.ID, "call-1", `"action":"update_goal","goal":"行李已取，只在需要动身去码头时提醒","reason":"旅行者说行李已经拿了"`),
 		completeEvent(`{"outcome":"chat","message":"行李不用管了，17:40 停止登船，16:50 之前要出门。"}`),
 	)
 	s.cfg.DailyBriefWorkerURL = ts.URL
@@ -265,26 +276,30 @@ func TestCompanionCheckReopensRetiredErrand(t *testing.T) {
 	r.Reminder = false
 	var v checkState
 	f.check("PUT", "", r, 200, &v)
-	if _, err := s.applyCheckChange(ctx, f.owner, r.Conversation, checkGoalChange{ID: r.ID, Action: checkActionResolve, Reason: "已经拿了"}); err != nil {
+	resolved, err := s.applyCheckChange(ctx, f.owner, r.Conversation, checkGoalChange{ID: r.ID, Action: checkActionResolve, Reason: "已经拿了", Revision: &v.Revision})
+	if err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := s.applyCheckChange(ctx, f.owner, r.Conversation, checkGoalChange{ID: r.ID, Action: checkActionReopen, Reason: "其实还没拿"})
+	reopened, err := s.applyCheckChange(ctx, f.owner, r.Conversation, checkGoalChange{ID: r.ID, Action: checkActionReopen, Reason: "其实还没拿", Revision: &resolved.Revision})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !reopened.Enabled || reopened.Next == nil || reopened.Resolved != nil {
 		t.Fatalf("reopen did not restore the schedule: %+v", reopened)
 	}
-	if validCheckChange(checkGoalChange{ID: r.ID, Action: "delete"}) {
+	if validCheckChange(checkGoalChange{ID: r.ID, Action: "delete", Revision: &v.Revision}) {
 		t.Fatal("accepted an unknown action")
 	}
-	if validCheckChange(checkGoalChange{ID: "not-a-uuid", Action: checkActionResolve}) {
+	if validCheckChange(checkGoalChange{ID: "not-a-uuid", Action: checkActionResolve, Revision: &v.Revision}) {
 		t.Fatal("accepted an invalid id")
 	}
-	if _, err = s.applyCheckChange(ctx, f.owner, r.Conversation, checkGoalChange{ID: r.ID, Action: checkActionResolve, Reason: "again"}); err != nil {
+	if validCheckChange(checkGoalChange{ID: r.ID, Action: checkActionResolve}) {
+		t.Fatal("accepted a change without the revision it was read at")
+	}
+	if _, err = s.applyCheckChange(ctx, f.owner, r.Conversation, checkGoalChange{ID: r.ID, Action: checkActionResolve, Reason: "again", Revision: &reopened.Revision}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.applyCheckChange(ctx, f.owner, r.Conversation, checkGoalChange{ID: "11111111-1111-4111-8111-111111111111", Action: checkActionResolve}); err == nil {
+	if _, err = s.applyCheckChange(ctx, f.owner, r.Conversation, checkGoalChange{ID: "11111111-1111-4111-8111-111111111111", Action: checkActionResolve, Revision: &v.Revision}); err == nil {
 		t.Fatal("resolved a check that does not exist")
 	}
 }

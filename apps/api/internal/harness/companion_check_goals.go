@@ -24,11 +24,15 @@ const (
 var errCheckNotFound = errors.New("harness: companion check not found")
 
 // checkGoalChange is one edit the model proposed for a discretionary check.
+// Revision is the version the model read from list_schedules: an edit made
+// against an older version is refused, so a change the traveler just made is
+// never overwritten by a decision taken on what it looked like before.
 type checkGoalChange struct {
-	ID     string `json:"id"`
-	Action string `json:"action"`
-	Goal   string `json:"goal,omitempty"`
-	Reason string `json:"reason,omitempty"`
+	ID       string `json:"id"`
+	Action   string `json:"action"`
+	Goal     string `json:"goal,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+	Revision *int64 `json:"revision"`
 }
 
 // checkTraceEntry is the auditable record of one tool call inside a wake-up.
@@ -45,8 +49,12 @@ type checkTraceEntry struct {
 type checkRunContext struct {
 	currentID    string
 	conversation string
-	staged       []checkGoalChange
-	trace        []checkTraceEntry
+	// revision is the version of the running check this wake-up was claimed
+	// for. Its decision is fenced on it, so a task that changed under the
+	// wake-up loses the whole wake-up, not just one edit.
+	revision int64
+	staged   []checkGoalChange
+	trace    []checkTraceEntry
 }
 
 func (r *checkRunContext) note(name, status, detail string) {
@@ -60,7 +68,7 @@ func (r *checkRunContext) note(name, status, detail string) {
 }
 
 func validCheckChange(c checkGoalChange) bool {
-	if !dailybrief.ValidID(c.ID) {
+	if !dailybrief.ValidID(c.ID) || c.Revision == nil || *c.Revision < 0 {
 		return false
 	}
 	switch c.Action {
@@ -97,12 +105,18 @@ func (s *Server) applyCheckChange(ctx context.Context, owner, conversation strin
 	if err != nil {
 		return checkState{}, err
 	}
+	// One conversation's plan never reaches into another conversation's
+	// tasks. Asked first, so no answer reveals that a task exists elsewhere.
+	if conversation != "" && item.Conversation != conversation {
+		return checkState{}, errCheckNotFound
+	}
 	if item.Reminder {
 		return checkState{}, errCheckFixed
 	}
-	// One conversation's plan never reaches into another conversation's tasks.
-	if conversation != "" && item.Conversation != conversation {
-		return checkState{}, errCheckNotFound
+	// The traveler may have edited this task since the model read it. A
+	// change decided on an older version is refused, not applied on top.
+	if change.Revision == nil || item.Revision != *change.Revision {
+		return checkState{}, errCheckStale
 	}
 	if err = applyCheckChangeToState(&item, change, now); err != nil {
 		return checkState{}, err
@@ -128,6 +142,9 @@ func (s *Server) applyCheckChange(ctx context.Context, owner, conversation strin
 }
 
 var errCheckFixed = errors.New("harness: a fixed reminder cannot be changed by the model")
+
+// errCheckStale means the task changed after the model read it.
+var errCheckStale = errors.New("harness: the check changed since it was read")
 
 // applyCheckChangeToState mutates one loaded check state in memory. It is
 // shared by the immediate sibling path and by the staged path that is
@@ -194,31 +211,48 @@ func checkSummary(v checkState) gin.H {
 
 var checkManageTool = &toolDef{
 	name:        "manage_check",
-	description: "Retire, reopen or rewrite a discretionary companion check in this conversation when the traveler's own words changed the plan. Use it when the goal is already done, no longer true, or now needs different facts. Never use it for a fixed reminder: report that instead. Read the returned state as the stored result.",
+	description: "Retire, reopen or rewrite a discretionary companion check in this conversation when the traveler's own words changed the plan. Use it when the goal is already done, no longer true, or now needs different facts. Never use it for a fixed reminder: report that instead. Pass the revision you read from list_schedules; if the answer is stale, read list_schedules again and retry with the current revision. Read the returned state as the stored result.",
 	inputSchema: map[string]any{
 		"type":                 "object",
-		"required":             []string{"id", "action"},
+		"required":             []string{"id", "action", "revision"},
 		"additionalProperties": false,
 		"properties": map[string]any{
-			"id":     map[string]any{"type": "string", "format": "uuid", "description": "Check id from list_schedules."},
-			"action": map[string]any{"type": "string", "enum": []string{checkActionUpdateGoal, checkActionResolve, checkActionReopen}},
-			"goal":   map[string]any{"type": "string", "maxLength": 1200, "description": "New self-contained goal. Required for update_goal."},
-			"reason": map[string]any{"type": "string", "maxLength": 200, "description": "Short auditable reason, for example the traveler's own words."},
+			"id":       map[string]any{"type": "string", "format": "uuid", "description": "Check id from list_schedules."},
+			"action":   map[string]any{"type": "string", "enum": []string{checkActionUpdateGoal, checkActionResolve, checkActionReopen}},
+			"goal":     map[string]any{"type": "string", "maxLength": 1200, "description": "New self-contained goal. Required for update_goal."},
+			"reason":   map[string]any{"type": "string", "maxLength": 200, "description": "Short auditable reason, for example the traveler's own words."},
+			"revision": map[string]any{"type": "integer", "minimum": 0, "description": "The revision of this check from list_schedules."},
 		},
 	},
 	run: func(ctx context.Context, e *toolEnv, raw json.RawMessage) (ToolResult, error) {
-		var change checkGoalChange
-		if err := decodeToolArgs(raw, &change); err != nil {
-			return ToolResult{}, err
-		}
-		if !validCheckChange(change) {
-			return ToolResult{}, errInvalidArgs
-		}
 		run := e.check
 		if run == nil {
 			return toolErr("unavailable"), nil
 		}
+		var change checkGoalChange
+		if err := decodeToolArgs(raw, &change); err != nil || !validCheckChange(change) {
+			// One malformed call costs a round, never the whole wake-up.
+			run.note("manage_check", "error", "invalid_arguments")
+			return invalidCheckChangeResult(), nil
+		}
 		if change.ID == run.currentID {
+			// The task this wake-up was claimed for may have changed under it.
+			// Its decision is fenced on the version it was claimed for, so
+			// nothing from this wake-up will be delivered: say so instead of
+			// inviting a retry that can never succeed.
+			current, err := e.s.readCheck(ctx, e.ident.ID, run.currentID)
+			if errors.Is(err, errCheckNotFound) || (err == nil && current.Revision != run.revision) {
+				run.note("manage_check", "error", "changed")
+				return changedCheckResult(), nil
+			}
+			if err != nil {
+				run.note("manage_check", "error", "unavailable")
+				return toolErr("store_unavailable"), nil
+			}
+			if *change.Revision != current.Revision {
+				run.note("manage_check", "error", "stale")
+				return staleCheckResult(), nil
+			}
 			run.staged = append(run.staged, change)
 			run.note("manage_check", "staged", change.Action)
 			return toolOK(gin.H{"staged": true, "id": change.ID, "action": change.Action,
@@ -232,6 +266,9 @@ var checkManageTool = &toolDef{
 		case errors.Is(err, errCheckFixed):
 			run.note("manage_check", "error", "fixed_reminder")
 			return toolErr("fixed_reminder"), nil
+		case errors.Is(err, errCheckStale):
+			run.note("manage_check", "error", "stale")
+			return staleCheckResult(), nil
 		case errors.Is(err, errInvalidArgs), errors.Is(err, dailybrief.ErrInvalid):
 			run.note("manage_check", "error", "invalid")
 			return toolErr("invalid"), nil
@@ -244,11 +281,33 @@ var checkManageTool = &toolDef{
 	},
 }
 
+// staleCheckResult tells the model to read the task again instead of
+// guessing: the traveler changed it after the model last saw it.
+func staleCheckResult() ToolResult {
+	return ToolResult{Status: "error", Error: "stale",
+		Data: gin.H{"note": "This check changed after you read it. Call list_schedules again and retry with the current revision."}}
+}
+
+// changedCheckResult ends the attempts on a task that changed under the
+// wake-up: its decision is fenced on the version it was claimed for, so
+// nothing from this wake-up will be delivered.
+func changedCheckResult() ToolResult {
+	return ToolResult{Status: "error", Error: "changed",
+		Data: gin.H{"note": "This check changed while you were deciding, so nothing from this wake-up will be delivered. Do not retry: finish quietly."}}
+}
+
+// invalidCheckChangeResult lets the model correct a malformed call instead of
+// losing the wake-up to one missing field.
+func invalidCheckChangeResult() ToolResult {
+	return ToolResult{Status: "error", Error: "invalid_arguments",
+		Data: gin.H{"note": "manage_check needs id, action and the revision of that check as you read it from list_schedules. Correct the call and try once more."}}
+}
+
 // chatManageCheckTool is the same store path from a chat turn. It only
 // narrows: the traveler said the errand is done or the plan changed.
 var chatManageCheckTool = &toolDef{
 	name:        "manage_check",
-	description: "Retire, reopen or rewrite a discretionary companion check of this conversation, only when the traveler's own message says the errand is done or the plan changed. Never use it for a fixed reminder and never on a guess. Read the returned state as the stored result.",
+	description: "Retire, reopen or rewrite a discretionary companion check of this conversation, only when the traveler's own message says the errand is done or the plan changed. Never use it for a fixed reminder and never on a guess. Pass the revision you read from list_schedules; if the answer is stale, read list_schedules again and retry with the current revision. Read the returned state as the stored result.",
 	inputSchema: checkManageTool.inputSchema,
 	run:         checkManageTool.run,
 }
