@@ -187,14 +187,20 @@ iOS 半边（已补齐并通过构建）：
 - 回滚：`ln -sfn /Volumes/AgentColdStore/Caches/swiftpm-download-artifacts-20261127 ~/Library/Caches/org.swift.swiftpm/artifacts`
 - `/Volumes/AgentColdStore` 本身仍然 100% 满，这个卷还需要用户处理。
 
+## 本轮核查（结论与证据）
+
+1. **初次使用的一句话建检查：iOS 侧未实现。** 服务端 `POST /v1/harness/companion-checks/preview`（`previewCheck`）已经能把一句话变成提案（goal / mode / clock / at / minutes / reminder），但 iOS 客户端没有任何调用：`DailyBriefClient` 只用 `companion-checks` 的 devices / delivery / activity / feedback 与通用的 PUT / GET / DELETE，全仓 `preview` 的命中都是 SwiftUI 预览；引导页 `CompanionWelcomeView` 的 `.checks` 入口只是打开任务面板。目标文档 P1「初次使用让用户用一句话说明什么时候想被帮忙，看到下一次检查，可跳过、改时间和撤销」因此还差 iOS 半边。
+2. **锁屏默认隐藏敏感细节：已实现，方向正确。** 检查推送的 `aps.alert` 只有 `title` 与 `loc-key: companion.check.message`（en「Your companion sent a message.」/ zh-Hans「旅伴发来了一条消息。」），消息正文不进载荷（`TestCompanionCheckPush` 断言载荷里不含消息文本），点击后按 messageId / conversationId / checkId 直达该任务。**未在真机锁屏上验证。**
+
 ## 下一步（按用户影响排序）
 
-1. 真实模型回放：需要 Node ≥24.22.3、`apps/agent-worker` 依赖、模型凭据，以及付费 provider 的显式 opt-in（`deepseek_live_test.go` 目前 `t.Skip`）。凭据与付费调用不能由自动选中的问卷答案代替。
-2. `/Volumes/AgentColdStore` 仍 100% 满，需要用户决定怎么清。
-3. 对照实验（PostgreSQL 调度 vs DSH Schedule）与盲评材料；DSH 文档在未安装的 `apps/agent-worker/node_modules/@deepseek-ai/dsh/` 里。
-4. 真机验收：区分 API 成功 / APNs 接受 / 真机横幅 / 物理锁屏 / 灵动岛 / 点击回流；开发签名与正式签名分开报告。
-5. 灵动岛远程启动（push-to-start），以及定位唤醒、请求量与耗电测量。
-6. eval 补一条「跨目标反馈不串味」的案例：等真实模型回放接入后再加，避免再次改动 `cases.json` 的手写格式。
+1. 初次引导的一句话建检查（iOS）：接 `POST /companion-checks/preview`，在任务面板里给出「说一句话 → 看提案与下一次检查时间 → 确认 / 改时间 / 跳过 / 撤销」。这是剩下唯一不需要凭据或真机就能做完的一项。
+2. 真实模型回放：需要 Node ≥24.22.3、`apps/agent-worker` 依赖、模型凭据，以及付费 provider 的显式 opt-in（`deepseek_live_test.go` 目前 `t.Skip`）。凭据与付费调用不能由自动选中的问卷答案代替。
+3. `/Volumes/AgentColdStore` 仍 100% 满，需要用户决定怎么清。
+4. 对照实验（PostgreSQL 调度 vs DSH Schedule）与盲评材料；DSH 文档在未安装的 `apps/agent-worker/node_modules/@deepseek-ai/dsh/` 里。
+5. 真机验收：区分 API 成功 / APNs 接受 / 真机横幅 / 物理锁屏 / 灵动岛 / 点击回流；开发签名与正式签名分开报告。
+6. 灵动岛远程启动（push-to-start），以及定位唤醒、请求量与耗电测量。
+7. eval 补一条「跨目标反馈不串味」的案例：等真实模型回放接入后再加，避免再次改动 `cases.json` 的手写格式。
 
 ## 复跑与回滚
 
