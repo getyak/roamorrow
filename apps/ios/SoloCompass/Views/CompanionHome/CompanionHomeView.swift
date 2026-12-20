@@ -373,10 +373,11 @@ struct CompanionHomeView: View {
         case .companionChecks:
             selectTab(.now)
             sheet = EmailAccountService.shared.identity == nil ? .signIn : .checks
-        case .companionCheck(let checkId):
+        case .companionCheck(let checkId, _):
             // A tap on a check alert opens exactly that task, so the traveler
             // can change its time or drop it. The conversation stays one
-            // dismissal away for continuing the thread.
+            // dismissal away for continuing the thread, and the panel marks
+            // the alert read as it loads.
             selectTab(.now)
             guard EmailAccountService.shared.identity != nil else { sheet = .signIn; return }
             dismissKeyboard(reason: "open-check")

@@ -117,6 +117,13 @@ final class DailyBriefClient {
         }
     }
 
+    /// Whether an alert can reach this account, and why not when it cannot.
+    func checkDelivery() async throws -> CheckDeliveryState {
+        let data = try await request(["companion-checks", "delivery"], method: "GET", body: nil, timeout: 15)
+        do { return try CompanionCheckFeed.decode(data) }
+        catch { throw Failure.invalid }
+    }
+
     func reactToCheck(_ id: UUID, feedback: CheckFeedback) async throws {
         _ = try await request(["companion-checks", "feedback", id.uuidString.lowercased()], method: "PUT",
                               body: JSONEncoder().encode(feedback), timeout: 12)

@@ -38,6 +38,8 @@ public final class PushTokenService {
 
     enum DailyBriefDelivery: Equatable {
         case off, waitingForDevice, ready, denied, unavailable
+        // The server's own answer to whether an alert can reach this account.
+        case noDevice, leaseExpired, senderUnavailable
     }
 
     private(set) var dailyBriefDelivery: DailyBriefDelivery = .off
@@ -65,6 +67,8 @@ public final class PushTokenService {
     // Separate installation consent. A Daily Brief token never opts into checks.
     private static let checkOwnerKey = "companionCheck.notificationOwner"
     private(set) var checkDelivery: DailyBriefDelivery = .off
+    /// What the server last reported about this account's alert path.
+    private(set) var serverCheckDelivery: CheckDeliveryState?
     @ObservationIgnored private var checkUpload: Task<Void, Never>?
     var checkNotificationsEnabled: Bool {
         guard let user = EmailAccountService.shared.identity?.userID else { return false }
@@ -82,6 +86,7 @@ public final class PushTokenService {
         } else {
             UserDefaults.standard.removeObject(forKey: Self.checkOwnerKey)
             checkDelivery = .off
+            serverCheckDelivery = nil
             await revokeCheckDevice(user)
         }
     }
@@ -116,6 +121,9 @@ public final class PushTokenService {
             do {
                 try await DailyBriefClient().setCheckDevice(id: id, token: token, environment: Self.dailyBriefPushEnvironment, enabled: true)
                 if self.checkNotificationsEnabled { self.checkDelivery = .ready }
+                // An upload that succeeded is not proof that alerts can reach
+                // this account: ask the server what it actually holds.
+                await self.refreshCheckDelivery()
             } catch {
                 if self.checkNotificationsEnabled && generation == EmailAccountService.shared.identityGeneration {
                     self.checkDelivery = .unavailable
@@ -163,6 +171,37 @@ public final class PushTokenService {
         }
         guard isRegistered else { return }
         registerForRemoteNotifications()
+    }
+
+    /// Ask the server whether an alert can reach this account, and fold the
+    /// answer into the state the UI shows. A failed question is not an answer.
+    func refreshCheckDelivery() async {
+        guard checkNotificationsEnabled, EmailAccountService.shared.identity != nil else { return }
+        let generation = EmailAccountService.shared.identityGeneration
+        do {
+            let state = try await DailyBriefClient().checkDelivery()
+            guard generation == EmailAccountService.shared.identityGeneration, checkNotificationsEnabled else { return }
+            serverCheckDelivery = state
+            // A revoked OS permission outranks anything the server says.
+            guard checkDelivery != .denied else { return }
+            switch state.state {
+            case "ready": checkDelivery = .ready
+            case "no_device": checkDelivery = .noDevice
+            case "lease_expired": checkDelivery = .leaseExpired
+            case "sender_unavailable": checkDelivery = .senderUnavailable
+            default: break
+            }
+        } catch { }
+    }
+
+    /// Register again so the 48 hour lease starts over. This is the recovery
+    /// action for a lapsed or missing registration.
+    func renewCheckDelivery() async {
+        guard checkNotificationsEnabled else { return }
+        checkDelivery = .waitingForDevice
+        await registerIfAuthorized()
+        if let token = currentToken { await uploadCheckToken(token) }
+        await refreshCheckDelivery()
     }
 
     /// Refresh the OS setting and renew the server lease through a fresh APNs callback.

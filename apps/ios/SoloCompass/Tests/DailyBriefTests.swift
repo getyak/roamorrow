@@ -274,7 +274,7 @@ extension DailyBriefTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("chat.json")
         let store = CompanionHomeStore(url: url)
-        let message = CompanionCheckMessage(id: UUID(), at: Date(), text: "Time to walk back", notify: false)
+        let message = CompanionCheckMessage(id: UUID(), at: Date(), text: "Time to walk back", notify: false, checkId: nil, delivery: nil)
         store.composerDraft = "unfinished"
         XCTAssertTrue(store.acceptScheduledMessage(message))
         XCTAssertTrue(store.acceptScheduledMessage(message))
@@ -285,7 +285,7 @@ extension DailyBriefTests {
         let recovered = CompanionHomeStore(url: url)
         XCTAssertEqual(recovered.entries.last?.id, message.id)
         XCTAssertEqual(recovered.entries.last?.text, message.text)
-        XCTAssertFalse(recovered.acceptScheduledMessage(.init(id: message.id, at: Date(), text: "Conflict", notify: true)))
+        XCTAssertFalse(recovered.acceptScheduledMessage(.init(id: message.id, at: Date(), text: "Conflict", notify: true, checkId: nil, delivery: nil)))
     }
 
     func testCompanionChecksUseScopedTransportAndServerTime() async throws {

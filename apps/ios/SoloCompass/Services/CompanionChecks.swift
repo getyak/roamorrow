@@ -68,6 +68,47 @@ struct CompanionCheckMessage: Decodable {
     let notify: Bool
     /// The task that produced this message, when the server knows it.
     let checkId: String?
+    /// Why an alert did or did not reach a device, when the server recorded it.
+    let delivery: String?
+}
+
+/// One recorded alert attempt, kept so a missing alert can explain itself.
+struct CheckDeliveryAttempt: Decodable {
+    let at: Date
+    let outcome: String
+    let reason: String
+    let status: Int?
+}
+
+/// The server's own answer to "will an alert reach this account". A local
+/// upload that succeeded says nothing about a lease that lapsed two days ago.
+struct CheckDeliveryState: Decodable {
+    let state: String
+    let deviceId: String?
+    let environment: String?
+    let expiresAt: Date?
+    let leaseHours: Int?
+    let lastAlert: CheckDeliveryAttempt?
+}
+
+/// The traveler-facing sentence for one delivery reason.
+func checkDeliveryReasonText(_ reason: String) -> String {
+    switch reason {
+    case "queued": return checkText("reasonQueued")
+    case "accepted": return checkText("reasonAccepted")
+    case "no_device": return checkText("reasonNoDevice")
+    case "lease_expired": return checkText("reasonLeaseExpired")
+    case "revoked": return checkText("reasonRevoked")
+    case "already_seen": return checkText("reasonAlreadySeen")
+    case "superseded": return checkText("reasonSuperseded")
+    case "stale": return checkText("reasonStale")
+    case "not_authorized": return checkText("reasonNotAuthorized")
+    case "muted_today": return checkText("reasonMutedToday")
+    case "sender_unavailable": return checkText("reasonSenderOff")
+    case "token_invalid": return checkText("reasonTokenInvalid")
+    case "rejected": return checkText("reasonRejected")
+    default: return checkText("reasonUnknown")
+    }
 }
 
 struct CheckRegion: Codable, Equatable {

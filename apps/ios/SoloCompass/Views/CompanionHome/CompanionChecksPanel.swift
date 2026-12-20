@@ -32,6 +32,18 @@ struct CompanionChecksPanel: View {
                         Task { await push.setCheckNotifications(value); busy = false }
                     }))
                     .accessibilityIdentifier("checks.push")
+                    if push.checkDelivery == .leaseExpired || push.checkDelivery == .noDevice {
+                        Button(checkText("remoteRenew")) {
+                            busy = true
+                            Task { await push.renewCheckDelivery(); busy = false }
+                        }
+                        .accessibilityIdentifier("checks.renew")
+                    }
+                    if let attempt = push.serverCheckDelivery?.lastAlert, attempt.reason != "queued" {
+                        Text(checkText("lastAlert") + checkDeliveryReasonText(attempt.reason))
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("checks.lastAlert")
+                    }
                 } footer: { Text(checkText(pushStatus)) }
                 #endif
                 Section(checkText("tasks")) {
@@ -86,6 +98,7 @@ struct CompanionChecksPanel: View {
             .refreshable { await checks.refresh(store) }
             .task {
                 await checks.refresh(store)
+                await push.refreshCheckDelivery()
                 guard !openedDraft else { return }
                 if let target {
                     // An alert tap names one task. A task that no longer exists
@@ -127,6 +140,9 @@ struct CompanionChecksPanel: View {
         case .unavailable: return push.checkNotificationsEnabled ? "remoteUnavailable" : "revokeFailed"
         case .waitingForDevice: return "remoteWaiting"
         case .off: return "remoteInfo"
+        case .noDevice: return "remoteNoDevice"
+        case .leaseExpired: return "remoteExpired"
+        case .senderUnavailable: return "remoteSenderOff"
         }
     }
 
