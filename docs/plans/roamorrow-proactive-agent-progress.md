@@ -187,6 +187,19 @@ iOS 半边（已补齐并通过构建）：
 4. 信号中断 30 分钟后唤醒 → `waiting`，`next` 为空，会话里没有消息（缺测不是「还在原地」的证据）。
 5. 同一阶段恢复后参考时间不重启（`referenceTime` 不变），相对等待不会被悄悄延长。
 
+### M11 时间边界与离线回放
+
+目标文档要求把「十分钟后再问我」放到跨午夜、夏令时切换、跨国旅行、设备换时区和离线重连里。现有覆盖只有每日周期过夏令时（`TestCompanionCheckRecurrenceAndClockChanges`）与「改约不动周期」（`TestCompanionCheckRecheckPreservesDailyAnchor`），**离线重连完全没有测试**。
+
+证据：`companion_check_time_test.go`（2 个测试，绿）。已证明：
+
+1. 超过迟到窗口（`dailybrief.LateWindow = 2h`）三小时后唤醒 → `expired`，`once` 任务被停用，会话里没有消息——不补发已经无意义的提醒。
+2. 迟到 90 分钟仍在窗口内 → 正常唤醒并执行。
+3. 23:52（上海）给出的 `recheck` 为次日 00:20 → `next` 落在次日当地 00:20，任务仍启用。
+4. 设备在东京而检查仍按上海时间运行时，唤醒 facts 同时带 `now`（检查时区）、`deviceLocalNow`（设备时区）与两地时区名，模型不必猜。
+
+未做：「目的地早上九点」与「每天当地九点」是产品语义取舍。目前周期锚定检查创建时的时区，只有用户能改；本轮没有改这个语义，也没有让模型去改时区。
+
 ## PR
 
 - 分支 `codex/proactive-agent-goal-20261221`，PR <https://github.com/getyak/roamorrow/pull/816>，等用户确认，不自动合并。
