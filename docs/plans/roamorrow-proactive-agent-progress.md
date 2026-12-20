@@ -200,6 +200,30 @@ iOS 半边（已补齐并通过构建）：
 
 未做：「目的地早上九点」与「每天当地九点」是产品语义取舍。目前周期锚定检查创建时的时区，只有用户能改；本轮没有改这个语义，也没有让模型去改时区。
 
+### M12 权限中途撤回：闸门读实时授权，而不是等回调
+
+目标文档要求「用轨迹回放测试缺测、漂移、重复、乱序、权限中途撤回」。M10 覆盖了重复、乱序、缺测，但只回答了「不再上报之后系统怎么表现」，没有回答「撤销定位授权后 App 是否真的停止上报」。
+
+审计结论（两条上报路径）：
+
+1. `CompanionTravelSignals.submit`（`regions == true` 的旅途检查，带城市 / 国家 / 时区）由 `FootprintRecorder.canShareTravelEvidence` 把关，后者直接读 `manager.authorizationStatus`——撤销后立即为 false，连不带坐标的 `zoneChanged` 路径也被同一个闸门挡住。
+2. `CompanionChecks.refresh`（`regions != true` 的旅途检查，只带阶段、起止时间与附近地点名，不带坐标）此前只看 `isAccountReady && isEnabled && accountID && walkSession && |lastObservedAt| < 120s`，**没有直接查授权**。`walkSession` 只在 `locationManagerDidChangeAuthorization` → `refreshLocationAuthorization()` → `reconcileLocation()` 里被 `finishWalk()` 清掉；在那个回调落地之前，刷新循环仍可能发出一条观测。
+
+改动：
+
+- `FootprintRecorder.locationAuthorizationNow`：直接返回 `manager.authorizationStatus`，不走缓存的 `authorization`；`checkSuggestions()` 也加了同一道实时授权判断。
+- `CompanionChecks.mayObserveJourney(ready:enabled:ownerMatches:status:hasWalk:observed:now:)`：把闸门抽成纯函数，调用点传实时授权。
+- `apps/ios/SoloCompass/Tests/CompanionJourneyPermissionTests.swift`（新，4 个用例，绿）。
+
+已证明：
+
+1. 授权（always / whenInUse）且观测新鲜 → 可以上报。
+2. `notDetermined` / `restricted` / `denied` → 一律不上报，即使 walk 会话还在、观测也新鲜。
+3. 观测超过 120 秒或缺失 → 不上报。
+4. 缺账号、关闭开关、账号不匹配、没有 walk → 不上报。
+
+未做与限制：没有在真机上做「撤销授权后抓包确认零请求」的验证；模拟器无法注入授权变更，所以测试覆盖的是闸门本身，不是 Core Location 回调的真实时序。服务端在停止上报之后的表现与 M10 的信号中断一致（`waiting`、`next` 为空、会话零消息），本轮没有改服务端。
+
 ## PR
 
 - 分支 `codex/proactive-agent-goal-20261221`，PR <https://github.com/getyak/roamorrow/pull/816>，等用户确认，不自动合并。
@@ -237,7 +261,8 @@ iOS 半边（已补齐并通过构建）：
 4. 真机验收：区分 API 成功 / APNs 接受 / 真机横幅 / 物理锁屏 / 灵动岛 / 点击回流；开发签名与正式签名分开报告。
 5. 灵动岛远程启动（push-to-start），以及定位唤醒、请求量与耗电测量。
 6. eval 补一条「跨目标反馈不串味」的案例：等真实模型回放接入后再加，避免再次改动 `cases.json` 的手写格式。
-7. 权限中途撤回的信号回放（客户端侧）：M10 只覆盖到「不再上报」之后系统怎么表现，没有覆盖 App 在撤销定位授权后是否真的停止上报。
+7. 权限中途撤回的真机验收：在测试机上撤销定位授权后抓包，确认两条上报路径都是零请求（M12 已把闸门补上并加了单测，真机未验证）。
+8. 轨迹回放里还差「漂移」一类：位置抖动（精度差、原地跳点）目前没有专门的回放样本。
 
 ## 复跑与回滚
 

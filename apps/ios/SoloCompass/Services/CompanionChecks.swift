@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 import UserNotifications
 
@@ -225,9 +226,13 @@ final class CompanionChecks {
             FootprintRecorder.shared.refreshTravelEvidence()
             let journal = FootprintRecorder.shared
             for item in items where item.rule.enabled && item.rule.mode == "journey" && item.rule.regions != true {
-                guard valid(store), version == revision, journal.isAccountReady, journal.isEnabled,
-                      journal.accountID == account.identity?.userID, let walk = journal.walkSession,
-                      let observed = walk.lastObservedAt, abs(observed.timeIntervalSinceNow) < 120 else { return }
+                guard valid(store), version == revision,
+                      Self.mayObserveJourney(ready: journal.isAccountReady, enabled: journal.isEnabled,
+                                             ownerMatches: journal.accountID == account.identity?.userID,
+                                             status: journal.locationAuthorizationNow,
+                                             hasWalk: journal.walkSession != nil,
+                                             observed: journal.walkSession?.lastObservedAt, now: .now),
+                      let walk = journal.walkSession, let observed = walk.lastObservedAt else { return }
                 let start = max(walk.stageStartedAt, item.granted ?? walk.stageStartedAt)
                 guard observed >= start else { continue }
                 if let old = item.observation, old.stage == walk.stage.rawValue,
@@ -310,6 +315,20 @@ final class CompanionChecks {
         }
         await island.syncCheck(id: next?.id, date: next?.next, reminder: next?.rule.reminder == true)
         #endif
+    }
+
+    /// Whether one journey observation may leave the device right now. Kept
+    /// pure so a permission withdrawn mid-journey is testable without a live
+    /// manager: the recorder only clears its walk once the authorization
+    /// callback lands, so the live status is part of the gate rather than
+    /// something the walk session is trusted to imply.
+    static func mayObserveJourney(ready: Bool, enabled: Bool, ownerMatches: Bool,
+                                  status: CLAuthorizationStatus, hasWalk: Bool,
+                                  observed: Date?, now: Date) -> Bool {
+        guard ready, enabled, ownerMatches, hasWalk else { return false }
+        guard status == .authorizedAlways || status == .authorizedWhenInUse else { return false }
+        guard let observed, abs(observed.timeIntervalSince(now)) < 120 else { return false }
+        return true
     }
 
     static func notificationReaction(action: String, payload: [AnyHashable: Any]) -> (UUID, CheckFeedback)? {

@@ -49,6 +49,7 @@
 		0D64127366A437068D8641DB /* UserPreferencesRouteFavoriteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 325C1D25F877606750AF710C /* UserPreferencesRouteFavoriteTests.swift */; };
 		0DE8ECCE242F2FDFFD69C199 /* VoiceInterruptionToastTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E7AFBAAF6E42AE8043F476D /* VoiceInterruptionToastTest.swift */; };
 		0E389789B69D5D58927534C7 /* VoiceAgentOrchestratorLifecycleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF0AB96D4F208432A0D47287 /* VoiceAgentOrchestratorLifecycleTests.swift */; };
+		0E463D030ADEE7AC57D2FC6F /* CompanionJourneyPermissionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32DEB3B0CA643B0EA6B07C41 /* CompanionJourneyPermissionTests.swift */; };
 		0EAA3D2EEA89D212150A6B57 /* ExploreConsentSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AB8B58A4F608F9951CBDF3C /* ExploreConsentSheet.swift */; };
 		0EE9D03070A1336A17CE02A0 /* MapInteractionCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD1F9824882071F2B5B93FD8 /* MapInteractionCoordinator.swift */; };
 		0FAE1C75A6BDB6308934D19D /* SoonestUpcomingExperienceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EA228DD5B2378433757999E /* SoonestUpcomingExperienceTests.swift */; };
@@ -1094,6 +1095,7 @@
 		323B1BAB8D4A2BE116D8A789 /* LocationPickerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationPickerSheet.swift; sourceTree = "<group>"; };
 		324F7AC487F863FBC737A7DB /* CompletionMomentFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompletionMomentFlow.swift; sourceTree = "<group>"; };
 		325C1D25F877606750AF710C /* UserPreferencesRouteFavoriteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserPreferencesRouteFavoriteTests.swift; sourceTree = "<group>"; };
+		32DEB3B0CA643B0EA6B07C41 /* CompanionJourneyPermissionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionJourneyPermissionTests.swift; sourceTree = "<group>"; };
 		32FF07711EBBA8F9AD449CE1 /* CompanionRegressionTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = CompanionRegressionTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		331B2AE74EFAD9589AF60498 /* TodoIssueReferenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodoIssueReferenceTests.swift; sourceTree = "<group>"; };
 		3373C73209C24D417AA4C297 /* CompanionHistoryEncoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionHistoryEncoder.swift; sourceTree = "<group>"; };
@@ -2047,6 +2049,7 @@
 				CCDAA592CCD32FB7A8A9C585 /* CompanionHomeStoreTests.swift */,
 				A6107CB460CDD74BBFC3B16F /* CompanionHomeV4ContinuityTests.swift */,
 				AA267A7059E0780C4F85A743 /* CompanionIdentityTests.swift */,
+				32DEB3B0CA643B0EA6B07C41 /* CompanionJourneyPermissionTests.swift */,
 				FEC996D7815D6C0A3A875E52 /* CompanionMarkdownTests.swift */,
 				BB612E3F9DD324EF3F308FFA /* CompanionPhase3Tests.swift */,
 				A60BF4AAA296EA3465BAF0D5 /* CompanionPhotoLibraryTests.swift */,
@@ -3330,12 +3333,12 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				54773438FB1E1E9F2C8DF91C /* SoloCompass */,
+				718021C20FBE1F1F9A85A7D4 /* SoloCompassWidgets */,
+				D49FFD818AF5AD3EDE92522D /* SoloCompassTests */,
+				63C6EDCF0E07A1D6139A2A0F /* CompanionRegressionTests */,
 				D2F17E2E1AE5A875F22CF2F8 /* AccountRegressionTests */,
 				2A1C41144BA5EE784961EF75 /* CompanionAcceptanceUITests */,
-				63C6EDCF0E07A1D6139A2A0F /* CompanionRegressionTests */,
-				54773438FB1E1E9F2C8DF91C /* SoloCompass */,
-				D49FFD818AF5AD3EDE92522D /* SoloCompassTests */,
-				718021C20FBE1F1F9A85A7D4 /* SoloCompassWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -3573,6 +3576,7 @@
 				8AD8B4996DB07D82ECBC20F5 /* CompanionHomeStoreTests.swift in Sources */,
 				4F8E9EEBB2263CCD09DD68F1 /* CompanionHomeV4ContinuityTests.swift in Sources */,
 				332AAC0899F63CC4CDBEAB7C /* CompanionIdentityTests.swift in Sources */,
+				0E463D030ADEE7AC57D2FC6F /* CompanionJourneyPermissionTests.swift in Sources */,
 				7E4F2838B421AAB4A1F6BF48 /* CompanionMarkdownTests.swift in Sources */,
 				AB3893CB92AAA26B58302023 /* CompanionPhase3Tests.swift in Sources */,
 				045A8F3050D2117C8BE34422 /* CompanionPhotoLibraryTests.swift in Sources */,
