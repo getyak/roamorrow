@@ -334,7 +334,7 @@ iOS 半边（已补齐并通过构建）：
 5. 灵动岛远程启动（push-to-start），以及定位唤醒、请求量与耗电测量。
 6. eval 补一条「跨目标反馈不串味」的案例：等真实模型回放接入后再加，避免再次改动 `cases.json` 的手写格式。
 7. 权限中途撤回的真机验收：在测试机上撤销定位授权后抓包，确认两条上报路径都是零请求（M12 已把闸门补上并加了单测，真机未验证）。
-8. 轨迹回放里还差「漂移」一类：位置抖动（精度差、原地跳点）目前没有专门的回放样本。
+8. 漂移已由 M15 覆盖（阶段翻转去抖 + 参考时间冻结）；仍缺的是客户端在阶段真的变化时的实际上报频率与耗电测量，需要真机。
 9. M13 的真实 provider 验证：需要 Google Routes key（`GoogleRoutesAPIKey` / `GoogleRoutesAccount`），本轮只用桩验证了闸门、标签来源与 trace。
 10. 检查仍没有核实「地点是否营业 / 状态是否变化」的工具；M13 只补了路程时间。目标文档里「核实路上要花多久、地点是否营业」的后半句还没落地。
 
@@ -347,6 +347,13 @@ iOS 半边（已补齐并通过构建）：
       DAILY_BRIEF_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5433/daily_brief_eval_proactive?sslmode=disable' \
       TRAVEL_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5433/travel_eval_proactive?sslmode=disable' \
       $TC/bin/go test -p 1 ./... -count=1 -timeout 1800s
+
+只跑本轮新增的主动检查回放（10–30 秒，回归用）：
+
+    cd apps/api && GOTOOLCHAIN=local \
+      DAILY_BRIEF_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5433/daily_brief_eval_proactive?sslmode=disable' \
+      TRAVEL_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5433/travel_eval_proactive?sslmode=disable' \
+      $TC/bin/go test ./internal/harness/ -count=1 -timeout 900s -run 'TestCompanionCheckJourneyWaitsRestartsAndChanges|TestCompanionCheckOfflineCatchUpAndMidnightRecheck|TestCompanionCheckTellsTheModelBothClocks|TestCheckTravelTimeReadsOnlyTheTravelersOwnLabels|TestCompanionCheckVerifiesTravelTimeOnlyWhenRoutesAreAuthorized|TestCompanionCheckRecomputesDepartureAndWithdrawsOutdatedAdvice|TestCompanionCheckDriftCostsOneWakeUpNotOnePerFlip|TestCompanionCheckModelTimeoutLeavesNoTraceAndBacksOff' -v
 
 复跑 eval 校验：
 
@@ -361,6 +368,7 @@ iOS 半边（已补齐并通过构建）：
 回滚：
 
 - 代码：`git revert` 对应提交，或把分支整体丢弃；本轮没有改任何既有表结构，只新增列。
+- M12–M16 没有新增迁移：`checkState.Failures` 封存在既有密文里，旧数据解出为 0；`check_travel_time` 与去抖/退避都是纯代码路径，回滚对应提交即可。
 - 迁移 0029 只加列，可安全回滚：`ALTER TABLE harness.companion_check_results DROP COLUMN push_reason, DROP COLUMN push_status;`。回滚后旧代码仍可运行（列有默认值）。
 - 测试环境：`docker rm -f roamorrow-proactive-testdb`；本轮没有触碰既有的 `roamorrow-candidate-*` 栈和任何官方服务。
 - iOS：改动集中在 `PushTokenService`、`CompanionChecks`、`DailyBriefClient`、`CompanionChecksPanel` 与两份 `Localizable.strings`，回滚这些文件即可；没有改签名、entitlement 或 Info.plist。
@@ -388,3 +396,4 @@ iOS 半边（已补齐并通过构建）：
 - APNs 接受 ≠ 真机横幅 ≠ 物理锁屏 ≠ 灵动岛；本轮只验证到「服务端原因分类」，端到端投递仍需真机验收。
 - M2 遗留：`CompanionCheckMessage` 增加 `checkId` 时没有给默认值，`DailyBriefTests` 的两处构造会编译失败，已在 M3 一并修复。另有 `DailyBriefPanel` / `CompanionHomeView` 两个已提交但从未编译过的错误，在本次构建中修掉。
 - `cases.json` 曾被上一轮压成单行并打乱键顺序，已恢复为原格式（01–36 与原文件逐字节一致）。
+- M12–M16 的证据来自脚本化 worker 与桩 provider：它们证明系统承诺（闸门、标签来源、trace、去抖、退避），不证明模型的判断质量。
