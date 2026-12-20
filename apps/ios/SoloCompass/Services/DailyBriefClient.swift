@@ -124,6 +124,19 @@ final class DailyBriefClient {
         catch { throw Failure.invalid }
     }
 
+    /// Register the pinned island's own ActivityKit push token, so the server
+    /// can move or end it after the app stops running.
+    func putCheckActivity(activityID: String, checkID: String, token: String, environment: String) async throws {
+        let body = try JSONEncoder().encode(["activityId": activityID, "checkId": checkID, "token": token, "environment": environment])
+        _ = try await request(["companion-checks", "activity"], method: "PUT", body: body, timeout: 15)
+    }
+
+    /// Drop a binding this app ended itself, so the server stops pushing to it.
+    func dropCheckActivity(activityID: String) async throws {
+        let body = try JSONEncoder().encode(["activityId": activityID])
+        _ = try await request(["companion-checks", "activity", "unregister"], method: "POST", body: body, timeout: 15)
+    }
+
     func reactToCheck(_ id: UUID, feedback: CheckFeedback) async throws {
         _ = try await request(["companion-checks", "feedback", id.uuidString.lowercased()], method: "PUT",
                               body: JSONEncoder().encode(feedback), timeout: 12)

@@ -252,7 +252,8 @@ func TestCheckActivityTokenBinding(t *testing.T) {
 
 // checkActivityAhead lists keys the server may send before the client ships
 // them. Swift ignores unknown keys, so this is safe; keep the list justified.
-var checkActivityAhead = map[string]bool{"checkReminder": true}
+// Empty now that the island carries checkReminder.
+var checkActivityAhead = map[string]bool{}
 
 var swiftStateProperty = regexp.MustCompile(`(?m)^\s*public (?:private\(set\) )?var (\w+): ([^\s={]+)`)
 

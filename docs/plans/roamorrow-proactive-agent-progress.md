@@ -125,7 +125,13 @@
 3. 令牌失效（410）→ 绑定被删除而不是无限重试；同一 activity 重复注册不会分叉；不能给别的账号的任务挂岛；注销不需要推送。
 4. `TestCheckActivityStateShape` 解析 Swift 源里的 `SoloCompassActivityState`，断言服务端 JSON 覆盖全部非可选键、且不发明未知键（`checkReminder` 在 `checkActivityAhead` 里显式登记为"客户端尚未上线"）。
 
-未完成：iOS 半边（`pushType: .token`、`pushTokenUpdates` 上传、`checkReminder` 字段与 widget 文案）需要构建验证，见下。
+iOS 半边（已补齐并通过构建）：
+
+- `SoloCompassActivityState` 新增 `checkReminder: Bool?`，本地与远程两条路径都带上它。
+- `LiveActivityService.syncCheck` 改用 `pushType: .token`，并在每次令牌轮换时通过 `onCheckToken` 转给 App；App 自己结束岛时通过 `onCheckActivityEnded` 注销绑定。网络调用留在 `CompanionChecks`，生命周期留在 `LiveActivityService`。
+- `DailyBriefClient` 新增 `putCheckActivity` / `dropCheckActivity`。
+- widget 在 `hintText` 为空时用 `checkReminder` 自己本地化标题，时间也由设备按 `checkDate` 格式化（`checkTimeText`），服务端不产生任何展示文案；widget 的 en / zh-Hans 各补两条文案。
+- 服务端形状守卫的 `checkActivityAhead` 因此清空：`checkReminder` 现在由 Swift 定义。
 
 ## PR
 
@@ -202,7 +208,7 @@
 
 - 真实模型回放（ROAMORROW_LIVE_CHECK_URL）尚未接入；M1–M6 的证据来自可复现的脚本化 worker。
 - iOS 侧 M2/M3 改动已通过模拟器构建与测试（16 个失败均不在本分支改动范围内）；**真机**验证仍未做。
-- M6 的 iOS 半边未实现：服务端已能对账并推送，但客户端还没有 `pushType: .token` 与令牌上传，所以不会真的收到远程更新。
+- M6 的 iOS 半边已实现并通过模拟器构建；**没有在真机上验证过远程更新/结束是否真的到达灵动岛**——模拟器不产生 ActivityKit push token，这条链路只在服务端与编译层面验证过。
 - M6 未接入远程**启动**（push-to-start）：目前只有对已存在 activity 的更新与结束。App 长时间未启动时岛不会凭空出现，这一点与目标文档 P1 的"按需接入"一致，但需要在真机上确认可接受。
 - APNs 接受 ≠ 真机横幅 ≠ 物理锁屏 ≠ 灵动岛；本轮只验证到「服务端原因分类」，端到端投递仍需真机验收。
 - M2 遗留：`CompanionCheckMessage` 增加 `checkId` 时没有给默认值，`DailyBriefTests` 的两处构造会编译失败，已在 M3 一并修复。另有 `DailyBriefPanel` / `CompanionHomeView` 两个已提交但从未编译过的错误，在本次构建中修掉。

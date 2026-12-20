@@ -33,3 +33,5 @@
 "activity.capsule.open" = "Open";
 "activity.omen.today" = "Today";
 "activity.countdown.until" = "Meet in";
+"companion.check.islandReminder" = "Reminder";
+"companion.check.islandCheck" = "Next check-in";

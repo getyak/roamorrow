@@ -134,7 +134,7 @@ struct LockScreenLiveActivityView: View {
         case .soloAgentHint:
             if let date = state.checkDate {
                 HStack {
-                    Label(state.hintAnchorName, systemImage: "clock")
+                    Label(state.checkTimeText, systemImage: "clock")
                     CountdownText(date: date, font: .islandMono(14, .medium)).frame(width: 76)
                 }.foregroundStyle(IP.sunGoldSoft)
             } else if !state.hintAnchorName.isEmpty {

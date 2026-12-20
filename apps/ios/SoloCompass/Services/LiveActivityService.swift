@@ -31,6 +31,13 @@ public final class LiveActivityService {
     public private(set) var currentKind: SoloCompassActivityAttributes.Kind?
     @ObservationIgnored private var companionActivityMonitor: Task<Void, Never>?
     @ObservationIgnored private var companionMonitoredID: String?
+    /// Set by the app so a pinned check can register its ActivityKit push token
+    /// with the server, and drop the binding when the island goes away. The
+    /// network stays out of this service so the lifecycle lives in one place.
+    @ObservationIgnored var onCheckToken: (@MainActor (String, String, String) async -> Void)?
+    @ObservationIgnored var onCheckActivityEnded: (@MainActor (String) async -> Void)?
+    @ObservationIgnored private var checkTokenMonitor: Task<Void, Never>?
+    @ObservationIgnored private var checkTokenActivityID: String?
 
     private init() {}
 
@@ -310,6 +317,8 @@ public final class LiveActivityService {
             if let pinned {
                 if current?.id == pinned.id { current = nil; currentKind = nil }
                 await pinned.end(nil, dismissalPolicy: .immediate)
+                // The server must stop pushing to an island this app just took down.
+                await onCheckActivityEnded?(pinned.id)
             }
             if id == nil { lastCheckProjection = nil }
             return
@@ -320,6 +329,7 @@ public final class LiveActivityService {
                                             hintAnchorName: date.formatted(date: .omitted, time: .shortened))
         state.contextID = "check-" + id
         state.checkDate = date
+        state.checkReminder = reminder
         let content = ActivityContent(state: state, staleDate: date)
         let signature = id + String(date.timeIntervalSince1970)
         if let pinned {
@@ -327,12 +337,30 @@ public final class LiveActivityService {
             currentKind = .soloAgentHint
             lastCheckProjection = signature
             if pinned.content.state != state { await pinned.update(content) }
+            observeCheckToken(pinned, checkID: id)
         } else if lastCheckProjection != signature {
+            // A push token is what lets the server move or end this island once
+            // the app stops running; without it the countdown would go stale.
             if let activity = try? Activity.request(attributes: SoloCompassActivityAttributes(kind: .soloAgentHint),
-                                                    content: content, pushType: nil) {
+                                                    content: content, pushType: .token) {
                 current = activity
                 currentKind = .soloAgentHint
                 lastCheckProjection = signature
+                observeCheckToken(activity, checkID: id)
+            }
+        }
+    }
+
+    /// Forward the pinned island's own token to the app, including every
+    /// rotation, so the server never pushes to a token that has been replaced.
+    private func observeCheckToken(_ activity: Activity<SoloCompassActivityAttributes>, checkID: String) {
+        guard checkTokenActivityID != activity.id else { return }
+        checkTokenMonitor?.cancel()
+        checkTokenActivityID = activity.id
+        checkTokenMonitor = Task { [weak self] in
+            for await token in activity.pushTokenUpdates {
+                guard !Task.isCancelled, let handler = self?.onCheckToken else { continue }
+                await handler(activity.id, checkID, token.map { String(format: "%02x", $0) }.joined())
             }
         }
     }

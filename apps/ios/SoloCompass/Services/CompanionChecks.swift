@@ -294,7 +294,21 @@ final class CompanionChecks {
     private func syncIsland() async {
         #if !targetEnvironment(macCatalyst)
         let next = items.first { $0.id == activeIsland && $0.rule.enabled }
-        await LiveActivityService.shared.syncCheck(id: next?.id, date: next?.next, reminder: next?.rule.reminder == true)
+        let island = LiveActivityService.shared
+        if island.onCheckToken == nil {
+            // Registering the island's own token is what lets the server move
+            // or end it after the app stops running.
+            island.onCheckToken = { [weak self] activityID, checkID, token in
+                guard let self, account.identity != nil else { return }
+                try? await client.putCheckActivity(activityID: activityID, checkID: checkID, token: token,
+                                                   environment: PushTokenService.dailyBriefPushEnvironment)
+            }
+            island.onCheckActivityEnded = { [weak self] activityID in
+                guard let self, account.identity != nil else { return }
+                try? await client.dropCheckActivity(activityID: activityID)
+            }
+        }
+        await island.syncCheck(id: next?.id, date: next?.next, reminder: next?.rule.reminder == true)
         #endif
     }
 

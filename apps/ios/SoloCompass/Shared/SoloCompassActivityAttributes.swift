@@ -155,6 +155,10 @@ public struct SoloCompassActivityState: Codable, Hashable, Sendable {
 
     /// Short proactive hint, e.g. "河堤傍晚人不多，要不要去坐一会".
     public var checkDate: Date? = nil
+    /// Whether the pinned task is a fixed reminder or a discretionary check.
+    /// A remote update carries this instead of pre-localized wording, so the
+    /// widget writes the label in the traveler's own language.
+    public var checkReminder: Bool? = nil
     public var hintText: String
     /// Optional anchor Experience shortName, e.g. "湄公河河堤".
     public var hintAnchorName: String

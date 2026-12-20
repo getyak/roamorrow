@@ -318,7 +318,7 @@ public final class PushTokenService {
         try? await DailyBriefClient().setDevice(id: id, token: "", environment: "", enabled: false)
     }
 
-    private static var dailyBriefPushEnvironment: String {
+    static var dailyBriefPushEnvironment: String {
         if let value = Bundle.main.object(forInfoDictionaryKey: "RoamorrowPushEnvironment") as? String,
            ["development", "production"].contains(value) { return value }
         #if DEBUG
