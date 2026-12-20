@@ -130,12 +130,29 @@
 ## PR
 
 - 分支 `codex/proactive-agent-goal-20261221`，PR <https://github.com/getyak/roamorrow/pull/816>，等用户确认，不自动合并。
-- 服务端提交已推送；iOS 改动在模拟器构建通过后补进同一个 PR。
+- 服务端提交已推送；M2/M3 的 iOS 改动已补进同一个 PR。
+
+## iOS 构建与测试（2026-12-21）
+
+- `xcodebuild build-for-testing`（iPhone 17 Pro 模拟器）**成功，零编译错误**。
+- `xcodebuild test-without-building`：**2478 个用例通过，16 个失败**。16 个失败全部落在本分支没有改动过的文件里：
+  - `SoloCompassTests` 的 9 个合成/发送用例与 `VoiceAgentOrchestratorUnconfiguredTests` 的 5 个用例依赖本机没有的 model relay / key 环境（报 `Roamorrow model relay unavailable`、模型解析为 `nil`、`env override should turn the flag on`）。
+  - `PublicAPIDocCommentTests` 报 2 个缺文档的公开符号：`Services/ProactiveNudgeScheduler.swift:86`、`Services/WebSearchService.swift:80`——两个文件本分支与 main 都未改动。
+  - `EmailAccountServiceTests.testFirstPartySignOutKeepsLegacyBearerLocal` 与 `TravelerNoteAcknowledgementTests` 各 1 个。
+  - 没有在干净 main 上重跑对照，所以「与本次改动无关」是基于文件范围与报错内容的推断，不是对照实验结论。
+- 构建过程中发现并修掉两个**已提交但从未编译过**的错误：`DailyBriefPanel` 对共享投递枚举的 switch 不穷尽；`CompanionHomeView` 把 `companionCheck` 深链（带 `(checkId, messageId)`）当成单值绑定。
+
+### 磁盘阻塞与解除
+
+- 首次构建失败在**包解析阶段**（exit 74）：`/Volumes/AgentColdStore`（128 GiB）100% 满、仅剩 70 MiB，而 `~/Library/Caches/org.swift.swiftpm/artifacts` 软链指向它，Sentry 的 xcframework 下载完搬不进去。
+- 处理：把该缓存目录**复制**到 `/Volumes/DataSSD/Caches/swiftpm-download-artifacts-20261127`（逐文件 `cmp` 校验一致），再把软链切过去；**原目录保留未删**。这是问卷超时自动选中的方案，不是用户明确选择。
+- 回滚：`ln -sfn /Volumes/AgentColdStore/Caches/swiftpm-download-artifacts-20261127 ~/Library/Caches/org.swift.swiftpm/artifacts`
+- `/Volumes/AgentColdStore` 本身仍然 100% 满，这个卷还需要用户处理。
 
 ## 下一步（按用户影响排序）
 
-1. **解除 iOS 构建阻塞**（当前最优先）：`/Volumes/AgentColdStore` 128 GiB 已 100% 满（仅剩 70 MiB），而 `~/Library/Caches/org.swift.swiftpm/artifacts` 软链指向它，Sentry 的 xcframework 下载完搬不进去，`xcodebuild` 以 `exit=74` 失败在包解析阶段——**一个编译错误都还没跑到**。需要决定是清这个卷，还是把 SwiftPM 产物缓存改指到 `/Volumes/DataSSD`（剩 901 GiB）。
-2. iOS 构建通过后：提交 M2/M3 的 7 个 iOS 改动，再做 M6 的 iOS 半边（`pushType: .token`、令牌上传、`checkReminder` 与 widget 文案）。
+1. M6 的 iOS 半边：`pushType: .token`、`pushTokenUpdates` 令牌上传与注销、`checkReminder` 字段与 widget 文案。构建已通，可以直接做。
+2. `/Volumes/AgentColdStore` 仍 100% 满，需要用户决定怎么清。
 3. 真实模型回放（需要可用的 DSH worker）与对照实验、盲评材料。
 4. 真机验收：区分 API 成功 / APNs 接受 / 真机横幅 / 物理锁屏 / 灵动岛 / 点击回流；开发签名与正式签名分开报告。
 5. 测量定位唤醒、请求量与耗电变化。
@@ -183,10 +200,10 @@
 
 ## 已知限制
 
-- 真实模型回放（ROAMORROW_LIVE_CHECK_URL）尚未接入；M1–M5 的证据来自可复现的脚本化 worker。
-- iOS 侧 M2/M3 改动尚未编译通过验证：构建在包解析阶段就因磁盘满失败，没有产生任何编译诊断；真机与模拟器验证待做。
-- M6 的 iOS 半边未实现：服务端已能对账并推送，但客户端还没有 `pushType: .token` 与令牌上传，所以线上不会真的收到远程更新。
+- 真实模型回放（ROAMORROW_LIVE_CHECK_URL）尚未接入；M1–M6 的证据来自可复现的脚本化 worker。
+- iOS 侧 M2/M3 改动已通过模拟器构建与测试（16 个失败均不在本分支改动范围内）；**真机**验证仍未做。
+- M6 的 iOS 半边未实现：服务端已能对账并推送，但客户端还没有 `pushType: .token` 与令牌上传，所以不会真的收到远程更新。
 - M6 未接入远程**启动**（push-to-start）：目前只有对已存在 activity 的更新与结束。App 长时间未启动时岛不会凭空出现，这一点与目标文档 P1 的"按需接入"一致，但需要在真机上确认可接受。
 - APNs 接受 ≠ 真机横幅 ≠ 物理锁屏 ≠ 灵动岛；本轮只验证到「服务端原因分类」，端到端投递仍需真机验收。
-- M2 遗留：`CompanionCheckMessage` 增加 `checkId` 时没有给默认值，`DailyBriefTests` 的两处构造会编译失败，已在 M3 一并修复。
+- M2 遗留：`CompanionCheckMessage` 增加 `checkId` 时没有给默认值，`DailyBriefTests` 的两处构造会编译失败，已在 M3 一并修复。另有 `DailyBriefPanel` / `CompanionHomeView` 两个已提交但从未编译过的错误，在本次构建中修掉。
 - `cases.json` 曾被上一轮压成单行并打乱键顺序，已恢复为原格式（01–36 与原文件逐字节一致）。
