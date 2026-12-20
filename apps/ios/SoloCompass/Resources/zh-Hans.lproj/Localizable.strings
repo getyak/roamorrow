@@ -4629,7 +4629,7 @@
 "companion.check.islandCheck" = "旅伴下次查看";
 "companion.check.missing" = "没有找到原安排，请刷新后再试。";
 
-"companion.check.routes" = "允许查询账号保存的路线";
+"companion.check.routes" = "允许使用已保存的路线，并查询我提到的地点之间的路程时间";
 "companion.check.nearby" = "分享附近公开体验名，可能透露大致位置";
 "companion.check.remote" = "这台 iPhone 接收远程提醒";
 "companion.check.remoteInfo" = "只对允许通知的任务生效。锁屏隐藏消息内容。";

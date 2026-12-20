@@ -48,6 +48,11 @@ type toolEnv struct {
 	// check carries the wake-up state of a scheduled companion check. It is
 	// nil for chat turns and for direct tool calls.
 	check *checkRunContext
+	// checkLabels holds the traveler's own words a scheduled check may reuse
+	// as public place labels: that check's goal plus their own messages since
+	// the last wake-up. Companion replies, observations, device suggestions
+	// and calendar entries are never part of it.
+	checkLabels string
 }
 
 // companionLocation reports the authorized device position for this turn, if

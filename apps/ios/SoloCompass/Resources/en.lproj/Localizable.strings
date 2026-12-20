@@ -4618,7 +4618,7 @@
 "companion.check.islandCheck" = "Next check-in";
 "companion.check.missing" = "The original check-in was not found. Refresh and try again.";
 
-"companion.check.routes" = "Use routes saved to my account";
+"companion.check.routes" = "Use saved routes and look up travel time between places I name";
 "companion.check.nearby" = "Share nearby public names, which may reveal my area";
 "companion.check.remote" = "Remote alerts on this iPhone";
 "companion.check.remoteInfo" = "Only for schedules with notifications enabled. Messages stay private on the Lock Screen.";

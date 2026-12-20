@@ -224,6 +224,29 @@ iOS 半边（已补齐并通过构建）：
 
 未做与限制：没有在真机上做「撤销授权后抓包确认零请求」的验证；模拟器无法注入授权变更，所以测试覆盖的是闸门本身，不是 Core Location 回调的真实时序。服务端在停止上报之后的表现与 M10 的信号中断一致（`waiting`、`next` 为空、会话零消息），本轮没有改服务端。
 
+全量回归（M12 之后）：`build-for-testing` exit 0；`test-without-building` 为 **2482 通过 / 16 失败**，16 个失败与基线集合逐条相同（`comm` 对比无新增、无减少），多出的 4 个通过就是本节的新用例。
+
+### M13 检查可以查证路程时间，而不是猜一个数
+
+目标文档的验收故事要求「去码头的路又变慢了 → 主动查证 → 重算最迟出发时间」。审计发现定时检查的工具集只有 `list_schedules`、`get_recent_routes`（授权时）、`read_check_results`、`manage_check`，**没有任何能给出当前路程时间的工具**，而提示词又禁止编造交通时间——所以这条路今天走不通：模型要么沉默，要么只能复述目标里的旧数字。
+
+聊天侧已有 `plan_public_route`（Google Routes，返回每段 `duration_s`），但它按聊天设计：站点名必须逐字出现在**当前这条用户消息**里，并且要求存在聊天回合上下文。
+
+改动：
+
+- `companion_public_route.go`：把 Google Routes 调用抽成 `computePublicRoute`，聊天侧行为不变（`TestCompanionPublicRoute` 仍绿）。
+- 新增 `companion_check_travel_time.go`：`check_travel_time` 工具，只在**该检查开启了 routes 授权**且账号配置了路由 provider 时提供。标签来源只有旅行者自己写的字：该检查的目标原文，加上上次唤醒之后旅行者本人（`role=user`）的消息。设备建议、观测、日历、已保存路线、旅伴自己之前的措辞都不是标签来源；坐标被 `socialArea` 规则拒绝；中国大陆（`CN`）不走这个 provider。
+- `checkInference` 增加 `labels` 参数并在 `toolEnv` 里传 `checkLabels`；提示词补一句：提供该工具时先查证再报时长，结果是 `retrievedAt` 时刻的 provider 估计；没提供或失败时不得编造时长。
+- iOS：`companion.check.routes` 文案改为「允许使用已保存的路线，并查询我提到的地点之间的路程时间」/ "Use saved routes and look up travel time between places I name"，让同意范围与实际一致。
+
+证据：`companion_check_travel_time_test.go`（2 个测试，绿），harness 全包绿。已证明：
+
+1. 只有旅行者自己写过的标签能变成查询；没提过的地点、坐标、单字符、没写过的城市、`CN`、未知交通方式都会被拒，并且**不会发出任何 provider 请求**。
+2. 没有 wake-up 上下文、没有标签、账号不匹配时工具不可用。
+3. 授权的检查会拿到工具、发出一次 provider 请求、拿到带 `retrievedAt` 的分段时长，这次调用被记进 trace（`check_travel_time ok`）；同一个目标在未授权时，请求里根本没有这个工具。
+
+未做与限制：没有用真实 Google Routes key 跑过；provider 给的是估计值；大陆城市仍无此能力（聊天侧用设备端 `plan_route`）。这是**同意范围的扩大**：routes 开关现在同时授权把目标里的公开地点名发给地图 provider，已在 iOS 文案与本文件写明。
+
 ## PR
 
 - 分支 `codex/proactive-agent-goal-20261221`，PR <https://github.com/getyak/roamorrow/pull/816>，等用户确认，不自动合并。
@@ -263,6 +286,7 @@ iOS 半边（已补齐并通过构建）：
 6. eval 补一条「跨目标反馈不串味」的案例：等真实模型回放接入后再加，避免再次改动 `cases.json` 的手写格式。
 7. 权限中途撤回的真机验收：在测试机上撤销定位授权后抓包，确认两条上报路径都是零请求（M12 已把闸门补上并加了单测，真机未验证）。
 8. 轨迹回放里还差「漂移」一类：位置抖动（精度差、原地跳点）目前没有专门的回放样本。
+9. M13 的真实 provider 验证：需要 Google Routes key（`GoogleRoutesAPIKey` / `GoogleRoutesAccount`），本轮只用桩验证了闸门、标签来源与 trace。
 
 ## 复跑与回滚
 
