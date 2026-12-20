@@ -103,8 +103,13 @@ func TestCompanionCheckRecomputesDepartureAndWithdrawsOutdatedAdvice(t *testing.
 		tool,
 		completeEvent(`{"outcome":"notify","message":"行李已取，不用再留取包时间：最迟 16:50 出发去码头。","recheck":"2026-12-21T17:00:00+08:00"}`))
 	got = messages()
-	if len(got) != 3 || !strings.Contains(got[2].Text, "16:50") {
+	if len(got) != 4 || !strings.Contains(got[2].Text, "16:50") {
 		t.Fatalf("the recomputed departure is missing: %+v", got)
+	}
+	// Retiring the errand is a change to the traveler's own plan, so it is
+	// said in the conversation even though the advice already went out.
+	if note := got[3]; note.Check != bag.ID || !strings.Contains(note.Text, "停掉") || note.Notify {
+		t.Fatalf("the retirement was not announced as a plain note: %+v", note)
 	}
 	retired, err := s.readCheck(ctx, f.owner, bag.ID)
 	if err != nil || retired.Enabled || retired.Resolved == nil {
@@ -142,7 +147,7 @@ func TestCompanionCheckRecomputesDepartureAndWithdrawsOutdatedAdvice(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.Revision != before.Revision || !after.Next.Equal(*before.Next) || len(messages()) != 3 {
+	if after.Revision != before.Revision || !after.Next.Equal(*before.Next) || len(messages()) != 4 {
 		t.Fatalf("a refused wake-up still changed the task: %+v -> %+v", before, after)
 	}
 	if calls != 4 {

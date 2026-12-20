@@ -230,6 +230,7 @@ func (s *Server) finishCheck(ctx context.Context, c checkClaim, d checkDecision)
 	}
 	// Edits the model staged for this very check are committed together with
 	// its decision, behind the same revision fence.
+	before := item
 	if c.Run != nil {
 		for _, change := range c.Run.staged {
 			if err := applyCheckChangeToState(&item, change, now); err != nil {
@@ -372,6 +373,15 @@ func (s *Server) finishCheck(ctx context.Context, c checkClaim, d checkDecision)
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO harness.companion_check_results(owner_id,check_id,id,revision,occurred_at,outcome,seen,local_reminder,context_enc,trace_enc,runtime,push_reason)
  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, c.Owner, item.ID, c.Lease, c.Item.Revision, now, d.Outcome, !emits, item.Reminder, meta, trace, s.cfg.CompanionRuntime, pushReason)
+	// A task the agent changed on its own is announced in the same
+	// transaction as the decision that changed it, whether or not that
+	// decision says anything: a silent retirement is a promise withdrawn
+	// without notice.
+	if err == nil && c.Run != nil && len(c.Run.staged) > 0 {
+		if note := checkChangeNote(item.Locale, before, item); note != "" {
+			err = s.appendCheckNoteTx(ctx, tx, c.Owner, item, note, now.Add(time.Millisecond))
+		}
+	}
 	if err == nil && d.Outcome == "notify" && !item.Reminder {
 		_, err = s.queueCheckPush(ctx, tx, c.Owner, c.Lease, now)
 	}

@@ -116,7 +116,7 @@ func TestCompanionCheckEditKeepsARetiredTaskRetired(t *testing.T) {
 	f.check("PUT", "", r, 200, &v)
 
 	read := v.Revision
-	retired, err := s.applyCheckChange(ctx, f.owner, r.Conversation, checkGoalChange{ID: r.ID, Action: checkActionResolve, Reason: "旅行者说行李已经拿了", Revision: &read})
+	retired, err := s.applyCheckChange(ctx, f.owner, r.Conversation, checkGoalChange{ID: r.ID, Action: checkActionResolve, Reason: "旅行者说行李已经拿了", Revision: &read}, false)
 	if err != nil || retired.Resolved == nil || retired.Enabled {
 		t.Fatalf("the errand was not retired: %v %+v", err, retired)
 	}

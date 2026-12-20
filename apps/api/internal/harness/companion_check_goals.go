@@ -85,8 +85,10 @@ func validCheckChange(c checkGoalChange) bool {
 }
 
 // applyCheckChange rewrites one discretionary check and returns the stored
-// state read back from the database.
-func (s *Server) applyCheckChange(ctx context.Context, owner, conversation string, change checkGoalChange) (checkState, error) {
+// state read back from the database. With announce, the traveler is told in
+// the same transaction: a change the agent made on its own must never be
+// something they discover later by noticing a task is gone.
+func (s *Server) applyCheckChange(ctx context.Context, owner, conversation string, change checkGoalChange, announce bool) (checkState, error) {
 	now := s.now()
 	tx, err := beginCompanionWrite(ctx, s.companionRuns.postgres, owner)
 	if err != nil {
@@ -120,6 +122,7 @@ func (s *Server) applyCheckChange(ctx context.Context, owner, conversation strin
 	if change.Revision == nil || item.Revision != *change.Revision {
 		return checkState{}, errCheckStale
 	}
+	before := item
 	if err = applyCheckChangeToState(&item, change, now); err != nil {
 		return checkState{}, err
 	}
@@ -137,10 +140,70 @@ func (s *Server) applyCheckChange(ctx context.Context, owner, conversation strin
 	if n, _ := res.RowsAffected(); n != 1 {
 		return checkState{}, dailybrief.ErrConflict
 	}
+	if announce {
+		if note := checkChangeNote(item.Locale, before, item); note != "" {
+			if err = s.appendCheckNoteTx(ctx, tx, owner, item, note, now.Add(time.Millisecond)); err != nil {
+				return checkState{}, err
+			}
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		return checkState{}, err
 	}
 	return s.readCheck(ctx, owner, id)
+}
+
+// checkChangeNote is the one sentence the traveler reads when the agent
+// itself changed one of their tasks. It says what changed and what they can
+// do about it, and guesses nothing about why: the model's reason stays in
+// the audit record, where it can be read without being believed.
+func checkChangeNote(locale string, before, after checkState) string {
+	retired := before.Resolved == nil && after.Resolved != nil
+	reopened := before.Resolved != nil && after.Resolved == nil
+	rewritten := before.Goal != after.Goal
+	if !retired && !reopened && !rewritten {
+		return ""
+	}
+	if strings.HasPrefix(strings.ToLower(locale), "zh") {
+		switch {
+		case retired:
+			return "我停掉了「" + before.Goal + "」这项检查，不再自动检查。如果不对，可以在任务里重新开启。"
+		case reopened && rewritten:
+			return "我重新开启了「" + before.Goal + "」这项检查，并把内容改成了「" + after.Goal + "」。如果不对，可以在任务里改回来。"
+		case reopened:
+			return "我重新开启了「" + after.Goal + "」这项检查。如果不对，可以在任务里停掉。"
+		default:
+			return "我把「" + before.Goal + "」这项检查改成了「" + after.Goal + "」。如果不对，可以在任务里改回来。"
+		}
+	}
+	switch {
+	case retired:
+		return "I stopped the check \"" + before.Goal + "\" and will not run it automatically. You can turn it back on in your tasks."
+	case reopened && rewritten:
+		return "I turned the check \"" + before.Goal + "\" back on and changed it to \"" + after.Goal + "\". You can change it back in your tasks."
+	case reopened:
+		return "I turned the check \"" + after.Goal + "\" back on. You can stop it in your tasks."
+	default:
+		return "I changed the check \"" + before.Goal + "\" to \"" + after.Goal + "\". You can change it back in your tasks."
+	}
+}
+
+// appendCheckNoteTx writes that sentence into the conversation together with
+// the change it describes, so a crash can never leave a task changed in
+// silence. It is a note, never an alert: nothing is queued for a device. Its
+// instant is a hair after the change, so it never sorts before the message
+// that came with the same wake-up.
+func (s *Server) appendCheckNoteTx(ctx context.Context, tx *sql.Tx, owner string, item checkState, text string, at time.Time) error {
+	id, err := newCompanionEventID()
+	if err != nil {
+		return err
+	}
+	if err = s.companionRuns.appendMessageTx(ctx, tx, owner, item.Conversation, id, "assistant", text, nil, at); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO harness.companion_check_results(owner_id,check_id,id,revision,occurred_at,outcome,seen,local_reminder,context_enc,trace_enc,runtime,push_reason)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, owner, item.ID, id, item.Revision, at, "chat", false, item.Reminder, nil, nil, s.cfg.CompanionRuntime, "")
+	return err
 }
 
 var errCheckFixed = errors.New("harness: a fixed reminder cannot be changed by the model")
@@ -260,7 +323,9 @@ var checkManageTool = &toolDef{
 			return toolOK(gin.H{"staged": true, "id": change.ID, "action": change.Action,
 				"note": "Applied together with this check's own decision. Read the stored state afterwards with list_schedules."}), nil
 		}
-		item, err := e.s.applyCheckChange(ctx, e.ident.ID, run.conversation, change)
+		// In a chat turn the model's own reply is the answer; in a wake-up
+		// nobody else is talking, so the traveler is told here.
+		item, err := e.s.applyCheckChange(ctx, e.ident.ID, run.conversation, change, run.currentID != "")
 		switch {
 		case errors.Is(err, errCheckNotFound):
 			run.note("manage_check", "error", "not_found")

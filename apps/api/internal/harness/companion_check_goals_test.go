@@ -260,8 +260,11 @@ func TestCompanionCheckRewritesItsOwnGoal(t *testing.T) {
 	if !item.Enabled || item.Next == nil {
 		t.Fatalf("a rewritten goal must stay scheduled: %+v", item)
 	}
-	if len(feed.Messages) != 1 || !strings.Contains(feed.Messages[0].Text, "16:50") {
+	if len(feed.Messages) != 2 || !strings.Contains(feed.Messages[0].Text, "16:50") {
 		t.Fatalf("decision not delivered: %+v", feed.Messages)
+	}
+	if note := feed.Messages[1].Text; !strings.Contains(note, "改成了") || !strings.Contains(note, "行李已取，只在需要动身去码头时提醒") {
+		t.Fatalf("the rewrite was not announced: %q", note)
 	}
 }
 
@@ -276,11 +279,11 @@ func TestCompanionCheckReopensRetiredErrand(t *testing.T) {
 	r.Reminder = false
 	var v checkState
 	f.check("PUT", "", r, 200, &v)
-	resolved, err := s.applyCheckChange(ctx, f.owner, r.Conversation, checkGoalChange{ID: r.ID, Action: checkActionResolve, Reason: "已经拿了", Revision: &v.Revision})
+	resolved, err := s.applyCheckChange(ctx, f.owner, r.Conversation, checkGoalChange{ID: r.ID, Action: checkActionResolve, Reason: "已经拿了", Revision: &v.Revision}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := s.applyCheckChange(ctx, f.owner, r.Conversation, checkGoalChange{ID: r.ID, Action: checkActionReopen, Reason: "其实还没拿", Revision: &resolved.Revision})
+	reopened, err := s.applyCheckChange(ctx, f.owner, r.Conversation, checkGoalChange{ID: r.ID, Action: checkActionReopen, Reason: "其实还没拿", Revision: &resolved.Revision}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,10 +299,10 @@ func TestCompanionCheckReopensRetiredErrand(t *testing.T) {
 	if validCheckChange(checkGoalChange{ID: r.ID, Action: checkActionResolve}) {
 		t.Fatal("accepted a change without the revision it was read at")
 	}
-	if _, err = s.applyCheckChange(ctx, f.owner, r.Conversation, checkGoalChange{ID: r.ID, Action: checkActionResolve, Reason: "again", Revision: &reopened.Revision}); err != nil {
+	if _, err = s.applyCheckChange(ctx, f.owner, r.Conversation, checkGoalChange{ID: r.ID, Action: checkActionResolve, Reason: "again", Revision: &reopened.Revision}, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.applyCheckChange(ctx, f.owner, r.Conversation, checkGoalChange{ID: "11111111-1111-4111-8111-111111111111", Action: checkActionResolve, Revision: &v.Revision}); err == nil {
+	if _, err = s.applyCheckChange(ctx, f.owner, r.Conversation, checkGoalChange{ID: "11111111-1111-4111-8111-111111111111", Action: checkActionResolve, Revision: &v.Revision}, false); err == nil {
 		t.Fatal("resolved a check that does not exist")
 	}
 }

@@ -126,8 +126,11 @@ func TestCompanionCheckJourneyWaitsRestartsAndChanges(t *testing.T) {
 		t.Fatalf("the ferry goal did not survive: %+v %v", ferryAfter, e)
 	}
 	got := messages()
-	if len(got) != 1 || got[0].Text != "行李已取，路程变慢，最迟 16:40 出发去码头。" || got[0].Check != ferry.ID {
-		t.Fatalf("expected exactly the live worker's alert: %+v", got)
+	if len(got) != 2 || got[0].Text != "行李已取，路程变慢，最迟 16:40 出发去码头。" || got[0].Check != ferry.ID {
+		t.Fatalf("expected the live worker's alert first: %+v", got)
+	}
+	if note := got[1]; note.Check != bag.ID || !strings.Contains(note.Text, "停掉") {
+		t.Fatalf("the retirement was not announced: %+v", note)
 	}
 
 	// The whole record, in order: quiet, wait, then a decision changed by new
@@ -145,7 +148,7 @@ func TestCompanionCheckJourneyWaitsRestartsAndChanges(t *testing.T) {
 		}
 		outcomes = append(outcomes, outcome)
 	}
-	if strings.Join(outcomes, ",") != "quiet,later,notify" {
+	if strings.Join(outcomes, ",") != "quiet,later,notify,chat" {
 		t.Fatalf("record %v", outcomes)
 	}
 

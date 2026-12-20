@@ -60,7 +60,7 @@ func TestCheckEditOnAnOlderRevisionIsRefused(t *testing.T) {
 	f.check("PUT", "", edited, 200, &after)
 
 	read := v.Revision
-	if _, err := s.applyCheckChange(ctx, f.owner, r.Conversation, checkGoalChange{ID: r.ID, Action: checkActionResolve, Reason: "模型看到的旧版本", Revision: &read}); !errors.Is(err, errCheckStale) {
+	if _, err := s.applyCheckChange(ctx, f.owner, r.Conversation, checkGoalChange{ID: r.ID, Action: checkActionResolve, Reason: "模型看到的旧版本", Revision: &read}, false); !errors.Is(err, errCheckStale) {
 		t.Fatalf("an edit decided on an older version was not refused: %v", err)
 	}
 	stored, err := s.readCheck(ctx, f.owner, r.ID)
@@ -73,7 +73,7 @@ func TestCheckEditOnAnOlderRevisionIsRefused(t *testing.T) {
 
 	// The same change lands once it carries the version that exists now.
 	current := stored.Revision
-	resolved, err := s.applyCheckChange(ctx, f.owner, r.Conversation, checkGoalChange{ID: r.ID, Action: checkActionResolve, Reason: "旅行者说行李已经拿了", Revision: &current})
+	resolved, err := s.applyCheckChange(ctx, f.owner, r.Conversation, checkGoalChange{ID: r.ID, Action: checkActionResolve, Reason: "旅行者说行李已经拿了", Revision: &current}, false)
 	if err != nil || resolved.Resolved == nil || resolved.Enabled {
 		t.Fatalf("the current revision was not accepted: %v %+v", err, resolved)
 	}
