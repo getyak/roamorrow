@@ -13,6 +13,15 @@ import (
 // tomorrow is saying it again on purpose.
 const checkRepeatWindow = 6 * time.Hour
 
+const (
+	// checkRepeatScan bounds how many delivered messages of the window are
+	// compared. It has to cover the whole window: a cap that only reads the
+	// newest few lets an older copy of the same words through again.
+	checkRepeatScan = 200
+	// checkAlreadySaidCap is how many of them the model is shown.
+	checkAlreadySaidCap = 8
+)
+
 // checkSaid is one message an earlier wake-up already delivered into a
 // conversation, together with what is known about whether it arrived.
 type checkSaid struct {

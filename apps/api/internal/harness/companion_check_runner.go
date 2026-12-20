@@ -99,9 +99,18 @@ func (s *Server) checkInference(ctx context.Context, owner, zone, conversation, 
 		if tool == nil {
 			return errCheckUndecidable
 		}
-		result, err := tool.run(ctx, &toolEnv{s: s, ident: Identity{ID: owner}, referenceAt: s.now(), forModel: true, check: run, checkLabels: labels, conversation: conversation}, json.RawMessage(call.Function.Arguments))
-		if err != nil {
-			return err
+		var result ToolResult
+		if run != nil && !s.checkToolStillAllowed(ctx, owner, run.currentID, call.Function.Name) {
+			// The traveler withdrew what this tool reads while the wake-up was
+			// deciding. The read itself has to stop here: refusing only the
+			// delivery would still have read on their behalf.
+			result = toolErr("authorization_withdrawn")
+		} else {
+			ran, err := tool.run(ctx, &toolEnv{s: s, ident: Identity{ID: owner}, referenceAt: s.now(), forModel: true, check: run, checkLabels: labels, conversation: conversation}, json.RawMessage(call.Function.Arguments))
+			if err != nil {
+				return err
+			}
+			result = ran
 		}
 		if run != nil && tool != checkManageTool && tool != checkResultsTool {
 			run.note(call.Function.Name, result.Status, result.Error)
@@ -109,6 +118,24 @@ func (s *Server) checkInference(ctx context.Context, owner, zone, conversation, 
 		req.Messages = append(req.Messages, companionToolMessage(call.ID, result))
 	}
 	return errCheckUndecidable
+}
+
+// checkToolStillAllowed re-reads the task a wake-up is running for and reports
+// whether the traveler still allows what this tool reads. Anything that cannot
+// be verified answers no: an unverifiable grant is not a grant.
+func (s *Server) checkToolStillAllowed(ctx context.Context, owner, checkID, tool string) bool {
+	item, err := s.readCheck(ctx, owner, checkID)
+	if err != nil || !item.Enabled || item.Resolved != nil {
+		return false
+	}
+	switch tool {
+	case "get_recent_routes", "check_travel_time":
+		return item.Routes
+	case "check_place_status":
+		return item.Web
+	default:
+		return true
+	}
 }
 
 var checkListTool = &toolDef{name: "list_schedules", description: "Read this account's active and paused companion schedules and daily brief times. No arguments. A task that belongs to another conversation appears as timing only (otherConversation, mode, clock, minutes, base, fixedReminder, enabled, next, zone) without its id, goal, resolution or last outcome: enough to avoid overlapping it, never enough to read or change what it is about. In a scheduled check, follow-up reminders appear as timing only (accountLevel, status, next), because they belong to no conversation and cannot be read or changed from there. Device-only reminders may be missing.", inputSchema: noArgSchema,
@@ -287,7 +314,7 @@ func (s *Server) finishCheck(ctx context.Context, c checkClaim, d checkDecision)
 	// visible here and cannot change until this transaction ends. A fixed
 	// reminder is the traveler's own request and is never held back.
 	if emits && !item.Reminder {
-		said, err := s.checkDeliveries(ctx, c.Owner, item.Conversation, now.Add(-checkRepeatWindow), 8)
+		said, err := s.checkDeliveries(ctx, c.Owner, item.Conversation, now.Add(-checkRepeatWindow), checkRepeatScan)
 		if err != nil {
 			return err
 		}
@@ -457,11 +484,20 @@ func (s *Server) runCheck(ctx context.Context, c checkClaim) error {
 		}
 		return s.serverSilence(ctx, c, "waiting", why)
 	}
+	// The traveler may have changed this task, or withdrawn what it is allowed
+	// to read, between the claim and now. Everything this wake-up reads and
+	// sends follows the task as it is now; the commit fence still drops a
+	// decision made on a version that has moved on.
+	current, err := s.readCheck(ctx, c.Owner, item.ID)
+	if err != nil || !current.Enabled || current.Resolved != nil {
+		return dailybrief.ErrStale
+	}
+	item = current
 	_, examples, err := s.checkHistory(ctx, c.Owner, item.Conversation, true)
 	if err != nil {
 		return err
 	}
-	c.Run = &checkRunContext{currentID: item.ID, conversation: item.Conversation, revision: item.Revision}
+	c.Run = &checkRunContext{currentID: item.ID, conversation: item.Conversation, revision: c.Item.Revision}
 	// What the traveler said in this conversation since the last wake-up is
 	// the only place a corrected plan or a finished errand becomes visible.
 	since := item.Granted
@@ -475,14 +511,21 @@ func (s *Server) runCheck(ctx context.Context, c checkClaim) error {
 	// What this conversation's wake-ups already said, so the model can add
 	// something instead of repeating itself and the server can catch a repeat
 	// the model still makes.
-	said, err := s.checkDeliveries(ctx, c.Owner, item.Conversation, now.Add(-checkRepeatWindow), 8)
+	said, err := s.checkDeliveries(ctx, c.Owner, item.Conversation, now.Add(-checkRepeatWindow), checkRepeatScan)
 	if err != nil {
 		return err
 	}
 	facts := gin.H{"explicitFeedback": examples, "recentConversation": recent, "mutedUntil": item.MutedUntil, "previousObservation": item.PreviousObservation, "notificationsAllowed": item.Notify, "now": now.In(loc), "goal": item.Goal, "locale": item.Locale, "zone": item.Zone, "mode": item.Mode, "priorOutcome": item.Last, "referenceTime": item.Reference, "previousMessage": item.Previous, "lastCheck": item.LastAt, "observation": item.Observation, "id": item.ID}
 	if len(said) > 0 {
-		views := make([]gin.H, 0, len(said))
-		for _, v := range said {
+		// The comparison above uses the whole window; the model is shown the
+		// newest few, because a long trip must not turn one wake-up into a
+		// transcript of everything it ever said.
+		shown := said
+		if len(shown) > checkAlreadySaidCap {
+			shown = shown[:checkAlreadySaidCap]
+		}
+		views := make([]gin.H, 0, len(shown))
+		for _, v := range shown {
 			views = append(views, gin.H{"text": checkWordsForModel(v.text), "at": v.at.In(loc), "outcome": v.outcome, "reached": v.reached(), "delivery": v.state(), "reminder": v.reminder})
 		}
 		facts["alreadySaid"] = views
