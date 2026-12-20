@@ -199,6 +199,12 @@ func (s *Server) putCheckActivity(c *gin.Context) {
 	// A token cannot stay bound to two accounts, even across reinstalls.
 	_, err = tx.ExecContext(ctx, `DELETE FROM harness.companion_check_activities WHERE token_hash=$1 AND (owner_id<>$2 OR activity_id<>$3)`, hash[:], owner.ID, activityID)
 	if err == nil {
+		// An activity lives on one device, and that device now belongs to this
+		// account: the account that was signed in before must stop updating
+		// its island, even when the activity token changed in between.
+		_, err = tx.ExecContext(ctx, `DELETE FROM harness.companion_check_activities WHERE activity_id=$1 AND owner_id<>$2`, activityID, owner.ID)
+	}
+	if err == nil {
 		// The device has just rendered this time itself, so record it as shown
 		// and let the next real change be the first thing worth a push.
 		_, err = tx.ExecContext(ctx, `INSERT INTO harness.companion_check_activities(owner_id,activity_id,check_id,token_hash,token_enc,environment,shown_due,ended,claimed_until,updated_at)

@@ -41,7 +41,11 @@ func (s *Server) checkDevice(c *gin.Context) {
 	}
 	defer tx.Rollback()
 	if !b.Enabled {
-		_, err = tx.ExecContext(ctx, `DELETE FROM harness.companion_check_devices WHERE owner_id=$1 AND id=$2`, owner.ID, id)
+		// The app on this device no longer wants companion alerts, so no
+		// account may keep a registration for it — including the account that
+		// was signed in before, whose sign-out revoke may never have reached
+		// the server.
+		_, err = tx.ExecContext(ctx, `DELETE FROM harness.companion_check_devices WHERE id=$1`, id)
 	} else {
 		token := strings.ToLower(b.Token)
 		if _, e := hex.DecodeString(token); e != nil || token == "" || len(token) > 1024 || (b.Environment != "development" && b.Environment != "production") {
@@ -60,6 +64,14 @@ func (s *Server) checkDevice(c *gin.Context) {
 		hash := sha256.Sum256([]byte(token))
 		// A token cannot stay bound to two accounts, even across reinstalls.
 		_, err = tx.ExecContext(ctx, `DELETE FROM harness.companion_check_devices WHERE token_hash=$1 AND (owner_id<>$2 OR id<>$3)`, hash[:], owner.ID, id)
+		if err == nil {
+			// A device belongs to one account at a time. Signing out tries to
+			// revoke the previous account's registration and that request can
+			// fail; a device that now signs in as another account must stop
+			// receiving the previous account's alerts, even when the APNs
+			// token changed in between.
+			_, err = tx.ExecContext(ctx, `DELETE FROM harness.companion_check_devices WHERE id=$1 AND owner_id<>$2`, id, owner.ID)
+		}
 		if err == nil {
 			_, err = tx.ExecContext(ctx, `INSERT INTO harness.companion_check_devices AS d(owner_id,id,binding,token_hash,token_enc,environment,expires_at)
     VALUES($1,$2,gen_random_uuid(),$3,$4,$5,$6)
