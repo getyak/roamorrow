@@ -415,6 +415,7 @@ func (s *Server) processCompanionRun(lifetime context.Context, run claimedCompan
 		return s.companionRuns.wait(ctx, run, s.now().UTC(), next)
 	}
 
+	state.Conversation = run.key.conversation
 	result, err := s.runCompanionTurn(ctx, Identity{ID: run.key.owner}, state, history, userText, save, park)
 	if errors.Is(err, errCompanionWaiting) {
 		return

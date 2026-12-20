@@ -59,6 +59,10 @@ type checkState struct {
 	PreviousObservation *checkObservation `json:"previousObservation,omitempty"`
 	Observation         *checkObservation `json:"observation,omitempty"`
 	Waiting             bool              `json:"waiting,omitempty"`
+	// Resolved marks a discretionary check the agent retired because the
+	// traveler's own words made its goal done or untrue. It is reversible.
+	Resolved   *time.Time `json:"resolved,omitempty"`
+	Resolution string     `json:"resolution,omitempty"`
 }
 type checkResult struct {
 	ID     string    `json:"id"`

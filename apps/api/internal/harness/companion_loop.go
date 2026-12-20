@@ -54,6 +54,7 @@ var companionToolRegistry = map[string]*toolDef{
 	"get_city_kit":         toolGetCityKit,
 	"find_local_events":    toolFindLocalEvents,
 	"list_schedules":       checkListTool,
+	"manage_check":         chatManageCheckTool,
 	"get_recent_routes":    toolGetRecentRoutes,
 	"get_traveler_profile": toolGetTravelerProfile,
 }
@@ -204,7 +205,7 @@ func companionOfferedDeviceTools(state companionTurnContext) []string {
 func (s *Server) availableCompanionTools(state companionTurnContext) []string {
 	names := companionOfferedServerTools(state)
 	if !s.companionRuns.available() || !s.dshCompanionEnabled() || state.CatalogVersion < 2 {
-		names = slices.DeleteFunc(names, func(name string) bool { return name == "list_schedules" })
+		names = slices.DeleteFunc(names, func(name string) bool { return name == "list_schedules" || name == "manage_check" })
 	}
 	if state.PrivateEvidence {
 		names = slices.DeleteFunc(names, publicCompanionLookup)
@@ -613,7 +614,7 @@ func (s *Server) runCompanionTurn(ctx context.Context, ident Identity, state *co
 			}
 			result := toolErr("tool_unavailable")
 			if def := companionToolRegistry[name]; def != nil {
-				env := &toolEnv{s: s, ident: ident, forModel: true, referenceAt: s.now().UTC(), companion: &state.Context, currentRequest: userText}
+				env := &toolEnv{s: s, ident: ident, forModel: true, referenceAt: s.now().UTC(), companion: &state.Context, currentRequest: userText, check: &checkRunContext{conversation: state.Conversation}}
 				out, err := def.run(ctx, env, arguments)
 				if errors.Is(err, errInvalidArgs) || out.Error == "invalid_arguments" {
 					state.rejectArguments(call, issue("$", "constraints", "Check this tool's format, scope and cross-field requirements before correcting the call."))

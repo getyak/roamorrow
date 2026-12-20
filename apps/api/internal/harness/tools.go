@@ -45,6 +45,9 @@ type toolEnv struct {
 	// runs. It is nil for the account chat loop and for direct tool calls.
 	currentRequest string
 	companion      *companionTurnContext
+	// check carries the wake-up state of a scheduled companion check. It is
+	// nil for chat turns and for direct tool calls.
+	check *checkRunContext
 }
 
 // companionLocation reports the authorized device position for this turn, if
