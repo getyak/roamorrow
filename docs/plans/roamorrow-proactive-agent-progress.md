@@ -459,14 +459,14 @@ M18 在旧代码上复现了一次真实的 panic（`note` 越界）。它暴露
 - **「连续 5 次后停止重试 + 在会话里写一条说明」是问卷超时自动选中的方案，未经用户确认**；阈值与措辞都是产品取舍，用户可随时改。
 - 模型**系统性退化**（对所有检查都返回无法使用的答案）时，各旅行者的任务仍会陆续退役——限速只把同一旅行者的多条压成每 10 分钟一条，挡不住跨旅行者的退役。这是「如实告知（那时旅伴确实无法工作）」与「可逆（面板可恢复、且只写笔记不发提醒）」之间的取舍。
 - panic 仍不计入放弃：它可能由共享代码缺陷引起，全部放弃的风险大于继续重试；代价是数据相关的 panic 会永远重试。
-- iOS 只加了两条文案，需要重新构建验证；没有真机验证，也没有真实模型回放。
+- iOS 只加了两条文案，已重新 `build-for-testing` 成功（没有再跑一遍完整测试套件）；没有真机验证，也没有真实模型回放。
 
 ## PR- 分支 `codex/proactive-agent-goal-20261221`，PR <https://github.com/getyak/roamorrow/pull/816>，等用户确认，不自动合并。
 - 服务端提交已推送；M2/M3 的 iOS 改动已补进同一个 PR。
 
 ## iOS 构建与测试（2026-12-21）
 
-- 本轮（M22 / M23）：`build-for-testing` 成功、零编译错误；`test-without-building` 为 **2482 通过 / 16 失败 / 10 跳过**，16 个失败用例与 M12 起的基线集合逐条相同，没有一个与旅伴或本地化相关。M23 只加了 `companion.check.gave_up` 两条文案，之后重新 `build-for-testing` 仍在排队（模拟器队列被其他会话占用）；两份 `Localizable.strings` 已用 `plutil -lint` 校验语法通过、键已就位，构建结果待补。
+- 本轮（M22 / M23）：`build-for-testing` 成功、零编译错误；`test-without-building` 为 **2482 通过 / 16 失败 / 10 跳过**，16 个失败用例与 M12 起的基线集合逐条相同，没有一个与旅伴或本地化相关。M23 只加了 `companion.check.gave_up` 两条文案，之后重新 `build-for-testing` **成功**（`TEST BUILD SUCCEEDED`、exit 0、零编译错误）。没有再跑第二遍完整测试套件：M23 的 iOS 改动只有两条文案。
 
 - 本轮（M9）复跑：`build-for-testing` 成功、零编译错误；`test-without-building` 为 **2477 通过 / 17 失败**，基线是 2478 / 16。唯一新增的失败是 `MarkerStatePerformanceTest.testCachedMarkerStateP95DropsAtLeast40Percent`：实测改进 39.8%，阈值 40%；整套这次跑了 331 秒（基线 254 秒），单独重跑该测试类时 2 个用例全部通过（exit=0）。该文件本分支没有改动。
 
