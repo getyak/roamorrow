@@ -14,8 +14,7 @@ managed Funnel forwards HTTPS port 8443 to `127.0.0.1:4447`. The generic
 Compose examples below use different defaults. Never run them against this
 host without its site overrides. Keep the private Host separate.
 
-The API runs `managed-729a8b49212d` with companion check migrations 0026 and
-0027. The Worker remains on `managed-27375c9b7f74`. Each tested source snapshot
+The API runs `managed-729a8b49212d` with companion check migrations 0026 and 0027. The Worker remains on `managed-27375c9b7f74`. Each tested source snapshot
 lives under `~/.local/share/roamorrow/candidate/<revision>`. From the API
 directory, `python3 roll.py check` compares the effective Compose environment
 with the running services. `rollback.py check` validates the previous API

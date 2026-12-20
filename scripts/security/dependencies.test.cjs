@@ -13,7 +13,7 @@ const floors = {
   "@sentry/nextjs": "10.75.2",
   next: "15.5.28",
   dompurify: "3.5.1",
-  vite: "7.3.7",
+  vite: "7.3.8",
   "@vitest/mocker": "4.1.12",
   zod: "4.6.6",
   undici: "7.30.1",
@@ -48,6 +48,16 @@ test("every locked copy meets the reviewed security floor", () => {
     assert.ok(versions.length, `missing lock entries for ${name}`);
     for (const version of versions)
       assert.ok(atLeast(version, floor), `${name}@${version} is below fixed ${floor}`);
+  }
+});
+
+test("semver consumers stay on patched releases within their major", () => {
+  const lock = readFileSync(resolve(root, "pnpm-lock.yaml"), "utf8");
+  const versions = [...lock.matchAll(/^  semver@([67]\.\d+\.\d+):/gm)].map((m) => m[1]);
+  assert.ok(versions.length, "missing semver entries");
+  for (const version of versions) {
+    const floor = version.startsWith("6.") ? "6.3.2" : "7.8.6";
+    assert.ok(atLeast(version, floor), `semver@${version} is below fixed ${floor}`);
   }
 });
 
