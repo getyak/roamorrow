@@ -294,7 +294,29 @@ iOS 半边（已补齐并通过构建）：
 3. 连续失败的间隔是 5、10、20、30、30 分钟。
 4. 一次真实决定之后计数清零。
 
-未做：没有覆盖「工具返回过期信息」；退避是固定阶梯，没有按错误类型区分——模型不可用与模型输出无法解析都会退避，后者其实更应该直接失败，这一点没有做。
+未做：退避是固定阶梯，没有按错误类型区分——模型不可用与模型输出无法解析都会退避，后者其实更应该直接失败，这一点没有做。「工具返回过期信息」由 M17 覆盖。
+
+### M17 工具返回过期信息：改动必须带上它读到的版本
+
+目标文档的回放清单里有「工具返回过期信息」，M16 明确把它留给后续。缺口是真实的：`applyCheckChange` 按当前行加锁后直接套用模型的改动，**不校验模型读到的是哪一版**——模型在唤醒里读到 rev N、旅行者随后在 App 里改了目标，模型的决定仍会按 N 套在新版本上，把用户的编辑覆盖掉。
+
+改动（`companion_check_goals.go`、`companion_check_runner.go`）：
+
+- `checkGoalChange` 增加 `revision`（模型从 `list_schedules` 读到的版本），`validCheckChange` 要求非空且 ≥0；`manage_check` 的 schema 把它列为 required，工具说明与提示词都写明「带上你读到的 revision；回答 stale 就重读再试」。
+- `applyCheckChange` 在加锁后比对 `item.Revision != *change.Revision` → `errCheckStale`，**不写库**；工具返回 `stale` 并提示重读。
+- 自检路径（`change.ID == run.currentID`）先读当前版本：若与领取时的版本不同（旅行者在这条检查上改过，或它已被删除），返回 `changed`——这次唤醒的决定本来就过不了提交栅栏（`finishCheck` 的 `revision=… AND lease=…`），所以直接告诉模型「不要再试」，而不是让它重读一个永远不会被接受的版本。
+- 会话隔离移到最前：跨会话的任务一律 `not_found`，不再先回答 `stale` / `fixed_reminder`——否则答案会泄露另一个会话里存在什么。
+- 参数错误（缺 `revision`、未知字段、非法动作）不再让整次唤醒失败（此前 `errInvalidArgs` 会终止 `checkInference`，按 M16 退避 5–30 分钟），改成一条可纠正的 `invalid_arguments` 工具结果。
+
+证据：`companion_check_revision_test.go`（4 个新测试，绿）与更新后的 `companion_check_chat_test.go`；全模块 `go test -p 1 ./...` 通过、`go vet ./...` 干净。已证明：
+
+1. 旅行者改过目标之后，按旧版本做出的退役被拒（`errCheckStale`），库里的目标、启用状态与 revision 都还是旅行者那一版；带上当前版本则生效。
+2. 一次唤醒内：模型读到 rev 1 → 旅行者改到 rev 2 → 模型按 rev 1 退役被拒（trace 记 `manage_check error stale`）→ 重读后按 rev 2 重试成功（trace 记 `manage_check ok resolve`）；最终 revision 恰好是 1+2，被拒的那次没有写库。
+3. 唤醒期间旅行者改了正在跑的那条检查：无论模型带旧版本还是它重读到的版本，都得到 `changed`，没有暂存任何改动。
+4. 缺 `revision` 或带未知字段的调用只损失一轮，不会终止唤醒，也不改任务。
+5. 聊天侧同样拒绝旧版本；跨会话的旧版本请求得到 `not_found`（不是 `stale`）。
+
+未做与限制：版本号用的是整行 revision，观测上报也会递增它——旅程检查里一次观测可能让模型的 `manage_check` 无谓地重试一轮（代价是多一次 `list_schedules`），本轮没有把「目标版本」与「观测版本」分开。脚本化 worker 证明的是系统承诺，不是模型是否真的会带上 revision（那需要真实模型回放）。M17 没有新增迁移，也没有 iOS 改动。
 
 ## PR
 
@@ -353,7 +375,7 @@ iOS 半边（已补齐并通过构建）：
     cd apps/api && GOTOOLCHAIN=local \
       DAILY_BRIEF_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5433/daily_brief_eval_proactive?sslmode=disable' \
       TRAVEL_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5433/travel_eval_proactive?sslmode=disable' \
-      $TC/bin/go test ./internal/harness/ -count=1 -timeout 900s -run 'TestCompanionCheckJourneyWaitsRestartsAndChanges|TestCompanionCheckOfflineCatchUpAndMidnightRecheck|TestCompanionCheckTellsTheModelBothClocks|TestCheckTravelTimeReadsOnlyTheTravelersOwnLabels|TestCompanionCheckVerifiesTravelTimeOnlyWhenRoutesAreAuthorized|TestCompanionCheckRecomputesDepartureAndWithdrawsOutdatedAdvice|TestCompanionCheckDriftCostsOneWakeUpNotOnePerFlip|TestCompanionCheckModelTimeoutLeavesNoTraceAndBacksOff' -v
+      $TC/bin/go test ./internal/harness/ -count=1 -timeout 900s -run 'TestCompanionCheckJourneyWaitsRestartsAndChanges|TestCompanionCheckOfflineCatchUpAndMidnightRecheck|TestCompanionCheckTellsTheModelBothClocks|TestCheckTravelTimeReadsOnlyTheTravelersOwnLabels|TestCompanionCheckVerifiesTravelTimeOnlyWhenRoutesAreAuthorized|TestCompanionCheckRecomputesDepartureAndWithdrawsOutdatedAdvice|TestCompanionCheckDriftCostsOneWakeUpNotOnePerFlip|TestCompanionCheckModelTimeoutLeavesNoTraceAndBacksOff|TestCheckEditOnAnOlderRevisionIsRefused|TestCompanionCheckRereadsAfterAStaleEdit|TestCheckChangedUnderTheWakeUpIsNotRetried|TestCheckManageCheckInvalidArgumentsAreCorrectable|TestChatManageCheckRetiresFromTheTravelersOwnWords' -v
 
 复跑 eval 校验：
 
@@ -368,7 +390,7 @@ iOS 半边（已补齐并通过构建）：
 回滚：
 
 - 代码：`git revert` 对应提交，或把分支整体丢弃；本轮没有改任何既有表结构，只新增列。
-- M12–M16 没有新增迁移：`checkState.Failures` 封存在既有密文里，旧数据解出为 0；`check_travel_time` 与去抖/退避都是纯代码路径，回滚对应提交即可。
+- M12–M17 没有新增迁移：`checkState.Failures` 封存在既有密文里，旧数据解出为 0；`check_travel_time`、去抖/退避与 revision 校验都是纯代码路径，回滚对应提交即可。回滚 M17 会让 `manage_check` 重新接受不带 revision 的调用——旧版 iOS 与旧模型提示词都不受影响，但会失去「不覆盖旅行者编辑」的保护。
 - 迁移 0029 只加列，可安全回滚：`ALTER TABLE harness.companion_check_results DROP COLUMN push_reason, DROP COLUMN push_status;`。回滚后旧代码仍可运行（列有默认值）。
 - 测试环境：`docker rm -f roamorrow-proactive-testdb`；本轮没有触碰既有的 `roamorrow-candidate-*` 栈和任何官方服务。
 - iOS：改动集中在 `PushTokenService`、`CompanionChecks`、`DailyBriefClient`、`CompanionChecksPanel` 与两份 `Localizable.strings`，回滚这些文件即可；没有改签名、entitlement 或 Info.plist。
@@ -396,4 +418,4 @@ iOS 半边（已补齐并通过构建）：
 - APNs 接受 ≠ 真机横幅 ≠ 物理锁屏 ≠ 灵动岛；本轮只验证到「服务端原因分类」，端到端投递仍需真机验收。
 - M2 遗留：`CompanionCheckMessage` 增加 `checkId` 时没有给默认值，`DailyBriefTests` 的两处构造会编译失败，已在 M3 一并修复。另有 `DailyBriefPanel` / `CompanionHomeView` 两个已提交但从未编译过的错误，在本次构建中修掉。
 - `cases.json` 曾被上一轮压成单行并打乱键顺序，已恢复为原格式（01–36 与原文件逐字节一致）。
-- M12–M16 的证据来自脚本化 worker 与桩 provider：它们证明系统承诺（闸门、标签来源、trace、去抖、退避），不证明模型的判断质量。
+- M12–M17 的证据来自脚本化 worker 与桩 provider：它们证明系统承诺（闸门、标签来源、trace、去抖、退避、版本校验），不证明模型的判断质量。
