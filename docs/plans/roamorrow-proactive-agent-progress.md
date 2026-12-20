@@ -165,12 +165,36 @@ iOS 半边（已补齐并通过构建）：
 
 注意：这条记录用的是脚本化 worker，也就是「Agent 的决定」是脚本写死的。它证明的是系统在重启、跨通道纠正与状态提交上的承诺，不是模型的判断质量；真实模型回放仍然需要凭据与付费 provider 的显式 opt-in。
 
+### M9 引导入口直达一句话输入（iOS）
+
+问题：目标文档 P1 要求「初次使用让用户用一句话说明什么时候想被帮忙」。能力本来就有（`CheckEditor` 的一句话输入框 + `CompanionChecks.preview` → `POST /companion-checks/preview`），但引导页入口「让旅伴在合适的时候提醒我」只打开任务面板，第一次使用时要再点一次「自己定时间，或让旅伴安排」才看到那句话。
+
+改动（iOS 三个文件）：
+
+- `CompanionPresentation` 增加 `.checkCompose`。
+- `CompanionHomeView`：引导页的 `.checks` 动作改用 `.checkCompose`；通知深链与菜单里的「旅伴安排」仍然打开任务列表。
+- `CompanionChecksPanel` 增加 `compose` 入口：打开时直接进入新建编辑器（不自动预览，因为还没有句子），取消即回到面板。
+
+### M10 轨迹回放：重复、乱序与缺测不许变成结论
+
+目标文档要求「用轨迹回放测试缺测、漂移、重复、乱序」。此前只有重复（409 / 204）与改期有覆盖。
+
+证据：`companion_check_replay_test.go`（1 个测试，绿）。已证明：
+
+1. 同一时刻的重复样本 → 204，状态与 revision 完全不变。
+2. 较新的样本替换较旧的，并保留 `previousObservation` 作为这次转换。
+3. 迟到 30 秒的旧样本 → 204，不会覆盖较新的观测。
+4. 信号中断 30 分钟后唤醒 → `waiting`，`next` 为空，会话里没有消息（缺测不是「还在原地」的证据）。
+5. 同一阶段恢复后参考时间不重启（`referenceTime` 不变），相对等待不会被悄悄延长。
+
 ## PR
 
 - 分支 `codex/proactive-agent-goal-20261221`，PR <https://github.com/getyak/roamorrow/pull/816>，等用户确认，不自动合并。
 - 服务端提交已推送；M2/M3 的 iOS 改动已补进同一个 PR。
 
 ## iOS 构建与测试（2026-12-21）
+
+- 本轮（M9）复跑：`build-for-testing` 成功、零编译错误；`test-without-building` 为 **2477 通过 / 17 失败**，基线是 2478 / 16。唯一新增的失败是 `MarkerStatePerformanceTest.testCachedMarkerStateP95DropsAtLeast40Percent`：实测改进 39.8%，阈值 40%；整套这次跑了 331 秒（基线 254 秒），单独重跑该测试类时 2 个用例全部通过（exit=0）。该文件本分支没有改动。
 
 - `xcodebuild build-for-testing`（iPhone 17 Pro 模拟器）**成功，零编译错误**。
 - `xcodebuild test-without-building`：**2478 个用例通过，16 个失败**。16 个失败全部落在本分支没有改动过的文件里：
@@ -189,18 +213,18 @@ iOS 半边（已补齐并通过构建）：
 
 ## 本轮核查（结论与证据）
 
-1. **初次使用的一句话建检查：已实现（上一轮结论有误，此处更正）。** `CompanionChecks.preview(_:text:store:)` 通过通用入口 `client.checkRequest(["preview"], method: "POST", ...)` 调用服务端 `POST /v1/harness/companion-checks/preview`——上一轮只 grep 了 `DailyBriefClient.swift`，漏了这个通用入口。`CheckEditor` 里有一句话输入框（`checks.request`）、「让旅伴拟个安排」按钮、预览后提示「已更新下方草稿，核对后保存」，频率 / 时间 / 时区都可改，取消即跳过，保存后可暂停 / 恢复 / 删除；「09:00 出门前」「21:00 回顾今天」「沿途有变化时」是可改的示例；`DailyBriefTests` 断言预览不会创建任务。**唯一的小缺口**：引导页入口「让旅伴在合适的时候提醒我」只打开任务面板，要再点一次「自己定时间，或让旅伴安排」才看到一句话输入框（`CompanionHomeView.swift:191` 的 `.checks` 不带 prompt）。
+1. **初次使用的一句话建检查：已实现（上一轮结论有误，此处更正）。** `CompanionChecks.preview(_:text:store:)` 通过通用入口 `client.checkRequest(["preview"], method: "POST", ...)` 调用服务端 `POST /v1/harness/companion-checks/preview`——上一轮只 grep 了 `DailyBriefClient.swift`，漏了这个通用入口。`CheckEditor` 里有一句话输入框（`checks.request`）、「让旅伴拟个安排」按钮、预览后提示「已更新下方草稿，核对后保存」，频率 / 时间 / 时区都可改，取消即跳过，保存后可暂停 / 恢复 / 删除；「09:00 出门前」「21:00 回顾今天」「沿途有变化时」是可改的示例；`DailyBriefTests` 断言预览不会创建任务。**唯一的小缺口**：引导页入口「让旅伴在合适的时候提醒我」只打开任务面板，要再点一次「自己定时间，或让旅伴安排」才看到一句话输入框（`CompanionHomeView.swift:191` 的 `.checks` 不带 prompt）——已由 M9 补上。
 2. **锁屏默认隐藏敏感细节：已实现，方向正确。** 检查推送的 `aps.alert` 只有 `title` 与 `loc-key: companion.check.message`（en「Your companion sent a message.」/ zh-Hans「旅伴发来了一条消息。」），消息正文不进载荷（`TestCompanionCheckPush` 断言载荷里不含消息文本），点击后按 messageId / conversationId / checkId 直达该任务。**未在真机锁屏上验证。**
 
 ## 下一步（按用户影响排序）
 
-1. 引导页入口直接进入一句话输入（iOS 小改）：`CompanionChecksPanel` 增加一个 compose 入口，让「让旅伴在合适的时候提醒我」直接打开编辑器，而不是先落在任务面板。仍然不需要凭据或真机。
-2. 真实模型回放：需要 Node ≥24.22.3、`apps/agent-worker` 依赖、模型凭据，以及付费 provider 的显式 opt-in（`deepseek_live_test.go` 目前 `t.Skip`）。凭据与付费调用不能由自动选中的问卷答案代替。
-3. `/Volumes/AgentColdStore` 仍 100% 满，需要用户决定怎么清。
-4. 对照实验（PostgreSQL 调度 vs DSH Schedule）与盲评材料；DSH 文档在未安装的 `apps/agent-worker/node_modules/@deepseek-ai/dsh/` 里。
-5. 真机验收：区分 API 成功 / APNs 接受 / 真机横幅 / 物理锁屏 / 灵动岛 / 点击回流；开发签名与正式签名分开报告。
-6. 灵动岛远程启动（push-to-start），以及定位唤醒、请求量与耗电测量。
-7. eval 补一条「跨目标反馈不串味」的案例：等真实模型回放接入后再加，避免再次改动 `cases.json` 的手写格式。
+1. 真实模型回放：需要 Node ≥24.22.3、`apps/agent-worker` 依赖、模型凭据，以及付费 provider 的显式 opt-in（`deepseek_live_test.go` 目前 `t.Skip`）。凭据与付费调用不能由自动选中的问卷答案代替。
+2. `/Volumes/AgentColdStore` 仍 100% 满，需要用户决定怎么清。
+3. 对照实验（PostgreSQL 调度 vs DSH Schedule）与盲评材料；DSH 文档在未安装的 `apps/agent-worker/node_modules/@deepseek-ai/dsh/` 里。
+4. 真机验收：区分 API 成功 / APNs 接受 / 真机横幅 / 物理锁屏 / 灵动岛 / 点击回流；开发签名与正式签名分开报告。
+5. 灵动岛远程启动（push-to-start），以及定位唤醒、请求量与耗电测量。
+6. eval 补一条「跨目标反馈不串味」的案例：等真实模型回放接入后再加，避免再次改动 `cases.json` 的手写格式。
+7. 权限中途撤回的信号回放（客户端侧）：M10 只覆盖到「不再上报」之后系统怎么表现，没有覆盖 App 在撤销定位授权后是否真的停止上报。
 
 ## 复跑与回滚
 
