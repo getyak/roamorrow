@@ -337,6 +337,20 @@ iOS 半边（已补齐并通过构建）：
 
 未做与限制：理由是模型自己写的，脚本化 worker 只能证明「记下了、读得回、有边界」，不能证明真实模型会给出值得读的理由——那需要真实模型回放。理由目前只在服务端加密的 trace 里，没有暴露给 App；要不要在任务面板里给旅行者看「旅伴为什么没提醒我」是产品取舍，本轮没有做。M18 没有新增迁移，也没有 iOS 改动。
 
+### M19 一次唤醒里的 panic 只能毁掉这一次唤醒
+
+M18 在旧代码上复现了一次真实的 panic（`note` 越界）。它暴露了一个更普遍的问题：`checkWorker` 的 goroutine 没有任何 recover——Go 里未捕获的 panic 会终止整个进程，也就是**一个旅行者的坏输入会打掉所有旅行者的检查**。
+
+改动（`companion_check_runner.go`）：
+
+- `runCheckSafely`：把唤醒内的 panic 转成 `errCheckPanicked`，于是失败仍然按 M16 被记录并退避，而不是让租约自然过期后每 3 分钟重试一次。
+- `runOneCheck`：把「限时运行 + 记录失败」收进一个函数，并再兜一层 recover（`recordCheckFailure` 自己也可能 panic）。`checkWorker` 只调用它。
+- panic 只打一行日志，不写会话、不写结果行。
+
+证据：`companion_check_panic_test.go`（1 个测试，绿），全模块 `go test -p 1 ./...` 通过、`go vet ./...` 干净。已证明：唤醒里第一次读时钟就 panic → `runOneCheck` 正常返回，失败被记成 `failed`、`Failures=1`、下一次尝试排到 5 分钟后，会话里没有消息。
+
+未做与限制：panic 被转成失败后会走退避阶梯，但 panic 往往意味着代码缺陷而不是暂时故障——本轮没有区分（与 M16 的「未按错误类型区分退避」是同一个缺口）。日志只有 panic 值，没有堆栈；需要堆栈时得靠复现。M19 没有新增迁移，也没有 iOS 改动。
+
 ## PR
 
 - 分支 `codex/proactive-agent-goal-20261221`，PR <https://github.com/getyak/roamorrow/pull/816>，等用户确认，不自动合并。
@@ -395,7 +409,7 @@ iOS 半边（已补齐并通过构建）：
     cd apps/api && GOTOOLCHAIN=local \
       DAILY_BRIEF_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5433/daily_brief_eval_proactive?sslmode=disable' \
       TRAVEL_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5433/travel_eval_proactive?sslmode=disable' \
-      $TC/bin/go test ./internal/harness/ -count=1 -timeout 900s -run 'TestCompanionCheckJourneyWaitsRestartsAndChanges|TestCompanionCheckOfflineCatchUpAndMidnightRecheck|TestCompanionCheckTellsTheModelBothClocks|TestCheckTravelTimeReadsOnlyTheTravelersOwnLabels|TestCompanionCheckVerifiesTravelTimeOnlyWhenRoutesAreAuthorized|TestCompanionCheckRecomputesDepartureAndWithdrawsOutdatedAdvice|TestCompanionCheckDriftCostsOneWakeUpNotOnePerFlip|TestCompanionCheckModelTimeoutLeavesNoTraceAndBacksOff|TestCheckEditOnAnOlderRevisionIsRefused|TestCompanionCheckRereadsAfterAStaleEdit|TestCheckChangedUnderTheWakeUpIsNotRetried|TestCheckManageCheckInvalidArgumentsAreCorrectable|TestChatManageCheckRetiresFromTheTravelersOwnWords|TestCompanionCheckRecordsWhyItStayedQuiet|TestCompanionCheckKeepsTheReasonBoundedAndNeverInventsOne' -v
+      $TC/bin/go test ./internal/harness/ -count=1 -timeout 900s -run 'TestCompanionCheckJourneyWaitsRestartsAndChanges|TestCompanionCheckOfflineCatchUpAndMidnightRecheck|TestCompanionCheckTellsTheModelBothClocks|TestCheckTravelTimeReadsOnlyTheTravelersOwnLabels|TestCompanionCheckVerifiesTravelTimeOnlyWhenRoutesAreAuthorized|TestCompanionCheckRecomputesDepartureAndWithdrawsOutdatedAdvice|TestCompanionCheckDriftCostsOneWakeUpNotOnePerFlip|TestCompanionCheckModelTimeoutLeavesNoTraceAndBacksOff|TestCheckEditOnAnOlderRevisionIsRefused|TestCompanionCheckRereadsAfterAStaleEdit|TestCheckChangedUnderTheWakeUpIsNotRetried|TestCheckManageCheckInvalidArgumentsAreCorrectable|TestChatManageCheckRetiresFromTheTravelersOwnWords|TestCompanionCheckRecordsWhyItStayedQuiet|TestCompanionCheckKeepsTheReasonBoundedAndNeverInventsOne|TestCheckPanicCostsOnlyThatWakeUp' -v
 
 复跑 eval 校验：
 
@@ -410,7 +424,7 @@ iOS 半边（已补齐并通过构建）：
 回滚：
 
 - 代码：`git revert` 对应提交，或把分支整体丢弃；本轮没有改任何既有表结构，只新增列。
-- M12–M18 没有新增迁移：`checkState.Failures` 封存在既有密文里，旧数据解出为 0；`check_travel_time`、去抖/退避、revision 校验与理由记录都是纯代码路径，回滚对应提交即可。回滚 M17 会让 `manage_check` 重新接受不带 revision 的调用——旧版 iOS 与旧模型提示词都不受影响，但会失去「不覆盖旅行者编辑」的保护。
+- M12–M19 没有新增迁移：`checkState.Failures` 封存在既有密文里，旧数据解出为 0；`check_travel_time`、去抖/退避、revision 校验、理由记录与 panic 隔离都是纯代码路径，回滚对应提交即可。回滚 M17 会让 `manage_check` 重新接受不带 revision 的调用——旧版 iOS 与旧模型提示词都不受影响，但会失去「不覆盖旅行者编辑」的保护。
 - 迁移 0029 只加列，可安全回滚：`ALTER TABLE harness.companion_check_results DROP COLUMN push_reason, DROP COLUMN push_status;`。回滚后旧代码仍可运行（列有默认值）。
 - 测试环境：`docker rm -f roamorrow-proactive-testdb`；本轮没有触碰既有的 `roamorrow-candidate-*` 栈和任何官方服务。
 - iOS：改动集中在 `PushTokenService`、`CompanionChecks`、`DailyBriefClient`、`CompanionChecksPanel` 与两份 `Localizable.strings`，回滚这些文件即可；没有改签名、entitlement 或 Info.plist。
@@ -438,4 +452,4 @@ iOS 半边（已补齐并通过构建）：
 - APNs 接受 ≠ 真机横幅 ≠ 物理锁屏 ≠ 灵动岛；本轮只验证到「服务端原因分类」，端到端投递仍需真机验收。
 - M2 遗留：`CompanionCheckMessage` 增加 `checkId` 时没有给默认值，`DailyBriefTests` 的两处构造会编译失败，已在 M3 一并修复。另有 `DailyBriefPanel` / `CompanionHomeView` 两个已提交但从未编译过的错误，在本次构建中修掉。
 - `cases.json` 曾被上一轮压成单行并打乱键顺序，已恢复为原格式（01–36 与原文件逐字节一致）。
-- M12–M18 的证据来自脚本化 worker 与桩 provider：它们证明系统承诺（闸门、标签来源、trace、去抖、退避、版本校验、理由留痕），不证明模型的判断质量。
+- M12–M19 的证据来自脚本化 worker 与桩 provider：它们证明系统承诺（闸门、标签来源、trace、去抖、退避、版本校验、理由留痕、panic 隔离），不证明模型的判断质量。
