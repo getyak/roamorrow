@@ -61,8 +61,10 @@ func (r *checkRunContext) note(name, status, detail string) {
 	if r == nil {
 		return
 	}
-	if len(detail) > 160 {
-		detail = string([]rune(detail)[:160])
+	// Bounded by characters, not bytes: a byte-length check on multi-byte
+	// text would slice past the end of the rune slice and panic.
+	if runes := []rune(detail); len(runes) > 160 {
+		detail = string(runes[:160])
 	}
 	r.trace = append(r.trace, checkTraceEntry{Name: name, Status: status, Detail: detail})
 }
@@ -314,7 +316,7 @@ var chatManageCheckTool = &toolDef{
 
 var checkResultsTool = &toolDef{
 	name:        "read_check_results",
-	description: "Read what this conversation's checks actually did recently: outcome, whether a push was accepted, why an alert did not reach a device, and whether the traveler has seen it. Use it before repeating something or before claiming a message was delivered. pushReason no_device, lease_expired, revoked, not_authorized, muted_today, sender_unavailable, token_invalid, rejected and unknown all mean the alert did not arrive; only accepted means APNs took it, and that is still not proof of a banner on the device.",
+	description: "Read what this conversation's checks actually did recently: outcome, the short reason that decision recorded, whether a push was accepted, why an alert did not reach a device, and whether the traveler has seen it. Use it before repeating something or before claiming a message was delivered. pushReason no_device, lease_expired, revoked, not_authorized, muted_today, sender_unavailable, token_invalid, rejected and unknown all mean the alert did not arrive; only accepted means APNs took it, and that is still not proof of a banner on the device.",
 	inputSchema: noArgSchema,
 	run: func(ctx context.Context, e *toolEnv, raw json.RawMessage) (ToolResult, error) {
 		var args struct{}
@@ -325,7 +327,7 @@ var checkResultsTool = &toolDef{
 		if run == nil {
 			return toolErr("unavailable"), nil
 		}
-		rows, err := e.s.companionRuns.postgres.db.QueryContext(ctx, `SELECT r.id::text,r.check_id::text,r.occurred_at,r.outcome,r.push_state,r.push_reason,r.seen,r.local_reminder
+		rows, err := e.s.companionRuns.postgres.db.QueryContext(ctx, `SELECT r.id::text,r.check_id::text,r.occurred_at,r.outcome,r.push_state,r.push_reason,r.seen,r.local_reminder,r.trace_enc
  FROM harness.companion_check_results r JOIN harness.companion_checks c ON c.owner_id=r.owner_id AND c.id=r.check_id
  WHERE r.owner_id=$1 AND c.conversation_id=$2 ORDER BY r.occurred_at DESC LIMIT 10`, e.ident.ID, run.conversation)
 		if err != nil {
@@ -337,10 +339,26 @@ var checkResultsTool = &toolDef{
 			var id, checkID, outcome, pushState, pushReason string
 			var at time.Time
 			var seen, localReminder bool
-			if err = rows.Scan(&id, &checkID, &at, &outcome, &pushState, &pushReason, &seen, &localReminder); err != nil {
+			var trace []byte
+			if err = rows.Scan(&id, &checkID, &at, &outcome, &pushState, &pushReason, &seen, &localReminder, &trace); err != nil {
 				return toolErr("store_unavailable"), nil
 			}
+			// The judgment behind a silence is part of what this check did.
+			reason := ""
+			if len(trace) > 0 {
+				if plain, e := e.s.crypto.Open(TokenAAD(e.ident.ID, "check-trace/"+id), trace); e == nil {
+					var entries []checkTraceEntry
+					if json.Unmarshal(plain, &entries) == nil {
+						for _, entry := range entries {
+							if entry.Name == "decision" {
+								reason = entry.Detail
+							}
+						}
+					}
+				}
+			}
 			out = append(out, gin.H{"id": id, "checkId": checkID, "at": at, "outcome": outcome,
+				"reason":    reason,
 				"pushState": pushState, "pushReason": pushReason, "seen": seen, "localReminder": localReminder})
 		}
 		if err = rows.Err(); err != nil {
