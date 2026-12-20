@@ -401,6 +401,16 @@ func (s *Server) finishCheck(ctx context.Context, c checkClaim, d checkDecision)
 	return tx.Commit()
 }
 
+// serverSilence ends a wake-up with a silence the server itself decided and
+// records why, so "the companion said nothing" is never a decision without a
+// judgment behind it. The reason is audit only and never reaches the traveler.
+func (s *Server) serverSilence(ctx context.Context, c checkClaim, outcome, why string) error {
+	if c.Run == nil {
+		c.Run = &checkRunContext{currentID: c.Item.ID, conversation: c.Item.Conversation, revision: c.Item.Revision}
+	}
+	return s.finishCheck(ctx, c, checkDecision{Outcome: outcome, Reason: why})
+}
+
 func (s *Server) runCheck(ctx context.Context, c checkClaim) error {
 	item := c.Item
 	now := s.now()
@@ -409,13 +419,17 @@ func (s *Server) runCheck(ctx context.Context, c checkClaim) error {
 		return err
 	}
 	if now.Sub(*item.Next) > dailybrief.LateWindow {
-		return s.finishCheck(ctx, c, checkDecision{Outcome: "expired"})
+		return s.serverSilence(ctx, c, "expired", fmt.Sprintf("this check was due %d minutes ago, past the late window, so nothing was decided", int(now.Sub(*item.Next).Minutes())))
 	}
 	if item.Reminder {
 		return s.finishCheck(ctx, c, checkDecision{Outcome: "notify", Message: item.Goal})
 	}
 	if item.Mode == "journey" && (item.Observation == nil || now.Sub(item.Observation.Observed) > 2*time.Minute) {
-		return s.finishCheck(ctx, c, checkDecision{Outcome: "waiting"})
+		why := "the device has not reported an observation for this check yet"
+		if item.Observation != nil {
+			why = fmt.Sprintf("the newest observation is %d seconds old, older than the two minutes a journey check needs", int(now.Sub(item.Observation.Observed).Seconds()))
+		}
+		return s.serverSilence(ctx, c, "waiting", why)
 	}
 	_, examples, err := s.checkHistory(ctx, c.Owner, item.Conversation, true)
 	if err != nil {
@@ -496,7 +510,13 @@ func (s *Server) runCheck(ctx context.Context, c checkClaim) error {
 		}
 	}
 	if item.Mode == "journey" && s.now().Sub(item.Observation.Observed) > 2*time.Minute {
-		return s.finishCheck(ctx, c, checkDecision{Outcome: "waiting"})
+		// What the model decided is kept, and why it was not delivered is
+		// recorded next to it: a silence that overrode a decision must not
+		// look like a decision that was never made.
+		if c.Run != nil {
+			c.Run.note("model_decision", d.Outcome, strings.TrimSpace(d.Reason))
+		}
+		return s.serverSilence(ctx, c, "waiting", "the newest observation went stale while this run was deciding, so nothing was delivered")
 	}
 	return s.finishCheck(ctx, c, d)
 }
