@@ -22,7 +22,7 @@ class CatalogTests(unittest.TestCase):
 
     def test_proactive_scenarios_are_part_of_the_catalog(self):
         cases = gate.validate_catalog(self.catalog)
-        self.assertEqual(set(gate.PROACTIVE_CASES), {"37", "38", "39", "40", "41", "42"})
+        self.assertEqual(set(gate.PROACTIVE_CASES), {"37", "38", "39", "40", "41", "42", "43"})
         self.assertTrue(all("primary" in cases[case]["evidence"] for case in gate.PROACTIVE_CASES))
 
     def test_missing_case_or_seventh_field_is_rejected(self):
