@@ -119,6 +119,33 @@
 4. 真机验收：区分 API 成功 / APNs 接受 / 真机横幅 / 物理锁屏 / 灵动岛 / 点击回流；开发签名与正式签名分开报告。
 5. 测量定位唤醒、请求量与耗电变化。
 
+## 复跑与回滚
+
+复跑服务端全部测试（需要测试库容器在跑）：
+
+    TC=~/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.5.darwin-arm64
+    cd apps/api && GOTOOLCHAIN=local \
+      DAILY_BRIEF_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5433/daily_brief_eval_proactive?sslmode=disable' \
+      TRAVEL_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5433/travel_eval_proactive?sslmode=disable' \
+      $TC/bin/go test -p 1 ./... -count=1 -timeout 1800s
+
+复跑 eval 校验：
+
+    python3 scripts/evals/agent-harness/gate.py --validate
+    PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/evals/agent-harness -p 'test_*.py'
+
+新增迁移需要手动补到已存在的测试库（`companionSchemaReady` 会在表已存在时跳过迁移）：
+
+    export DOCKER_HOST=unix:///Users/cubxxw/.colima/default/docker.sock
+    docker exec -i roamorrow-proactive-testdb psql -U postgres -d daily_brief_eval_proactive < apps/api/migrations/harness/0029_companion_check_delivery_reason.sql
+
+回滚：
+
+- 代码：`git revert` 对应提交，或把分支整体丢弃；本轮没有改任何既有表结构，只新增列。
+- 迁移 0029 只加列，可安全回滚：`ALTER TABLE harness.companion_check_results DROP COLUMN push_reason, DROP COLUMN push_status;`。回滚后旧代码仍可运行（列有默认值）。
+- 测试环境：`docker rm -f roamorrow-proactive-testdb`；本轮没有触碰既有的 `roamorrow-candidate-*` 栈和任何官方服务。
+- iOS：改动集中在 `PushTokenService`、`CompanionChecks`、`DailyBriefClient`、`CompanionChecksPanel` 与两份 `Localizable.strings`，回滚这些文件即可；没有改签名、entitlement 或 Info.plist。
+
 ## 明早可以在手机上试的旅程（草稿，待 iOS 构建验证后定稿）
 
 前提：需要装上本分支的构建；只用自己的账号和一台测试机，不发布。
