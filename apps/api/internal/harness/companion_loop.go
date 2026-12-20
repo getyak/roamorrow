@@ -614,7 +614,7 @@ func (s *Server) runCompanionTurn(ctx context.Context, ident Identity, state *co
 			}
 			result := toolErr("tool_unavailable")
 			if def := companionToolRegistry[name]; def != nil {
-				env := &toolEnv{s: s, ident: ident, forModel: true, referenceAt: s.now().UTC(), companion: &state.Context, currentRequest: userText, check: &checkRunContext{conversation: state.Conversation}}
+				env := &toolEnv{s: s, ident: ident, forModel: true, referenceAt: s.now().UTC(), companion: &state.Context, currentRequest: userText, conversation: state.Conversation, check: &checkRunContext{conversation: state.Conversation}}
 				out, err := def.run(ctx, env, arguments)
 				if errors.Is(err, errInvalidArgs) || out.Error == "invalid_arguments" {
 					state.rejectArguments(call, issue("$", "constraints", "Check this tool's format, scope and cross-field requirements before correcting the call."))

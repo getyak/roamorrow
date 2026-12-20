@@ -45,7 +45,7 @@ func (s *Server) checkModel(zone string) (AgentModel, func(), error) {
 
 // Read-only discovery. All writes are committed by the host after the model
 // finishes, behind the same revision fence as the chat delivery.
-func (s *Server) checkInference(ctx context.Context, owner, zone, system string, input any, out any, routes, web bool, run *checkRunContext, labels string) error {
+func (s *Server) checkInference(ctx context.Context, owner, zone, conversation, system string, input any, out any, routes, web bool, run *checkRunContext, labels string) error {
 	model, closeModel, err := s.checkModel(zone)
 	if err != nil {
 		return err
@@ -99,7 +99,7 @@ func (s *Server) checkInference(ctx context.Context, owner, zone, system string,
 		if tool == nil {
 			return errCheckUndecidable
 		}
-		result, err := tool.run(ctx, &toolEnv{s: s, ident: Identity{ID: owner}, referenceAt: s.now(), forModel: true, check: run, checkLabels: labels}, json.RawMessage(call.Function.Arguments))
+		result, err := tool.run(ctx, &toolEnv{s: s, ident: Identity{ID: owner}, referenceAt: s.now(), forModel: true, check: run, checkLabels: labels, conversation: conversation}, json.RawMessage(call.Function.Arguments))
 		if err != nil {
 			return err
 		}
@@ -111,7 +111,7 @@ func (s *Server) checkInference(ctx context.Context, owner, zone, system string,
 	return errCheckUndecidable
 }
 
-var checkListTool = &toolDef{name: "list_schedules", description: "Read this account's active and paused companion schedules and daily brief times. No arguments. Device-only reminders may be missing.", inputSchema: noArgSchema,
+var checkListTool = &toolDef{name: "list_schedules", description: "Read this account's active and paused companion schedules and daily brief times. No arguments. A task that belongs to another conversation appears as timing only (otherConversation, mode, clock, minutes, base, fixedReminder, enabled, next, zone) without its id, goal, resolution or last outcome: enough to avoid overlapping it, never enough to read or change what it is about. Device-only reminders may be missing.", inputSchema: noArgSchema,
 	run: func(ctx context.Context, e *toolEnv, raw json.RawMessage) (ToolResult, error) {
 		var args struct{}
 		if err := decodeToolArgs(raw, &args); err != nil {
@@ -123,6 +123,13 @@ var checkListTool = &toolDef{name: "list_schedules", description: "Read this acc
 		}
 		summary := []gin.H{}
 		for _, v := range items {
+			// Another conversation's task keeps its timing and loses its words.
+			// An empty conversation belongs to no one, so nothing is treated as
+			// this turn's own.
+			if e.conversation == "" || !strings.EqualFold(v.Conversation, e.conversation) {
+				summary = append(summary, gin.H{"otherConversation": true, "mode": v.Mode, "clock": v.Clock, "minutes": v.Minutes, "base": v.Base, "fixedReminder": v.Reminder, "enabled": v.Enabled, "next": v.Next, "zone": v.Zone})
+				continue
+			}
 			summary = append(summary, gin.H{"id": v.ID, "revision": v.Revision, "goal": v.Goal, "mode": v.Mode, "clock": v.Clock, "minutes": v.Minutes, "base": v.Base, "fixedReminder": v.Reminder, "enabled": v.Enabled, "next": v.Next, "zone": v.Zone, "last": v.Last, "resolved": v.Resolved, "resolution": v.Resolution, "mutedUntil": v.MutedUntil})
 		}
 		reminders, err := e.s.readCompanionReminders(ctx, e.s.companionRuns.postgres, e.ident.ID, companionDataMaxList)
@@ -164,7 +171,7 @@ func (s *Server) previewCheck(c *gin.Context) {
 		Minutes               int
 		Reminder              bool
 	}
-	err = s.checkInference(c.Request.Context(), owner.ID, b.Rule.Zone,
+	err = s.checkInference(c.Request.Context(), owner.ID, b.Rule.Zone, b.Rule.Conversation,
 		`Propose a travel schedule for user confirmation. Check list_schedules first for overlaps. Return JSON only {"goal":"faithful self-contained instruction in the request language","mode":"daily|once|interval|journey","clock":"HH:mm","at":"RFC3339 timestamp with offset for once, empty otherwise","minutes":0,"reminder":false}. Use journey for behavior-triggered monitoring. Minutes is the period for interval. For an unconditional one-time reminder use reminder true, mode once and goal as the exact reminder text. For discretionary checks reminder false. Respect local date and zone. Don't execute anything. Do not include details from unrelated tasks.`,
 		gin.H{"now": s.now().In(loc), "zone": b.Rule.Zone, "request": b.Text, "current": b.Rule}, &plan, false, false, nil, "")
 	if err != nil {
@@ -455,7 +462,7 @@ func (s *Server) runCheck(ctx context.Context, c checkClaim) error {
 		}
 	}
 	var d checkDecision
-	if err = s.checkInference(ctx, c.Owner, item.Zone, checkPrompt, facts, &d, item.Routes, item.Web, c.Run, labels); err != nil {
+	if err = s.checkInference(ctx, c.Owner, item.Zone, item.Conversation, checkPrompt, facts, &d, item.Routes, item.Web, c.Run, labels); err != nil {
 		return err
 	}
 	switch d.Outcome {
