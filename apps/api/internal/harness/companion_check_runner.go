@@ -250,6 +250,7 @@ func (s *Server) finishCheck(ctx context.Context, c checkClaim, d checkDecision)
 	}
 	item.Last = d.Outcome
 	item.LastAt = &now
+	item.Failures = 0
 	if resolved {
 		item.Next, item.Base = nil, nil
 	}
@@ -456,6 +457,41 @@ func (s *Server) runCheck(ctx context.Context, c checkClaim) error {
 	return s.finishCheck(ctx, c, d)
 }
 
+// checkRetryDelay spaces out retries of a run that could not reach a
+// decision: five minutes, then ten, twenty and thirty. An outage must not
+// become a retry storm that keeps both workers busy and delays other
+// travelers' checks; the check itself stays alive until its own late window
+// expires it.
+func checkRetryDelay(failures int) time.Duration {
+	delay := 5 * time.Minute
+	for i := 1; i < failures && delay < 30*time.Minute; i++ {
+		delay *= 2
+	}
+	if delay > 30*time.Minute {
+		delay = 30 * time.Minute
+	}
+	return delay
+}
+
+// recordCheckFailure makes a failed run observable and moves the next attempt
+// further out. It writes nothing to the conversation and sends nothing: a
+// check that could not decide must leave no trace except its own state.
+func (s *Server) recordCheckFailure(ctx context.Context, c checkClaim) {
+	at := s.now()
+	failed := c.Item
+	failed.Last = "failed"
+	failed.LastAt = &at
+	failed.Failures++
+	due := at.Add(checkRetryDelay(failed.Failures))
+	failed.Next = &due
+	blob, err := s.sealCheck(c.Owner, failed)
+	if err != nil {
+		return
+	}
+	_, _ = s.companionRuns.postgres.db.ExecContext(ctx, `UPDATE harness.companion_checks SET settings_enc=$1,due=$2,leased_until=$3
+ WHERE owner_id=$4 AND id=$5 AND lease=$6 AND revision=$7`, blob, due, at, c.Owner, c.Item.ID, c.Lease, c.Item.Revision)
+}
+
 func (s *Server) RunCompanionChecks(ctx context.Context) {
 	if !s.companionRuns.available() || !s.dshCompanionEnabled() {
 		return
@@ -482,14 +518,9 @@ func (s *Server) checkWorker(ctx context.Context) {
 			err = s.runCheck(run, c)
 			cancel()
 			if err != nil && !errors.Is(err, dailybrief.ErrStale) && ctx.Err() == nil {
-				// Transient provider errors are observable and retry only while useful.
-				failed := c.Item
-				at := s.now()
-				failed.Last = "failed"
-				failed.LastAt = &at
-				if blob, err := s.sealCheck(c.Owner, failed); err == nil {
-					_, _ = s.companionRuns.postgres.db.ExecContext(ctx, `UPDATE harness.companion_checks SET settings_enc=$1, leased_until=$2 WHERE owner_id=$3 AND id=$4 AND lease=$5 AND revision=$6`, blob, at.Add(time.Minute), c.Owner, c.Item.ID, c.Lease, c.Item.Revision)
-				}
+				// A run that could not decide is observable and retries later,
+				// further apart each time.
+				s.recordCheckFailure(ctx, c)
 			}
 			continue
 		}

@@ -52,10 +52,13 @@ type checkState struct {
 	Reference time.Time `json:"referenceTime"`
 	Previous  string    `json:"previousMessage,omitempty"`
 	checkRule
-	Next                *time.Time        `json:"next,omitempty"`
-	Base                *time.Time        `json:"base,omitempty"`
-	Last                string            `json:"last,omitempty"`
-	LastAt              *time.Time        `json:"lastAt,omitempty"`
+	Next   *time.Time `json:"next,omitempty"`
+	Base   *time.Time `json:"base,omitempty"`
+	Last   string     `json:"last,omitempty"`
+	LastAt *time.Time `json:"lastAt,omitempty"`
+	// Failures counts consecutive runs that could not reach a decision. It
+	// drives the retry spacing and is cleared by the next real decision.
+	Failures            int               `json:"failures,omitempty"`
 	PreviousObservation *checkObservation `json:"previousObservation,omitempty"`
 	Observation         *checkObservation `json:"observation,omitempty"`
 	Waiting             bool              `json:"waiting,omitempty"`
