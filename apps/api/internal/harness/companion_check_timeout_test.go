@@ -62,7 +62,9 @@ func TestCompanionCheckModelTimeoutLeavesNoTraceAndBacksOff(t *testing.T) {
 	// The failure is recorded and the next attempt moves out.
 	failed := func() checkState {
 		t.Helper()
-		s.recordCheckFailure(ctx, c)
+		// A model that never answered is an outage, not a verdict on this
+		// check: it must never count towards giving up.
+		s.recordCheckFailure(ctx, c, errModel)
 		state, err := s.readCheck(ctx, f.owner, r.ID)
 		if err != nil {
 			t.Fatal(err)

@@ -90,14 +90,14 @@ func (s *Server) checkInference(ctx context.Context, owner, zone, system string,
 			raw := strings.TrimSpace(response.Content)
 			raw = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(raw, "```json"), "```"))
 			if json.Unmarshal([]byte(raw), out) != nil {
-				return errModel
+				return errCheckUndecidable
 			}
 			return nil
 		}
 		call := response.ToolCalls[0]
 		tool := allowed[call.Function.Name]
 		if tool == nil {
-			return errModel
+			return errCheckUndecidable
 		}
 		result, err := tool.run(ctx, &toolEnv{s: s, ident: Identity{ID: owner}, referenceAt: s.now(), forModel: true, check: run, checkLabels: labels}, json.RawMessage(call.Function.Arguments))
 		if err != nil {
@@ -108,7 +108,7 @@ func (s *Server) checkInference(ctx context.Context, owner, zone, system string,
 		}
 		req.Messages = append(req.Messages, companionToolMessage(call.ID, result))
 	}
-	return errModel
+	return errCheckUndecidable
 }
 
 var checkListTool = &toolDef{name: "list_schedules", description: "Read this account's active and paused companion schedules and daily brief times. No arguments. Device-only reminders may be missing.", inputSchema: noArgSchema,
@@ -226,7 +226,7 @@ func (s *Server) finishCheck(ctx context.Context, c checkClaim, d checkDecision)
 	if c.Run != nil {
 		for _, change := range c.Run.staged {
 			if err := applyCheckChangeToState(&item, change, now); err != nil {
-				return errModel
+				return errCheckUndecidable
 			}
 		}
 	}
@@ -250,10 +250,10 @@ func (s *Server) finishCheck(ctx context.Context, c checkClaim, d checkDecision)
 	}
 	emits := d.Outcome == "notify" || d.Outcome == "chat"
 	if !emits && d.Outcome != "quiet" && d.Outcome != "later" && d.Outcome != "expired" && d.Outcome != "waiting" && d.Outcome != "failed" {
-		return errModel
+		return errCheckUndecidable
 	}
 	if emits && (strings.TrimSpace(d.Message) == "" || len([]rune(d.Message)) > 2000) {
-		return errModel
+		return errCheckUndecidable
 	}
 	// Every action and every silence keeps the judgment it was made on. It
 	// is audit only: the traveler never sees it, and only this
@@ -267,6 +267,7 @@ func (s *Server) finishCheck(ctx context.Context, c checkClaim, d checkDecision)
 	item.Last = d.Outcome
 	item.LastAt = &now
 	item.Failures = 0
+	item.Undecidable = 0
 	if resolved {
 		item.Next, item.Base = nil, nil
 	}
@@ -294,13 +295,13 @@ func (s *Server) finishCheck(ctx context.Context, c checkClaim, d checkDecision)
 		if d.Recheck != "" {
 			next, err := time.Parse(time.RFC3339, d.Recheck)
 			if err != nil || !next.After(now) || item.Reminder {
-				return errModel
+				return errCheckUndecidable
 			}
 			if item.Base == nil || next.Before(*item.Base) {
 				item.Next = &next
 			}
 		} else if d.Outcome == "later" {
-			return errModel
+			return errCheckUndecidable
 		}
 	}
 	if item.Mode == "once" && item.Next == nil {
@@ -460,7 +461,7 @@ func (s *Server) runCheck(ctx context.Context, c checkClaim) error {
 	switch d.Outcome {
 	case "quiet", "later", "chat", "notify":
 	default:
-		return errModel
+		return errCheckUndecidable
 	}
 	if item.Calendar {
 		if err = env.checkGoogleReadDelivery(ctx, generation, ScopeCalendarReadonly); err != nil {
@@ -489,15 +490,34 @@ func checkRetryDelay(failures int) time.Duration {
 	return delay
 }
 
+// checkGiveUpAfter is how many undecidable runs in a row a check may
+// accumulate before the companion stops trying and says so. An unreachable
+// model never counts: an outage would otherwise pause every traveler's
+// checks at once, which is far worse than retrying.
+const checkGiveUpAfter = 5
+
 // recordCheckFailure makes a failed run observable and moves the next attempt
 // further out. It writes nothing to the conversation and sends nothing: a
 // check that could not decide must leave no trace except its own state.
-func (s *Server) recordCheckFailure(ctx context.Context, c checkClaim) {
+// A check whose own answer kept being unusable stops instead of retrying
+// forever, and says so exactly once.
+func (s *Server) recordCheckFailure(ctx context.Context, c checkClaim, cause error) {
 	at := s.now()
 	failed := c.Item
 	failed.Last = "failed"
 	failed.LastAt = &at
 	failed.Failures++
+	if errors.Is(cause, errCheckUndecidable) {
+		failed.Undecidable++
+	}
+	if failed.Undecidable >= checkGiveUpAfter && s.allowGiveUp(ctx, c.Owner, at) {
+		// Telling the traveler is the whole point: a failure to say so
+		// must not disappear the way the retries did.
+		if err := s.giveUpCheck(ctx, c, failed, at); err != nil {
+			fmt.Printf("companion check give up failed: %v\n", err)
+		}
+		return
+	}
 	due := at.Add(checkRetryDelay(failed.Failures))
 	failed.Next = &due
 	blob, err := s.sealCheck(c.Owner, failed)
@@ -506,6 +526,80 @@ func (s *Server) recordCheckFailure(ctx context.Context, c checkClaim) {
 	}
 	_, _ = s.companionRuns.postgres.db.ExecContext(ctx, `UPDATE harness.companion_checks SET settings_enc=$1,due=$2,leased_until=$3
  WHERE owner_id=$4 AND id=$5 AND lease=$6 AND revision=$7`, blob, due, at, c.Owner, c.Item.ID, c.Lease, c.Item.Revision)
+}
+
+// allowGiveUp keeps one traveler's tasks from retiring in the same minute. A
+// model that has started answering badly would otherwise retire every task at
+// once and write one message for each; the count stays, so a task that really
+// is broken still retires a few minutes later. Only a retirement writes an
+// outcome of failed, so the rows themselves are the record.
+func (s *Server) allowGiveUp(ctx context.Context, owner string, at time.Time) bool {
+	var recent int
+	if err := s.companionRuns.postgres.db.QueryRowContext(ctx, `SELECT count(*) FROM harness.companion_check_results
+ WHERE owner_id=$1 AND outcome='failed' AND occurred_at > $2`, owner, at.Add(-10*time.Minute)).Scan(&recent); err != nil {
+		return false
+	}
+	return recent == 0
+}
+
+// checkGaveUpMessage is the one sentence the traveler reads when a check is
+// paused. It says what happened and what they can do, and guesses nothing
+// about why the model could not decide.
+func checkGaveUpMessage(locale string) string {
+	if strings.HasPrefix(strings.ToLower(locale), "zh") {
+		return "这项检查我试了几次都没能得出结论，已经暂停，不再自动重试。你可以在任务里重新开启。"
+	}
+	return "I tried a few times and could not reach a decision on this check, so I paused it and stopped retrying. You can turn it back on in your tasks."
+}
+
+// giveUpCheck retires a check that kept failing on its own account and tells
+// the traveler once, in the conversation. It never raises an alert: this is
+// an account of a broken promise, not something to interrupt for. The
+// revision fence is the same one a decision uses, so a task edited under
+// this wake-up loses the whole wake-up.
+func (s *Server) giveUpCheck(ctx context.Context, c checkClaim, item checkState, at time.Time) error {
+	item.Enabled = false
+	item.Next, item.Base = nil, nil
+	item.Waiting = false
+	item.Resolved = &at
+	item.Resolution = "gave_up"
+	item.Last = "gave_up"
+	item.LastAt = &at
+	item.Revision++
+	blob, err := s.sealCheck(c.Owner, item)
+	if err != nil {
+		return err
+	}
+	tx, err := beginCompanionWrite(ctx, s.companionRuns.postgres, c.Owner)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `UPDATE harness.companion_checks SET revision=revision+1,settings_enc=$1,due=NULL,lease=NULL,leased_until=NULL
+ WHERE owner_id=$2 AND id=$3 AND revision=$4 AND lease=$5 AND leased_until>$6`, blob, c.Owner, item.ID, c.Item.Revision, c.Lease, at)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		// The task changed under this wake-up: the traveler already has
+		// the newer version, and nothing from here may be written.
+		return nil
+	}
+	if err = s.companionRuns.appendMessageTx(ctx, tx, c.Owner, item.Conversation, c.Lease, "assistant", checkGaveUpMessage(item.Locale), nil, at); err != nil {
+		return err
+	}
+	run := &checkRunContext{}
+	run.note("decision", "gave_up", fmt.Sprintf("undecidable %d times in a row", item.Undecidable))
+	raw, _ := json.Marshal(run.trace)
+	trace, err := s.crypto.Seal(TokenAAD(c.Owner, "check-trace/"+c.Lease), raw)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO harness.companion_check_results(owner_id,check_id,id,revision,occurred_at,outcome,seen,local_reminder,context_enc,trace_enc,runtime,push_reason)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, c.Owner, item.ID, c.Lease, c.Item.Revision, at, "failed", false, item.Reminder, nil, trace, s.cfg.CompanionRuntime, ""); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // runOneCheck runs one claimed check and records a failure when it could
@@ -524,7 +618,7 @@ func (s *Server) runOneCheck(ctx context.Context, c checkClaim) {
 	if err != nil && !errors.Is(err, dailybrief.ErrStale) && ctx.Err() == nil {
 		// A run that could not decide is observable and retries later,
 		// further apart each time.
-		s.recordCheckFailure(ctx, c)
+		s.recordCheckFailure(ctx, c, err)
 	}
 }
 
@@ -542,6 +636,13 @@ func (s *Server) runCheckSafely(ctx context.Context, c checkClaim) (err error) {
 }
 
 var errCheckPanicked = errors.New("harness: companion check panicked")
+
+// errCheckUndecidable marks a run where the model did answer and its answer
+// could not be used: output that is not the requested JSON, a tool that is
+// not allowed, an outcome outside the four, an empty or oversized message, a
+// recheck that is not a future time. It is about this check, unlike an
+// unreachable model, which says nothing about any single check.
+var errCheckUndecidable = errors.New("harness: companion check could not be decided")
 
 func (s *Server) RunCompanionChecks(ctx context.Context) {
 	if !s.companionRuns.available() || !s.dshCompanionEnabled() {

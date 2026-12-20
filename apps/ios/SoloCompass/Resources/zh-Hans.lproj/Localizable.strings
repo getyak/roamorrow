@@ -4621,6 +4621,7 @@
 "companion.check.expired" = "已过时，跳过这次";
 "companion.check.waiting" = "等待新的活动记录";
 "companion.check.failed" = "暂时没能检查，会重试";
+"companion.check.gave_up" = "多次失败后已暂停，重新开启后可再试";
 "companion.check.permission" = "请在系统设置里允许通知，或关闭通知后再保存。";
 "companion.check.localFailed" = "安排已保存，本机通知未能注册。";
 "companion.check.message" = "旅伴发来了一条消息。";

@@ -62,7 +62,12 @@ type checkState struct {
 	LastAt *time.Time `json:"lastAt,omitempty"`
 	// Failures counts consecutive runs that could not reach a decision. It
 	// drives the retry spacing and is cleared by the next real decision.
-	Failures            int               `json:"failures,omitempty"`
+	Failures int `json:"failures,omitempty"`
+	// Undecidable counts the runs where the model did answer and its answer
+	// could not be used. Unlike Failures it ignores an unreachable model: an
+	// outage says nothing about this check, so it must never be the reason
+	// to stop checking it.
+	Undecidable         int               `json:"undecidable,omitempty"`
 	PreviousObservation *checkObservation `json:"previousObservation,omitempty"`
 	Observation         *checkObservation `json:"observation,omitempty"`
 	Waiting             bool              `json:"waiting,omitempty"`
@@ -216,7 +221,13 @@ func carryCheckState(item *checkState, before checkState) {
 	item.Last = before.Last
 	item.LastAt = before.LastAt
 	item.Failures = before.Failures
+	item.Undecidable = before.Undecidable
 	item.MutedUntil = before.MutedUntil
+	if item.Enabled && !before.Enabled {
+		// The traveler's own reopen: a check they turned back on starts
+		// over instead of inheriting the runs that made it stop.
+		item.Undecidable = 0
+	}
 	if !item.Enabled {
 		// Still retired: keep when and why. Turning the task back on is the
 		// traveler's own reopen and clears it.

@@ -4610,6 +4610,7 @@
 "companion.check.expired" = "Skipped a late check";
 "companion.check.waiting" = "Waiting for fresh activity";
 "companion.check.failed" = "Check failed. Retrying soon.";
+"companion.check.gave_up" = "Paused after repeated failures. Turn it back on to try again.";
 "companion.check.permission" = "Allow notifications in Settings or turn off alerts and save again.";
 "companion.check.localFailed" = "Saved, but this device could not schedule the alert.";
 "companion.check.message" = "Your companion sent a message.";
