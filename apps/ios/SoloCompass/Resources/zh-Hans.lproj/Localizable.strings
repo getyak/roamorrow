@@ -4652,6 +4652,9 @@
 "companion.check.done" = "这件事我已经做完了";
 "companion.check.note" = "下次希望怎样提醒你？（选填）";
 "companion.check.clear" = "撤回这条反馈";
+"companion.check.mutedToday" = "今天不提醒";
+"companion.check.mutedUntil" = "%@ 之前不再推送提醒，笔记仍会进对话。";
+"companion.check.unmute" = "恢复提醒";
 "companion.check.unavailable" = "当前服务还不支持旅伴调度。";
 "companion.check.remoteNoDevice" = "这个账号还没有注册接收提醒的 iPhone。可以关掉再打开开关，或点下方重新注册。";
 "companion.check.remoteExpired" = "超过 48 小时没有打开应用，这台 iPhone 的提醒注册已过期。点下方重新注册即可恢复。";

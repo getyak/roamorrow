@@ -312,6 +312,15 @@ extension DailyBriefTests {
         } catch DailyBriefClient.Failure.conflict {}
     }
 
+    func testMutedCheckCarriesWhenTheMuteEnds() throws {
+        let rule = CompanionCheckRule(conversation: UUID().uuidString.lowercased(), goal: "Bag")
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: CompanionCheckFeed.encode(rule)) as? [String: Any])
+        fields["mutedUntil"] = "2026-12-21T23:59:59+08:00"
+        let feed: CompanionCheckFeed = try CompanionCheckFeed.decode(JSONSerialization.data(withJSONObject: ["items": [fields], "messages": []]))
+        let until = try XCTUnwrap(feed.items.first?.mutedUntil)
+        XCTAssertEqual(ISO8601DateFormatter().string(from: until), "2026-12-21T15:59:59Z")
+    }
+
     func testCheckAlertOpensTheTaskThatProducedIt() {
         let service = NotificationService.shared
         _ = service.takeDeepLink(whenReady: true)

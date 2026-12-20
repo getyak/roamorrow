@@ -244,6 +244,100 @@ func (s *Server) retireCheckOfResult(ctx context.Context, tx *sql.Tx, owner, res
 	return nil
 }
 
+type unmuteChecksRequest struct {
+	Conversation string `json:"conversation"`
+}
+
+// unmuteChecks takes back the traveler's own "not today" for one
+// conversation. Only the mute is cleared: every task keeps its schedule, its
+// state and its retirement, a fixed reminder never had a mute, and an alert
+// that was already withdrawn because of the mute is not replayed. A mute
+// that has already run out is left exactly as it is, so undoing nothing
+// changes nothing. The revision moves with the state and the lease is
+// dropped, so a decision still in flight on the old promise cannot be
+// delivered afterwards.
+func (s *Server) unmuteChecks(c *gin.Context) {
+	var b unmuteChecksRequest
+	if decodeStrict(c, &b, 1024) != nil {
+		c.AbortWithStatus(400)
+		return
+	}
+	b.Conversation = strings.ToLower(strings.TrimSpace(b.Conversation))
+	if !dailybrief.ValidID(b.Conversation) {
+		c.AbortWithStatus(400)
+		return
+	}
+	owner, _ := IdentityFrom(c)
+	ctx := c.Request.Context()
+	tx, err := beginCompanionWrite(ctx, s.companionRuns.postgres, owner.ID)
+	if err != nil {
+		dailyBriefError(c, err)
+		return
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `SELECT id::text,revision,settings_enc FROM harness.companion_checks
+ WHERE owner_id=$1 AND conversation_id=$2 FOR UPDATE`, owner.ID, b.Conversation)
+	if err != nil {
+		dailyBriefError(c, err)
+		return
+	}
+	type mutedCheck struct {
+		id       string
+		revision int64
+		item     checkState
+	}
+	var items []mutedCheck
+	for rows.Next() {
+		var m mutedCheck
+		var blob []byte
+		if err = rows.Scan(&m.id, &m.revision, &blob); err != nil {
+			rows.Close()
+			dailyBriefError(c, err)
+			return
+		}
+		if m.item, err = s.openCheck(owner.ID, m.id, blob); err != nil {
+			rows.Close()
+			dailyBriefError(c, err)
+			return
+		}
+		items = append(items, m)
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		dailyBriefError(c, err)
+		return
+	}
+	now := s.now()
+	for _, m := range items {
+		if m.item.Reminder || m.item.MutedUntil == nil || !m.item.MutedUntil.After(now) {
+			continue
+		}
+		item := m.item
+		item.MutedUntil = nil
+		item.Revision++
+		sealed, err := s.sealCheck(owner.ID, item)
+		if err != nil {
+			dailyBriefError(c, err)
+			return
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE harness.companion_checks SET revision=revision+1,settings_enc=$1,lease=NULL,leased_until=NULL
+ WHERE owner_id=$2 AND id=$3 AND revision=$4`, sealed, owner.ID, m.id, m.revision)
+		if err != nil {
+			dailyBriefError(c, err)
+			return
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			c.AbortWithStatus(409)
+			return
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		dailyBriefError(c, err)
+		return
+	}
+	c.Status(204)
+}
+
 // The model sees the original timing and explicit reactions, never private past
 // locations or message contents. The owner can still edit or clear every example.
 func (s *Server) checkHistory(ctx context.Context, owner, conversation string, forModel bool) ([]checkHistory, []checkExample, error) {

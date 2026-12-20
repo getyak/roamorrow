@@ -49,6 +49,22 @@ struct CompanionChecksPanel: View {
                     }
                 } footer: { Text(checkText(pushStatus)) }
                 #endif
+                if let until = checks.items.compactMap(\.mutedUntil).filter({ $0 > .now }).max() {
+                    Section {
+                        Button(checkText("unmute")) {
+                            busy = true
+                            error = nil
+                            Task {
+                                defer { busy = false }
+                                do { try await checks.unmute(store) }
+                                catch { self.error = error.localizedDescription; await checks.refresh(store) }
+                            }
+                        }
+                        .accessibilityIdentifier("checks.unmute")
+                    } header: { Text(checkText("mutedToday")) } footer: {
+                        Text(String(format: checkText("mutedUntil"), until.formatted(date: .omitted, time: .shortened)))
+                    }
+                }
                 Section(checkText("tasks")) {
                     if let problem = error ?? checks.failure {
                         Text(problem).foregroundStyle(.red)

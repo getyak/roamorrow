@@ -44,6 +44,9 @@ struct CompanionCheckItem: Decodable, Identifiable {
     let granted: Date?
     let next: Date?
     let last: String?
+    /// The traveler's own "not today": while it holds, this task may still
+    /// write to the conversation but raises no alert.
+    let mutedUntil: Date?
     let observation: Observation?
     var id: String { rule.id }
     struct Observation: Decodable {
@@ -52,13 +55,14 @@ struct CompanionCheckItem: Decodable, Identifiable {
         let start: Date
         let observed: Date
     }
-    enum Keys: String, CodingKey { case next, last, observation, granted }
+    enum Keys: String, CodingKey { case next, last, observation, granted, mutedUntil }
     init(from decoder: Decoder) throws {
         rule = try CompanionCheckRule(from: decoder)
         let fields = try decoder.container(keyedBy: Keys.self)
         granted = try fields.decodeIfPresent(Date.self, forKey: .granted)
         next = try fields.decodeIfPresent(Date.self, forKey: .next)
         last = try fields.decodeIfPresent(String.self, forKey: .last)
+        mutedUntil = try fields.decodeIfPresent(Date.self, forKey: .mutedUntil)
         observation = try fields.decodeIfPresent(Observation.self, forKey: .observation)
     }
 }
@@ -248,6 +252,15 @@ final class CompanionChecks {
         } catch {
             if version == revision && valid(store) { failure = error.localizedDescription }
         }
+    }
+
+    /// Takes back the traveler's own "not today" for this conversation. The
+    /// server clears the mute and nothing else: a task keeps its schedule, and
+    /// an alert the mute already withdrew is not replayed.
+    func unmute(_ store: CompanionHomeStore) async throws {
+        guard valid(store) else { throw CancellationError() }
+        _ = try await client.checkRequest(["unmute"], method: "POST", body: CompanionCheckFeed.encode(["conversation": conversation]))
+        await refresh(store)
     }
 
     func react(_ id: UUID, feedback: CheckFeedback, store: CompanionHomeStore) async throws {

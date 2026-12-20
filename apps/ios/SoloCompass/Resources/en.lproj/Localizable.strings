@@ -4641,6 +4641,9 @@
 "companion.check.done" = "I already did this";
 "companion.check.note" = "What would work better next time? (optional)";
 "companion.check.clear" = "Remove feedback";
+"companion.check.mutedToday" = "Paused for today";
+"companion.check.mutedUntil" = "No alerts until %@. Notes still reach this conversation.";
+"companion.check.unmute" = "Turn alerts back on";
 "companion.check.unavailable" = "This server does not support companion schedules yet.";
 "companion.check.remoteNoDevice" = "No iPhone is registered for alerts on this account. Turn the switch off and on, or renew below.";
 "companion.check.remoteExpired" = "This iPhone's alert registration expired after 48 hours without opening the app. Renew it below.";

@@ -368,6 +368,7 @@ func (s *Server) registerChecks(r *gin.Engine) {
 	})
 	g.POST("/observe/:id", s.observeCheck)
 	g.POST("/preview", s.previewCheck)
+	g.POST("/unmute", s.unmuteChecks)
 }
 
 // How close two observation-triggered wake-ups may be. Observations inside
