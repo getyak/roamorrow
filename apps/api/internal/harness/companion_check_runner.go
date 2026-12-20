@@ -238,6 +238,16 @@ func (s *Server) finishCheck(ctx context.Context, c checkClaim, d checkDecision)
 	if !item.Enabled || item.Next == nil {
 		return dailybrief.ErrStale
 	}
+	// One owner writes at a time, and this transaction holds that lock from
+	// here until the commit below. Two wake-ups of one conversation can decide
+	// at the same moment, each having seen only what had been delivered before
+	// it started; holding the lock while the decision is checked again is what
+	// lets the second one see the words the first one committed.
+	tx, err := beginCompanionWrite(ctx, s.companionRuns.postgres, c.Owner)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	// Edits the model staged for this very check are committed together with
 	// its decision, behind the same revision fence.
 	before := item
@@ -272,6 +282,27 @@ func (s *Server) finishCheck(ctx context.Context, c checkClaim, d checkDecision)
 	}
 	if emits && (strings.TrimSpace(d.Message) == "" || len([]rune(d.Message)) > 2000) {
 		return errCheckUndecidable
+	}
+	// What this conversation delivered while this wake-up was deciding is
+	// visible here and cannot change until this transaction ends. A fixed
+	// reminder is the traveler's own request and is never held back.
+	if emits && !item.Reminder {
+		said, err := s.checkDeliveries(ctx, c.Owner, item.Conversation, now.Add(-checkRepeatWindow), 8)
+		if err != nil {
+			return err
+		}
+		why, repeated, err := s.checkRepeat(ctx, c.Owner, item.Conversation, d.Outcome, d.Message, said, now)
+		if err != nil {
+			return err
+		}
+		if repeated {
+			if c.Run != nil {
+				c.Run.note("model_decision", d.Outcome, strings.TrimSpace(d.Reason))
+			}
+			d.Outcome, d.Message, d.Reason = "quiet", "", why
+			emits = false
+			pushReason = ""
+		}
 	}
 	// Every action and every silence keeps the judgment it was made on. It
 	// is audit only: the traveler never sees it, and only this
@@ -334,11 +365,6 @@ func (s *Server) finishCheck(ctx context.Context, c checkClaim, d checkDecision)
 	if err != nil {
 		return err
 	}
-	tx, err := beginCompanionWrite(ctx, s.companionRuns.postgres, c.Owner)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 	res, err := tx.ExecContext(ctx, `UPDATE harness.companion_checks SET revision=revision+1,settings_enc=$1,due=$2,lease=NULL,leased_until=NULL
  WHERE owner_id=$3 AND id=$4 AND revision=$5 AND lease=$6 AND leased_until>$7`, blob, item.Next, c.Owner, item.ID, c.Item.Revision, c.Lease, now)
 	if err != nil {
