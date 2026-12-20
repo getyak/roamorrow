@@ -58,15 +58,40 @@
 
 注意：多包并行跑测试时，两个包会同时对同一个库执行迁移，出现 `tuple concurrently updated`。复跑请用 `go test -p 1 ./...`。
 
+### M3 提醒能不能送到：绑定 48 小时、失败分类与恢复路径
+
+改动：
+
+- apps/api/migrations/harness/0029_companion_check_delivery_reason.sql（新）：`companion_check_results` 增加 `push_reason` 与 `push_status`。
+- apps/api/internal/harness/companion_check_delivery.go（新）：原因词表、`checkDeviceLease = 48h`、`queueCheckPush`（入队时选设备并记录为什么没有设备）、`GET /v1/harness/companion-checks/delivery`（账号级「我还能不能收到提醒」）。
+- companion_check_push.go：`deliverCheck` 改成 LEFT JOIN + Go 内判定，`skipped` 拆成 `revoked` / `lease_expired` / `already_seen` / `superseded` / `stale`；崩溃后遗留的 `sending` 记为 `unknown`。
+- companion_check_runner.go：`finishCheck` 记录 `not_authorized`（任务关掉了通知）与 `muted_today`（今天别提醒），并调用 `queueCheckPush`。
+- daily_brief_apns.go：`briefPushOutcome` 增加 `status`；读取 APNs 失败原因，400 `BadDeviceToken`/`DeviceTokenNotForTopic`/`Unregistered` 按失效令牌处理（原来只有 410 才会撤销设备）；403 `ExpiredProviderToken` 清缓存重新签名并重试；其余 4xx 记为 `rejected` 并保留状态码。
+- companion_checks.go：feed 的每条消息带上 `delivery`，注册 `/delivery` 路由。
+- companion_check_goals.go：`read_check_results` 增加 `pushReason`，工具说明写明「accepted 只代表 APNs 接受，不等于真机横幅」。
+- iOS：`CheckDeliveryState`/`CheckDeliveryAttempt`、`DailyBriefClient.checkDelivery()`、`PushTokenService.refreshCheckDelivery()`/`renewCheckDelivery()`、`DailyBriefDelivery` 增加 `noDevice`/`leaseExpired`/`senderUnavailable`、面板显示服务端状态 + 「重新注册提醒」按钮 + 上一条提醒未送达的原因，en/zh-Hans 文案补齐。
+
+已证明的行为（companion_check_delivery_test.go，3 个测试全绿）：
+
+1. 九种投递结局各自留下不同的原因：accepted / revoked / already_seen / superseded / stale / token_invalid / rejected / unknown，以及换令牌后旧绑定记为 revoked。
+2. 跨过 48 小时不续期：`/delivery` 报 `lease_expired`，到期后的提醒**不入队也不发送**，原因写进结果；重新注册后恢复 `ready`，且新绑定不会让排队在旧绑定上的提醒复活。
+3. 「没有提醒」的三种诚实原因可区分：任务关掉通知（not_authorized）、账号没有设备（no_device）、服务端没有推送凭据（sender_unavailable）。
+
+注意：`companionSchemaReady` 会在表已存在时跳过迁移，新增列需要手动补到测试库：
+
+    docker exec -i roamorrow-proactive-testdb psql -U postgres -d daily_brief_eval_proactive < apps/api/migrations/harness/0029_companion_check_delivery_reason.sql
+
 ## 下一步（按用户影响排序）
 
-1. iOS：推送点击带上 messageId 直达会话/续聊，任务已删除与换账号时给出明确说明。
-2. 反馈四分类（晚了 / 以后少一点 / 今天别提醒 / 我已完成）与「今天别提醒」的真实生效路径。
-3. 投递失败分类与用户可理解的恢复路径（区分模型沉默、缺证据、无设备、未获权限、发送失败、状态未知）。
-4. eval：新增主动检查案例（专注安静 / 赶船重算 / 已取行李），并让 gate 单列「条件未满足的跳过」。
-5. 灵动岛远程生命周期与跨通道去重。
+1. iOS 构建验证 M2 + M3（机器级锁释放后已排上队）。
+2. 信号不确定性：观测来源、发生时间、新鲜度与不确定性进入提示词与审计。
+3. 灵动岛远程生命周期（ActivityKit push token）与跨通道去重。
+4. 真实模型回放（需要可用的 DSH worker）与对照实验、盲评材料。
+5. 推送分支并开 PR，等用户确认。
 
 ## 已知限制
 
-- 真实模型回放（ROAMORROW_LIVE_CHECK_URL）本轮尚未接入；M1 的证据来自可复现的脚本化 worker。
-- iOS 侧改动尚未开始，真机与模拟器验证待做。
+- 真实模型回放（ROAMORROW_LIVE_CHECK_URL）本轮尚未接入；M1–M3 的证据来自可复现的脚本化 worker。
+- iOS 侧 M2/M3 改动尚未编译通过验证（构建排队中）；真机与模拟器验证待做。
+- APNs 接受 ≠ 真机横幅 ≠ 物理锁屏 ≠ 灵动岛；本轮只验证到「服务端原因分类」，端到端投递仍需真机验收。
+- M2 遗留：`CompanionCheckMessage` 增加 `checkId` 时没有给默认值，`DailyBriefTests` 的两处构造会编译失败，已在 M3 一并修复。

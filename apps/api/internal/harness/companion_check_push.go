@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"errors"
 	"strings"
 	"time"
 
@@ -66,7 +65,7 @@ func (s *Server) checkDevice(c *gin.Context) {
     VALUES($1,$2,gen_random_uuid(),$3,$4,$5,$6)
     ON CONFLICT(owner_id,id) DO UPDATE SET
       binding=CASE WHEN d.token_hash=excluded.token_hash AND d.environment=excluded.environment AND d.expires_at>$7 THEN d.binding ELSE excluded.binding END,
-      token_hash=excluded.token_hash,token_enc=excluded.token_enc,environment=excluded.environment,expires_at=excluded.expires_at`, owner.ID, id, hash[:], blob, b.Environment, s.now().Add(48*time.Hour), s.now())
+      token_hash=excluded.token_hash,token_enc=excluded.token_enc,environment=excluded.environment,expires_at=excluded.expires_at`, owner.ID, id, hash[:], blob, b.Environment, s.now().Add(checkDeviceLease), s.now())
 		}
 	}
 	if err == nil {
@@ -97,7 +96,10 @@ func (s *Server) checkPushWorker(ctx context.Context) {
 func (s *Server) deliverCheck(ctx context.Context) error {
 	db := s.companionRuns.postgres.db
 	now := s.now()
-	if _, err := db.ExecContext(ctx, `UPDATE harness.companion_check_results SET push_state='unknown' WHERE push_state='sending' AND retry_at<=$1`, now); err != nil {
+	// A crash between claiming and answering leaves the alert ambiguous: it
+	// may have reached the device. Never replay it, and say so.
+	if _, err := db.ExecContext(ctx, `UPDATE harness.companion_check_results SET push_state='unknown',push_reason='unknown'
+ WHERE push_state='sending' AND retry_at<=$1`, now); err != nil {
 		return err
 	}
 	var d dailybrief.Delivery
@@ -109,22 +111,43 @@ func (s *Server) deliverCheck(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var deviceID, environment sql.NullString
+	var expiresAt sql.NullTime
 	var blob []byte
-	err = db.QueryRowContext(ctx, `SELECT d.id::text,d.token_enc,d.environment,c.conversation_id::text,r.check_id::text FROM harness.companion_check_devices d
- JOIN harness.companion_check_results r ON r.owner_id=d.owner_id AND r.push_binding=d.binding
+	var seen, current bool
+	// The join is deliberately not filtered by eligibility: a missing device
+	// row, a lapsed lease, a message already read and a task edited since
+	// are four different answers for the traveler, and "skipped" said nothing.
+	err = db.QueryRowContext(ctx, `SELECT d.id::text,d.token_enc,d.environment,d.expires_at,
+   c.conversation_id::text,r.check_id::text,r.seen,c.revision=r.revision+1
+ FROM harness.companion_check_results r
  JOIN harness.companion_checks c ON c.owner_id=r.owner_id AND c.id=r.check_id
- WHERE d.owner_id=$1 AND r.id=$2 AND d.binding=$3 AND d.expires_at>$4 AND NOT r.seen AND c.revision=r.revision+1 AND r.push_state='sending'`, d.OwnerID, d.ID, d.BindingID, now).Scan(&d.DeviceID, &blob, &d.Environment, &d.ConversationID, &d.CheckID)
-	result := briefPushOutcome{state: dailybrief.DeliverySkipped}
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+ LEFT JOIN harness.companion_check_devices d ON d.owner_id=r.owner_id AND d.binding=r.push_binding
+ WHERE r.owner_id=$1 AND r.id=$2 AND r.push_state='sending'`, d.OwnerID, d.ID).
+		Scan(&deviceID, &blob, &environment, &expiresAt, &d.ConversationID, &d.CheckID, &seen, &current)
+	if err != nil {
 		return err
 	}
-	if err == nil && now.Before(d.ExpiresAt) {
-		token, e := s.crypto.Open(TokenAAD(d.OwnerID, "check-device/"+d.DeviceID), blob)
+	result := briefPushOutcome{state: dailybrief.DeliverySkipped}
+	reason := checkPushRevoked
+	switch {
+	case !deviceID.Valid:
+	case !expiresAt.Time.After(now):
+		reason = checkPushLeaseExpired
+	case seen:
+		reason = checkPushAlreadySeen
+	case !current:
+		reason = checkPushSuperseded
+	case !now.Before(d.ExpiresAt):
+		reason = checkPushStale
+	default:
+		token, e := s.crypto.Open(TokenAAD(d.OwnerID, "check-device/"+deviceID.String), blob)
 		if e != nil {
 			return e
 		}
-		d.Token = string(token)
+		d.DeviceID, d.Environment, d.Token = deviceID.String, environment.String, string(token)
 		result = s.checkPush(ctx, d)
+		reason = checkPushReason(result)
 	}
 	if result.invalidToken {
 		if _, err = db.ExecContext(ctx, `DELETE FROM harness.companion_check_devices WHERE owner_id=$1 AND binding=$2`, d.OwnerID, d.BindingID); err != nil {
@@ -133,6 +156,7 @@ func (s *Server) deliverCheck(ctx context.Context) error {
 	}
 	// The device that actually received the alert stays recorded even after
 	// the binding is revoked or the token rotates.
-	_, err = db.ExecContext(ctx, `UPDATE harness.companion_check_results SET push_state=$3,retry_at=$4,push_device=COALESCE($5,push_device) WHERE owner_id=$1 AND id=$2 AND push_state='sending'`, d.OwnerID, d.ID, result.state, s.now().Add(time.Minute), nullableDevice(d.DeviceID))
+	_, err = db.ExecContext(ctx, `UPDATE harness.companion_check_results SET push_state=$3,push_reason=$4,push_status=$5,retry_at=$6,push_device=COALESCE($7,push_device)
+ WHERE owner_id=$1 AND id=$2 AND push_state='sending'`, d.OwnerID, d.ID, result.state, reason, nullableStatus(result.status), s.now().Add(time.Minute), nullableDevice(d.DeviceID))
 	return err
 }

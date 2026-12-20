@@ -256,20 +256,20 @@ type companionRun struct {
 type companionCheckpoint struct {
 	// An already selected operation waiting on a fresh device sample. It stays
 	// in the encrypted checkpoint and never changes the model's tool call ID.
-	AfterFix      *ToolCallReq          `json:"after_fix,omitempty"`
-	RouteBound    bool                  `json:"route_bound,omitempty"`
-	Runtime       string                `json:"runtime,omitempty"`
-	DeviceResumes int                   `json:"device_resumes,omitempty"`
+	AfterFix      *ToolCallReq `json:"after_fix,omitempty"`
+	RouteBound    bool         `json:"route_bound,omitempty"`
+	Runtime       string       `json:"runtime,omitempty"`
+	DeviceResumes int          `json:"device_resumes,omitempty"`
 	// Conversation scopes server tools that may only touch this conversation.
-	Conversation  string                `json:"conversation,omitempty"`
-	Context       companionTurnContext  `json:"context"`
-	Transcript    []ChatMsg             `json:"transcript"`
-	Rounds        int                   `json:"rounds"`
-	ToolCalls     int                   `json:"tool_calls"`
-	Trace         []companionTrace      `json:"trace"`
-	Sources       []string              `json:"sources"`
-	Cards         *companionCards       `json:"cards,omitempty"`
-	Pending       *companionPendingTool `json:"pending,omitempty"`
+	Conversation string                `json:"conversation,omitempty"`
+	Context      companionTurnContext  `json:"context"`
+	Transcript   []ChatMsg             `json:"transcript"`
+	Rounds       int                   `json:"rounds"`
+	ToolCalls    int                   `json:"tool_calls"`
+	Trace        []companionTrace      `json:"trace"`
+	Sources      []string              `json:"sources"`
+	Cards        *companionCards       `json:"cards,omitempty"`
+	Pending      *companionPendingTool `json:"pending,omitempty"`
 }
 
 type claimedCompanionRun struct {

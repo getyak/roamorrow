@@ -215,13 +215,19 @@ func (s *Server) finishCheck(ctx context.Context, c checkClaim, d checkDecision)
 		}
 	}
 	resolved := item.Resolved != nil
+	// Why the traveler got a note but no alert. Kept for the app and for
+	// audit, so "the companion stayed quiet" is never confused with "the
+	// alert could not reach you".
+	pushReason := ""
 	if d.Outcome == "notify" && !item.Notify {
 		d.Outcome = "chat"
+		pushReason = checkPushNotAuthorized
 	}
 	// "Not today" keeps the note in the conversation without an alert. A
 	// fixed reminder is never muted by this path.
 	if d.Outcome == "notify" && !item.Reminder && item.MutedUntil != nil && item.MutedUntil.After(now) {
 		d.Outcome = "chat"
+		pushReason = checkPushMutedToday
 		if c.Run != nil {
 			c.Run.note("mute_today", "applied", "")
 		}
@@ -333,12 +339,10 @@ func (s *Server) finishCheck(ctx context.Context, c checkClaim, d checkDecision)
 			return err
 		}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO harness.companion_check_results(owner_id,check_id,id,revision,occurred_at,outcome,seen,local_reminder,context_enc,trace_enc,runtime) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, c.Owner, item.ID, c.Lease, c.Item.Revision, now, d.Outcome, !emits, item.Reminder, meta, trace, s.cfg.CompanionRuntime)
-	if err == nil && d.Outcome == "notify" && !item.Reminder && s.checkPush != nil {
-		// The queued device is recorded now: the binding can disappear later.
-		_, err = tx.ExecContext(ctx, `UPDATE harness.companion_check_results SET push_state='pending',push_binding=d.binding,push_device=d.device,retry_at=$3
-        FROM (SELECT binding,id AS device FROM harness.companion_check_devices WHERE owner_id=$1 AND expires_at>$3 ORDER BY expires_at DESC LIMIT 1) d
-        WHERE owner_id=$1 AND id=$2`, c.Owner, c.Lease, now)
+	_, err = tx.ExecContext(ctx, `INSERT INTO harness.companion_check_results(owner_id,check_id,id,revision,occurred_at,outcome,seen,local_reminder,context_enc,trace_enc,runtime,push_reason)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, c.Owner, item.ID, c.Lease, c.Item.Revision, now, d.Outcome, !emits, item.Reminder, meta, trace, s.cfg.CompanionRuntime, pushReason)
+	if err == nil && d.Outcome == "notify" && !item.Reminder {
+		_, err = s.queueCheckPush(ctx, tx, c.Owner, c.Lease, now)
 	}
 	if err != nil {
 		return err

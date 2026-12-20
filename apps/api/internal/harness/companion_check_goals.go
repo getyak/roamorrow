@@ -255,7 +255,7 @@ var chatManageCheckTool = &toolDef{
 
 var checkResultsTool = &toolDef{
 	name:        "read_check_results",
-	description: "Read what this conversation's checks actually did recently: outcome, whether a push was accepted and whether the traveler has seen it. Use it before repeating something or before claiming a message was delivered.",
+	description: "Read what this conversation's checks actually did recently: outcome, whether a push was accepted, why an alert did not reach a device, and whether the traveler has seen it. Use it before repeating something or before claiming a message was delivered. pushReason no_device, lease_expired, revoked, not_authorized, muted_today, sender_unavailable, token_invalid, rejected and unknown all mean the alert did not arrive; only accepted means APNs took it, and that is still not proof of a banner on the device.",
 	inputSchema: noArgSchema,
 	run: func(ctx context.Context, e *toolEnv, raw json.RawMessage) (ToolResult, error) {
 		var args struct{}
@@ -266,7 +266,7 @@ var checkResultsTool = &toolDef{
 		if run == nil {
 			return toolErr("unavailable"), nil
 		}
-		rows, err := e.s.companionRuns.postgres.db.QueryContext(ctx, `SELECT r.id::text,r.check_id::text,r.occurred_at,r.outcome,r.push_state,r.seen,r.local_reminder
+		rows, err := e.s.companionRuns.postgres.db.QueryContext(ctx, `SELECT r.id::text,r.check_id::text,r.occurred_at,r.outcome,r.push_state,r.push_reason,r.seen,r.local_reminder
  FROM harness.companion_check_results r JOIN harness.companion_checks c ON c.owner_id=r.owner_id AND c.id=r.check_id
  WHERE r.owner_id=$1 AND c.conversation_id=$2 ORDER BY r.occurred_at DESC LIMIT 10`, e.ident.ID, run.conversation)
 		if err != nil {
@@ -275,14 +275,14 @@ var checkResultsTool = &toolDef{
 		defer rows.Close()
 		out := []gin.H{}
 		for rows.Next() {
-			var id, checkID, outcome, pushState string
+			var id, checkID, outcome, pushState, pushReason string
 			var at time.Time
 			var seen, localReminder bool
-			if err = rows.Scan(&id, &checkID, &at, &outcome, &pushState, &seen, &localReminder); err != nil {
+			if err = rows.Scan(&id, &checkID, &at, &outcome, &pushState, &pushReason, &seen, &localReminder); err != nil {
 				return toolErr("store_unavailable"), nil
 			}
 			out = append(out, gin.H{"id": id, "checkId": checkID, "at": at, "outcome": outcome,
-				"pushState": pushState, "seen": seen, "localReminder": localReminder})
+				"pushState": pushState, "pushReason": pushReason, "seen": seen, "localReminder": localReminder})
 		}
 		if err = rows.Err(); err != nil {
 			return toolErr("store_unavailable"), nil

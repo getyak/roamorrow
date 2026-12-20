@@ -74,6 +74,9 @@ type checkResult struct {
 	Text   string    `json:"text"`
 	Notify bool      `json:"notify"`
 	At     time.Time `json:"at"`
+	// Delivery says why an alert did or did not reach a device, so a note
+	// that only landed in the conversation can explain itself.
+	Delivery string `json:"delivery,omitempty"`
 }
 type checkFeed struct {
 	History  []checkHistory `json:"history,omitempty"`
@@ -199,7 +202,7 @@ func (s *Server) checkFeed(ctx context.Context, owner, conversation string) (che
 	if err != nil {
 		return f, err
 	}
-	rows, err := s.companionRuns.postgres.db.QueryContext(ctx, `SELECT r.id::text,r.check_id::text,r.outcome,r.occurred_at,m.text_enc,
+	rows, err := s.companionRuns.postgres.db.QueryContext(ctx, `SELECT r.id::text,r.check_id::text,r.outcome,r.occurred_at,m.text_enc,r.push_reason,
     r.local_reminder OR r.push_state NOT IN ('','failed') OR c.revision<>r.revision+1 FROM harness.companion_check_results r
  JOIN harness.companion_checks c ON c.owner_id=r.owner_id AND c.id=r.check_id
  JOIN harness.companion_messages m ON m.owner_id=c.owner_id AND m.conversation_id=c.conversation_id AND m.id=r.id
@@ -213,7 +216,7 @@ func (s *Server) checkFeed(ctx context.Context, owner, conversation string) (che
 		var outcome string
 		var localReminder bool
 		var blob []byte
-		if err = rows.Scan(&v.ID, &v.Check, &outcome, &v.At, &blob, &localReminder); err != nil {
+		if err = rows.Scan(&v.ID, &v.Check, &outcome, &v.At, &blob, &v.Delivery, &localReminder); err != nil {
 			return f, err
 		}
 		raw, err := s.crypto.Open(companionMessageAAD(owner, conversation, v.ID, "text"), blob)
@@ -234,6 +237,7 @@ func (s *Server) registerChecks(r *gin.Engine) {
 		}
 	})
 	g.PUT("/devices/:id", s.checkDevice)
+	g.GET("/delivery", s.checkDeliveryStatus)
 	g.PUT("/feedback/:id", s.putCheckFeedback)
 	g.GET("", func(c *gin.Context) {
 		id := strings.ToLower(c.Query("conversation"))
