@@ -34,6 +34,12 @@ const appleReferenceEpoch = 978307200
 // another replica is allowed to reconcile it.
 const checkActivityLease = time.Minute
 
+// checkActivityRetryBackoff paces the retry after a push that could not be
+// sent. The worker claims whatever is free and sleeps only when nothing is, so
+// a failed push has to leave the binding unclaimable for a while: handing the
+// claim straight back turns one unavailable provider into a loop of pushes.
+const checkActivityRetryBackoff = time.Minute
+
 type checkActivitySender func(context.Context, checkActivityDelivery) briefPushOutcome
 
 type checkActivityDelivery struct {
@@ -309,8 +315,12 @@ func (s *Server) reconcileCheckActivity(ctx context.Context) error {
 	switch outcome.state {
 	case dailybrief.DeliveryAccepted:
 	case dailybrief.DeliveryPending, dailybrief.DeliveryUnknown:
-		// Both an update and an end are idempotent, so retrying is safe.
-		return release()
+		// Both an update and an end are idempotent, so retrying is safe — but
+		// not at once, and not in a loop. Nothing was told to the island, so
+		// the binding keeps what it should show; holding the claim for a
+		// minute paces the next attempt without losing it.
+		_, err = db.ExecContext(ctx, `UPDATE harness.companion_check_activities SET claimed_until=$3 WHERE owner_id=$1 AND activity_id=$2`, owner, activityID, now.Add(checkActivityRetryBackoff))
+		return err
 	default:
 		// The token is dead or the payload is unacceptable. Keeping the
 		// binding would retry forever; the app re-registers when it next runs.
