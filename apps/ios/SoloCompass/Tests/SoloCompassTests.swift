@@ -6041,7 +6041,7 @@ final class VoiceAgentOrchestratorUnconfiguredTests: XCTestCase {
     /// US-004 visual evidence: render `ExperienceDetailView` with `onAskSolo`
     /// wired (so `askSoloSection` is shown) and `canAskSolo == true`, snapshot
     /// the hosting view, and attach the PNG to the test result. Also writes the
-    /// PNG to /tmp/sc-screens/us004-ask-solo.png so a human auditor can inspect
+    /// PNG to `sc-screens/us004-ask-solo.png` in the test temporary directory so a human auditor can inspect
     /// the button outside the xcresult bundle.
     ///
     /// This is the "screenshot saved via simctl io" acceptance criterion —
@@ -6089,7 +6089,7 @@ final class VoiceAgentOrchestratorUnconfiguredTests: XCTestCase {
         }
         let png = try XCTUnwrap(image.pngData(), "failed to encode PNG")
 
-        let outDir = URL(fileURLWithPath: "/tmp/sc-screens", isDirectory: true)
+        let outDir = FileManager.default.temporaryDirectory.appendingPathComponent("sc-screens", isDirectory: true)
         try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
         let outURL = outDir.appendingPathComponent("us004-ask-solo.png")
         try png.write(to: outURL)
@@ -6170,7 +6170,7 @@ final class VoiceAgentOrchestratorUnconfiguredTests: XCTestCase {
         }
         let png = try XCTUnwrap(image.pngData(), "failed to encode PNG")
 
-        let outDir = URL(fileURLWithPath: "/tmp/sc-screens", isDirectory: true)
+        let outDir = FileManager.default.temporaryDirectory.appendingPathComponent("sc-screens", isDirectory: true)
         try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
         let outURL = outDir.appendingPathComponent("us025-ask-solo-gated.png")
         try png.write(to: outURL)

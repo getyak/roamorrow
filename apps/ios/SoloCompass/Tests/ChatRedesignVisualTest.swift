@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Visual snapshot of the redesigned chat surface: bubble-less serif assistant
 /// reply, accent-fill user bubble (no tail), and the single AgentStatusLine as
-/// the live thinking source. Writes PNGs to /tmp for eyeball checks during
+/// the live thinking source. Writes PNGs to the test temporary directory for eyeball checks during
 /// development.
 @MainActor
 final class ChatRedesignVisualTest: XCTestCase {
@@ -14,7 +14,7 @@ final class ChatRedesignVisualTest: XCTestCase {
         XCTAssertGreaterThan(img.size.width, 0)
         XCTAssertGreaterThan(img.size.height, 0)
         if let data = img.pngData() {
-            let url = URL(fileURLWithPath: "/tmp/\(name).png")
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(name).png")
             try? data.write(to: url)
         }
     }

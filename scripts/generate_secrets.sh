@@ -53,10 +53,6 @@ SWIFT
 
 # If .env doesn't exist, emit empty placeholder so build proceeds.
 if [[ ! -f "${ENV_FILE}" ]]; then
-    if [[ -f "${OUTPUT_FILE}" ]] && grep -q 'deepSeekApiKey: String = "sk-' "${OUTPUT_FILE}"; then
-        echo "[generate_secrets] .env not found, keeping existing ${OUTPUT_FILE}"
-        exit 0
-    fi
     echo "[generate_secrets] WARN: .env not found; emitting empty Secrets so build proceeds." >&2
     emit_swift "" "https://api.deepseek.com/v1" "deepseek-flash" "" "" "" "" "" "" ""
     echo "[generate_secrets] wrote placeholder ${OUTPUT_FILE}"
@@ -75,22 +71,23 @@ read_env_value() {
 }
 
 # ── Read values ──────────────────────────────────────────────────────────────
-DEEPSEEK_API_KEY=$(read_env_value "DEEPSEEK_API_KEY")
+DEEPSEEK_API_KEY=""
 DEEPSEEK_BASE_URL=$(read_env_value "DEEPSEEK_BASE_URL")
 DEEPSEEK_MODEL=$(read_env_value "DEEPSEEK_MODEL")
-SUPABASE_URL=$(read_env_value "SUPABASE_URL")
-SUPABASE_ANON_KEY=$(read_env_value "SUPABASE_ANON_KEY")
+SUPABASE_URL=""
+SUPABASE_ANON_KEY=""
 SENTRY_DSN=$(read_env_value "SENTRY_DSN")
 FOURSQUARE_API_KEY=$(read_env_value "FOURSQUARE_API_KEY")
 OPENWEATHER_API_KEY=$(read_env_value "OPENWEATHER_API_KEY")
 AMAP_API_KEY=$(read_env_value "AMAP_API_KEY")
-SOLO_API_BASE_URL=$(read_env_value "SOLO_API_BASE_URL")
+SOLO_API_BASE_URL=""
 SOLO_HARNESS_BASE_URL=$(read_env_value "SOLO_HARNESS_BASE_URL")
 
-# Default to the existing provider unless this build explicitly opts in.
-FIRST_PARTY_AUTH=false
-if [[ "$(read_env_value "SOLO_FIRST_PARTY_AUTH" || true)" == "true" ]]; then
-    FIRST_PARTY_AUTH=true
+# The Mac and iPhone use the same Go account server. Never embed provider credentials.
+FIRST_PARTY_AUTH=true
+if [[ "$SOLO_HARNESS_BASE_URL" == *".ts.net:10000" ]]; then
+    echo "[generate_secrets] Retired backend. Configure the current HTTPS origin." >&2
+    exit 1
 fi
 
 # Defaults
@@ -118,7 +115,7 @@ check_key() {
     echo "[generate_secrets] OK: ${name} len=${#value}"
 }
 
-check_key "DEEPSEEK_API_KEY"   "${DEEPSEEK_API_KEY}"   16
+
 check_key "AMAP_API_KEY"       "${AMAP_API_KEY}"       24
 check_key "FOURSQUARE_API_KEY" "${FOURSQUARE_API_KEY}" 16
 check_key "OPENWEATHER_API_KEY" "${OPENWEATHER_API_KEY}" 16

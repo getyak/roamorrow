@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 @testable import SoloCompass
 
 /// Visual-polish guard for the chat surface: the new bubble + input + banner
@@ -34,8 +35,6 @@ final class ChatBubbleContrastTest: XCTestCase {
 
     // MARK: - Token RGB (mirrors CompareTokens.CT light-mode values)
 
-    private let white         = (r: 0xFF, g: 0xFF, b: 0xFF)
-    private let accent        = (r: 0x5D, g: 0x30, b: 0x00) // CT.accent — user bubble fill
     private let fgPrimary     = (r: 0x1F, g: 0x1A, b: 0x14) // CT.fgPrimary — body text
     private let chatInputBg   = (r: 0xF5, g: 0xF0, b: 0xEB) // CT.chatInputBg — input fill
     private let bannerError   = (r: 0xC0, g: 0x3B, b: 0x1E) // CT.bannerError — banner rail/icon
@@ -43,14 +42,19 @@ final class ChatBubbleContrastTest: XCTestCase {
 
     // MARK: - Tests
 
-    /// White body text on the user bubble (CT.accent) must clear the stricter
-    /// AAA bar (7:1), matching the filter-chip selected-state spec.
-    func testUserBubbleTextMeetsWCAGAAA() {
-        let ratio = contrastRatio(white, accent)
-        XCTAssertGreaterThanOrEqual(
-            ratio, 7.0,
-            "White text on CT.accent user bubble must clear AAA (7:1); got \(ratio)"
-        )
+    func testBubbleContrastInBothAppearances() {
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            func rgb(_ color: Color) -> (Int, Int, Int) {
+                let resolved = UIColor(color).resolvedColor(with: UITraitCollection(userInterfaceStyle: style))
+                var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+                XCTAssertTrue(resolved.getRed(&r, green: &g, blue: &b, alpha: &a))
+                return (Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded()))
+            }
+            for bubble in [CompanionHomeStyle.sentBubble, CompanionHomeStyle.receivedBubble] {
+                XCTAssertGreaterThanOrEqual(contrastRatio(rgb(CompanionHomeStyle.ink), rgb(bubble)), 7)
+                XCTAssertGreaterThanOrEqual(contrastRatio(rgb(CompanionHomeStyle.accent), rgb(bubble)), 4.5)
+            }
+        }
     }
 
     /// Primary body text on the warm chat input fill must meet WCAG AA (4.5:1).

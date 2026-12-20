@@ -157,7 +157,7 @@ func (g *personalA2AGateway) authorize(c *gin.Context) *personalA2AGrant {
 func (g *personalA2AGateway) createGrant(c *gin.Context) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.server.deepseek == nil {
+	if g.server.agentModel == nil {
 		failJSON(c, http.StatusServiceUnavailable, "travel model not configured")
 		return
 	}
@@ -324,7 +324,7 @@ func (g *personalA2AGateway) admit(c *gin.Context, grant *personalA2AGrant, mess
 func (g *personalA2AGateway) run(ctx context.Context, grant *personalA2AGrant, task *personalA2ATask, text string, release func()) {
 	defer release()
 	defer task.cancel()
-	reply, err := g.server.deepseek.Chat(ctx, ChatRequest{Messages: []ChatMsg{
+	reply, err := g.server.agentModel.Chat(ctx, ChatRequest{Messages: []ChatMsg{
 		{Role: "system", Content: chatSystemPrompt + " This connection has no data tools. Use only the current request for personal details. Label uncertain opening hours, route times and conditions."},
 		{Role: "user", Content: text},
 	}})

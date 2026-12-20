@@ -2236,8 +2236,8 @@ public final class AIService {
 
     /// Build a minimal Experience from raw OSM data, used when AI is unavailable.
     /// Preserves coordinate + name + category; everything else is conservative defaults.
-    static func skeletonExperience(from poi: OverpassService.POI, cityCode: String) -> Experience {
-        let now = Date()
+    static func skeletonExperience(from poi: OverpassService.POI, cityCode: String,
+                                   id: String? = nil, osmType: String = "node", now: Date = Date()) -> Experience {
         let category = OverpassService.category(for: poi.tags)
         let displayName = poi.nameEn ?? poi.name
         let isAmapPOI = poi.tags["source"] == "amap"
@@ -2247,7 +2247,7 @@ public final class AIService {
             soloPortioning: 0, ambianceFit: 0, safety: 0
         )
         return Experience(
-            id: "exp_osm_\(poi.osmId)",
+            id: id ?? "exp_osm_\(poi.osmId)",
             title: displayName,
             // The canonical POI container also carries Amap/MapKit results;
             // its synthetic osmId does not establish OpenStreetMap provenance.
@@ -2274,7 +2274,7 @@ public final class AIService {
                     type: isAmapPOI ? .amap : .user,
                     url: isAmapPOI || isMapKitPOI
                         ? nil
-                        : URL(string: "https://www.openstreetmap.org/node/\(poi.osmId)"),
+                        : URL(string: "https://www.openstreetmap.org/\(osmType)/\(poi.osmId)"),
                     attribution: isAmapPOI
                         ? "© AutoNavi (Amap)"
                         : isMapKitPOI ? "Apple Maps" : "© OpenStreetMap contributors",

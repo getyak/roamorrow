@@ -17,6 +17,38 @@ import (
 
 const tavilySearchURL = "https://api.tavily.com/search"
 
+type webImage struct {
+	URL         string `json:"url"`
+	Description string `json:"description"`
+}
+
+// Only return links to public image CDNs. Never download user-controlled URLs here.
+func tripImages(images []webImage) []webImage {
+	result := []webImage{}
+	seen := map[string]bool{}
+	for _, image := range images {
+		u, err := url.Parse(image.URL)
+		if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || len(image.URL) > 2048 || seen[image.URL] {
+			continue
+		}
+		host := strings.ToLower(u.Hostname())
+		switch host {
+		case "cf.bstatic.com", "images.trvl-media.com", "dynamic-media-cdn.tripadvisor.com",
+			"pix10.agoda.net", "upload.wikimedia.org", "tblg.k-img.com", "media-cdn.tripadvisor.com",
+			"ak-d.tripcdn.com", "images.unsplash.com", "lh3.googleusercontent.com", "q-xx.bstatic.com",
+			"images.travelandleisureasia.com", "static.gltjp.com", "www.japan-guide.com", "www.japan.travel",
+			"media.timeout.com", "res.klook.com", "images.otstatic.com", "a0.muscache.com",
+			"images.squarespace-cdn.com", "cdn.cheapoguides.com", "cdn.getyourguide.com",
+			"cdn-imgix.headout.com", "media-cdn.getbento.com", "images.pexels.com", "www.ahstatic.com",
+			"cache.marriott.com", "assets.hyatt.com", "www.hilton.com", "digital.ihg.com",
+			"www.thehotelguru.com", "www.fourseasons.com", "i.travelapi.com", "image-tc.galaxy.tf":
+			result = append(result, webImage{URL: image.URL, Description: boundSearchText(image.Description, 240)})
+			seen[image.URL] = true
+		}
+	}
+	return result
+}
+
 type webSearchResult struct {
 	Title   string `json:"title"`
 	URL     string `json:"url"`
@@ -56,9 +88,10 @@ func (s *Server) handleWebSearch(c *gin.Context) {
 		return
 	}
 	var input struct {
-		Query string `json:"query"`
-		Topic string `json:"topic"`
-		Days  *int   `json:"days,omitempty"`
+		Query  string `json:"query"`
+		Topic  string `json:"topic"`
+		Images bool   `json:"images,omitempty"`
+		Days   *int   `json:"days,omitempty"`
 	}
 	if decodeStrict(c, &input, 4096) != nil {
 		failJSON(c, 400, "invalid search query")
@@ -95,6 +128,10 @@ func (s *Server) handleWebSearch(c *gin.Context) {
 	}
 
 	payload := map[string]any{"query": input.Query, "topic": input.Topic, "max_results": 6, "search_depth": "advanced"}
+	if input.Images {
+		payload["include_images"] = true
+		payload["include_image_descriptions"] = true
+	}
 	if input.Topic == "news" && input.Days != nil {
 		days := max(1, min(30, *input.Days))
 		payload["start_date"] = now.AddDate(0, 0, -days).Format(time.DateOnly)
@@ -115,6 +152,7 @@ func (s *Server) handleWebSearch(c *gin.Context) {
 	defer response.Body.Close()
 	var output struct {
 		Results []webSearchResult `json:"results"`
+		Images  json.RawMessage   `json:"images"`
 	}
 	const replyLimit = 512 << 10
 	data, err := io.ReadAll(io.LimitReader(response.Body, replyLimit+1))
@@ -123,5 +161,12 @@ func (s *Server) handleWebSearch(c *gin.Context) {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(200, gin.H{"results": normalizeWebResults(output.Results)})
+	responseBody := gin.H{"results": normalizeWebResults(output.Results)}
+	if input.Images {
+		var images []webImage
+		if json.Unmarshal(output.Images, &images) == nil {
+			responseBody["images"] = tripImages(images)
+		}
+	}
+	c.JSON(200, responseBody)
 }

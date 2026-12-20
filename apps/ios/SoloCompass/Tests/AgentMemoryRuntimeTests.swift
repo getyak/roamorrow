@@ -461,19 +461,34 @@ final class AgentMemoryRuntimeTests: XCTestCase {
         XCTAssertFalse(storeA.isTranscriptAccountCurrent)
     }
 
-    func testCompanionExplicitBudgetChangeUsesLocalStoreBeforeModel() async throws {
+    private static func memoryDraft(_ id: UUID, amount: Double?) -> CompanionRun {
+        let fields: [String: CompanionJSONValue] = amount.map { ["action": .string("set_dining_budget"), "amount": .number($0)] }
+            ?? ["action": .string("forget_home_address")]
+        return CompanionRun(id: "run-1", conversationID: "conversation-1", messageID: id.uuidString,
+            status: .completed, phase: .finished, toolCalls: 1, error: nil,
+            result: .init(reply: "Confirm?", toolCalls: [.init(name: "preview_memory_change", status: "scheduled", presentation: fields)],
+                          sources: nil, cards: nil), pendingTool: nil)
+    }
+
+    func testDSHMemoryProposalNeedsConfirmationAndRejectsSupersededDraft() async throws {
         let memory = DeviceAgentMemoryStore(fileURL: url)
         let store = CompanionHomeStore(url: directory.appendingPathComponent("companion.json"), memory: memory)
         let agent = CompanionHomeAgent(aiService: AIService(useSharedCache: false),
                                        experienceService: ExperienceService(seed: []))
         store.configure(agent: agent)
-        agent.backendTurn = { _, _ in
-            XCTFail("A supported explicit memory command must be answered on device")
-            return Self.backendRun(reply: "")
+        var amount = 100.0
+        agent.backendTurn = { request, _ in
+            XCTAssertTrue(request.context.deviceTools.contains("preview_memory_change"))
+            return Self.memoryDraft(request.messageID, amount: amount)
         }
         await store.send(text: "日常吃饭预算通常为 100 元")
+        guard case .memory(let first, let change) = store.pendingPreview else { return XCTFail("Missing preview") }
+        amount = 50
         await store.send(text: "以后都按 50 元以内推荐")
-        XCTAssertEqual(store.entries.filter { $0.role == .user && $0.status == .delivered }.count, 2)
+        store.confirmMemoryChange(change, id: first)
+        XCTAssertNil(memory.context(for: store.agentSession).diningBudgetCNY)
+        guard case .memory(let second, let replacement) = store.pendingPreview else { return XCTFail("Missing new preview") }
+        store.confirmMemoryChange(replacement, id: second)
         let reopened = DeviceAgentMemoryStore(fileURL: url)
         XCTAssertEqual(reopened.context(for: .init(id: "new", scope: "global")).diningBudgetCNY, 50)
     }
@@ -486,19 +501,24 @@ final class AgentMemoryRuntimeTests: XCTestCase {
         let agent = CompanionHomeAgent(aiService: AIService(useSharedCache: false), experienceService: ExperienceService(seed: []))
         store.configure(agent: agent)
         var modelCalls = 0
-        agent.backendTurn = { _, _ in
+        agent.backendTurn = { request, _ in
             modelCalls += 1
-            return Self.backendRun(reply: "收到。")
+            if modelCalls == 3 { return Self.backendRun(reply: "收到。") }
+            return Self.memoryDraft(request.messageID, amount: modelCalls == 1 ? 100 : (modelCalls == 2 ? 50 : nil))
         }
-        await store.send(text: "日常吃饭预算通常为 100 元")
-        await store.send(text: "以后都按 50 元以内推荐")
-        XCTAssertEqual(modelCalls, 0)
+        for text in ["日常吃饭预算通常为 100 元", "以后都按 50 元以内推荐"] {
+            await store.send(text: text)
+            guard case .memory(let id, let change) = store.pendingPreview else { return XCTFail("Missing preview") }
+            store.confirmMemoryChange(change, id: id)
+        }
+        XCTAssertEqual(modelCalls, 2)
         XCTAssertEqual(memory.context(for: store.agentSession).diningBudgetCNY, 50)
-
         let address = "朝霞路 12 号"
         await store.send(text: "我住在\(address)")
         await store.send(text: "忘记我的住址")
-        XCTAssertEqual(modelCalls, 1)
+        XCTAssertEqual(modelCalls, 4)
+        guard case .memory(let id, let change) = store.pendingPreview else { return XCTFail("Missing deletion preview") }
+        store.confirmMemoryChange(change, id: id)
         XCTAssertNotNil(memory.context(for: store.agentSession).homeAddressForgottenAt)
         let inFlight = expectation(description: "backend turn is waiting")
         let (pause, release) = AsyncStream<Void>.makeStream()
@@ -529,7 +549,7 @@ final class AgentMemoryRuntimeTests: XCTestCase {
             return Self.backendRun(reply: "你想从哪个区域出发？")
         }
         await reopened.send(text: "帮我想个晚饭计划")
-        XCTAssertEqual(modelCalls, 2)
+        XCTAssertEqual(modelCalls, 5)
     }
 
     func testUnreadableMemoryAllowsNewPublicTurnWithoutOldTranscript() async throws {
@@ -557,7 +577,9 @@ final class AgentMemoryRuntimeTests: XCTestCase {
         XCTAssertFalse(requests[0].text.contains("previous private"))
         XCTAssertNil(requests[0].context.attachments)
         XCTAssertEqual(requests[0].context.deviceTools,
-                       ["plan_route", "present_place", "save_place"])
+                       ["plan_route", "present_place", "save_place", "get_map_context",
+                        "resolve_search_area", "get_recording_status", "preview_daily_brief",
+                        "preview_calendar_coordination", "present_device_journal", "get_current_location", "search_device_dining"])
         XCTAssertTrue(requests[0].context.history.isEmpty)
         XCTAssertTrue(requests[0].context.followUps.isEmpty)
         XCTAssertFalse(requests[0].context.deviceTools.contains(CompanionHomeAgent.followUpTool.name))

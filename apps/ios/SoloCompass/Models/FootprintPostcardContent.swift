@@ -128,6 +128,12 @@ struct FootprintPostcardViewport: Hashable {
     let y: Double
     let span: Double
 
+    init(center: MKMapPoint, span: Double) {
+        self.x = center.x
+        self.y = center.y
+        self.span = span
+    }
+
     init?(coordinates: [CLLocationCoordinate2D]) {
         guard let anchor = coordinates.first.map(MKMapPoint.init) else { return nil }
         let points = coordinates.map(MKMapPoint.init)

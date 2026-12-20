@@ -64,6 +64,7 @@ public final class SupabaseClient: SupabaseClientProtocol {
         public let accessToken: String
         public let refreshToken: String
         public let expiresAt: Date
+        var serverOrigin: URL? = nil
 
         public var isExpired: Bool { expiresAt <= Date() }
     }

@@ -1218,6 +1218,9 @@ public final class MapViewModel {
     /// must never fall back to an unrelated nearby collection. Message source
     /// identity remains owned separately by the conversation store.
     public private(set) var messageResultIDs: [String]?
+    /// Public search results scoped to the current answer. Browsing an answer
+    /// must not add venues to discovery, favorites or the synced collection.
+    private var messagePlaces: [String: Experience] = [:]
     /// Invalidates an in-flight explicit query when the user chooses a newer
     /// map source/mode/filter. Ordinary camera updates are cancelled by the
     /// host's owned search Task rather than guessed from programmatic movement.
@@ -1765,7 +1768,10 @@ public final class MapViewModel {
             lastVisibleMapCenter = snapshot.center
             cameraPosition = snapshot.camera
             currentSpanLatitudeDelta = snapshot.latitudeSpan
-            selectedExperience = snapshot.selectedID.flatMap { experienceService.getExperience(id: $0) }
+            selectedExperience = snapshot.selectedID.flatMap { id in
+                if snapshot.messageIDs != nil, let place = messagePlaces[id] { return place }
+                return experienceService.getExperience(id: id)
+            }
         } else {
             selectedCategory = nil
             selectedCustomTag = nil
@@ -1791,21 +1797,28 @@ public final class MapViewModel {
     /// A message or explicit query owns ordered canonical IDs. Never copy its
     /// prose or manufacture missing places; unavailable IDs simply render empty.
     /// This is an explicit open, so it fits once. Ordinary tab visits do not.
-    public func openMessageResults(_ ids: [String], selectedID: String? = nil, selectFirst: Bool = true) {
+    public func openMessageResults(_ ids: [String], selectedID: String? = nil, selectFirst: Bool = true,
+                                   places: [Experience] = []) {
         setMapBrowseMode(.nearby)
         mapWorkspaceRevision &+= 1
         if !isProgrammaticCityAdoption { agentSearchInteractionRevision &+= 1 }
         var seen: Set<String> = []
         messageResultIDs = ids.filter { seen.insert($0).inserted }
+        messagePlaces = Dictionary(places.filter { seen.contains($0.id) }.map { ($0.id, $0) },
+                                   uniquingKeysWith: { first, _ in first })
         selectedCategory = nil
         selectedCustomTag = nil
         isNowFilter = false
         isFavoriteFilter = false
         refreshWorkspaceMapPreservingCamera()
-        selectedExperience = selectedID.flatMap { id in visibleExperiences.first { $0.id == id } }
-            ?? (selectFirst ? visibleExperiences.first : nil)
         isShowingDetail = false
-        frameMessageResultsOnce()
+        if let selectedID {
+            selectedExperience = visibleExperiences.first { $0.id == selectedID }
+            if let selectedExperience { focusOnExperience(selectedExperience, maximumSpan: MapZoom.streetLevel) }
+        } else {
+            selectedExperience = selectFirst ? visibleExperiences.first : nil
+            frameMessageResultsOnce()
+        }
     }
 
     /// Explicitly release an answer's result set and read the known local
@@ -1903,7 +1916,7 @@ public final class MapViewModel {
     private func resolveWorkspaceExperiences(regularResults: [Experience]) -> [Experience] {
         let base: [Experience]
         if let ids = messageResultIDs {
-            base = ids.compactMap { experienceService.getExperience(id: $0) }
+            base = ids.compactMap { messagePlaces[$0] ?? experienceService.getExperience(id: $0) }
         } else if mapBrowseMode == .saved {
             base = allExperiences.filter { preferences.isFavorited($0.id) }
                 .filter { experience in

@@ -185,89 +185,23 @@ extension Secrets {
         return openWeatherApiKey.isEmpty ? nil : openWeatherApiKey
     }
 
-    // MARK: - Supabase config
-
-    /// Resolved Supabase config tuple (url, anonKey). Resolution chain:
-    /// 1. Env vars `SUPABASE_URL` + `SUPABASE_ANON_KEY`/`SUPABASE_KEY`
-    /// 2. Bundled `Secrets.plist` with the same keys
-    /// 3. Build-time `Secrets.supabaseURL` / `Secrets.supabaseAnonKey`
-    ///    (from `.env` via `scripts/generate_secrets.sh`)
-    ///
-    /// Returns nil when neither URL nor key resolves to non-empty values.
-    /// Collapses the five copies of `readSecretsString` / `plistValue` /
-    /// `plistRealtimeValue` / `secretsPlistValue` that used to live in
-    /// SupabaseClient, ChatService, ChatAttachmentService, FriendService,
-    /// and CompanionService.
-    static var usesFirstPartyAccountAuth: Bool {
-        let signedMode = Bundle.main.object(forInfoDictionaryKey: "RoamorrowFirstPartyAuth") as? String
-        if signedMode == "true" { return true }
-        let configured = ProcessInfo.processInfo.environment["SOLO_FIRST_PARTY_AUTH"]
-            ?? secretsPlistString("SOLO_FIRST_PARTY_AUTH")
-        return configured.map { $0 == "true" } ?? firstPartyAccountAuth
-    }
+    // Managed and personal servers speak the same account protocol.
+    static let usesFirstPartyAccountAuth = true
 
     static func resolvedAccountAuthConfig() -> (url: URL, anonKey: String)? {
-        if usesFirstPartyAccountAuth {
-            return resolvedHarnessBaseURL().map { ($0, "") }
-        }
-        return resolvedSupabaseConfig()
+        resolvedHarnessBaseURL().map { ($0, "") }
     }
 
-    static func resolvedSupabaseConfig() -> (url: URL, anonKey: String)? {
-        guard !usesLocalOnlyRuntime, !usesFirstPartyAccountAuth else { return nil }
-        let envURL = ProcessInfo.processInfo.environment["SUPABASE_URL"]
-        let envKey = ProcessInfo.processInfo.environment["SUPABASE_ANON_KEY"]
-            ?? ProcessInfo.processInfo.environment["SUPABASE_KEY"]
+    static func resolvedSupabaseConfig() -> (url: URL, anonKey: String)? { nil }
+    static func resolvedAPIBaseURL() -> URL? { resolvedHarnessBaseURL() }
 
-        let urlStr = envURL
-            ?? secretsPlistString("SUPABASE_URL")
-            ?? (supabaseURL.isEmpty ? nil : supabaseURL)
-        let key = envKey
-            ?? secretsPlistString("SUPABASE_ANON_KEY")
-            ?? secretsPlistString("SUPABASE_KEY")
-            ?? (supabaseAnonKey.isEmpty ? nil : supabaseAnonKey)
-
-        guard let urlStr,
-              let url = URL(string: urlStr),
-              let key,
-              !key.isEmpty else {
-            return nil
-        }
-        return (url, key)
-    }
-
-    /// Root URL for the authenticated Roamorrow web API (for example,
-    /// `https://roamorrow.com`). Resolution chain mirrors Supabase config:
-    /// process env → bundled Secrets.plist → build-time generated value.
-    /// There is intentionally no localhost or public-service fallback.
-    static func resolvedAPIBaseURL() -> URL? {
+    static func managedOrigin() -> URL? {
         guard !usesLocalOnlyRuntime else { return nil }
-        let raw = ProcessInfo.processInfo.environment["SOLO_API_BASE_URL"]
-            ?? secretsPlistString("SOLO_API_BASE_URL")
-            ?? (apiBaseURL.isEmpty ? nil : apiBaseURL)
-        guard let raw else { return nil }
-        let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty else { return nil }
-        return URL(string: cleaned)
+        return TravelerHarnessClient.validatedOrigin(harnessBaseURL)
     }
 
-    /// Separate HTTPS origin for account tools; no implicit public or localhost fallback.
     static func resolvedHarnessBaseURL() -> URL? {
         guard !usesLocalOnlyRuntime else { return nil }
-        let raw = ProcessInfo.processInfo.environment["SOLO_HARNESS_BASE_URL"]
-            ?? secretsPlistString("SOLO_HARNESS_BASE_URL")
-            ?? (harnessBaseURL.isEmpty ? nil : harnessBaseURL)
-        return raw.flatMap(TravelerHarnessClient.validatedOrigin)
-    }
-
-    /// Single bundled-plist string reader used by `resolvedSupabaseConfig()`.
-    /// Kept private so callers always go through a typed surface like
-    /// `resolvedSupabaseConfig()` rather than reading raw keys ad-hoc.
-    private static func secretsPlistString(_ key: String) -> String? {
-        guard let url = Bundle.main.url(forResource: "Secrets", withExtension: "plist"),
-              let data = try? Data(contentsOf: url),
-              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
-        else { return nil }
-        return plist[key] as? String
+        return EmailAccountService.sessionOrigin ?? managedOrigin()
     }
 }

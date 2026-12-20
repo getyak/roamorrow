@@ -6,7 +6,7 @@
 >
 > https://roamorrow.com
 >
-> 为独自旅行者设计的"活地图"——打开就是地图,地图上自动显示周边值得做的事。
+> 独自旅行时，可以在地图上找体验、和旅伴商量路线，或回看沿途足迹。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![pnpm](https://img.shields.io/badge/pnpm-workspaces-orange)](https://pnpm.io/workspaces)
@@ -14,71 +14,103 @@
 
 ---
 
-## What this is
+## Start here
 
-Not another travel app. Not a Google Maps clone. Not a small-red-book replacement.
+Roamorrow pairs a map with a travel companion on iPhone and Mac. Ask about
+a neighborhood, inspect places on the map, turn a conversation into an
+itinerary, or revisit your travel journal. An **Experience** describes
+something to do at a place and when it makes sense to go.
+See the [product brief](docs/PRODUCT_BRIEF.md).
 
-A **map-first**, **experience-as-unit**, **AI-curated** companion for people traveling alone — where every dot on the map is a _thing worth doing_, not just _a place that exists_.
+**Mac 私有部署只需一把模型 API Key 即可开始对话。** 查身边的餐饮可用设备自带的地图服务。要显示附近地点卡、查询手动指定的街区或给晨报添加咖啡馆，在 **Host → 工具** 配置 Overpass 服务地址。详见[中文部署与 API Key 清单](docs/operations/companion-deployment.md)
+和 [Mac 安装说明](apps/mac-host/README.md)。
 
-**Three design pillars (non-negotiable):**
+| Goal                          | What to prepare                                                                                                                          | Guide                                                          |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| Connect to an existing server | Roamorrow account, or a private server invitation. The server operator manages provider keys.                                            | [Account and pairing](docs/architecture/ADR-single-backend.md) |
+| Run a personal server         | Apple silicon Mac, macOS 14+, Docker Compose, Tailscale HTTPS, a server password and one model provider's API key, base URL and model ID | [Mac Host](apps/mac-host/README.md)                            |
+| Operate a hosted server       | PostgreSQL, Go API, private Node.js Agent Worker, persistent encryption keys, a shared peer token and model credentials                  | [Deployment runbook](docs/operations/travel-beta-backend.md)   |
+| Develop the website           | Next.js, Mapbox and the Web project's own environment                                                                                    | [Web setup](docs/operations/local-web.md)                      |
 
-| Layer      | Role | Principle                                                      |
-| ---------- | ---- | -------------------------------------------------------------- |
-| Map        | Root | Home after optional account setup. No tabs or drawer.          |
-| Experience | Unit | Not "places" — concrete, time-bound, story-rich things to do.  |
-| AI         | Soul | Filters candidates from 1000 to 5. Never decides for the user. |
+### Which keys enable which features?
 
-> AI doesn't travel for you. AI helps you travel better.
+The Mac Host generates internal secrets and accepts **one** OpenAI, DeepSeek,
+OpenRouter or compatible model key. After starting the server, open **Tools** in Roamorrow Host to configure
+the API providers below. See the [configuration guide](docs/operations/companion-deployment.md)
+for model protocols, privacy boundaries and checks for each feature.
 
-For the full product brief, see [`docs/PRODUCT_BRIEF.md`](./docs/PRODUCT_BRIEF.md).
+Hosted and private builds use [the same Companion runtime](docs/architecture/agent-orchestration.md).
+New turns require DSH 0.3.0-rc.1. A fully configured account can discover
+8 server tools, 20 device actions and 5 presentations. DSH chooses among
+the capabilities this client supports and this account can use. To check
+an upgrade, compare `runtime`, `catalog_version` (2) and the three tool lists
+at authenticated `GET /v1/harness/companion-runs/capabilities`. Then verify
+actual receipts with the [acceptance scenarios](docs/qa/companion-dsh-2131.md).
 
----
+| Feature                                     | Configuration owner   | Requirement                                                                                                 |
+| ------------------------------------------- | --------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Native map and location                     | iPhone or Mac         | MapKit and Core Location, with system permission for location                                               |
+| Nearby food and drinks around the device    | iPhone or Mac         | MapKit, foreground access and location permission. No extra key. Availability varies by region.             |
+| Nearby place cards and café data for briefs | Go API                | `HARNESS_DAILY_BRIEF_OVERPASS_URL`, an approved HTTPS OpenStreetMap Overpass endpoint. No separate map key. |
+| Web results, city tips and events           | Go API                | `TAVILY_API_KEY`                                                                                            |
+| Travel posts on Xiaohongshu, X and Bilibili | Go API                | `TIKHUB_API_KEY`                                                                                            |
+| Named public routes outside mainland China  | Go API                | `GOOGLE_ROUTES_API_KEY` and `HARNESS_GOOGLE_ROUTES_ACCOUNT` (Host binds the private owner)                  |
+| Doubao audio transcription                  | Go API                | `DOUBAO_ASR_APP_ID`, `DOUBAO_ASR_ACCESS_TOKEN` and `HARNESS_DOUBAO_ACCOUNT`                                 |
+| Itinerary file reader                       | Go API                | `DEEPSEEK_API_KEY` for the file reader, independent of the chat model                                       |
+| Daily Brief notifications                   | Go API and signed app | [APNs credentials and device registration](docs/operations/daily-brief.md)                                  |
 
-## Repo layout (monorepo)
+Private hosting keeps the database under your control. A configured external
+provider still receives the data required for its task, which can include a
+search center or an audio clip. Verify provider access with a public test
+location before relying on recommendations. A working map and a successful
+chat do not exercise the nearby search provider.
 
-```
-roamorrow/
-├── apps/
-│   ├── web/              # Pre-MVP: Next.js + Mapbox (Phase 2)
-│   ├── ios/              # Native iOS app (Phase 3)
-│   ├── api/              # Go review API and authenticated DeepSeek Harness
-│   └── bot/              # Telegram bot for low-cost validation
-├── packages/
-│   ├── core/             # Shared domain types: Experience, Place, User, etc.
-│   ├── ai/               # Prompts, recommendation engine, DeepSeek Flash client
-│   ├── data/             # OSM/Wikivoyage ingestion, schema, seeders
-│   └── ui/               # Shared design tokens (web only — iOS uses native)
-├── docs/                 # Product brief, architecture, decisions
-├── scripts/              # Cold-start data pipelines, dev tooling
-└── seeds/                # Hand-curated seed experiences (Chiang Mai 50)
-```
+Ask Companion “Where am I?” directly. After you allow foreground location,
+the app uses the system map service to show your approximate area and a pin.
+DSH selects the location tool. The device resolves the name without an
+Overpass key. The display receipt excludes the name and GPS coordinates.
+A nearby search can send the authorized center to the API and its place
+provider. Directions from here can use a device origin. Change this choice anytime in
+**Settings → Data & Privacy → Allow Companion to use location**. The app
+remembers it per account on this device across conversations and restarts.
+Map location, background Footprints and external Mac agents have separate permissions.
 
-**Boundary discipline:** `core/`, `ai/`, `data/` are platform-agnostic and have no UI dependencies. Each app pulls only what it needs. You can run _any one app_ without the others.
+## Repo layout
 
----
+| Path                                                                   | Technology and responsibility                                                            |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| [apps/ios](apps/ios)                                                   | SwiftUI, MapKit and Core Location for iPhone and Mac Catalyst                            |
+| [apps/mac-host](apps/mac-host/README.md)                               | SwiftUI deployment utility, macOS Keychain, Docker Compose and Tailscale Serve           |
+| [apps/api](apps/api/README.md)                                         | Go, Gin and PostgreSQL for authentication, sync, persistent tasks, tool calls and briefs |
+| [apps/agent-worker](apps/agent-worker/README.md)                       | Node.js and DeepSeek Harness (DSH) for model calls and tool orchestration                |
+| [apps/web](apps/web), [apps/bot](apps/bot), [apps/worker](apps/worker) | Next.js and Mapbox GL JS, Telegraf, and background data jobs                             |
+| [packages](packages)                                                   | Shared TypeScript domain types, AI clients, routing, data and sources                    |
 
-## Quickstart
+## Development quickstart
 
-> Requires Node 22.13+, pnpm 11.24.0 (pinned in `package.json`). iOS app requires Xcode.
+The TypeScript workspace uses Node 22.13+ and pnpm 11.24.0. The native app
+uses Xcode. The Agent Worker has [separate Node and npm requirements](apps/agent-worker/README.md).
 
 ```bash
-# Clone
 git clone https://github.com/getyak/roamorrow.git
 cd roamorrow
-
-# Install all workspaces
 pnpm install
-
-# Copy env templates
-cp .env.example .env.local
-# Then fill in: DEEPSEEK_API_KEY, MAPBOX_TOKEN, SUPABASE_URL, SUPABASE_KEY
-
-# Run the web app (Phase 2)
-pnpm --filter @solo-compass/web dev
-
-# Run the bot (low-cost validation)
-pnpm --filter @solo-compass/bot dev
+pnpm typecheck
 ```
+
+For the website, configure the [Web environment](deploy/web.runtime-env.example)
+and run `pnpm --filter @solo-compass/web dev`. For the Telegram bot, provide
+`TELEGRAM_BOT_TOKEN`, `OPENAI_API_KEY` for voice transcription and either a
+[model relay](docs/operations/openai-harness-capabilities.md) or a development
+`DEEPSEEK_API_KEY` in the process environment, then run
+`pnpm --filter @solo-compass/bot dev`.
+
+The [root environment example](.env.example) covers development and native
+build settings. Keep API and Worker credentials in separate private files.
+The [Go API example](deploy/travel.runtime-env.example) and
+[Worker example](deploy/travel-agent.runtime-env.example) apply to hosted
+Compose deployments. The [optional tool example](deploy/companion-tools.env.example)
+lists the API settings mapped by Host. The app reads saved credentials from Keychain.
 
 See [`CONTRIBUTING.md`](./CONTRIBUTING.md) for development workflow.
 
@@ -93,35 +125,11 @@ See [`CONTRIBUTING.md`](./CONTRIBUTING.md) for development workflow.
 
 ---
 
-## Phases
+## Roadmap and release
 
-This project follows a strict **validate-before-build** roadmap. Each phase has a clear stop/go gate.
-
-| Phase | What                                                         | Duration   | Stop/go gate                                   |
-| ----- | ------------------------------------------------------------ | ---------- | ---------------------------------------------- |
-| 0     | Field week — go to Chiang Mai, do 7 experiences, write seeds | 1 week     | 7 experiences with emotional weight            |
-| 1     | Notion DB + Figma prototype — show to 10 friends             | 2–3 weeks  | 30s comprehension test passes                  |
-| 2     | **Web Pre-MVP** — Next.js + Mapbox, manual check-in          | 4 weeks    | 30+ users in Chiang Mai, week-1 retention >40% |
-| 3     | iOS native — background GPS, push notifications, real magic  | 2–3 months | Production launch                              |
-
-**Currently in: Phase 3 — v1.1 TestFlight prep.**
-
-iOS native app is feature-complete for v1.1: SwiftData persistence, AI cost control + caching, three-state Solo Score, freemium with 7-day free trial (StoreKit 2), Supabase cross-device sync (feature-flagged), zh-Hans localization, privacy manifest, first-run consent sheet. See [`docs/APP_STORE_METADATA.md`](./docs/APP_STORE_METADATA.md) for the App Store Connect submission package.
-
-The data layer (`packages/data`, `packages/core`) and AI layer (`packages/ai`) are platform-shared and stable.
-
----
-
-## Tech stack
-
-- **Monorepo**: pnpm workspaces + Turborepo
-- **Language**: TypeScript everywhere except iOS (Swift)
-- **Web**: Next.js 15 (App Router), Mapbox GL JS, Tailwind
-- **iOS**: SwiftUI + MapKit (Phase 3)
-- **Bot**: Telegraf
-- **DB**: Supabase (Postgres + PostGIS for geospatial)
-- **AI**: DeepSeek Flash (`deepseek-flash`); Telegram audio transcription uses OpenAI Whisper
-- **Data sources**: OpenStreetMap (Overpass), Wikivoyage, Wikipedia, Reddit, YouTube transcripts
+See the [original roadmap](docs/PHASES.md), [App Store metadata](docs/APP_STORE_METADATA.md)
+and [local publishing guide](docs/operations/local-publishing.md). Backend,
+native build and distribution checks are tracked separately.
 
 ---
 
@@ -161,7 +169,7 @@ gitleaks detect --source . --no-git
 | `xxxxx.supabase.co` | `.env.example` | Supabase placeholder URL; `xxxxx` is obviously not a real project ID                     |
 | `sk-replace-me`     | `.env.example` | Literal placeholder string; not a key that could authenticate against any API            |
 
-Real values must never be committed. Copy `.env.example` to `.env` (gitignored) and fill in actual keys there.
+Keep real credentials out of Git, client bundles, screenshots and logs.
 
 ---
 

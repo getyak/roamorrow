@@ -62,6 +62,70 @@ public final class PushTokenService {
         self.center = center
     }
 
+    // Separate installation consent. A Daily Brief token never opts into checks.
+    private static let checkOwnerKey = "companionCheck.notificationOwner"
+    private(set) var checkDelivery: DailyBriefDelivery = .off
+    @ObservationIgnored private var checkUpload: Task<Void, Never>?
+    var checkNotificationsEnabled: Bool {
+        guard let user = EmailAccountService.shared.identity?.userID else { return false }
+        return UserDefaults.standard.string(forKey: Self.checkOwnerKey) == user
+    }
+
+    func setCheckNotifications(_ enabled: Bool) async {
+        guard let user = EmailAccountService.shared.identity?.userID else { return }
+        if enabled {
+            UserDefaults.standard.set(user, forKey: Self.checkOwnerKey)
+            checkDelivery = .waitingForDevice
+            _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
+            guard checkNotificationsEnabled else { return }
+            await registerIfAuthorized()
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.checkOwnerKey)
+            checkDelivery = .off
+            await revokeCheckDevice(user)
+        }
+    }
+
+    private func revokeCheckDevice(_ owner: String) async {
+        await checkUpload?.value
+        guard EmailAccountService.shared.identity?.userID == owner,
+              let id = UUID(uuidString: DeviceIdentityService.shared.deviceID) else { return }
+        do { try await DailyBriefClient().setCheckDevice(id: id, token: "", environment: "", enabled: false) }
+        catch { checkDelivery = .unavailable }
+    }
+
+    func disableChecksForSignOut(accessToken: String, userID: String, origin: URL?) async {
+        guard UserDefaults.standard.string(forKey: Self.checkOwnerKey) == userID else { return }
+        UserDefaults.standard.removeObject(forKey: Self.checkOwnerKey)
+        checkDelivery = .off
+        await checkUpload?.value
+        guard let origin, !checkNotificationsEnabled,
+              let id = UUID(uuidString: DeviceIdentityService.shared.deviceID) else { return }
+        try? await DailyBriefClient(baseURL: origin, fixed: true).setCheckDevice(
+            id: id, token: "", environment: "", enabled: false, departingToken: accessToken)
+    }
+
+    private func uploadCheckToken(_ token: String) async {
+        guard checkNotificationsEnabled, let id = UUID(uuidString: DeviceIdentityService.shared.deviceID) else { return }
+        let generation = EmailAccountService.shared.identityGeneration
+        let previous = checkUpload
+        let upload = Task { [weak self] in
+            await previous?.value
+            guard let self, await self.center.notificationSettings().authorizationStatus == .authorized,
+                  self.checkNotificationsEnabled, generation == EmailAccountService.shared.identityGeneration else { return }
+            do {
+                try await DailyBriefClient().setCheckDevice(id: id, token: token, environment: Self.dailyBriefPushEnvironment, enabled: true)
+                if self.checkNotificationsEnabled { self.checkDelivery = .ready }
+            } catch {
+                if self.checkNotificationsEnabled && generation == EmailAccountService.shared.identityGeneration {
+                    self.checkDelivery = .unavailable
+                }
+            }
+        }
+        checkUpload = upload
+        await upload.value
+    }
+
     // MARK: - Registration
 
     /// Request push authorization, then register for remote notifications when
@@ -89,6 +153,10 @@ public final class PushTokenService {
     public func registerIfAuthorized() async {
         let status = await center.notificationSettings().authorizationStatus
         isRegistered = status == .authorized
+        if checkNotificationsEnabled, !isRegistered, let user = EmailAccountService.shared.identity?.userID {
+            checkDelivery = .denied
+            await revokeCheckDevice(user)
+        }
         if let owner = dailyBriefOptedInOwner {
             guard await reconcileDailyBriefAuthorization(status, owner: owner, revoke: removeDailyBriefDevice),
                   dailyBriefOptedInOwner == owner else { return }
@@ -99,7 +167,7 @@ public final class PushTokenService {
 
     /// Refresh the OS setting and renew the server lease through a fresh APNs callback.
     func refreshDailyBriefRegistration() async {
-        guard dailyBriefOptedInOwner != nil else { return }
+        guard dailyBriefOptedInOwner != nil || checkNotificationsEnabled else { return }
         await registerIfAuthorized()
     }
 
@@ -128,6 +196,7 @@ public final class PushTokenService {
     public func handle(deviceToken: Data) async {
         let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
         currentToken = hex
+        await uploadCheckToken(hex)
         await uploadDailyBriefToken(hex)
         await uploadToken(hex)
     }
@@ -138,6 +207,7 @@ public final class PushTokenService {
     /// transient failure shouldn't drop a still-valid token.
     public func handleRegistrationFailure(_ error: Error) {
         isRegistered = false
+        if checkNotificationsEnabled { checkDelivery = .unavailable }
         if dailyBriefOptedInOwner != nil { dailyBriefDelivery = .unavailable }
     }
 
@@ -157,7 +227,7 @@ public final class PushTokenService {
         registerForRemoteNotifications()
     }
 
-    func disableDailyBriefForSignOut(accessToken: String, userID: String) async {
+    func disableDailyBriefForSignOut(accessToken: String, userID: String, origin: URL? = nil) async {
         guard UserDefaults.standard.string(forKey: Self.dailyBriefOwnerKey) == userID else { return }
         UserDefaults.standard.removeObject(forKey: Self.dailyBriefOwnerKey)
         let currentOwnerID = EmailAccountService.shared.identity?.userID
@@ -165,7 +235,8 @@ public final class PushTokenService {
         await dailyBriefUpload?.value
         guard dailyBriefOptedInOwner != userID,
               let id = UUID(uuidString: DeviceIdentityService.shared.deviceID) else { return }
-        try? await DailyBriefClient().revokeDeviceAfterSignOut(id: id, accessToken: accessToken)
+        guard let origin else { return }
+        try? await DailyBriefClient(baseURL: origin, fixed: true).revokeDeviceAfterSignOut(id: id, accessToken: accessToken)
     }
 
     private var dailyBriefOptedInOwner: String? {
@@ -209,6 +280,8 @@ public final class PushTokenService {
     }
 
     private static var dailyBriefPushEnvironment: String {
+        if let value = Bundle.main.object(forInfoDictionaryKey: "RoamorrowPushEnvironment") as? String,
+           ["development", "production"].contains(value) { return value }
         #if DEBUG
         return "development"
         #else

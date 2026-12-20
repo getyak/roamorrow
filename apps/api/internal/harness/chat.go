@@ -42,7 +42,7 @@ func (s *Server) handleChat(c *gin.Context) {
 		failJSON(c, 503, "database not configured")
 		return
 	}
-	if s.deepseek == nil {
+	if s.agentModel == nil {
 		failJSON(c, 503, "deepseek not configured")
 		return
 	}
@@ -163,7 +163,7 @@ func (s *Server) runChatResumable(ctx context.Context, ident Identity, message s
 		if err := persist(); err != nil {
 			return chatRunResult{}, err
 		}
-		resp, err := s.deepseek.Chat(ctx, ChatRequest{
+		resp, err := s.agentModel.Chat(ctx, ChatRequest{
 			Messages: []ChatMsg{
 				{Role: "system", Content: chatSystemPrompt},
 				{Role: "user", Content: message},
@@ -297,7 +297,7 @@ func (s *Server) runChatResumable(ctx context.Context, ident Identity, message s
 	}
 	// Reserve a final authorization check and delivery after model failure.
 	synthesisCtx, finishSynthesis := chatPhaseContext(ctx, time.Second)
-	resp, err := s.deepseek.Chat(synthesisCtx, ChatRequest{Messages: []ChatMsg{
+	resp, err := s.agentModel.Chat(synthesisCtx, ChatRequest{Messages: []ChatMsg{
 		{Role: "system", Content: chatSystemPrompt + "\n" + chatSynthesisPrompt},
 		{Role: "user", Content: string(payload)},
 	}})

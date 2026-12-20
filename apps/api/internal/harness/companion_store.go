@@ -24,6 +24,8 @@ var companionOwnerTables = []string{
 	"companion_reminders",
 	"companion_signals",
 	"companion_events",
+	"companion_check_devices",
+	"companion_checks",
 }
 
 // companionCursor is the position of the last delivered row of an ordered
@@ -68,23 +70,14 @@ func decodeCompanionCursor(raw string) (companionCursor, bool) {
 }
 
 const (
-	// companionModelTimeout bounds one model request. It mirrors the timeout
-	// of the model HTTP client.
-	companionModelTimeout = 90 * time.Second
-	// companionRunTimeout bounds the processing of one run.
-	companionRunTimeout = 180 * time.Second
-	// companionRunLease must stay larger than companionRunTimeout plus
-	// companionModelTimeout: a run may never outlive its own lease, not even
-	// when the renewal of the lease fails. 300s covers the 180s processing
-	// budget plus one 90s model request.
+	// A live worker renews its lease. Recovery attempts exclude ordinary device resumes.
 	companionRunLease = 300 * time.Second
 	// companionRunRetention is how long a run stays readable.
 	companionRunRetention = 30 * 24 * time.Hour
-	// companionRunMaxAttempts bounds how often one run may be handed to a
-	// worker. The last claim of the budget does not execute the run again: it
-	// lands the run in a terminal state, so a stuck run can never hold one of
-	// the owner's active run slots until it expires.
-	companionRunMaxAttempts = companionMaxRounds + 4
+	// companionRunMaxAttempts limits failed worker claims. Each authenticated
+	// device resume is subtracted from the attempt count. The last failed
+	// claim releases the active run slot.
+	companionRunMaxAttempts = 8
 	// companionRunWaitWindow bounds how long a run may stay parked on a device
 	// tool call. A device that never answers (the app was killed) must not
 	// keep the run's slot forever.
@@ -134,6 +127,12 @@ func companionAssistantMessageID(runID string) string {
 // companionTurnContext is the authoritative current-turn UI state the device
 // froze when the user sent the message. Historical claims never override it.
 type companionTurnContext struct {
+	SelectedTrip        bool                      `json:"selected_trip,omitempty"`
+	PrivateRecords      bool                      `json:"private_records,omitempty"`
+	CatalogVersion      int                       `json:"catalog_version,omitempty"`
+	OriginExpiresAt     *time.Time                `json:"origin_expires_at,omitempty"`
+	MultiStop           bool                      `json:"multi_stop,omitempty"`
+	PrivateEvidence     bool                      `json:"private_evidence,omitempty"`
 	FollowUps           []companionFollowUpRef    `json:"follow_ups,omitempty"`
 	History             []companionContextMessage `json:"history,omitempty"`
 	Locale              string                    `json:"locale,omitempty"`
@@ -184,8 +183,11 @@ type companionMessage struct {
 }
 
 type companionTrace struct {
-	Name   string `json:"name"`
-	Status string `json:"status"`
+	LocationAnswered bool                    `json:"location_answered,omitempty"`
+	Validation       *companionArgumentIssue `json:"validation,omitempty"`
+	Presentation     json.RawMessage         `json:"presentation,omitempty"`
+	Name             string                  `json:"name"`
+	Status           string                  `json:"status"`
 }
 
 type companionPendingTool struct {
@@ -194,12 +196,23 @@ type companionPendingTool struct {
 	Arguments json.RawMessage `json:"arguments"`
 }
 
+// A previous search in the same turn may still be cited in the reply. Keep
+// destination facts separate from the latest card's origin and route.
+type companionMapPlace struct {
+	ID        string  `json:"id"`
+	Name      string  `json:"name"`
+	Category  string  `json:"category,omitempty"`
+	Latitude  float64 `json:"latitude"`
+	Longitude float64 `json:"longitude"`
+}
+
 // companionCards carries the structured payloads the device renders as cards.
 // The model never writes them; they come from verified tool results only.
 type companionCards struct {
-	Places      json.RawMessage `json:"places,omitempty"`
-	PlaceOrigin string          `json:"place_origin,omitempty"`
-	Route       json.RawMessage `json:"route,omitempty"`
+	Mentions    []companionMapPlace `json:"mentions,omitempty"`
+	Places      json.RawMessage     `json:"places,omitempty"`
+	PlaceOrigin string              `json:"place_origin,omitempty"`
+	Route       json.RawMessage     `json:"route,omitempty"`
 }
 
 type companionResult struct {
@@ -214,7 +227,7 @@ type companionResult struct {
 func (r companionResult) readPrivateRecords() bool {
 	for _, call := range r.Trace {
 		switch call.Name {
-		case "recall_memory":
+		case "list_saved_places", "get_travel_preferences", tripPace, tripRead, tripDraft, tripEdit, journalView, "recall_memory", "check_visit_history", "list_schedules", "get_recent_routes", "get_traveler_profile":
 			return true
 		case "get_footprint_day", "get_footprint_timeline":
 			if call.Status == "ok" {
@@ -241,14 +254,20 @@ type companionRun struct {
 // companionCheckpoint is private resumable state. The caller encrypts it
 // before persisting and never exposes the transcript as progress.
 type companionCheckpoint struct {
-	Context    companionTurnContext  `json:"context"`
-	Transcript []ChatMsg             `json:"transcript"`
-	Rounds     int                   `json:"rounds"`
-	ToolCalls  int                   `json:"tool_calls"`
-	Trace      []companionTrace      `json:"trace"`
-	Sources    []string              `json:"sources"`
-	Cards      *companionCards       `json:"cards,omitempty"`
-	Pending    *companionPendingTool `json:"pending,omitempty"`
+	// An already selected operation waiting on a fresh device sample. It stays
+	// in the encrypted checkpoint and never changes the model's tool call ID.
+	AfterFix      *ToolCallReq          `json:"after_fix,omitempty"`
+	RouteBound    bool                  `json:"route_bound,omitempty"`
+	Runtime       string                `json:"runtime,omitempty"`
+	DeviceResumes int                   `json:"device_resumes,omitempty"`
+	Context       companionTurnContext  `json:"context"`
+	Transcript    []ChatMsg             `json:"transcript"`
+	Rounds        int                   `json:"rounds"`
+	ToolCalls     int                   `json:"tool_calls"`
+	Trace         []companionTrace      `json:"trace"`
+	Sources       []string              `json:"sources"`
+	Cards         *companionCards       `json:"cards,omitempty"`
+	Pending       *companionPendingTool `json:"pending,omitempty"`
 }
 
 type claimedCompanionRun struct {
@@ -608,7 +627,13 @@ func (s *companionRunStore) claim(ctx context.Context, now time.Time) (*claimedC
 	if err != nil {
 		return nil, err
 	}
-	if run.attempt+1 >= companionRunMaxAttempts {
+	var previous companionCheckpoint
+	if len(checkpoint) > 0 && run.attempt+1 >= companionRunMaxAttempts {
+		if plain, err := s.cipher.Open(run.key.aad("checkpoint"), checkpoint); err == nil {
+			_ = json.Unmarshal(plain, &previous)
+		}
+	}
+	if run.attempt+1-previous.DeviceResumes >= companionRunMaxAttempts {
 		if _, err := tx.ExecContext(ctx, `UPDATE harness.companion_runs
 			SET status='failed', phase='finished', failure='attempt_budget', attempts=$4,
 			    lease_until=NULL, checkpoint_enc=NULL, updated_at=$5
@@ -849,18 +874,7 @@ func (s *companionRunStore) submitDeviceResult(ctx context.Context, key companio
 	if state.Pending == nil || state.Pending.CallID != callID || state.Pending.Name != name {
 		return companionRun{}, errCompanionConflict
 	}
-	state.Transcript = append(state.Transcript, ChatMsg{
-		Role:       "tool",
-		ToolCallID: callID,
-		Content:    boundCompanionToolContent(result),
-	})
-	if name == "plan_route" && state.Cards == nil {
-		state.Cards = &companionCards{}
-	}
-	if name == "plan_route" && state.Cards != nil {
-		state.Cards.Route = append(json.RawMessage(nil), result...)
-	}
-	state.Pending = nil
+	state.acceptDeviceReceipt(result, now)
 	payload, err := json.Marshal(state)
 	if err != nil {
 		return companionRun{}, err
@@ -879,4 +893,50 @@ func (s *companionRunStore) submitDeviceResult(ctx context.Context, key companio
 		return companionRun{}, err
 	}
 	return s.read(ctx, key, now)
+}
+
+// A private result can only inform local recall and the answer. Freeze the
+// narrower tool catalog before saving so crash recovery cannot reopen egress.
+func (state *companionCheckpoint) recordDeviceReceipt(name string, result json.RawMessage) {
+	if name == "list_saved_places" || name == "get_travel_preferences" || name == "check_visit_history" || name == tripPace || name == tripRead {
+		state.Context.PrivateEvidence = true
+	}
+	if name == "list_saved_places" || name == "recall_memory" {
+		state.Context.PrivateRecords = true
+	}
+	if name == "recall_memory" && state.Context.CatalogVersion >= 2 {
+		state.Context.PrivateEvidence = true
+	} else if name == "recall_memory" {
+		state.Context.DeviceTools = []string{name}
+		if len(state.Transcript) > 0 && state.Transcript[0].Role == "system" {
+			state.Transcript[0].Content = companionSystemPrompt(state.Context, nil, []string{name})
+		}
+	}
+	var receipt struct {
+		Display string `json:"display"`
+		Status  string `json:"status"`
+	}
+	_ = json.Unmarshal(result, &receipt)
+	// Keep every receipt in the transcript. A failed follow-up leg must not
+	// replace the most recent complete route on the device card.
+	if name == "plan_route" && receipt.Status == "ok" {
+		if state.Cards == nil {
+			state.Cards = &companionCards{}
+		}
+		state.Cards.Route = append(json.RawMessage(nil), result...)
+	}
+	for i := len(state.Trace) - 1; i >= 0; i-- {
+		call := &state.Trace[i]
+		if call.Name != name || call.Status != "waiting" {
+			continue
+		}
+		call.LocationAnswered = name == locationTool && receipt.Status == "ok" && receipt.Display == "position_found"
+		switch receipt.Status {
+		case "ok", "denied", "error", "unavailable", "partial":
+			call.Status = receipt.Status
+		default:
+			call.Status = "returned"
+		}
+		break
+	}
 }

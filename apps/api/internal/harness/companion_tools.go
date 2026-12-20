@@ -3,7 +3,6 @@ package harness
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,7 +31,6 @@ const (
 var (
 	errCompanionSearchUnavailable = errors.New("companion: place search unavailable")
 	errCompanionWebUnavailable    = errors.New("companion: web search unavailable")
-	errCompanionWebLimited        = errors.New("companion: web search limited")
 )
 
 // companionPlaceCategoryFilters maps a supported category to the fixed
@@ -166,20 +164,22 @@ func validCompanionWebQuery(query string) bool {
 // companionOverpassQuery renders the fixed Overpass query for the chosen
 // categories around one bound origin. No model text reaches the query.
 func companionOverpassQuery(filters []string, radius int, latitude, longitude float64) string {
+	around := fmt.Sprintf("(around:%d,%.6f,%.6f)", radius, latitude, longitude)
 	var b strings.Builder
-	b.WriteString("[out:json][timeout:8][maxsize:33554432];\n(\n")
-	for _, filter := range filters {
-		b.WriteString("  nwr")
-		b.WriteString(filter)
-		b.WriteString(`["name"](around:`)
-		b.WriteString(strconv.Itoa(radius))
-		b.WriteString(",")
-		b.WriteString(strconv.FormatFloat(latitude, 'f', 6, 64))
-		b.WriteString(",")
-		b.WriteString(strconv.FormatFloat(longitude, 'f', 6, 64))
-		b.WriteString(");\n")
+	b.WriteString("[out:json][timeout:12][maxsize:33554432];\n")
+	if len(filters) == 1 {
+		// A selective tag can use the provider index directly.
+		fmt.Fprintf(&b, "nwr%s[\"name\"]%s->.hits;\n", filters[0], around)
+	} else {
+		// Broad questions previously triggered a separate spatial scan per
+		// category. Restrict the candidate set once, then filter in memory.
+		fmt.Fprintf(&b, "nwr[\"name\"]%s->.nearby;\n(\n", around)
+		for _, filter := range filters {
+			fmt.Fprintf(&b, "  nwr.nearby%s;\n", filter)
+		}
+		b.WriteString(")->.hits;\n")
 	}
-	b.WriteString(")->.hits;\n.hits out tags center qt ")
+	b.WriteString(".hits out tags center qt ")
 	b.WriteString(strconv.Itoa(companionSearchResultLimit))
 	b.WriteString(";\n")
 	return b.String()
@@ -223,23 +223,34 @@ func (s *Server) companionOverpassFetch(ctx context.Context, client *http.Client
 	return decoded.Elements, nil
 }
 
-// companionFallbackCovers reports whether the configured fallback instance
-// may serve this origin. The fallback list names the areas it mirrors.
-func (s *Server) companionFallbackCovers(area *companionArea) bool {
-	destinations := strings.TrimSpace(s.cfg.DailyBriefOverpassFallbackDestinations)
-	if destinations == "" {
-		return false
-	}
-	if area == nil || strings.TrimSpace(area.Name) == "" {
-		// An authorized device position has no city scope to check.
-		return true
-	}
-	for _, city := range strings.Split(destinations, ",") {
-		if strings.EqualFold(strings.TrimSpace(city), strings.TrimSpace(area.Name)) {
-			return true
+// A city allowlist is not permission to forward arbitrary device locations.
+// A separate rectangular coverage area is opt-in, in GeoJSON bbox order.
+func (s *Server) companionFallback(area *companionArea, latitude, longitude float64) string {
+	if area != nil && strings.TrimSpace(area.Name) != "" {
+		for _, city := range strings.Split(s.cfg.DailyBriefOverpassFallbackDestinations, ",") {
+			if strings.EqualFold(strings.TrimSpace(city), strings.TrimSpace(area.Name)) {
+				return strings.TrimSpace(s.cfg.DailyBriefOverpassFallbackURL)
+			}
 		}
 	}
-	return false
+	parts := strings.Split(s.cfg.CompanionOverpassBounds, ",")
+	if len(parts) != 4 {
+		return ""
+	}
+	var box [4]float64
+	for i, part := range parts {
+		value, err := strconv.ParseFloat(strings.TrimSpace(part), 64)
+		if err != nil {
+			return ""
+		}
+		box[i] = value
+	}
+	west, south, east, north := box[0], box[1], box[2], box[3]
+	if validCompanionCoordinate(south, west) && validCompanionCoordinate(north, east) &&
+		west < east && south < north && west <= longitude && longitude <= east && south <= latitude && latitude <= north {
+		return strings.TrimSpace(s.cfg.CompanionOverpassRegionURL)
+	}
+	return ""
 }
 
 // companionPlaceTags keeps only the tags that help a traveler decide.
@@ -296,18 +307,19 @@ func companionFilterMatches(filter string, tags map[string]string) bool {
 // toolSearchPlaces is the registry entry for search_places.
 var toolSearchPlaces = &toolDef{
 	name:        "search_places",
-	description: "Find places around the position the host bound to this turn. Use it when the traveler asks what is nearby, for a category of venue, or for a specific named place. The search centre is the authorized device position when the traveler allowed it for this turn, otherwise the area the traveler selected. The model never supplies coordinates.",
+	description: "Find venues around the bound origin. This cannot resolve a position to a city or address. Use it when the traveler asks what is nearby, for a category of venue, or for a specific named place. The search centre is the authorized device position when the traveler allowed it for this turn, otherwise the area the traveler selected. The model never supplies coordinates.",
 	inputSchema: map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"query": map[string]any{
 				"type":        "string",
-				"description": "Optional name fragment to match, for example a cafe name or a dish.",
+				"description": "Only for a specific venue name. For general food or drinks omit query and choose categories.",
 				"maxLength":   80,
 			},
 			"categories": map[string]any{
 				"type":        "array",
 				"description": "Optional venue categories to look for. Omit to search the common categories.",
+				"minItems":    1,
 				"items":       map[string]any{"type": "string", "enum": companionPlaceCategoryEnum()},
 			},
 			"radius_meters": map[string]any{
@@ -367,6 +379,9 @@ var toolSearchPlaces = &toolDef{
 		var latitude, longitude float64
 		var area *companionArea
 		if fix := e.companionLocation(); fix != nil {
+			if expires := e.companion.OriginExpiresAt; expires != nil && !expires.After(e.referenceTime()) {
+				return toolErr("expired_location"), nil
+			}
 			originSource = "authorized_location"
 			latitude, longitude = fix.Latitude, fix.Longitude
 		} else if selected := e.companionSearchArea(); selected != nil {
@@ -377,6 +392,9 @@ var toolSearchPlaces = &toolDef{
 		} else {
 			return toolErr("no_origin"), nil
 		}
+		if !validCompanionCoordinate(latitude, longitude) {
+			return toolErr("no_origin"), nil
+		}
 		filters := make([]string, 0, len(categories))
 		for _, name := range categories {
 			filters = append(filters, companionPlaceCategoryFilters[name]...)
@@ -385,14 +403,14 @@ var toolSearchPlaces = &toolDef{
 		if !validCompanionOverpassEndpoint(primary) {
 			return toolErr("search_unavailable"), nil
 		}
-		client := noRedirectClient(8 * time.Second)
+		// Leave room for transport latency in addition to the 12s query budget.
+		client := noRedirectClient(20 * time.Second)
 		overpassQuery := companionOverpassQuery(filters, radius, latitude, longitude)
 		elements, err := e.s.companionOverpassFetch(ctx, client, primary, overpassQuery)
 		provider := "primary"
 		if err != nil {
-			fallback := strings.TrimSpace(e.s.cfg.DailyBriefOverpassFallbackURL)
-			if !validCompanionOverpassEndpoint(fallback) || fallback == primary ||
-				!e.s.companionFallbackCovers(area) {
+			fallback := e.s.companionFallback(area, latitude, longitude)
+			if ctx.Err() != nil || !validCompanionOverpassEndpoint(fallback) || fallback == primary {
 				return toolErr("search_unavailable"), nil
 			}
 			elements, err = e.s.companionOverpassFetch(ctx, client, fallback, overpassQuery)
@@ -421,7 +439,7 @@ var toolSearchPlaces = &toolDef{
 			if element.Type != "node" {
 				lat, lon = element.Center.Lat, element.Center.Lon
 			}
-			if lat == 0 && lon == 0 {
+			if !validCompanionCoordinate(lat, lon) || (lat == 0 && lon == 0) {
 				continue
 			}
 			place := companionSearchPlace{
@@ -480,36 +498,27 @@ var toolSearchPlaces = &toolDef{
 		}
 		if query != "" && len(places) == 0 {
 			data["note"] = "no place name in this radius matched the query"
+		} else if len(places) == 0 {
+			data["note"] = "This provider returned no venues in this radius. Other sources may have coverage."
 		}
 		return toolOK(data, "openstreetmap"), nil
 	},
 }
 
-// companionWebSearch runs one bounded Tavily search and charges the same
-// per-account daily quota as the web-search endpoint.
-func (e *toolEnv) companionWebSearch(ctx context.Context, query string) ([]webSearchResult, error) {
+// Companion usage is independent of the standalone public search endpoint.
+func (e *toolEnv) companionWebSearch(ctx context.Context, query string, domains ...string) ([]webSearchResult, error) {
 	s := e.s
 	if s.cfg.TavilyAPIKey == "" || s.accountAuth == nil {
 		return nil, errCompanionWebUnavailable
 	}
-	release, err := s.limiter.Acquire(e.ident.ID)
-	if err != nil {
-		return nil, errCompanionWebLimited
-	}
-	defer release()
-	now := s.now().UTC()
-	var charged int
-	err = s.accountAuth.db.QueryRowContext(ctx, `INSERT INTO harness.web_search_usage (account_id,utc_day,calls)
-		VALUES ($1,$2,1) ON CONFLICT (account_id,utc_day) DO UPDATE SET calls=harness.web_search_usage.calls+1
-		WHERE harness.web_search_usage.calls<100 RETURNING calls`, e.ident.ID, now.Format(time.DateOnly)).Scan(&charged)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, errCompanionWebLimited
-	}
-	if err != nil {
+	if err := e.recordResearchAttempt(ctx, "tavily"); err != nil {
 		return nil, errCompanionWebUnavailable
 	}
 	payload := map[string]any{"query": query, "topic": "general",
 		"max_results": companionWebResultsLimit, "search_depth": "advanced"}
+	if len(domains) > 0 {
+		payload["include_domains"] = domains
+	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return nil, errCompanionWebUnavailable
@@ -520,7 +529,9 @@ func (e *toolEnv) companionWebSearch(ctx context.Context, query string) ([]webSe
 	}
 	request.Header.Set("Authorization", "Bearer "+s.cfg.TavilyAPIKey)
 	request.Header.Set("Content-Type", "application/json")
-	response, err := s.webSearchClient.Do(request)
+	client := *s.webSearchClient
+	client.Timeout = 0 // The Companion run owns cancellation. The standalone search still uses its own timeout.
+	response, err := client.Do(request)
 	if err != nil {
 		return nil, errCompanionWebUnavailable
 	}
@@ -568,21 +579,20 @@ var toolWebSearch = &toolDef{
 			return ToolResult{}, errInvalidArgs
 		}
 		results, err := e.companionWebSearch(ctx, query)
-		if errors.Is(err, errCompanionWebLimited) {
-			return toolErr("rate_limited"), nil
-		}
 		if err != nil {
 			return toolErr("provider_unavailable"), nil
 		}
+		sources := []string{}
 		items := make([]map[string]any, 0, len(results))
 		for _, result := range results {
 			items = append(items, companionWebResult(result))
+			sources = append(sources, result.URL)
 		}
 		return toolOK(map[string]any{
 			"query":   query,
 			"results": items,
 			"partial": len(items) >= companionWebResultsLimit,
-		}, "web_search"), nil
+		}, sources...), nil
 	},
 }
 
@@ -638,9 +648,6 @@ var toolGetCityKit = &toolDef{
 		}
 		query := city + " 旅行 交通 支付 网络 安全 小费 travel guide transport payment"
 		results, err := e.companionWebSearch(ctx, query)
-		if errors.Is(err, errCompanionWebLimited) {
-			return toolErr("rate_limited"), nil
-		}
 		if err != nil {
 			return toolErr("provider_unavailable"), nil
 		}
@@ -740,9 +747,6 @@ var toolFindLocalEvents = &toolDef{
 		toText := to.Format(layout)
 		query := fmt.Sprintf("%s 活动 events %s %s festival exhibition concert", city, fromText, toText)
 		results, err := e.companionWebSearch(ctx, query)
-		if errors.Is(err, errCompanionWebLimited) {
-			return toolErr("rate_limited"), nil
-		}
 		if err != nil {
 			return toolErr("provider_unavailable"), nil
 		}
@@ -991,22 +995,27 @@ var toolManageFollowUp = &toolDef{
 // toolGetRecentRoutes is the registry entry for get_recent_routes.
 var toolGetRecentRoutes = &toolDef{
 	name:        "get_recent_routes",
-	description: "Read the routes the traveler's own device already recorded. Use it when the traveler asks about a journey they already made, how far or how long it was, or where they went. Report only the recorded route; never invent a different one.",
+	description: "Read structured routes saved to the account only. This does not read device GPS samples or visits. Continue with next_offset for older trips. An empty result says nothing about device recording.",
 	inputSchema: map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"limit": map[string]any{"type": "integer", "description": "How many routes to return, 1 to 20.", "minimum": 1, "maximum": companionRouteLimit},
-			"since": map[string]any{"type": "string", "description": "Only routes started at or after this RFC3339 instant.", "maxLength": 40},
+			"offset": map[string]any{"type": "integer", "minimum": 0},
+			"limit":  map[string]any{"type": "integer", "description": "How many routes to return, 1 to 20.", "minimum": 1, "maximum": companionRouteLimit},
+			"since":  map[string]any{"type": "string", "description": "Only routes started at or after this RFC3339 instant.", "maxLength": 40},
 		},
 		"additionalProperties": false,
 	},
 	run: func(ctx context.Context, e *toolEnv, args json.RawMessage) (ToolResult, error) {
 		var input struct {
-			Limit *int    `json:"limit"`
-			Since *string `json:"since"`
+			Offset int     `json:"offset"`
+			Limit  *int    `json:"limit"`
+			Since  *string `json:"since"`
 		}
 		if err := decodeToolArgs(args, &input); err != nil {
 			return ToolResult{}, err
+		}
+		if input.Offset < 0 {
+			return ToolResult{}, errInvalidArgs
 		}
 		limit := 5
 		if input.Limit != nil {
@@ -1028,9 +1037,13 @@ var toolGetRecentRoutes = &toolDef{
 		if !ok {
 			return toolErr("store_unavailable"), nil
 		}
-		routes, err := e.s.readCompanionRoutes(ctx, store, e.ident.ID, limit, since)
+		routes, err := e.s.readCompanionRoutes(ctx, store, e.ident.ID, limit+1, since, input.Offset)
 		if err != nil {
 			return toolErr("store_unavailable"), nil
+		}
+		more := len(routes) > limit
+		if more {
+			routes = routes[:limit]
 		}
 		items := make([]map[string]any, 0, len(routes))
 		for _, route := range routes {
@@ -1058,16 +1071,12 @@ var toolGetRecentRoutes = &toolDef{
 			}
 			if route.Origin != nil {
 				item["origin"] = map[string]any{
-					"name":      route.Origin.Name,
-					"latitude":  route.Origin.Latitude,
-					"longitude": route.Origin.Longitude,
+					"name": route.Origin.Name,
 				}
 			}
 			if route.Destination != nil {
 				item["destination"] = map[string]any{
-					"name":      route.Destination.Name,
-					"latitude":  route.Destination.Latitude,
-					"longitude": route.Destination.Longitude,
+					"name": route.Destination.Name,
 				}
 			}
 			if route.Summary != "" {
@@ -1075,11 +1084,11 @@ var toolGetRecentRoutes = &toolDef{
 			}
 			items = append(items, item)
 		}
-		return toolOK(map[string]any{
-			"routes":  items,
-			"count":   len(items),
-			"partial": len(items) >= limit,
-		}, "companion_routes"), nil
+		page := map[string]any{"routes": items, "count": len(items), "partial": more}
+		if more {
+			page["next_offset"] = input.Offset + len(items)
+		}
+		return toolOK(page, "companion_routes"), nil
 	},
 }
 

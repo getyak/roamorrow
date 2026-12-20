@@ -1,0 +1,85 @@
+name: roamorrow-private
+services:
+  db:
+    image: roamorrow-unified-postgres:2121
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: roamorrow
+      POSTGRES_PASSWORD: ${RM_DATABASE:?}
+      POSTGRES_DB: roamorrow
+    volumes:
+      - data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "roamorrow"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  agent-worker:
+    image: roamorrow-unified-worker:2135
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    tmpfs: [/tmp]
+    environment:
+      ROAMORROW_BRIEF_PROVIDER: openai
+      ROAMORROW_BRIEF_WORKER_HOST: 0.0.0.0
+      ROAMORROW_BRIEF_PEER_TOKEN: ${RM_PEER:?}
+      OPENAI_API_KEY: ${RM_MODEL_KEY:?}
+      ROAMORROW_MODEL_BASE_URL: ${RM_MODEL_URL:?}
+      ROAMORROW_MODEL_NAME: ${RM_MODEL_NAME:?}
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "require('node:net').connect(4368,'127.0.0.1',function(){this.end()})",
+        ]
+      interval: 10s
+      retries: 6
+      start_period: 20s
+  api:
+    image: roamorrow-unified-api:2135
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    tmpfs: [/tmp]
+    ports:
+      - "127.0.0.1:${RM_API_PORT-4487}:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+      agent-worker:
+        condition: service_healthy
+    environment:
+      GIN_MODE: release
+      HARNESS_DATABASE_URL: postgres://roamorrow:${RM_DATABASE:?}@db:5432/roamorrow?sslmode=disable
+      HARNESS_PRIVATE_SERVER: "true"
+      HARNESS_FIRST_PARTY_AUTH: "true"
+      HARNESS_MODEL_PROVIDER: openai_agents
+      HARNESS_COMPANION_RUNTIME: dsh_openai
+      HARNESS_TOKEN_KEY: ${RM_TOKEN:?}
+      HARNESS_PERSONAL_SYNC_KEY: ${RM_SYNC:?}
+      HARNESS_DAILY_BRIEF_ENABLED: "true"
+      HARNESS_DAILY_BRIEF_WORKER_URL: http://agent-worker:4368
+      HARNESS_DAILY_BRIEF_WORKER_TOKEN: ${RM_PEER:?}
+      # Only the API receives provider credentials. Host derives grants from the local owner.
+      HARNESS_DAILY_BRIEF_OVERPASS_URL: "${RM_TOOL_HARNESS_DAILY_BRIEF_OVERPASS_URL:-}"
+      HARNESS_DAILY_BRIEF_OVERPASS_FALLBACK_URL: "${RM_TOOL_HARNESS_DAILY_BRIEF_OVERPASS_FALLBACK_URL:-}"
+      HARNESS_DAILY_BRIEF_OVERPASS_FALLBACK_DESTINATIONS: "${RM_TOOL_HARNESS_DAILY_BRIEF_OVERPASS_FALLBACK_DESTINATIONS:-}"
+      HARNESS_COMPANION_OVERPASS_REGION_URL: "${RM_TOOL_HARNESS_COMPANION_OVERPASS_REGION_URL:-}"
+      HARNESS_COMPANION_OVERPASS_BOUNDS: "${RM_TOOL_HARNESS_COMPANION_OVERPASS_BOUNDS:-}"
+      TAVILY_API_KEY: "${RM_TOOL_TAVILY_API_KEY:-}"
+      TIKHUB_API_KEY: "${RM_TOOL_TIKHUB_API_KEY:-}"
+      GOOGLE_ROUTES_API_KEY: "${RM_TOOL_GOOGLE_ROUTES_API_KEY:-}"
+      HARNESS_GOOGLE_ROUTES_ACCOUNT: "${RM_TOOL_HARNESS_GOOGLE_ROUTES_ACCOUNT:-}"
+      DOUBAO_ASR_APP_ID: "${RM_TOOL_DOUBAO_ASR_APP_ID:-}"
+      DOUBAO_ASR_ACCESS_TOKEN: "${RM_TOOL_DOUBAO_ASR_ACCESS_TOKEN:-}"
+      HARNESS_DOUBAO_ACCOUNT: "${RM_TOOL_HARNESS_DOUBAO_ACCOUNT:-}"
+      DEEPSEEK_API_KEY: "${RM_TOOL_DEEPSEEK_API_KEY:-}"
+      HARNESS_DAILY_BRIEF_APNS_TEAM: "${RM_TOOL_HARNESS_DAILY_BRIEF_APNS_TEAM:-}"
+      HARNESS_DAILY_BRIEF_APNS_KEY_ID: "${RM_TOOL_HARNESS_DAILY_BRIEF_APNS_KEY_ID:-}"
+      HARNESS_DAILY_BRIEF_APNS_TOPIC: "${RM_TOOL_HARNESS_DAILY_BRIEF_APNS_TOPIC:-}"
+      HARNESS_DAILY_BRIEF_APNS_KEY_BASE64: "${RM_TOOL_HARNESS_DAILY_BRIEF_APNS_KEY_BASE64:-}"
+volumes:
+  data:

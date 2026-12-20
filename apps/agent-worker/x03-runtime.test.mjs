@@ -24,23 +24,26 @@ test(
       );
     }
     const rows = [];
-    for (const scenario of scenarios) {
-      const nativeReceipt = nativeReceipts?.find((row) => row.scenario === scenario.id)?.receipt;
-      if (nativeReceipts) assert.ok(nativeReceipt?.actual_experience_records);
-      const row = await runPairedScenario(scenario, tool, nativeReceipt);
-      assert.deepEqual(row.candidateIds, scenario.expectedIds);
-      assert.deepEqual(row.toolNames, ["search_places"]);
-      assert.equal(row.toolCalls, 1);
-      assert.equal(row.placeProviderCalls, nativeReceipts ? 0 : 1);
-      assert.equal(row.routeProviderCalls, !nativeReceipts && scenario.constraints ? 3 : 0);
-      assert.equal(row.footprintReads, !nativeReceipts && scenario.constraints ? 1 : 0);
-      assert.equal(row.footprintCoverage, scenario.coverage ?? null);
-      assert.equal(row.origin, "authorized_location");
-      assert.ok(row.correct && row.completed);
-      assert.equal(row.modelCalls, 2);
-      assert.ok(row.firstCardMs >= 0);
-      rows.push(row);
-      console.log("X03_METRIC", JSON.stringify(row));
+    for (const provider of ["deepseek", "openai"]) {
+      for (const scenario of scenarios) {
+        const nativeReceipt = nativeReceipts?.find((row) => row.scenario === scenario.id)?.receipt;
+        if (nativeReceipts) assert.ok(nativeReceipt?.actual_experience_records);
+        const row = await runPairedScenario(scenario, tool, nativeReceipt, provider);
+        assert.equal(row.provider, provider);
+        assert.deepEqual(row.candidateIds, scenario.expectedIds);
+        assert.deepEqual(row.toolNames, ["search_places"]);
+        assert.equal(row.toolCalls, 1);
+        assert.equal(row.placeProviderCalls, nativeReceipts ? 0 : 1);
+        assert.equal(row.routeProviderCalls, !nativeReceipts && scenario.constraints ? 3 : 0);
+        assert.equal(row.footprintReads, !nativeReceipts && scenario.constraints ? 1 : 0);
+        assert.equal(row.footprintCoverage, scenario.coverage ?? null);
+        assert.equal(row.origin, "authorized_location");
+        assert.ok(row.correct && row.completed);
+        assert.equal(row.modelCalls, 2);
+        assert.ok(row.firstCardMs >= 0);
+        if (provider === "deepseek") rows.push(row); // Preserve the three-row X03_REPORT contract.
+        console.log("X03_METRIC", JSON.stringify(row));
+      }
     }
     if (process.env.X03_REPORT)
       await writeFile(process.env.X03_REPORT, JSON.stringify(rows, null, 2) + "\n");

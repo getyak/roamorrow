@@ -33,7 +33,7 @@ func TestChatRunWorkerProcess(t *testing.T) {
 	f.clock = f.clock.Add(offset)
 	s := f.h.srv
 	s.cfg.DeepSeekBaseURL = modelURL
-	s.deepseek = newDeepSeekClient(s.cfg)
+	s.agentModel = newDeepSeekClient(s.cfg)
 	s.initAgentRuns()
 	summary := "Initial calendar evidence"
 	if offset > 0 {

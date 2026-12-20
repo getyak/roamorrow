@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.roamorrow.host</string>
+<key>CFBundleName</key><string>Roamorrow Host</string>
+<key>CFBundleExecutable</key><string>RoamorrowHost</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>1.2.0</string>
+<key>CFBundleVersion</key><string>2135</string>
+<key>NSLocalNetworkUsageDescription</key><string>Connect your iPhone to this Mac over Wi-Fi for encrypted pairing.</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>roamorrow-host</string></array></dict></array>
+</dict></plist>

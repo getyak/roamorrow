@@ -1,23 +1,41 @@
 import Foundation
 
-/// A single day of saved footprints, explicitly requested in the current turn.
+/// A local calendar range explicitly requested in the current turn.
 enum CompanionFootprintDay {
     static let toolName = "get_footprint_day"
     static let recentToolName = "get_recent_footprint_visits"
 
     struct Intent {
-        let day: String
+        enum Range {
+            case day(String)
+            case recent(Int)
+        }
+        let range: Range
         let language: String
+
+        init(range: Range, language: String) {
+            self.range = range
+            self.language = language
+        }
+
+        init(day: String, language: String) {
+            self.init(range: .day(day), language: language)
+        }
 
         func query(at date: Date, timeZone: TimeZone = .current) -> Query? {
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = timeZone
-            if let days = Self.recentDayCount(day), days > 0 {
+            let day: String
+            switch range {
+            case .day(let localDate):
+                day = localDate
+            case .recent(let days):
+                guard days > 0 else { return nil }
                 guard let today = calendar.dateInterval(of: .day, for: date),
                       let start = calendar.date(byAdding: .day, value: 1 - days, to: today.start) else { return nil }
                 return Query(window: DateInterval(start: start, end: today.end), timeZoneID: timeZone.identifier, recent: true)
             }
-            let offset = ["today": 0, "yesterday": -1, "今天": 0, "昨天": -1, "前天": -2][day]
+            let offset = ["today": 0, "yesterday": -1][day]
             let target: Date?
             if let offset {
                 target = calendar.date(byAdding: .day, value: offset, to: calendar.startOfDay(for: date))
@@ -32,20 +50,6 @@ enum CompanionFootprintDay {
             }
             guard let target, let window = calendar.dateInterval(of: .day, for: target) else { return nil }
             return Query(window: window, timeZoneID: timeZone.identifier)
-        }
-
-        private static func recentDayCount(_ day: String) -> Int? {
-            if ["最近", "最近一周", "过去一周", "recently"].contains(day) { return 7 }
-            if day.hasPrefix("in the last "), day.hasSuffix(" days") {
-                return Int(day.dropFirst("in the last ".count).dropLast(" days".count))
-            }
-            guard (day.hasPrefix("最近") || day.hasPrefix("过去")), day.hasSuffix("天") else { return nil }
-            let count = day.dropFirst(2).dropLast().trimmingCharacters(in: .whitespaces)
-            if let days = Int(count) { return days }
-            let formatter = NumberFormatter()
-            formatter.locale = Locale(identifier: "zh-Hans")
-            formatter.numberStyle = .spellOut
-            return formatter.number(from: count)?.intValue
         }
     }
 
@@ -65,26 +69,21 @@ enum CompanionFootprintDay {
         }
     }
 
-    static func intent(for text: String) -> Intent? {
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard text.count <= 120, !text.contains(where: \.isNewline) else { return nil }
-        let chineseDay = #"今天|昨天|前天|(?:最近|过去)(?:一周|(?:[0-9]{1,2}|[一二两三四五六七八九十]{1,3})\s*天)|最近|[0-9]{4}-[0-9]{2}-[0-9]{2}"#
-        let englishDay = #"today|yesterday|recently|in the last [0-9]{1,2} days|[0-9]{4}-[0-9]{2}-[0-9]{2}"#
-        let whereWord = #"(?:哪|那)(?:里|裡|裏|儿)"#
-        let places = #"\#(whereWord)|哪些地方|哪几个地方|什么地方"#
-        let chinese = #"^(?:请问|请|麻烦你)?\s*(?:(?:帮我)?(?:查一下|查|看看|查看|回顾一下|回放|总结一下)\s*|帮我\s*)?(?:我)?\s*(\#(chineseDay))\s*(?:(?:我)?(?:都)?(?:去了|去过|到过|经过)(?:\#(places))(?:[，,]\s*(?:分别)?(?:待了|停留了)多久)?|(?:我)?(?:都)?去(?:了)?(?:\#(whereWord)|哪)了|(?:的)?(?:足迹|停留记录|轨迹|路线)(?:有哪些|是什么)?|(?:我)?(?:有|有哪些|都有哪些)(?:什么)?(?:足迹|停留记录)|(?:我)?在(?:\#(places))(?:待过|停留过|待了多久|停留了多久))(?:呀|啊|呢)?[？?。！!]*$"#
-        let english = #"^(?:please\s+)?(?:(?:where (?:did i (?:go|stop)|have i been|was i)|what places (?:did i visit|have i visited))|(?:show|check|summarize|replay)\s+(?:me\s+)?my\s+(?:footprints|saved visits|stops|recorded route|route))\s+(?:(?:from|on)\s+)?(\#(englishDay))[?.!]*$"#
-        for (pattern, language) in [(chinese, "zh-Hans"), (english, "en")] {
-            guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
-                  let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-                  let dateRange = Range(match.range(at: 1), in: text) else { continue }
-            return Intent(day: text[dateRange].lowercased(), language: language)
+    static func intent(fields: [String: CompanionJSONValue], language: String) -> Intent? {
+        switch fields["view"]?.stringValue {
+        case "day":
+            guard fields["days"] == nil, let date = fields["date"]?.stringValue else { return nil }
+            return Intent(day: date, language: language)
+        case "recent":
+            guard fields["date"] == nil, let n = (fields["days"] ?? .number(7)).numberValue,
+                  let days = Int(exactly: n), (1...99).contains(days) else { return nil }
+            return Intent(range: .recent(days), language: language)
+        default: return nil
         }
-        return nil
     }
 
     @MainActor
-    static func reply(query: Query, language: String, visits: [FootprintEntry]?) -> String {
+    static func reply(query: Query, language: String, visits: [FootprintEntry]?, summaryOnly: Bool = false) -> String {
         let format = DateFormatter()
         format.calendar = Calendar(identifier: .gregorian)
         format.timeZone = TimeZone(identifier: query.timeZoneID) ?? .current
@@ -105,6 +104,8 @@ enum CompanionFootprintDay {
             return String(format: localized("companion.footprints.noStops", language: language), day)
         }
 
+        let heading = String(format: localized("companion.footprints.stops", language: language), day, stops.count)
+        if summaryOnly { return heading }
         format.dateFormat = isRecent ? "MM-dd HH:mm" : "HH:mm"
         var durationCalendar = format.calendar ?? Calendar(identifier: .gregorian)
         durationCalendar.locale = format.locale
@@ -137,7 +138,6 @@ enum CompanionFootprintDay {
                 : duration.string(from: floor(seconds / 60) * 60) ?? ""
             return "\(time)–\(format.string(from: departure)) · \(name) · \(dwell)"
         }
-        let heading = String(format: localized("companion.footprints.stops", language: language), day, stops.count)
         let coverageKey = stops.count > limit
             ? (isRecent ? "companion.footprints.moreRecentStops" : "companion.footprints.moreStops")
             : "companion.footprints.partial"

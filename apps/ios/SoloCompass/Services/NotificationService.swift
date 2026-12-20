@@ -26,6 +26,7 @@ public final class NotificationService {
         /// Open the route detail / preview for `routeId`. Routed from
         /// `solocompass://route/<id>`.
         case routePreview(routeId: String)
+        case companionChecks
         case activeCompanionRoute
         case activeFootprintJourney(sessionID: UUID)
         case dailyBrief(reportID: UUID)
@@ -112,6 +113,9 @@ public final class NotificationService {
         case "friends":
             pendingDeepLink = .friendRequestInbox(requestId: nil)
             return true
+        case "companion" where id == "checks":
+            pendingDeepLink = .companionChecks
+            return true
         case "companion" where id == "route":
             pendingDeepLink = .activeCompanionRoute
             return true
@@ -123,6 +127,7 @@ public final class NotificationService {
     /// Routes a remote-notification payload to the matching deep link.
     public func handleRemotePayload(_ userInfo: [AnyHashable: Any]) {
         switch userInfo["type"] as? String {
+        case "companion_check": pendingDeepLink = .companionChecks
         case "friend_request":
             let requestId = userInfo["requestId"] as? String
             pendingDeepLink = .friendRequestInbox(requestId: requestId)
@@ -386,8 +391,7 @@ public final class NotificationService {
             "event_id": event.id,
             "dedupe_key": event.dedupeIdentity,
         ]
-        await deliver(content, id: Self.companionEventIdentifier(event.dedupeIdentity), after: 1)
-        return true
+        return await deliver(content, id: Self.companionEventIdentifier(event.dedupeIdentity), after: 1)
     }
 
     /// One stable OS request per event, so a re-delivered event replaces its
@@ -422,11 +426,27 @@ public final class NotificationService {
     /// Shared scheduling tail — removes any prior request with the same id, then
     /// adds a short-delay one-shot trigger. Errors are non-critical (the in-app
     /// surface is primary).
-    private func deliver(_ content: UNMutableNotificationContent, id: String, after seconds: TimeInterval) async {
+    func showCheck(id: String, due: Date?) async -> Bool {
+        await checkAuthorizationStatus()
+        guard isAuthorized else { return false }
+        let content = UNMutableNotificationContent()
+        content.title = "Roamorrow"
+        content.body = checkText(due == nil ? "message" : "due")
+        content.sound = .default
+        content.userInfo = ["type": "companion_check"]
+        if due == nil {
+            content.categoryIdentifier = SCNotificationCategory.companionCheck
+            content.userInfo["messageId"] = id
+        }
+        return await deliver(content, id: "companion-check-" + id, after: due?.timeIntervalSinceNow ?? 1)
+    }
+
+    @discardableResult
+    private func deliver(_ content: UNMutableNotificationContent, id: String, after seconds: TimeInterval) async -> Bool {
         await center.removePendingNotificationRequests(withIdentifiers: [id])
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, seconds), repeats: false)
         let request = UNNotificationRequest(identifier: id, content: content, trigger: trigger)
-        try? await center.add(request)
+        do { try await center.add(request); return true } catch { return false }
     }
 
     // MARK: - Helpers

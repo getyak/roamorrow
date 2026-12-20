@@ -19,8 +19,10 @@ final class CompanionLocalToolBridge {
     struct RouteRequest: Sendable {
         let destination: String
         let destinationID: String?
+        var waypoints: [String] = []
         let origin: String?
         let mode: String
+        var country: String?
     }
 
     struct RouteLeg: Sendable {
@@ -35,6 +37,15 @@ final class CompanionLocalToolBridge {
         let distanceM: Double
         let durationS: Double
         let legs: [RouteLeg]
+        var failureStage: String?
+    }
+
+    typealias Stop = (name: String, coordinate: Coordinate)
+    typealias Measurement = (distance: Double, expectedTravelTime: Double)
+    var lookup: (@MainActor (String, Coordinate?) async -> Stop?)?
+    var measure: @MainActor (Coordinate, Coordinate, MKDirectionsTransportType) async throws -> Measurement = { from, to, mode in
+        let route = try await CompanionLocalToolBridge.directions(from: from.clCoordinate, to: to.clCoordinate, transport: mode)
+        return (route.distance, route.expectedTravelTime)
     }
 
     /// A place identity the backend knows, resolved against the local data.
@@ -45,10 +56,10 @@ final class CompanionLocalToolBridge {
     var placeSaver: @MainActor (String) async -> Bool = { _ in false }
 
     func execute(_ pending: CompanionRun.PendingTool,
+                 onPublicPlace: (OverpassService.POI) -> Void = { _ in },
                  routeFix: @MainActor () -> CompanionNearbySearch.Fix?) async -> [String: CompanionJSONValue] {
         switch pending.name {
-        case "get_current_location": return ["status": .string("denied")]
-        case "plan_route": return await routeResult(pending.fields, routeFix: routeFix)
+        case "plan_route": return await routeResult(pending.fields, onPublicPlace: onPublicPlace, routeFix: routeFix)
         case "present_place": return await presentResult(pending.fields)
         case "save_place": return await saveResult(pending.fields)
         default: return ["status": .string("error"), "error": .string("unsupported_tool")]
@@ -56,22 +67,36 @@ final class CompanionLocalToolBridge {
     }
 
     private func routeResult(_ fields: [String: CompanionJSONValue],
+                             onPublicPlace: (OverpassService.POI) -> Void,
                              routeFix: @MainActor () -> CompanionNearbySearch.Fix?) async -> [String: CompanionJSONValue] {
         let destination = fields["destination"]?.stringValue ?? ""
         let destinationID = fields["destination_id"]?.stringValue
         guard !destination.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || destinationID != nil else {
             return ["status": .string("error"), "error": .string("invalid_arguments")]
         }
-        let request = RouteRequest(destination: destination, destinationID: destinationID,
+        var waypoints: [String] = []
+        if let raw = fields["waypoints"] {
+            guard case .array(let values) = raw else { return ["status": .string("error")] }
+            for value in values {
+                guard let name = value.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !name.isEmpty, name.count <= 200 else { return ["status": .string("error")] }
+                waypoints.append(name)
+            }
+        }
+        let request = RouteRequest(destination: destination, destinationID: destinationID, waypoints: waypoints,
                                    origin: fields["origin"]?.stringValue,
-                                   mode: fields["mode"]?.stringValue ?? "walk")
-        guard let outcome = await planRoute(request, routeFix: routeFix) else {
+                                   mode: fields["mode"]?.stringValue ?? "walk",
+                                   country: fields["country"]?.stringValue?.uppercased())
+        guard ["walk", "drive", "transit"].contains(request.mode) else {
+            return ["status": .string("error"), "error": .string("invalid_arguments")]
+        }
+        guard let outcome = await planRoute(request, onPublicPlace: onPublicPlace, routeFix: routeFix) else {
             return ["status": .string("error"), "error": .string("route_unavailable")]
         }
-        return [
-            "status": .string("ok"),
-            "distance_m": .number(outcome.distanceM),
-            "duration_s": .number(outcome.durationS),
+        let complete = outcome.legs.count == request.waypoints.count + 1
+        var result: [String: CompanionJSONValue] = [
+            "status": .string(complete ? "ok" : (outcome.legs.isEmpty ? "error" : "partial")),
+            "mode": .string(request.mode),
             "legs": .array(outcome.legs.map { leg in
                 .object([
                     "from": .string(leg.from),
@@ -82,6 +107,18 @@ final class CompanionLocalToolBridge {
                 ])
             })
         ]
+        if complete {
+            result["distance_m"] = .number(outcome.distanceM)
+            result["duration_s"] = .number(outcome.durationS)
+        } else {
+            result["error"] = .string(outcome.legs.isEmpty ? "route_unavailable" : "route_leg_unavailable")
+            result["first_unverified_leg"] = .number(Double(outcome.legs.count))
+            if let stage = outcome.failureStage {
+                result["failed_stage"] = .string(stage)
+                result["failed_stop_index"] = .number(stage == "origin_lookup" ? 0 : Double(outcome.legs.count + 1))
+            }
+        }
+        return result
     }
 
     private func presentResult(_ fields: [String: CompanionJSONValue]) async -> [String: CompanionJSONValue] {
@@ -110,9 +147,10 @@ final class CompanionLocalToolBridge {
         return value
     }
 
-    /// Plans one walking route with MapKit. The device reports only the legs,
+    /// Resolves an ordered itinerary with MapKit. The device reports only the legs,
     /// times and distances MapKit verified.
     private func planRoute(_ request: RouteRequest,
+                           onPublicPlace: (OverpassService.POI) -> Void,
                            routeFix: @MainActor () -> CompanionNearbySearch.Fix?) async -> RouteOutcome? {
         let originName = request.origin?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let origin: (name: String, coordinate: Coordinate)
@@ -124,29 +162,47 @@ final class CompanionLocalToolBridge {
         } else {
             // A named origin must resolve on its own. A failed lookup cannot
             // turn a public route into a route from the traveler's position.
-            guard let named = await resolvePlace(id: nil, name: originName) else { return nil }
+            guard let named = await resolvePlace(id: nil, name: originName, country: request.country, onPublicPlace: onPublicPlace) else {
+                guard !Task.isCancelled else { return nil }
+                return RouteOutcome(distanceM: 0, durationS: 0, legs: [], failureStage: "origin_lookup")
+            }
             origin = named
         }
-        guard !Task.isCancelled,
-              let destination = await resolvePlace(id: request.destinationID, name: request.destination,
-                                                   near: origin.coordinate),
-              !Task.isCancelled, !originName.isEmpty || routeFix() != nil else { return nil }
-        let transport = Self.transport(for: request.mode)
-        guard let route = try? await Self.directions(from: origin.coordinate.clCoordinate,
-                                                     to: destination.coordinate.clCoordinate,
-                                                     transport: transport) else { return nil }
-        guard !Task.isCancelled, !originName.isEmpty || routeFix() != nil else { return nil }
-        let mode = request.mode
-        return RouteOutcome(distanceM: route.distance, durationS: route.expectedTravelTime,
-                            legs: [RouteLeg(from: origin.name, to: destination.name,
-                                            distanceM: route.distance, durationS: route.expectedTravelTime,
-                                            mode: mode)])
+        var previous = origin
+        var legs: [RouteLeg] = []
+        var failureStage: String?
+        for (index, name) in (request.waypoints + [request.destination]).enumerated() {
+            let id = index == request.waypoints.count ? request.destinationID : nil
+            guard !Task.isCancelled, !originName.isEmpty || routeFix() != nil else { return nil }
+            guard let next = await resolvePlace(id: id, name: name, near: previous.coordinate, country: request.country,
+                                                onPublicPlace: onPublicPlace) else {
+                guard !Task.isCancelled, !originName.isEmpty || routeFix() != nil else { return nil }
+                failureStage = "stop_lookup"
+                break
+            }
+            guard !Task.isCancelled, !originName.isEmpty || routeFix() != nil,
+                  let route = try? await measure(previous.coordinate, next.coordinate, Self.transport(for: request.mode)),
+                  route.distance.isFinite, route.expectedTravelTime.isFinite,
+                  route.distance >= 0, route.expectedTravelTime >= 0 else {
+                guard !Task.isCancelled, !originName.isEmpty || routeFix() != nil else { return nil }
+                failureStage = "directions"
+                break
+            }
+            guard !Task.isCancelled, !originName.isEmpty || routeFix() != nil else { return nil }
+            legs.append(.init(from: previous.name, to: next.name, distanceM: route.distance,
+                              durationS: route.expectedTravelTime, mode: request.mode))
+            previous = next
+        }
+        return RouteOutcome(distanceM: legs.reduce(0) { $0 + $1.distanceM },
+                            durationS: legs.reduce(0) { $0 + $1.durationS }, legs: legs, failureStage: failureStage)
     }
 
-    private func resolvePlace(id: String?, name: String, near center: Coordinate? = nil) async -> (name: String, coordinate: Coordinate)? {
+    private func resolvePlace(id: String?, name: String, near center: Coordinate? = nil,
+                              country: String?, onPublicPlace: (OverpassService.POI) -> Void) async -> (name: String, coordinate: Coordinate)? {
         if let id, let resolved = placeCoordinate(id) { return resolved }
         let query = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return nil }
+        if let lookup { return await lookup(query, center) }
         let request = MKLocalSearch.Request()
         request.naturalLanguageQuery = query
         request.resultTypes = [.pointOfInterest, .address]
@@ -166,7 +222,15 @@ final class CompanionLocalToolBridge {
         } catch {
             return nil
         }
-        guard let item = items.first else { return nil }
+        // A regional search can return a namesake thousands of kilometres away.
+        guard let item = items.first(where: { item in
+            guard let country else { return true }
+            return item.placemark.isoCountryCode?.uppercased() == country
+        }) else { return nil }
+        // Capture only a provider POI, never the traveler's fix or a residential address.
+        if item.pointOfInterestCategory != nil, let poi = MapKitPOIService.poi(from: item) {
+            onPublicPlace(poi)
+        }
         let coordinate = item.placemark.coordinate
         return (name: item.name ?? query,
                 coordinate: Coordinate(latitude: coordinate.latitude, longitude: coordinate.longitude))

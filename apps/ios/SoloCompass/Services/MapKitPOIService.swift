@@ -49,6 +49,33 @@ public final class MapKitPOIService {
         try await fetchPOIs(near: coordinate, radiusMeters: radiusMeters, filter: category.flatMap(Self.poiFilter(for:)))
     }
 
+    func fetchNearbyDining(near coordinate: CLLocationCoordinate2D, radiusMeters: Int) async throws -> [OverpassService.POI] {
+        let filter = MKPointOfInterestFilter(including: [.restaurant, .cafe, .bakery, .foodMarket, .brewery, .winery, .nightlife])
+        // Some regional Maps providers implement text search but reject
+        // MKLocalPointsOfInterestRequest, even for the very same center.
+        if let items = try? await fetchPOIs(near: coordinate, radiusMeters: radiusMeters, filter: filter),
+           !items.isEmpty { return items }
+        try Task.checkCancellation()
+        var seen = Set<Int64>()
+        var matches: [OverpassService.POI] = []
+        var failure: Error?
+        for category in ["restaurant", "cafe"] {
+            try Task.checkCancellation()
+            do {
+                let items = try await search(query: category, near: coordinate, radiusMeters: radiusMeters)
+                for place in items {
+                    guard let kind = place.tags["amenity"], ["restaurant", "cafe", "bar"].contains(kind),
+                          seen.insert(place.id).inserted else { continue }
+                    matches.append(place)
+                }
+            } catch is CancellationError { throw CancellationError() }
+            catch { failure = error }
+        }
+        try Task.checkCancellation()
+        if matches.isEmpty, let failure { throw failure }
+        return matches
+    }
+
     func fetchNearbyBusinesses(near coordinate: CLLocationCoordinate2D, radiusMeters: Int) async throws
         -> [OverpassService.POI] {
         let filter = MKPointOfInterestFilter(including: [.cafe, .bakery, .restaurant, .foodMarket, .store])
@@ -291,6 +318,10 @@ public final class MapKitPOIService {
         name: String,
         coordinate: CLLocationCoordinate2D
     ) -> Int64 {
+        stableInt64Id(name: name, coordinate: coordinate)
+    }
+
+    static func stableInt64Id(name: String, coordinate: CLLocationCoordinate2D) -> Int64 {
         // 4-decimal coordinate (~11 m) keeps the id stable across runs even if
         // Apple jitters the coordinate slightly.
         let rLat = (coordinate.latitude * 10_000).rounded() / 10_000

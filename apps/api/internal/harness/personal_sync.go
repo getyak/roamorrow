@@ -29,6 +29,7 @@ type personalSyncResponse struct {
 const personalSyncLimit = 10 << 20
 
 var errPersonalSize = errors.New("personal sync quota exceeded")
+var errPersonalRollback = errors.New("personal sync server revision behind device")
 
 func (r personalSyncRequest) valid() bool {
 	if r.Domain != "preferences" && r.Domain != "places" && r.Domain != "trips" && r.Domain != "notes" {
@@ -68,6 +69,8 @@ func (s *Server) handlePersonalSync(c *gin.Context) {
 		failJSON(c, 410, "account deletion requested")
 	case errors.Is(err, errPersonalSize):
 		failJSON(c, 413, "sync quota exceeded")
+	case errors.Is(err, errPersonalRollback):
+		failJSON(c, http.StatusConflict, "sync server revision behind device")
 	case err != nil:
 		failJSON(c, 503, "sync unavailable")
 	default:
@@ -101,6 +104,11 @@ func (s *PostgresStore) syncPersonal(ctx context.Context, owner string, cipher *
 	err = tx.QueryRowContext(ctx, `SELECT revision,payload FROM harness.personal_sync WHERE user_id=$1 AND domain=$2`, owner, req.Domain).Scan(&out.Revision, &sealed)
 	if err != nil && err != sql.ErrNoRows {
 		return out, err
+	}
+	// A new or restored server can be behind this device. Returning its older
+	// document as a conflict would turn missing records into local deletions.
+	if req.Revision > out.Revision {
+		return out, errPersonalRollback
 	}
 	out.Applied = req.Revision == out.Revision
 	if out.Applied && len(req.Changes) == 0 {

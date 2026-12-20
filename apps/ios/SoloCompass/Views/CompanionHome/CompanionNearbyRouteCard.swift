@@ -18,19 +18,23 @@ struct CompanionNearbyLocationRequestCard: View {
     let onManual: () -> Void
     let onArea: (String) -> Void
     let onCancel: () -> Void
+    var isExternalAgent = false
+    var hasAccess = false
+
+    private var offersPersistentAccess: Bool { request.state == .consent && !isExternalAgent && !hasAccess }
 
     @State private var area = ""
     @Environment(\.openURL) private var openURL
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if request.state != .cancelled {
+            if request.state != .cancelled, preview != nil || publicArea?.isValid == true {
                 CompanionRequestedLocationMap(preview: preview, publicArea: publicArea)
             }
             VStack(alignment: .leading, spacing: 9) {
                 Label(title, systemImage: preview == nil ? "location" : "location.fill")
                     .font(.headline).foregroundStyle(CompanionHomeStyle.ink)
-                Text(request.notice ?? status)
+                Text(request.state == .consent && !isExternalAgent ? status : (request.notice ?? status))
                     .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
                     .fixedSize(horizontal: false, vertical: true)
                 if request.state.isPending && !showsSharedPosition { actions }
@@ -75,7 +79,10 @@ struct CompanionNearbyLocationRequestCard: View {
             action(replyText("companion.nearby.cancelSearch", "取消查询"), id: "cancel", run: onCancel)
                 .buttonStyle(.borderless)
         } else {
-            action(replyText("companion.nearby.provideLocation", "提供当前位置"), id: "current", run: onLocate)
+            let label = offersPersistentAccess
+                ? replyText("companion.nearby.allowLocation", "允许旅伴使用位置")
+                : replyText("companion.nearby.provideLocation", "提供当前位置")
+            action(label, id: "current", run: onLocate)
                 .buttonStyle(.borderedProminent)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) { alternatives }
@@ -101,9 +108,10 @@ struct CompanionNearbyLocationRequestCard: View {
         }
         switch request.state {
         case .consent:
-            let purpose = replyText("companion.nearby.requestPurpose",
-                "提供位置后，我会用它查找附近地点或规划路线。Roamorrow 保持前台时，同一会话内的附近查询最多可复用这项授权 %lld 小时。")
-            return String.localizedStringWithFormat(purpose, CompanionNearbySearch.locationGrantHours)
+            if hasAccess { return replyText("companion.nearby.chooseOrigin", "这次从哪里开始查询？") }
+            if isExternalAgent { return replyText("companion.nearby.provideLocation", "提供当前位置") }
+            return replyText("companion.nearby.requestPurpose",
+                "旅伴在前台使用定位。查询当前位置时，系统地图会解析地名和街道，发给当前服务器和模型，回答会保留在聊天记录中。查附近和路线时，地图服务和服务器会收到查询位置。可随时在「设置 → 数据与隐私」关闭。")
         case .manual:
             return replyText("companion.nearby.requestManual", "输入一个地点，我会以那里为中心查询。")
         case .denied:
@@ -136,7 +144,7 @@ struct CompanionNearbyLocationRequestCard: View {
 /// Show only the selected public city while the request is unanswered.
 /// An approved fix is supplied by the running turn and never reloaded from chat history.
 @MainActor
-private struct CompanionRequestedLocationMap: View {
+struct CompanionRequestedLocationMap: View {
     let preview: CompanionNearbySearch.LocationPreview?
     let publicArea: CompanionHomeSearchArea?
     @State private var coordinateSpace = MapKitCoordinateSpace.shared
@@ -155,6 +163,12 @@ private struct CompanionRequestedLocationMap: View {
                     }
                 }
                 .id(preview?.turnID.uuidString ?? publicArea?.cityCode ?? "map-preview")
+            } else if let preview {
+                // Keep the actual fix usable if MapKit cannot verify its render datum.
+                Text(verbatim: String(format: "%.5f, %.5f", locale: Locale(identifier: "en_US_POSIX"),
+                                      preview.latitude, preview.longitude))
+                    .font(.callout.monospacedDigit())
+                    .privacySensitive()
             } else {
                 CompanionHomeStyle.outgoing
                     .overlay {
@@ -173,6 +187,11 @@ private struct CompanionRequestedLocationMap: View {
             }
         }
         .frame(height: 132)
+        .task(id: preview) {
+            guard let preview else { return }
+            let point = CLLocationCoordinate2D(latitude: preview.latitude, longitude: preview.longitude)
+            try? await coordinateSpace.prepare(near: point, for: .rendering)
+        }
         .accessibilityHidden(true)
     }
 }
@@ -183,6 +202,13 @@ struct CompanionNearbyRouteCard: View {
     let canOpenMap: Bool
     let onChoose: (String) -> Void
     let onMap: (String) -> Void
+    var locationAccess: CompanionLocationAccess?
+    @State private var pendingChoice: String?
+
+    private func choose(_ id: String) {
+        if locationAccess?.isEnabled == false { pendingChoice = id }
+        else { onChoose(id) }
+    }
 
     @Environment(\.openURL) private var openURL
     @State private var showsAlternatives = false
@@ -223,6 +249,18 @@ struct CompanionNearbyRouteCard: View {
         .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(CompanionHomeStyle.line).allowsHitTesting(false))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("companion.routeCard.\(card.id)")
+        .alert(replyText("companion.nearby.allowLocation", "允许旅伴使用位置"),
+               isPresented: Binding(get: { pendingChoice != nil }, set: { if !$0 { pendingChoice = nil } }),
+               presenting: pendingChoice) { id in
+            Button(replyText("companion.nearby.allowLocation", "允许旅伴使用位置")) {
+                guard canChoose, let locationAccess else { return }
+                locationAccess.setEnabled(true)
+                onChoose(id)
+            }
+            Button(replyText("companion.nearby.withholdLocation", "暂不提供"), role: .cancel) {}
+        } message: { _ in
+            Text(replyText("companion.nearby.requestPurpose", "旅伴在前台使用定位。查询当前位置时，系统地图会解析地名和街道，发给当前服务器和模型，回答会保留在聊天记录中。查附近和路线时，地图服务和服务器会收到查询位置。可随时在「设置 → 数据与隐私」关闭。"))
+        }
     }
 
     private func routeSummary(_ route: CompanionNearbyCardState.Route) -> some View {
@@ -263,7 +301,7 @@ struct CompanionNearbyRouteCard: View {
             if !card.phase.isWorking, let selection = card.selection {
                 Button(card.phase == .routeUnavailable
                     ? replyText("companion.routeCard.retry", "重算路线")
-                    : replyText("companion.location.retry", "重新定位")) { onChoose(selection.id) }
+                    : replyText("companion.location.retry", "重新定位")) { choose(selection.id) }
                     .frame(minHeight: 44).disabled(!canChoose)
                     .accessibilityIdentifier("companion.routeCard.retry")
             }
@@ -273,7 +311,7 @@ struct CompanionNearbyRouteCard: View {
     private var alternatives: some View {
         DisclosureGroup(isExpanded: $showsAlternatives) {
             ForEach(card.candidates.filter { $0.id != card.selectedPlaceID }) { candidate in
-                Button { onChoose(candidate.id) } label: {
+                Button { choose(candidate.id) } label: {
                     HStack {
                         Text(candidate.name).frame(maxWidth: .infinity, alignment: .leading)
                         Image(systemName: "arrow.turn.down.right").accessibilityHidden(true)

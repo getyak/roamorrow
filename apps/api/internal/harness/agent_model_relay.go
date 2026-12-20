@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"time"
 )
 
 type agentModelRelay struct {
@@ -22,7 +21,7 @@ func newAgentModelRelay(origin, token string) *agentModelRelay {
 	}
 	return &agentModelRelay{
 		endpoint: origin + "/v1/model/completions",
-		token:    token, client: noRedirectClient(75 * time.Second),
+		token:    token, client: noRedirectClient(0),
 	}
 }
 
@@ -57,7 +56,7 @@ func (r *agentModelRelay) complete(ctx context.Context, input clientModelRequest
 // Chat also serves the existing server-owned account tool loop, which retains
 // its independent authorization, tool registry and durable checkpoints.
 func (r *agentModelRelay) Chat(ctx context.Context, request ChatRequest) (ChatResponse, error) {
-	return r.chat(ctx, request, 1024)
+	return r.chat(ctx, request, 0)
 }
 
 func (r *agentModelRelay) chat(ctx context.Context, request ChatRequest, maxTokens int) (ChatResponse, error) {
@@ -76,7 +75,9 @@ func (r *agentModelRelay) chat(ctx context.Context, request ChatRequest, maxToke
 		}
 		input.Tools = append(input.Tools, row)
 	}
-	if !input.valid() {
+	// Public client input limits are enforced at its HTTP boundary. A durable
+	// task can contain more than a page of tool receipts.
+	if len(request.Messages) == 0 {
 		return ChatResponse{}, errModel
 	}
 	payload, err := r.complete(ctx, input)

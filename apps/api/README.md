@@ -2,7 +2,15 @@
 
 Go service for account context, travel planning, footprints, Daily Brief and the mobile Solo Score lookup.
 
+For production and private installs, see the [deployment and API key guide](../../docs/operations/companion-deployment.md)
+and the [hosted Compose runbook](../../docs/operations/travel-beta-backend.md).
+The API owns search and route credentials. DSH model credentials belong to
+the [Worker](../agent-worker/README.md).
+
 ## Purpose
+
+- Authenticate first-party accounts and persist encrypted Companion tasks.
+- Execute authorized nearby, web, social and route queries and deliver verified place cards.
 
 - Compute aggregate Solo Scores from existing review records in PostgreSQL.
 - Read public travel sources and retain versioned account plans with separate
@@ -12,18 +20,32 @@ Go service for account context, travel planning, footprints, Daily Brief and the
 
 | Method | Path                             | Description                                                                                                        |
 | ------ | -------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| GET    | `/healthz`                       | Health check — always returns `{"status":"ok"}`, no DB dependency.                                                 |
+| GET    | `/healthz`                       | Process health and revision. Use `/readyz` to check database readiness.                                            |
 | GET    | `/v1/experiences/:id/solo-score` | Returns the aggregate solo score and review count for an experience. Returns 503 when the database is unavailable. |
 
-## DeepSeek onboarding harness
+Authenticated `GET /v1/harness/companion-runs/capabilities` reports task
+availability and tool names. `GET /v1/agent/daily-brief/capabilities` reports
+scheduler, café, Worker and push configuration. A listed tool can still fail
+if the provider is absent or unreachable.
+
+## Account and Companion backend
+
+Both deployments require a private DSH worker for new Companion runs.
+Set `HARNESS_COMPANION_RUNTIME=dsh_openai` or `dsh_deepseek` with the
+matching model adapter. Deploy the worker, then API, then the client.
+Authenticated `GET /v1/harness/companion-runs/capabilities` reports catalog
+version 2, runtime and provider-aware tools. The client declares supported
+actions in `X-Roamorrow-Device-Tools`. A declaration never grants access.
+Only submit a receipt for the pending call on the same authenticated run.
+See [execution, consent and recovery](../../docs/architecture/agent-orchestration.md).
 
 The same binary serves the onboarding harness (frozen wire contract):
 `/v1/harness/*` and `/mcp` (MCP Streamable HTTP, 2025-11-25). It uses a
 **separate private database** (`HARNESS_DATABASE_URL`, schema `harness`,
-migrations in `migrations/harness`) and verified Supabase bearer auth.
+migrations in `migrations/harness`) and Roamorrow-issued bearer sessions.
 
 - Backend config + runtime contract: [docs/development/harness-backend.md](../../docs/development/harness-backend.md)
-- Local private runtime: `deploy/compose.harness.yml` (project
+- Historical disposable onboarding stack: `deploy/compose.harness.yml` (project
   `roamorrow-harness-local`, API `127.0.0.1:4437`, no DB host ports,
   `restart: no`) with `scripts/harness/{up,status,probe,migrate,down}.sh`
 - `api-server migrate` applies the idempotent harness migrations and exits
@@ -34,7 +56,7 @@ migrations in `migrations/harness`) and verified Supabase bearer auth.
 The same binary also serves `/v1/travel/*`. `POST /v1/travel/public-source`
 reads bounded public page/iframe content without an account bearer; it cannot
 read or change account records. The remaining travel routes require the same
-verified Supabase identity as the harness. Account plans, proposals, calendar
+verified Roamorrow identity as the harness. Account plans, proposals, calendar
 bindings and operation receipts use `HARNESS_DATABASE_URL`, including migrations
 `0002_travel_plans.sql` and `0003_calendar_write_selection.sql`.
 
@@ -63,10 +85,22 @@ or physical-device acceptance.
 | `DEEPSEEK_API_KEY`     | _(none)_                      | DeepSeek key for review extraction. Without it, `Extract` returns an error and callers degrade gracefully.                               |
 | `DEEPSEEK_BASE_URL`    | `https://api.deepseek.com/v1` | OpenAI-compatible base URL; the extractor appends `/chat/completions`.                                                                   |
 | `DEEPSEEK_MODEL`       | `deepseek-flash`              | Model id. Legacy ids (`deepseek-chat`, `deepseek-reasoner`, `deepseek-v4-pro`, `deepseek-v4-flash`) normalize forward.                   |
-| `HARNESS_DATABASE_URL` | _(none)_                      | Private harness database DSN. When absent, harness DB endpoints return 503 (`database` capability false).                                |
-| `HARNESS_TOKEN_KEY`    | _(none)_                      | Base64 AES-256 key encrypting Google tokens at rest. Missing config disables the `google` capability.                                    |
+| `HARNESS_DATABASE_URL` | _(none)_                      | Required first-party account database DSN. The current API exits on startup if absent.                                                   |
+| `HARNESS_TOKEN_KEY`    | _(none)_                      | Standard Base64 encoding of 32 random bytes. Required for Companion task state and Google token encryption.                              |
+
+`HARNESS_PERSONAL_SYNC_KEY` is a separate 32-byte key for personal sync.
+`HARNESS_DAILY_BRIEF_OVERPASS_URL` enables Companion place search even when
+the scheduler is off. An optional regional fallback requires both
+`HARNESS_COMPANION_OVERPASS_REGION_URL` and `HARNESS_COMPANION_OVERPASS_BOUNDS`
+(west,south,east,north). City names alone never authorize sending a device fix.
+Use the authenticated `GET /v1/harness/companion-runs/capabilities` to inspect
+tools for this account. See the [API template](../../deploy/travel.runtime-env.example)
+for optional integrations and the separate encryption key injection.
 
 ## Running locally
+
+Set `HARNESS_DATABASE_URL` to a dedicated development PostgreSQL database
+before starting. Migrations run on startup. Use an isolated database for testing.
 
 ```bash
 # From the repo root:
@@ -80,8 +114,11 @@ make api-run
 
 ```bash
 docker build -t solo-compass-api apps/api
-docker run -p 8080:8080 -e DATABASE_URL=postgres://... solo-compass-api
+docker run --rm -p 127.0.0.1:8080:8080 -e HARNESS_DATABASE_URL solo-compass-api
 ```
+
+The container must be able to reach the database at that address. For the
+full stack, use the Compose runbook above.
 
 ## Tests
 
@@ -94,9 +131,9 @@ go test ./...
 
 From `apps/api`, build the separate companion with
 `go build -o <private-output>/roamorrow-a2a ./cmd/roamorrow-a2a`. Give the
-process the project's existing `SUPABASE_URL`, `SUPABASE_ANON_KEY`,
+process an authorized first-party `HARNESS_DATABASE_URL`,
 `DEEPSEEK_API_KEY` and optional `DEEPSEEK_BASE_URL` through its private
-configuration. Set `ROAMORROW_A2A_OWNER_ID` to the verified Supabase user ID
+configuration. Set `ROAMORROW_A2A_OWNER_ID` to the verified Roamorrow user ID
 of the person connecting their Agent. The process listens on
 `127.0.0.1:18856` by default. `PORT` can override the port.
 
@@ -109,9 +146,9 @@ the Roamorrow side. `DELETE /v1/harness/a2a/grant` from the owning session
 revokes access and cancels outstanding tasks.
 
 The gateway supports A2A 1.0 HTTP+JSON text chat, task polling and cancellation.
-It sends the current question to the Roamorrow DeepSeek client. It opens no
-travel-account database and offers no location, calendar, email, or write
-tools. Walking times and site conditions in a reply are model estimates.
+It checks the owner against the account database and sends the current
+question to the configured model. It offers no location, calendar, email or
+write tools. Walking times and site conditions in a reply are model estimates.
 A grant expires after 24 hours and permits up to 60 tasks. Repeated message IDs
 reuse the same task while the grant is active. Grants and results live in the
 local process, so a restart requires a new grant. The separate executable

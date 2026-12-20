@@ -4,40 +4,27 @@ import UserNotifications
 
 @MainActor
 final class DailyBriefTests: XCTestCase {
-    func testDailyBriefRequestPrefillsConfirmationWithExplicitTimeZone() throws {
-        let draft = try XCTUnwrap(DailyBriefChatIntent.schedule(
-            "每天北京时间早上九点给我昨天的行程报告、今天的建议，提醒我去喝咖啡。",
-            timeZone: .gmt
-        ))
+    func testWalkIdeaBelongsToTheReportDayAndResolvesOffline() {
+        let week = (13...19).map { DailyWalkIdea.key(localDate: "2026-12-\($0)") }
+        XCTAssertEqual(week, (1...7).map { "walkIdea\($0)" })
+        XCTAssertEqual(week.first, DailyWalkIdea.key(localDate: "2026-12-20"))
+        for key in week {
+            XCTAssertNotEqual(dailyBriefText(key), "dailyBrief." + key)
+        }
+    }
 
-        XCTAssertEqual(draft.localTime, "09:00")
+    func testAgentBriefPreviewValidatesArgumentsAndDefaultsToNoSharing() throws {
+        let draft = try XCTUnwrap(DailyBriefScheduleDraft(presentation: [
+            "time": .string("15:30"), "zone": .string("Asia/Shanghai"), "notify": .bool(true)
+        ]))
+        XCTAssertEqual(draft.localTime, "15:30")
         XCTAssertEqual(draft.timeZone, "Asia/Shanghai")
-        XCTAssertTrue(draft.includeFootprints)
-        XCTAssertTrue(draft.notify)
         XCTAssertEqual(draft.expectedRevision, 0)
-    }
-
-    func testChatTimeSupportsHalfHoursAndPM() throws {
-        let chinese = try XCTUnwrap(DailyBriefChatIntent.schedule("每天下午三点半给我旅行晨报"))
-        let english = try XCTUnwrap(DailyBriefChatIntent.schedule("Schedule a daily travel brief at 8:15 pm."))
-
-        XCTAssertEqual(chinese.localTime, "15:30")
-        XCTAssertEqual(english.localTime, "20:15")
-        XCTAssertFalse(english.includeFootprints)
-        XCTAssertFalse(english.notify)
-    }
-
-    func testNaturalReportWordingOpensThePreview() {
-        let draft = DailyBriefChatIntent.schedule("每天早上九点，给一个昨天行程的报告，以及今天的建议。")
-        XCTAssertEqual(draft?.localTime, "09:00")
-        XCTAssertEqual(draft?.includeFootprints, true)
-    }
-
-    func testOrdinaryQuestionsStayInChat() {
-        XCTAssertNil(DailyBriefChatIntent.schedule("周边有什么好吃的？"))
-        XCTAssertNil(DailyBriefChatIntent.schedule("昨天我去哪了？"))
-        XCTAssertNil(DailyBriefChatIntent.schedule("不要每天给我旅行晨报"))
-        XCTAssertNil(DailyBriefChatIntent.schedule("What is a daily brief?"))
+        XCTAssertTrue(draft.notify)
+        XCTAssertFalse(draft.includeFootprints)
+        XCTAssertNil(DailyBriefScheduleDraft(presentation: ["time": .string("24:00")]))
+        XCTAssertNil(DailyBriefScheduleDraft(presentation: ["time": .string("12:00"), "zone": .string("Invalid")]))
+        XCTAssertNil(DailyBriefScheduleDraft(presentation: [:]))
     }
 
     func testReportDecodingPreservesCoverageAndSafeMapLinks() throws {
@@ -72,7 +59,7 @@ final class DailyBriefTests: XCTestCase {
     }
 
     func testConfirmedScheduleUsesVerifiedTransportAndReadsBackServerTime() async throws {
-        let draft = try XCTUnwrap(DailyBriefChatIntent.schedule("每天早上九点给我旅行晨报", timeZone: .gmt))
+        let draft = DailyBriefScheduleDraft(localTime: "09:00", timeZone: "GMT")
         let response = Data("""
         {"id":"\(draft.id.uuidString.lowercased())","localTime":"09:00","timeZone":"GMT","destination":"",
          "includeFootprints":false,"notify":false,"enabled":true,"revision":1,"nextRunAt":"2026-11-30T09:00:00Z"}
@@ -85,7 +72,7 @@ final class DailyBriefTests: XCTestCase {
         let put = try XCTUnwrap(AccountTestURLProtocol.requests.last)
         XCTAssertEqual(put.httpMethod, "PUT")
         XCTAssertEqual(put.url?.path, "/v1/agent/daily-brief/schedules/" + draft.id.uuidString.lowercased())
-        XCTAssertEqual(put.value(forHTTPHeaderField: "Authorization"), "Bearer synthetic-daily-brief-token")
+        XCTAssertEqual(put.value(forHTTPHeaderField: "Authorization"), "Bearer rm_account_access_synthetic-daily-brief-token")
         let body = try XCTUnwrap(put.httpBody)
         let input = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
         XCTAssertEqual(input["expectedRevision"] as? Int, 0)
@@ -234,13 +221,13 @@ final class DailyBriefTests: XCTestCase {
             return XCTFail("Expected the tapped Daily Brief report")
         }
         AccountTestURLProtocol.reset([(404, Data())])
-        let (newClient, _) = try makeClient(accessToken: "synthetic-new-owner")
+        let (newClient, _) = try makeClient(accessToken: "rm_account_access_synthetic-new-owner")
         do {
             _ = try await newClient.report(tappedID)
             XCTFail("The current account cannot read the previous account's report")
         } catch DailyBriefClient.Failure.notFound {
             XCTAssertEqual(AccountTestURLProtocol.requests.last?.value(forHTTPHeaderField: "Authorization"),
-                           "Bearer synthetic-new-owner")
+                           "Bearer rm_account_access_synthetic-new-owner")
         }
     }
 
@@ -266,17 +253,173 @@ final class DailyBriefTests: XCTestCase {
         """.utf8)
     }
 
-    private func makeClient(accessToken: String = "synthetic-daily-brief-token") throws -> (DailyBriefClient, EmailAccountService) {
+    private func makeClient(accessToken: String = "rm_account_access_synthetic-daily-brief-token") throws -> (DailyBriefClient, EmailAccountService) {
         let session = SupabaseClient.Session(userId: UUID().uuidString, accessToken: accessToken,
             refreshToken: "synthetic-refresh", expiresAt: .distantFuture)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [AccountTestURLProtocol.self]
         let transport = URLSession(configuration: configuration)
-        let account = EmailAccountService(transport: transport, config: { nil }, readSession: { session },
+        let account = EmailAccountService(transport: transport, firstPartyAuth: true, config: { nil }, readSession: { session },
             saveSession: { _ in true }, clearSession: {},
             loadIdentity: { .init(userID: session.userId, email: "daily-brief@example.test") },
             saveIdentity: { _ in true })
         let origin = try XCTUnwrap(URL(string: "https://synthetic.example.test"))
         return (DailyBriefClient(account: account, baseURL: origin, transport: transport), account)
+    }
+}
+
+extension DailyBriefTests {
+    func testScheduledChatDeliveryIsDurableAndIdempotent() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("chat.json")
+        let store = CompanionHomeStore(url: url)
+        let message = CompanionCheckMessage(id: UUID(), at: Date(), text: "Time to walk back", notify: false)
+        store.composerDraft = "unfinished"
+        XCTAssertTrue(store.acceptScheduledMessage(message))
+        XCTAssertTrue(store.acceptScheduledMessage(message))
+        XCTAssertEqual(store.entries.filter { $0.id == message.id }.count, 1)
+        XCTAssertEqual(store.entries.last?.role, .companion)
+        XCTAssertNil(store.entries.last?.replyToID)
+        XCTAssertEqual(store.composerDraft, "unfinished")
+        let recovered = CompanionHomeStore(url: url)
+        XCTAssertEqual(recovered.entries.last?.id, message.id)
+        XCTAssertEqual(recovered.entries.last?.text, message.text)
+        XCTAssertFalse(recovered.acceptScheduledMessage(.init(id: message.id, at: Date(), text: "Conflict", notify: true)))
+    }
+
+    func testCompanionChecksUseScopedTransportAndServerTime() async throws {
+        let rule = CompanionCheckRule(conversation: UUID().uuidString.lowercased(), goal: "Look at my plans")
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: CompanionCheckFeed.encode(rule)) as? [String: Any])
+        fields["next"] = "2026-12-21T15:10:00.123456+08:00"
+        fields["revision"] = 2
+        let response = try JSONSerialization.data(withJSONObject: ["items": [fields], "messages": []])
+        AccountTestURLProtocol.reset([(200, response), (409, Data())])
+        let (client, _) = try makeClient()
+        let data = try await client.checkRequest([], query: [.init(name: "conversation", value: rule.conversation)])
+        let feed: CompanionCheckFeed = try CompanionCheckFeed.decode(data)
+        let item = try XCTUnwrap(feed.items.first)
+        XCTAssertEqual(item.rule.revision, 2)
+        XCTAssertFalse(item.rule.calendar)
+        XCTAssertFalse(item.rule.notify)
+        XCTAssertEqual(ISO8601DateFormatter().string(from: try XCTUnwrap(item.next)), "2026-12-21T07:10:00Z")
+        let request = try XCTUnwrap(AccountTestURLProtocol.requests.first)
+        XCTAssertEqual(request.url?.path, "/v1/harness/companion-checks")
+        XCTAssertEqual(request.url?.query, "conversation=" + rule.conversation)
+        do {
+            _ = try await client.checkRequest([], method: "PUT", body: CompanionCheckFeed.encode(rule))
+            XCTFail("Revision conflict should be visible")
+        } catch DailyBriefClient.Failure.conflict {}
+    }
+
+    func testScheduledCheckURLAndNotificationOpenOnlySchedulePanel() {
+        let service = NotificationService.shared
+        _ = service.takeDeepLink(whenReady: true)
+        XCTAssertTrue(service.handleURL(URL(string: "solocompass://companion/checks")!))
+        XCTAssertNil(service.takeDeepLink(whenReady: false))
+        XCTAssertEqual(service.takeDeepLink(whenReady: true), .companionChecks)
+        service.handleRemotePayload(["type": "companion_check"])
+        XCTAssertEqual(service.takeDeepLink(whenReady: true), .companionChecks)
+        XCTAssertFalse(service.handleURL(URL(string: "solocompass://companion/checks/delete")!))
+    }
+
+    func testCheckTimeZoneAndPrivacyDefaults() throws {
+        var rule = CompanionCheckRule(conversation: UUID().uuidString, zone: "Asia/Tokyo")
+        rule.clockDate = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-21T12:00:00Z"))
+        XCTAssertEqual(rule.clock, "21:00")
+        XCTAssertFalse(rule.calendar || rule.notify || rule.reminder)
+        XCTAssertFalse(checkText("islandCheck").hasPrefix("companion.check."))
+    }
+}
+
+extension DailyBriefTests {
+    func testTravelSignalsRespectScopeAndDistinguishTransitions() throws {
+        let time = Date(timeIntervalSince1970: 1_800_000_000)
+        let china = CheckRegion(city: "上海", country: "CN", zone: "Asia/Shanghai")
+        let japan = CheckRegion(city: "東京", country: "JP", zone: "Asia/Tokyo")
+        func item(enabled: Bool = true, regions: Bool = true, last: String = "quiet") throws -> CompanionCheckItem {
+            var rule = CompanionCheckRule(conversation: UUID().uuidString, goal: "On arrival", mode: "journey")
+            rule.regions = regions
+            rule.enabled = enabled
+            var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: CompanionCheckFeed.encode(rule)) as? [String: Any])
+            let sample = CompanionChecks.Sample(revision: 1, stage: "flight", start: time, observed: time,
+                                                suggestions: [], region: china, source: "activity")
+            fields["observation"] = try JSONSerialization.jsonObject(with: CompanionCheckFeed.encode(sample))
+            fields["granted"] = ISO8601DateFormatter().string(from: time)
+            fields["last"] = last
+            return try CompanionCheckFeed.decode(JSONSerialization.data(withJSONObject: fields))
+        }
+        func submit(_ item: CompanionCheckItem, _ region: CheckRegion, stage: String = "flight", delay: Double = 10) -> Bool {
+            CompanionTravelSignals.shouldSubmit(item, stage: stage, start: time,
+                at: time.addingTimeInterval(delay), region: region)
+        }
+        XCTAssertFalse(try submit(item(), china))
+        XCTAssertTrue(try submit(item(last: "waiting"), china))
+        XCTAssertTrue(try submit(item(), japan))
+        XCTAssertTrue(try submit(item(), china, stage: "walking"))
+        XCTAssertTrue(try submit(item(), CheckRegion(city: nil, country: nil, zone: "Asia/Tokyo")))
+        XCTAssertFalse(try submit(item(), japan, delay: -1))
+        XCTAssertFalse(try submit(item(regions: false), japan))
+        XCTAssertFalse(try submit(item(enabled: false), japan))
+    }
+
+    func testCheckActionRequiresMatchingMessageAndType() throws {
+        let id = UUID()
+        let payload = ["type": "companion_check", "messageId": id.uuidString]
+        for choice in ["helpful", "bad_time", "less"] {
+            let action = try XCTUnwrap(CompanionChecks.notificationReaction(action: "sc.check." + choice, payload: payload))
+            XCTAssertEqual(action.0, id)
+            XCTAssertEqual(action.1.choice, choice)
+            XCTAssertFalse(checkText(choice).hasPrefix("companion.check."))
+        }
+        XCTAssertNil(CompanionChecks.notificationReaction(action: "sc.check.clear", payload: payload))
+        XCTAssertNil(CompanionChecks.notificationReaction(action: "sc.check.less", payload: ["type": "companion_check"]))
+        XCTAssertNil(CompanionChecks.notificationReaction(action: "sc.check.less", payload: ["type": "other", "messageId": id.uuidString]))
+    }
+
+    func testCheckDeviceAndFeedbackRequestsAreSeparateFromBriefs() async throws {
+        let id = UUID()
+        AccountTestURLProtocol.reset(Array(repeating: (204, Data()), count: 4))
+        let (client, _) = try makeClient()
+        try await client.setCheckDevice(id: id, token: "beef", environment: "development", enabled: true)
+        try await client.reactToCheck(id, feedback: CheckFeedback(choice: "less", note: "After landing"))
+        try await client.reactToCheck(id, feedback: CheckFeedback(choice: "clear"))
+        try await client.setCheckDevice(id: id, token: "", environment: "", enabled: false, departingToken: "rm_account_access_departing")
+        let requests = AccountTestURLProtocol.requests
+        XCTAssertEqual(requests.compactMap { $0.url?.path }, ["devices", "feedback", "feedback", "devices"].map {
+            "/v1/harness/companion-checks/" + $0 + "/" + id.uuidString.lowercased()
+        })
+        XCTAssertTrue(requests.allSatisfy { $0.httpMethod == "PUT" && $0.url?.query == nil })
+        XCTAssertEqual(requests.last?.value(forHTTPHeaderField: "Authorization"), "Bearer rm_account_access_departing")
+    }
+}
+
+extension DailyBriefTests {
+    func testRegisteredCheckActionsRequireUnlockAndPreserveTravelActions() async throws {
+        let center = UNUserNotificationCenter.current()
+        SCNotificationCategory.registerAll(on: center)
+        let categories = await center.notificationCategories()
+        let check = try XCTUnwrap(categories.first { $0.identifier == SCNotificationCategory.companionCheck })
+        XCTAssertEqual(check.actions.map(\.identifier), ["sc.check.helpful", "sc.check.bad_time", "sc.check.less"])
+        XCTAssertTrue(check.actions.allSatisfy { $0.options.contains(.authenticationRequired) })
+        XCTAssertTrue(categories.contains { $0.identifier == SCNotificationCategory.departure })
+        XCTAssertTrue(categories.contains { $0.identifier == SCNotificationCategory.joinRequest })
+        XCTAssertTrue(categories.contains { $0.identifier == SCNotificationCategory.companionEvent })
+    }
+
+    func testPreviouslyReadCheckCanBeRatedWithoutReplayingAnAlert() throws {
+        let data = Data("""
+        {"items":[],"messages":[],"history":[
+         {"id":"010e7fff-75b7-410d-8c8c-14c7884b42af","text":"Check the station exit",
+          "at":"2026-12-21T19:00:00.123456+09:00","feedback":{"choice":"bad_time","note":"Wait an hour"}},
+         {"id":"0c52afff-9ff1-4464-8f24-a73250eebb43","text":"Time to leave",
+          "at":"2026-12-20T07:00:00Z"}]}
+        """.utf8)
+        let feed: CompanionCheckFeed = try CompanionCheckFeed.decode(data)
+        let history = try XCTUnwrap(feed.history)
+        XCTAssertTrue(feed.messages.isEmpty)
+        XCTAssertEqual(history.count, 2)
+        XCTAssertEqual(history.first?.feedback, CheckFeedback(choice: "bad_time", note: "Wait an hour"))
+        XCTAssertNil(history.last?.feedback)
     }
 }

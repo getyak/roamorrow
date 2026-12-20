@@ -104,6 +104,18 @@ struct CompanionRun: Decodable, Equatable, Sendable {
     struct ToolCall: Decodable, Equatable, Sendable {
         let name: String
         let status: String
+        struct Validation: Decodable, Equatable, Sendable {
+            let field: String
+            let rule: String
+        }
+        var presentation: [String: CompanionJSONValue]? = nil
+        var validation: Validation? = nil
+        var locationAnswered: Bool? = nil
+
+        enum CodingKeys: String, CodingKey {
+            case name, status, presentation, validation
+            case locationAnswered = "location_answered"
+        }
     }
 
     /// Structured payloads the device renders as cards. They come from
@@ -127,11 +139,12 @@ struct CompanionRun: Decodable, Equatable, Sendable {
         }
 
         let places: [Place]?
+        var mentions: [Place]? = nil
         let placeOrigin: String?
         let route: CompanionJSONValue?
 
         enum CodingKeys: String, CodingKey {
-            case places, route
+            case places, mentions, route
             case placeOrigin = "place_origin"
         }
     }
@@ -172,6 +185,21 @@ struct CompanionRun: Decodable, Equatable, Sendable {
     let error: String?
     let result: Output?
     let pendingTool: PendingTool?
+
+    /// Publish only counters and tool identifiers. A call may still be in
+    /// progress, so this is neither a count of sources nor completed tasks.
+    struct Progress: Equatable, Sendable {
+        let calls: Int
+        let pendingName: String?
+    }
+
+    var progress: Progress? {
+        guard !status.isTerminal, !status.isUnknown else { return nil }
+        let pending = status == .waiting ? pendingTool?.name : nil
+        let calls = max(0, toolCalls ?? 0)
+        guard pending != nil || calls > 0 else { return nil }
+        return Progress(calls: calls, pendingName: pending)
+    }
 
     enum CodingKeys: String, CodingKey {
         case id, status, phase, error, result
@@ -225,6 +253,8 @@ struct CompanionRunContext: Encodable, Equatable, Sendable {
     var timeZone: String
     var history: [HistoryMessage] = []
     var followUps: [FollowUp] = []
+    // Negotiated as a header so strict v1 decoders never see an unknown field.
+    var selectedTrip = false
 
     enum CodingKeys: String, CodingKey {
         case locale, location, attachments, history

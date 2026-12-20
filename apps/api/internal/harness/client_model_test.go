@@ -24,7 +24,7 @@ func TestClientModelUsesOpenAIAgentWorkerWithExistingAccount(t *testing.T) {
 			t.Error("relay did not preserve account and provider boundaries")
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"model":"gpt-6-luna","choices":[{"message":{"role":"assistant","content":"Hello"},"finish_reason":"stop"}]}`)
+		_, _ = io.WriteString(w, `{"model":"gpt-6.2-sol","choices":[{"message":{"role":"assistant","content":"Hello"},"finish_reason":"stop"}]}`)
 	}))
 	defer worker.Close()
 	s := NewServer(Config{ModelProvider: "openai_agents", DailyBriefWorkerURL: worker.URL, DailyBriefWorkerToken: token,
@@ -59,7 +59,7 @@ func TestClientModelUsesOpenAIAgentWorkerWithExistingAccount(t *testing.T) {
 		!strings.Contains(w.Header().Get("Content-Type"), "application/json") || !strings.Contains(w.Body.String(), "Hello") {
 		t.Fatalf("existing authenticated app could not use the OpenAI relay: %d %s", w.Code, w.Body.String())
 	}
-	reply, err := s.deepseek.Chat(context.Background(), ChatRequest{Messages: []ChatMsg{{Role: "user", Content: "Hi"}}})
+	reply, err := s.agentModel.Chat(context.Background(), ChatRequest{Messages: []ChatMsg{{Role: "user", Content: "Hi"}}})
 	if err != nil || reply.Content != "Hello" || calls.Load() != 2 {
 		t.Fatalf("server-owned account chat did not use the same provider: %+v (%v)", reply, err)
 	}

@@ -270,13 +270,9 @@ func TestCompanionClaimRunsRunWithBudgetLeft(t *testing.T) {
 	}
 }
 
-// TestCompanionLeaseCoversProcessingAndModelTimeout: the lease has to outlive
-// the processing budget plus one model request, otherwise a long run is taken
-// over while it is still working.
-func TestCompanionLeaseCoversProcessingAndModelTimeout(t *testing.T) {
-	if companionRunLease <= companionRunTimeout+companionModelTimeout {
-		t.Fatalf("the lease %s must be larger than the processing timeout %s plus one model request %s",
-			companionRunLease, companionRunTimeout, companionModelTimeout)
+func TestCompanionLeaseCanBeRenewedDuringLongResearch(t *testing.T) {
+	if companionRunLease/2 <= companionLeaseTick || companionRunLease <= 2*time.Minute {
+		t.Fatal("lease must permit sustained work and renewal")
 	}
 }
 

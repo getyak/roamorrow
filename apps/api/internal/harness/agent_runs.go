@@ -15,7 +15,7 @@ import (
 
 func (s *Server) initAgentRuns() {
 	postgres, ok := s.store.(*PostgresStore)
-	if ok && postgres != nil && postgres.db != nil && s.deepseek != nil && s.crypto != nil {
+	if ok && postgres != nil && postgres.db != nil && s.agentModel != nil && s.crypto != nil {
 		s.agentRuns = &agentRunStore{postgres: postgres, cipher: s.crypto}
 	}
 }

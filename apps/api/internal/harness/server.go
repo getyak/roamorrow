@@ -24,8 +24,10 @@ type Server struct {
 	verifier              Verifier
 	accountAuth           *firstPartyAuth
 	webSearchClient       *http.Client
+	voiceClient           *http.Client
+	socialClient          *http.Client
 	google                GoogleReader
-	deepseek              DeepSeekClient
+	agentModel            AgentModel
 	modelRelay            *agentModelRelay
 	itineraryProvider     itineraryImportProvider
 	personalCipher        *Cipher
@@ -38,6 +40,7 @@ type Server struct {
 	now                   func() time.Time
 	dailyBrief            *dailyBriefService
 	agentRuns             *agentRunStore
+	checkPush             checkPushSender
 	companionRuns         *companionRunStore
 	dailyBriefCafes       dailyBriefCafeProvider
 	dailyBriefRanker      dailyBriefSuggestionRanker
@@ -56,6 +59,8 @@ func NewServer(cfg Config, store Store, domainDB *sql.DB) *Server {
 		footprintOAuthLimiter: NewLimiter(90, 5, 18),
 		footprintLoginLimiter: NewLimiter(12, 2, 8),
 		footprintLoginClient:  noRedirectClient(8 * time.Second),
+		voiceClient:           noRedirectClient(60 * time.Second),
+		socialClient:          noRedirectClient(0),
 		webSearchClient:       noRedirectClient(12 * time.Second),
 		now:                   time.Now,
 	}
@@ -71,13 +76,13 @@ func NewServer(cfg Config, store Store, domainDB *sql.DB) *Server {
 		s.google = g
 	}
 	if d := newDeepSeekClient(cfg); d != nil {
-		s.deepseek = d
+		s.agentModel = d
 		s.itineraryProvider = d
 	}
 	if cfg.ModelProvider == "openai_agents" {
 		s.modelRelay = newAgentModelRelay(cfg.DailyBriefWorkerURL, cfg.DailyBriefWorkerToken)
 		if s.modelRelay != nil {
-			s.deepseek = s.modelRelay
+			s.agentModel = s.modelRelay
 		}
 	}
 	if len(cfg.TokenKey) == 32 {
@@ -110,6 +115,8 @@ func (s *Server) Register(r *gin.Engine) {
 	auth.GET("/profile", s.handleGetProfile)
 	auth.PUT("/profile", s.handlePutProfile)
 	auth.POST("/account/deletion", s.handleRequestAccountDeletion)
+	auth.GET("/voice", s.handleVoiceAvailability)
+	auth.POST("/voice/transcribe", s.handleTranscribe)
 	auth.POST("/personal/sync", s.handlePersonalSync)
 	auth.POST("/agent-memory/sync", s.handleAgentMemorySync)
 	auth.POST("/companion-workspace/sync", s.handleCompanionWorkspace)

@@ -13,7 +13,7 @@ import CoreLocation
 /// - `ChatCardStack` + `UndoPill` render deterministically via `ImageRenderer`
 ///   (no simulator interaction needed — the whole point is to catch
 ///   regressions in the compact card+pill layout with a screenshot
-///   dropped to /tmp).
+///   dropped to the test temporary directory).
 @MainActor
 final class ProvisionalCardUITests: XCTestCase {
 
@@ -158,7 +158,7 @@ final class ProvisionalCardUITests: XCTestCase {
     // MARK: - ImageRenderer smoke test
 
     /// Renders a ChatCardStack with one provisional entry to a PNG under
-    /// /tmp and asserts the file exists + is non-trivially sized. Doesn't
+    /// the test temporary directory and asserts the file exists + is non-trivially sized. Doesn't
     /// pixel-match: that's brittle. Catches "compile broke", "layout
     /// crashed", "pill hid the card" via a manual look at the PNG.
     /// Same pattern as the existing `project_ios_visual_verify` memory.
@@ -190,7 +190,7 @@ final class ProvisionalCardUITests: XCTestCase {
               let png = uiImage.pngData() else {
             return XCTFail("ImageRenderer produced no PNG data")
         }
-        let outURL = URL(fileURLWithPath: "/tmp/undo_pill_stack.png")
+        let outURL = FileManager.default.temporaryDirectory.appendingPathComponent("undo_pill_stack.png")
         try png.write(to: outURL)
         let attrs = try FileManager.default.attributesOfItem(atPath: outURL.path)
         let size = (attrs[.size] as? NSNumber)?.intValue ?? 0

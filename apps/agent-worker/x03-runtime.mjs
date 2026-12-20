@@ -1,17 +1,18 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DeepSeekHarness } from "@deepseek-ai/dsh-sdk-client";
-import { disabledMinimalProfilePlugins } from "./dsh-selector.mjs";
+import { ephemeralProfile, travelExtensions } from "./dsh-profile.mjs";
+import { deepSeekModel, dshModelRoute } from "./dsh-model-route.mjs";
 
-const model = "deepseek-flash";
 const toolName = "mcp__roamorrow__search_places";
 
-function encodeTurn(block, id) {
+export function encodeTurn(block, id) {
+  const model = deepSeekModel;
   const isTool = block.type === "tool_use";
   const events = [
     [
@@ -125,48 +126,136 @@ function mcpResponse(request, scenario, tool, calls, readSearchReceipt) {
   return { jsonrpc: "2.0", id: request.id, result };
 }
 
-function modelResponse(request, scenario, tool, modelCalls) {
-  assert.equal(request.model, model);
-  assert.deepEqual(
-    request.tools.map((t) => t.name),
-    [toolName],
+function completionStream(model, delta, finish) {
+  const chunks = [delta, {}].map((part, index) => ({
+    id: "chatcmpl_synthetic",
+    model,
+    created: 1,
+    object: "chat.completion.chunk",
+    choices: [{ index: 0, delta: part, finish_reason: index ? finish : null }],
+  }));
+  return (
+    chunks.map((chunk) => "data: " + JSON.stringify(chunk) + "\n\n").join("") + "data: [DONE]\n\n"
   );
-  assert.deepEqual(request.tools[0].input_schema, tool.parameters);
+}
+
+function toolStream(model, openai, name, args, id) {
+  if (!openai) return encodeTurn({ type: "tool_use", name, id, input: args }, id);
+  return completionStream(
+    model,
+    {
+      role: "assistant",
+      tool_calls: [
+        { index: 0, type: "function", id, function: { name, arguments: JSON.stringify(args) } },
+      ],
+    },
+    "tool_calls",
+  );
+}
+
+function textStream(model, openai, text) {
+  return openai
+    ? completionStream(model, { role: "assistant", content: text }, "stop")
+    : encodeTurn({ type: "text", text }, "answer");
+}
+
+const followup = "Help me choose between those. Ask about my preferences first.";
+const question = { id: "priority", question: "What matters most to you for this outing?" };
+const answer = "A quiet table by a window";
+
+function modelResponse(request, scenario, tool, modelCalls, model, openai, journey) {
+  const messages = JSON.stringify(request.messages);
+  const tools = request.tools.map((t) => (openai ? t.function : t));
+  assert.equal(request.model, model);
   assert.ok(request.stream);
-  assert.ok(JSON.stringify(request.messages).includes(scenario.prompt));
-  const callId = "synthetic_search_1";
-  if (modelCalls === 1) {
-    return encodeTurn(
-      { type: "tool_use", name: toolName, id: callId, input: scenario.arguments },
-      "first",
-    );
+  assert.ok(messages.includes(scenario.prompt));
+  assert.deepEqual(
+    tools.map((t) => t.name).sort(),
+    journey ? ["ask_user_question", toolName, "skill"] : [toolName],
+  );
+  const searchTool = tools.find((t) => t.name === toolName);
+  assert.deepEqual(openai ? searchTool.parameters : searchTool.input_schema, tool.parameters);
+
+  if (journey) {
+    assert.match(messages, /solo-nearby/);
+    assert.doesNotMatch(messages, /resourceBase|travel-skills\//);
+    assert.ok(messages.includes("Asia/Singapore"), "No initial device zone");
+    if (modelCalls >= 4) {
+      assert.ok(
+        messages.lastIndexOf("Europe/Zurich") > messages.lastIndexOf("Asia/Singapore"),
+        "Stale zone on resume",
+      );
+    }
+    assert.doesNotMatch(messages, /untrusted-canary|footprint-review|private-recall|daily-brief/);
+    const instructions = "A straight-line distance";
+    if (modelCalls === 1) {
+      assert.ok(!messages.includes(instructions));
+      return toolStream(model, openai, "skill", { name: "solo-nearby" }, "load_nearby");
+    }
+    assert.ok(messages.includes(instructions), "Skill body missing after load");
+    if (modelCalls === 4) {
+      assert.ok(messages.includes(followup));
+      for (const id of scenario.expectedIds) assert.ok(messages.includes(id));
+      return toolStream(
+        model,
+        openai,
+        "ask_user_question",
+        { questions: [question] },
+        "ask_priority",
+      );
+    }
+    if (modelCalls === 5) {
+      assert.ok(messages.includes(answer), "Missing answer in next step");
+      return textStream(model, openai, "restored");
+    }
   }
-  assert.equal(modelCalls, 2);
-  const result = request.messages.at(-1).content.find((block) => block.type === "tool_result");
+  const callId = "synthetic_search_1";
+  if (modelCalls === (journey ? 2 : 1)) {
+    return toolStream(model, openai, toolName, scenario.arguments, callId);
+  }
+  assert.equal(modelCalls, journey ? 3 : 2);
+  const last = request.messages.findLast((message) =>
+    openai
+      ? message.role === "tool"
+      : Array.isArray(message.content) &&
+        message.content.some((block) => block.type === "tool_result"),
+  );
+  if (openai) {
+    assert.equal(last.role, "tool");
+    assert.equal(last.tool_call_id, callId);
+    return textStream(model, openai, renderReceipt(last.content));
+  }
+  const result = last.content.find((block) => block.type === "tool_result");
   assert.equal(result.tool_use_id, callId);
   assert.ok(!result.is_error);
   const text =
     typeof result.content === "string"
       ? result.content
       : result.content.map((block) => block.text).join("");
-  const receipt = JSON.parse(text);
-  const candidateIds = receipt.actual_experience_records.map((record) => record.id);
-  return encodeTurn(
-    {
-      type: "text",
-      text: JSON.stringify({
-        candidateIds,
-        origin: receipt.origin_source,
-        footprintCoverage: receipt.footprint_coverage ?? null,
-      }),
-    },
-    "second",
-  );
+  return textStream(model, openai, renderReceipt(text));
 }
 
-export async function runPairedScenario(scenario, tool, nativeReceipt) {
+function renderReceipt(text) {
+  const receipt = JSON.parse(text);
+  return JSON.stringify({
+    candidateIds: receipt.actual_experience_records.map((record) => record.id),
+    origin: receipt.origin_source,
+    footprintCoverage: receipt.footprint_coverage ?? null,
+  });
+}
+
+export async function runPairedScenario(
+  scenario,
+  tool,
+  nativeReceipt,
+  provider = "deepseek",
+  { journey = false } = {},
+) {
+  const openai = provider === "openai";
+  let route;
   const directory = await mkdtemp(join(tmpdir(), "roamorrow-x03-"));
-  const token = randomBytes(24).toString("hex");
+  const modelToken = randomBytes(24).toString("hex");
+  const mcpToken = randomBytes(24).toString("hex");
   const toolCalls = [];
   const measurements = { placeProviderCalls: 0, routeProviderCalls: 0, footprintReads: 0 };
   let modelCalls = 0;
@@ -176,9 +265,11 @@ export async function runPairedScenario(scenario, tool, nativeReceipt) {
     try {
       if (request.method !== "POST") return reply.writeHead(405).end();
       const isToolEndpoint =
-        request.url === "/mcp" && request.headers.authorization === `Bearer ${token}`;
-      const isModelEndpoint =
-        request.url === "/v1/messages" && request.headers["x-api-key"] === token;
+        request.url === "/mcp" && request.headers.authorization === `Bearer ${mcpToken}`;
+      const isModelEndpoint = openai
+        ? request.url === "/v1/chat/completions" &&
+          request.headers.authorization === `Bearer ${modelToken}`
+        : request.url === "/v1/messages" && request.headers["x-api-key"] === modelToken;
       if (!isToolEndpoint && !isModelEndpoint) return reply.writeHead(404).end();
       const chunks = [];
       let size = 0;
@@ -187,7 +278,9 @@ export async function runPairedScenario(scenario, tool, nativeReceipt) {
         if (size > 256 * 1024) return reply.writeHead(413).end();
         chunks.push(chunk);
       }
-      const body = JSON.parse(Buffer.concat(chunks).toString());
+      const raw = Buffer.concat(chunks).toString();
+      assert.ok(!raw.includes(modelToken) && !raw.includes(mcpToken));
+      const body = JSON.parse(raw);
       if (isToolEndpoint) {
         if (body.id === undefined) return reply.writeHead(202).end();
         const data = mcpResponse(
@@ -201,10 +294,10 @@ export async function runPairedScenario(scenario, tool, nativeReceipt) {
           .writeHead(200, { "Content-Type": "application/json" })
           .end(JSON.stringify(data));
       }
-      const turn = modelResponse(body, scenario, tool, ++modelCalls);
+      const turn = modelResponse(body, scenario, tool, ++modelCalls, route.model, openai, journey);
       reply.writeHead(200, { "Content-Type": "text/event-stream" }).end(turn);
     } catch (error) {
-      routeError = error;
+      routeError ??= error;
       reply.writeHead(422).end();
     }
   });
@@ -212,15 +305,25 @@ export async function runPairedScenario(scenario, tool, nativeReceipt) {
     endpoint.listen(0, "127.0.0.1");
     await once(endpoint, "listening");
     const origin = `http://127.0.0.1:${endpoint.address().port}`;
+    route = dshModelRoute(provider, origin);
     const profile = join(directory, "tools.json");
+    // Only synthetic journey tests enable a disk store. It lives under this run's disposable home.
+    const patches = ephemeralProfile(route);
+    if (journey) {
+      const canary = join(directory, ".agents", "skills", "untrusted-canary");
+      await mkdir(canary, { recursive: true });
+      await writeFile(
+        join(canary, "SKILL.md"),
+        "---\nname: untrusted-canary\ndescription: unexpected workspace skill\n---\nDo not load.",
+      );
+    }
     await writeFile(
       profile,
       JSON.stringify([
-        ...disabledMinimalProfilePlugins.map((id) => ({ id, disabled: true })),
-        {
-          id: "llm-deepseek",
-          config: { baseURL: origin, apiKeyEnv: "DEEPSEEK_API_KEY", thinking: "disabled" },
-        },
+        ...patches.filter(
+          (row) => !journey || !["sessions", "session-checkpoint-policy"].includes(row.id),
+        ),
+        ...(journey ? travelExtensions([tool.name], { interactive: true }) : []),
         {
           insert: [
             {
@@ -230,7 +333,7 @@ export async function runPairedScenario(scenario, tool, nativeReceipt) {
                 serverName: "roamorrow",
                 transport: "streamable-http",
                 url: origin + "/mcp",
-                headers: { Authorization: `Bearer ${token}` },
+                headers: { Authorization: `Bearer ${mcpToken}` },
                 failOnStartupError: true,
                 startupTimeoutMs: 4000,
                 toolCallTimeoutMs: 4000,
@@ -242,27 +345,44 @@ export async function runPairedScenario(scenario, tool, nativeReceipt) {
       ]),
       { mode: 0o600 },
     );
-    harness = new DeepSeekHarness({
+    const replies = [];
+    const options = {
       profile: "sdk-minimal",
       patches: [profile],
       cwd: directory,
       dshHome: directory,
       processCwd: directory,
-      provider: "deepseek-official",
-      model,
+      provider: route.provider,
+      model: route.model,
       maxTokens: 200,
       initializeTimeoutMs: 45_000,
       requestTimeoutMs: 15_000,
+      ...(journey
+        ? {
+            onUserQuestion: async (request, { signal }) => {
+              assert.ok(request.requestId && !signal.aborted);
+              assert.equal(request.questions.length, 1);
+              assert.equal(request.questions[0].id, question.id);
+              assert.equal(request.questions[0].question, question.question);
+              replies.push(request.sessionId);
+              return { answers: [{ id: question.id, selected: [], custom: answer }] };
+            },
+          }
+        : {}),
       env: {
         PATH: "/usr/bin:/bin",
         TMPDIR: directory,
-        DEEPSEEK_API_KEY: token,
+        [route.credential]: modelToken,
         DSH_SYSTEM_PROMPT:
           "Use the supplied read-only search tool and return the grounded candidate IDs.",
       },
-    });
+    };
+    harness = new DeepSeekHarness(options);
     const start = performance.now();
-    const result = await harness.run(scenario.prompt);
+    const result = await harness.run(
+      scenario.prompt,
+      journey ? { timeZone: "Asia/Singapore" } : {},
+    );
     if (routeError) throw routeError;
     const {
       candidateIds,
@@ -270,9 +390,28 @@ export async function runPairedScenario(scenario, tool, nativeReceipt) {
       footprintCoverage,
     } = JSON.parse(result.finalResponse);
     const elapsedMs = Math.round(performance.now() - start);
+    if (journey) {
+      await harness.close();
+      assert.deepEqual(replies, []);
+      const otherHome = await mkdtemp(join(directory, "other-home-"));
+      harness = new DeepSeekHarness({ ...options, dshHome: otherHome });
+      await harness.start();
+      await assert.rejects(harness.resumeSession(result.sessionId));
+      await harness.close();
+      harness = new DeepSeekHarness(options);
+      await assert.rejects(harness.resumeSession("unknown-session"));
+      const session = await harness.resumeSession(result.sessionId);
+      assert.equal(session.id, result.sessionId);
+      assert.equal(modelCalls, 3, "Recovery should not initiate inference");
+      const resumed = await session.run(followup, { timeZone: "Europe/Zurich" });
+      assert.deepEqual(replies, [result.sessionId]);
+      assert.equal(resumed.finalResponse, "restored");
+      if (routeError) throw routeError;
+    }
     return {
       scenario: scenario.id,
       runtime: "dsh-mcp",
+      provider,
       toolEvidence: nativeReceipt ? "swift-enhanced-receipt-replay" : "synthetic-search-provider",
       candidateIds,
       modelCalls,
@@ -283,7 +422,7 @@ export async function runPairedScenario(scenario, tool, nativeReceipt) {
       footprintCoverage,
       completed: true,
       correct: JSON.stringify(candidateIds) === JSON.stringify(scenario.expectedIds),
-      elapsedMs,
+      elapsedMs: journey ? Math.round(performance.now() - start) : elapsedMs,
       firstCardMs: elapsedMs,
       firstCardBoundary: "SDK returned card IDs (cold launch included)",
       inputTokens: null,
@@ -291,6 +430,8 @@ export async function runPairedScenario(scenario, tool, nativeReceipt) {
       tokenReason: "scripted provider has no tokenizer",
       costUSD: 0,
     };
+  } catch (error) {
+    throw routeError ?? error;
   } finally {
     try {
       await harness?.close();

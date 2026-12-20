@@ -7,7 +7,7 @@ import SwiftData
 ///
 /// Per the project's iOS visual-verify pattern (memory
 /// `project_ios_visual_verify`), we render the view through SwiftUI's
-/// `ImageRenderer` and dump the PNG to /tmp so a human can eyeball it.
+/// `ImageRenderer` and dump the PNG to the test temporary directory so a human can eyeball it.
 /// The asserts here only guard that we *can* render — non-zero PNG bytes —
 /// because pixel-perfect snapshot diffing would be flaky across iOS / Xcode
 /// upgrades on this surface. The PNGs are the actual artifact.
@@ -84,8 +84,8 @@ final class ArchiveSnapshotTests: XCTestCase {
         renderer.scale = 2
         let uiImage = try XCTUnwrap(renderer.uiImage, "ImageRenderer must produce a UIImage")
         let png = try XCTUnwrap(uiImage.pngData(), "UIImage must encode to PNG bytes")
-        let path = "/tmp/archive_snapshot_\(named).png"
-        try png.write(to: URL(fileURLWithPath: path))
+        let screenshot = FileManager.default.temporaryDirectory.appendingPathComponent("archive_snapshot_\(named).png")
+        try png.write(to: screenshot)
         return png
     }
 

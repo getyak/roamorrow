@@ -207,6 +207,10 @@ func (a *firstPartyAuth) signInWithApple(ctx context.Context, token string, now 
 	if err != nil {
 		return accountTokens{}, err
 	}
+	return finishIdentitySession(ctx, tx, user, now)
+}
+
+func finishIdentitySession(ctx context.Context, tx *sql.Tx, user accountAuthUser, now time.Time) (accountTokens, error) {
 	id := accountSecret()
 	tokens := newAccountTokens(id, user)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO harness.account_sessions

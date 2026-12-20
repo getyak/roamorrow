@@ -27,7 +27,7 @@ func TestServiceModelUsesSeparateCredentialsAndStaysTextOnly(t *testing.T) {
 			t.Error("service relay did not preserve the text-only boundary")
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"model":"gpt-6-luna","choices":[{"message":{"role":"assistant","content":"Hello"},"finish_reason":"stop"}]}`)
+		_, _ = io.WriteString(w, `{"model":"gpt-6.2-sol","choices":[{"message":{"role":"assistant","content":"Hello"},"finish_reason":"stop"}]}`)
 	}))
 	defer worker.Close()
 

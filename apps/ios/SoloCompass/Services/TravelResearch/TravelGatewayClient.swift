@@ -4,10 +4,13 @@ import Foundation
 @MainActor final class TravelGatewayClient {
     struct Failure: Error { var code: String }
     private let account: EmailAccountService
-    private let baseURL: URL?
+    private let configuredOrigin: URL?
+    private var baseURL: URL? {
+        account === EmailAccountService.shared ? Secrets.resolvedHarnessBaseURL() : configuredOrigin
+    }
     private let transport: URLSession
     init(account: EmailAccountService = .shared, baseURL: URL? = Secrets.resolvedHarnessBaseURL(), transport: URLSession = AccountHTTP.transport()) {
-        self.account = account; self.baseURL = baseURL.flatMap { TravelerHarnessClient.validatedOrigin($0.absoluteString) }; self.transport = transport
+        self.account = account; self.configuredOrigin = baseURL.flatMap { TravelerHarnessClient.validatedOrigin($0.absoluteString) }; self.transport = transport
     }
     func call(_ path: String, method: String = "GET", body: TravelJSON? = nil, publicSource: Bool = false,
               isAdmitted: @MainActor () -> Bool = { true }) async throws -> TravelJSON {
@@ -67,7 +70,7 @@ import Foundation
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         try Task.checkCancellation()
         guard isAdmitted() else { throw CancellationError() }
-        let (data, response) = try await transport.data(for: request)
+        let (data, response) = try await PrivateRoute.data(request, via: transport)
         try Task.checkCancellation()
         guard isAdmitted() else { throw CancellationError() }
         guard account.identity == expected,

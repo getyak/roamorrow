@@ -72,7 +72,8 @@ final class EmailAccountService {
         let saved: Identity?
         if let loadIdentity { saved = loadIdentity() }
         else { saved = Self.savedIdentity() }
-        if let saved, saved.userID == readSession()?.userId { identity = saved }
+        if let saved, let stored = readSession(), stored.userId == saved.userID,
+           !firstPartyAuth || stored.accessToken.hasPrefix("rm_account_access_") { identity = saved }
     }
 
     static func normalizedEmail(_ raw: String) -> String? {
@@ -81,6 +82,48 @@ final class EmailAccountService {
               value.range(of: #"^[^\s@]+@[^\s@]+\.[^\s@]+$"#, options: .regularExpression) != nil
         else { return nil }
         return value
+    }
+
+    nonisolated static var sessionOrigin: URL? {
+        guard let session = storedSession(), session.accessToken.hasPrefix("rm_account_access_") else { return nil }
+        return session.serverOrigin
+    }
+
+    func connectPrivate(_ origin: URL, password: String, ticket: String?, lan: String? = nil,
+                        prepareNewAccount: PrepareNewAccount? = nil) async throws {
+        guard identity == nil, !isWorking, firstPartyAuth,
+              PrivateConnection.origin(origin.absoluteString) == origin else { throw Failure.rejected }
+        isWorking = true
+        defer { isWorking = false }
+        let start = generation
+        let (settings, response, selectedLAN): (Data, URLResponse, String?)
+        do {
+            (settings, response, selectedLAN) = try await PrivateRoute.pairingSettings(origin: origin, lan: lan, via: transport)
+        } catch let issue as PrivateRoute.AccessIssue {
+            throw issue
+        } catch {
+            try Task.checkCancellation()
+            throw Failure.network
+        }
+        try Task.checkCancellation()
+        struct Settings: Decodable {
+            let private_server: Bool
+            let account_provider: String
+            let `protocol`: Int
+        }
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              response.url == origin.appendingPathComponent("auth/v1/settings"),
+              settings.count <= 64 * 1024,
+              let server = try? JSONDecoder().decode(Settings.self, from: settings),
+              server.private_server, server.account_provider == "roamorrow", server.protocol == 1,
+              start == generation else { throw Failure.unavailable }
+        PrivateRoute.configure(origin, lan: selectedLAN)
+        let owner = "owner@private.invalid"
+        let payload = ticket.map { ["ticket": $0] } ?? ["email": owner, "password": password]
+        let data = try await request(path: "token", query: ticket == nil ? "password" : "private_pair",
+                                     body: payload, configuration: (origin, ""))
+        guard start == generation, identity == nil else { throw Failure.rejected }
+        try adopt(data, expectedEmail: owner, privateOrigin: origin, prepareNewAccount: prepareNewAccount)
     }
 
     func requestCode(email raw: String) async throws {
@@ -184,12 +227,16 @@ final class EmailAccountService {
             .replacingOccurrences(of: "/", with: "_").trimmingCharacters(in: CharacterSet(charactersIn: "="))
     }
 
-    func firstPartyAppleAvailable() async -> Bool {
-        guard firstPartyAuth, let config = config() else { return false }
+    func loginProviders() async -> [String: Bool]? {
+        guard firstPartyAuth, let config = config() else { return nil }
         let url = config.url.appendingPathComponent("auth/v1/settings")
         guard let data = try? await send(URLRequest(url: url, timeoutInterval: 8)),
-              let settings = try? JSONDecoder().decode(SocialSettings.self, from: data) else { return false }
-        return settings.external[Provider.apple.rawValue] == true
+              let settings = try? JSONDecoder().decode(SocialSettings.self, from: data) else { return nil }
+        return settings.external
+    }
+
+    func firstPartyAppleAvailable() async -> Bool {
+        await loginProviders()?[Provider.apple.rawValue] == true
     }
 
     func signInWithNativeApple(reauthenticate: Bool, prepareNewAccount: PrepareNewAccount? = nil,
@@ -217,7 +264,7 @@ final class EmailAccountService {
         guard let callback = socialCallback,
               var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let parameters = components.queryItems, parameters.count == 1, let parameter = parameters.first,
-              parameter.name == "code", let code = parameter.value, (1...256).contains(code.utf8.count) else { return nil }
+              parameter.name == "code", let code = parameter.value, (1...1024).contains(code.utf8.count) else { return nil }
         components.query = nil
         return components == callback ? code : nil
     }
@@ -292,6 +339,7 @@ final class EmailAccountService {
 
     /// Removes this account locally even if the provider cannot be reached.
     func signOut() async {
+        let departing = config()
         // A legacy credential may keep the local account partition visible
         // during migration but cannot authorize requests to the new origin.
         let session = readSession()
@@ -308,10 +356,12 @@ final class EmailAccountService {
         identityGeneration &+= 1
         codeSentTo = nil
         _ = saveIdentity(nil)
+        if self === Self.shared { await CompanionChecks.signOut() }
         if self === Self.shared, let token, let signedOutUser {
-            await PushTokenService.shared.disableDailyBriefForSignOut(accessToken: token, userID: signedOutUser)
+            await PushTokenService.shared.disableChecksForSignOut(accessToken: token, userID: signedOutUser, origin: departing?.url)
+            await PushTokenService.shared.disableDailyBriefForSignOut(accessToken: token, userID: signedOutUser, origin: departing?.url)
         }
-        if let token { _ = try? await request(path: "logout", body: [:], token: token) }
+        if let token, let departing { _ = try? await request(path: "logout", body: [:], token: token, configuration: departing) }
     }
 
     private struct AuthResponse: Decodable {
@@ -327,25 +377,29 @@ final class EmailAccountService {
         let user: User
     }
 
-    private func adopt(_ data: Data, expectedEmail: String?, expectedUserID: String? = nil, isRefresh: Bool = false,
+    private func adopt(_ data: Data, expectedEmail: String?, expectedUserID: String? = nil, isRefresh: Bool = false, privateOrigin: URL? = nil,
                        prepareNewAccount: PrepareNewAccount? = nil) throws {
         try Task.checkCancellation()
         let response: AuthResponse
         do { response = try JSONDecoder().decode(AuthResponse.self, from: data) }
         catch { throw Failure.rejected }
+        let origin = privateOrigin ?? (expectedUserID == nil ? nil : readSession()?.serverOrigin)
+        // A private host can choose any UUID. Give it its own local namespace.
+        let owner = origin.map { PrivateConnection.owner(response.user.id, at: $0) } ?? response.user.id
         guard UUID(uuidString: response.user.id) != nil,
               response.user.is_anonymous != true,
               response.user.email_confirmed_at?.isEmpty == false,
               let confirmedEmail = Self.normalizedEmail(response.user.email ?? ""),
               expectedEmail == nil || confirmedEmail == expectedEmail,
-              expectedUserID == nil || response.user.id == expectedUserID,
+              expectedUserID == nil || owner == expectedUserID,
               !response.access_token.isEmpty, !response.refresh_token.isEmpty,
               !firstPartyAuth || (response.access_token.hasPrefix("rm_account_access_")
                   && response.refresh_token.hasPrefix("rm_account_refresh_")),
               (1...604_800).contains(response.expires_in) else { throw Failure.unverified }
-        let newIdentity = Identity(userID: response.user.id, email: confirmedEmail)
-        let session = SupabaseClient.Session(userId: response.user.id, accessToken: response.access_token,
+        let newIdentity = Identity(userID: owner, email: confirmedEmail)
+        var session = SupabaseClient.Session(userId: owner, accessToken: response.access_token,
             refreshToken: response.refresh_token, expiresAt: Date().addingTimeInterval(Double(response.expires_in)))
+        session.serverOrigin = origin
         // Finish preparing the verified owner before its session can be restored or observed.
         if expectedUserID == nil {
             try prepareNewAccount?(newIdentity.userID)
@@ -384,7 +438,7 @@ final class EmailAccountService {
     private func send(_ request: URLRequest, firstPartyRefresh: Bool = false) async throws -> Data {
         let data: Data
         let response: URLResponse
-        do { (data, response) = try await transport.data(for: request) }
+        do { (data, response) = try await PrivateRoute.data(request, via: transport) }
         catch { if Task.isCancelled { throw CancellationError() }; throw Failure.network }
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else { throw Failure.network }

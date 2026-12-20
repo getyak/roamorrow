@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,19 +15,28 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func (s *Server) dshCompanionEnabled() bool {
+	return s.cfg.CompanionRuntime == "dsh_openai" || s.cfg.CompanionRuntime == "dsh_deepseek"
+}
+
 func (s *Server) initCompanionRuns() {
 	postgres, ok := s.store.(*PostgresStore)
-	if ok && postgres != nil && postgres.db != nil && s.deepseek != nil && s.crypto != nil {
+	if ok && postgres != nil && postgres.db != nil && (s.agentModel != nil || s.dshCompanionEnabled()) && s.crypto != nil {
+		if apns := newBriefAPNs(s.cfg); apns != nil {
+			s.checkPush = apns.sendCheck
+		}
 		s.companionRuns = &companionRunStore{postgres: postgres, cipher: s.crypto}
 	}
 }
 
 func (s *Server) registerCompanionRuns(r *gin.Engine) {
+	s.registerChecks(r)
 	group := r.Group("/v1/harness/companion-runs", s.AuthMiddleware, func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 	})
 	group.GET("/capabilities", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"available": s.companionRuns.available()})
+		ident, _ := IdentityFrom(c)
+		c.JSON(http.StatusOK, gin.H{"available": s.companionRuns.available() && s.dshCompanionEnabled(), "catalog_version": 2, "runtime": s.cfg.CompanionRuntime, "tools": s.companionCatalog(ident.ID)})
 	})
 	group.Use(func(c *gin.Context) {
 		if !s.companionRuns.available() {
@@ -83,6 +93,12 @@ type createCompanionRunRequest struct {
 }
 
 func (s *Server) createCompanionRun(c *gin.Context) {
+	// v1 may supply fewer capabilities, but it must not select a different runtime.
+	// Keep status and receipt endpoints available to finish prior checkpoints.
+	if !s.dshCompanionEnabled() {
+		failJSON(c, http.StatusServiceUnavailable, "Companion requires DSH")
+		return
+	}
 	ident, _ := IdentityFrom(c)
 	var input createCompanionRunRequest
 	if decodeStrict(c, &input, 256<<10) != nil {
@@ -102,7 +118,7 @@ func (s *Server) createCompanionRun(c *gin.Context) {
 	if input.Context != nil {
 		turn = *input.Context
 	}
-	if len(turn.Attachments) > 8 || len(turn.DeviceTools) > 8 || len(turn.History) >= companionHistoryLimit || len(turn.FollowUps) > 50 {
+	if len(turn.Attachments) > 8 || len(turn.DeviceTools) > len(companionDeviceTools) || len(turn.History) >= companionHistoryLimit || len(turn.FollowUps) > 50 {
 		failJSON(c, http.StatusBadRequest, "invalid companion context")
 		return
 	}
@@ -119,9 +135,45 @@ func (s *Server) createCompanionRun(c *gin.Context) {
 		}
 	}
 	for _, name := range turn.DeviceTools {
-		if _, ok := companionDeviceTools[name]; !ok {
+		if _, ok := companionDeviceTools[name]; !ok || name == "check_visit_history" || slices.Contains(tripTools, name) {
 			failJSON(c, http.StatusBadRequest, "invalid companion context")
 			return
+		}
+	}
+	turn.MultiStop = c.GetHeader("X-Roamorrow-Multistop") == "1"
+	turn.PrivateEvidence = false
+	turn.PrivateRecords = false
+	turn.CatalogVersion = 0
+	turn.SelectedTrip = false
+	turn.OriginExpiresAt = nil
+	// Opt-in via a header so older servers can still decode the strict v1 body.
+	if inventory := c.GetHeader("X-Roamorrow-Device-Tools"); inventory != "" {
+		turn.SelectedTrip = c.GetHeader("X-Roamorrow-Selected-Trip") == "1"
+		if !turn.negotiateDeviceTools(inventory) {
+			failJSON(c, http.StatusBadRequest, "invalid companion device catalog")
+			return
+		}
+		if c.GetHeader("X-Roamorrow-Checks") == "1" && slices.Contains(turn.DeviceTools, briefView) && !slices.Contains(turn.DeviceTools, checkView) {
+			turn.DeviceTools = append(turn.DeviceTools, checkView)
+		}
+		// Older v2 servers reject unknown inventory names. Negotiate this
+		// extension independently so the same client can still talk to them.
+		if c.GetHeader("X-Roamorrow-Device-Dining") == "1" && slices.Contains(turn.DeviceTools, locationTool) && !slices.Contains(turn.DeviceTools, diningTool) {
+			turn.DeviceTools = append(turn.DeviceTools, diningTool)
+		}
+	} else if c.GetHeader("X-Roamorrow-Presentations") == "1" {
+		turn.enablePresentations()
+		if c.GetHeader("X-Roamorrow-Trips") == "1" && slices.Contains(turn.DeviceTools, "plan_route") {
+			turn.DeviceTools = append(turn.DeviceTools, tripDraft, tripRead, tripEdit)
+			if c.GetHeader("X-Roamorrow-Recall") == "1" {
+				turn.DeviceTools = append(turn.DeviceTools, tripPace)
+			}
+		}
+		if c.GetHeader("X-Roamorrow-Visits") == "1" && c.GetHeader("X-Roamorrow-Recall") == "1" && slices.Contains(turn.DeviceTools, "plan_route") {
+			turn.DeviceTools = append(turn.DeviceTools, "check_visit_history")
+		}
+		if c.GetHeader("X-Roamorrow-Recall") == "1" && !slices.Contains(turn.DeviceTools, "recall_memory") {
+			turn.DeviceTools = append(turn.DeviceTools, "recall_memory")
 		}
 	}
 	// One attachment is truncated instead of rejected: the turn stays usable
@@ -318,9 +370,8 @@ func (s *Server) monitorCompanionLease(ctx context.Context, run claimedCompanion
 }
 
 func (s *Server) processCompanionRun(lifetime context.Context, run claimedCompanionRun) {
-	// The processing budget stays below the lease: the lease covers this
-	// timeout plus one model request, so a run can never outlive its claim.
-	ctx, cancel := context.WithTimeout(lifetime, companionRunTimeout)
+	// The renewable lease, explicit cancellation and worker shutdown own the lifetime.
+	ctx, cancel := context.WithCancel(lifetime)
 	defer cancel()
 	watchDone := make(chan struct{})
 	go func() {

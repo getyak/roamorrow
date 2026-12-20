@@ -52,7 +52,10 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
         let actionId = response.actionIdentifier
         Task { @MainActor in
             let notifications = NotificationService.shared
-            if !notifications.routeCompanionReminderTap(action: actionId, identifier: identifier,
+            if let reaction = CompanionChecks.notificationReaction(action: actionId, payload: userInfo) {
+                do { try await DailyBriefClient().reactToCheck(reaction.0, feedback: reaction.1) }
+                catch { notifications.handleRemotePayload(userInfo) }
+            } else if !notifications.routeCompanionReminderTap(action: actionId, identifier: identifier,
                 isCalendarTrigger: isCalendarTrigger, identityGeneration: EmailAccountService.shared.identityGeneration) {
                 notifications.handleActionResponse(actionIdentifier: actionId, userInfo: userInfo)
             }
@@ -100,6 +103,7 @@ struct SoloCompassApp: App {
         // US-026: register the departure / join-request categories so their quick
         // actions ("我已出发 / 查看路线", "接受 / 查看申请") attach to the banners.
         SCNotificationCategory.registerAll()
+        _ = CompanionTravelSignals.shared
     }
 
     @State private var locationService = LocationService.shared

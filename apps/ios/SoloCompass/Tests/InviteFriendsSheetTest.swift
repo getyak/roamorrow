@@ -6,11 +6,11 @@ import SwiftData
 /// US-020 verification: a host invites friends straight into a recruiting route
 /// with NO approval step — they land directly in `confirmedMembers`, the group
 /// conversation gets the new participants, and the companion status machine
-/// advances. Also renders the sheet to /tmp for the simulator visual check.
+/// advances. Also renders the sheet to the test temporary directory for the simulator visual check.
 @MainActor
 final class InviteFriendsSheetTest: XCTestCase {
 
-    private static let outDir = URL(fileURLWithPath: "/tmp/sc-invite-friends")
+    private static let outDir = FileManager.default.temporaryDirectory.appendingPathComponent("sc-invite-friends", isDirectory: true)
 
     private func makeRoute(in ctx: ModelContext, maxMembers: Int = 4) -> Route {
         let store = RouteStore(context: ctx)
@@ -88,7 +88,7 @@ final class InviteFriendsSheetTest: XCTestCase {
         XCTAssertEqual(companion.status, .closed, "reaching max closes the slot")
     }
 
-    // Visual: render the picker to /tmp for the simulator check.
+    // Visual: render the picker to the test temporary directory for the simulator check.
     func testRenderSheet() throws {
         let container = SoloCompassModelContainer.makeInMemory()
         let ctx = ModelContext(container)

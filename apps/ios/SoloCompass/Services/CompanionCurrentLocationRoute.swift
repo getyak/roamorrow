@@ -161,7 +161,6 @@ extension CompanionNearbyCardState {
         }
         route = .init(meters: leg.meters, seconds: leg.seconds, mode: receipt.mode ?? preferredMode,
                       approximate: receipt.originApproximate == true)
-        replacesRouteText = true
         phase = .ready
     }
 }

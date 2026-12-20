@@ -81,6 +81,9 @@ func TestPersonalSyncPostgres(t *testing.T) {
 		return response
 	}
 	for _, domain := range []string{"preferences", "trips", "notes"} {
+		if _, err := store.syncPersonal(ctx, a, cipher, personalSyncRequest{Domain: domain, Revision: 7}); !errors.Is(err, errPersonalRollback) {
+			t.Fatal("a fresh server must not replace a newer device baseline")
+		}
 		original := []byte(`{"synthetic":"one"}`)
 		if !call(a, domain, 0, map[string][]byte{"one": original}).Applied {
 			t.Fatal("first device")

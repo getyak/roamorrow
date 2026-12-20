@@ -17,6 +17,7 @@ public enum SCNotificationCategory {
     /// 陪伴事件 — a companion event pulled from the harness feed. The banner
     /// carries no quick action: tapping it opens the app, and the traveler's
     /// own conversation is the surface the event belongs to.
+    public static let companionCheck = "sc.check"
     public static let companionEvent = "sc.companionEvent"
 
     // Action identifiers (handled in NotificationService.handleActionResponse).
@@ -69,6 +70,12 @@ public enum SCNotificationCategory {
             options: []
         )
 
-        center.setNotificationCategories([departureCategory, joinCategory, companionEventCategory])
+        let reactions = ["helpful", "bad_time", "less"].map { choice in
+            UNNotificationAction(identifier: "sc.check." + choice,
+                title: NSLocalizedString("companion.check." + choice, comment: "Reminder feedback"),
+                options: [.authenticationRequired])
+        }
+        let check = UNNotificationCategory(identifier: companionCheck, actions: reactions, intentIdentifiers: [], options: [])
+        center.setNotificationCategories([departureCategory, joinCategory, companionEventCategory, check])
     }
 }

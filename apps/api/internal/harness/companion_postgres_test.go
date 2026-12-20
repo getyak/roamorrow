@@ -60,7 +60,7 @@ func companionTestPostgres(t *testing.T) *sql.DB {
 func companionSchemaReady(t *testing.T, db *sql.DB) bool {
 	t.Helper()
 	var ready bool
-	if err := db.QueryRow("SELECT to_regclass('harness.companion_signals') IS NOT NULL").Scan(&ready); err != nil {
+	if err := db.QueryRow("SELECT to_regclass('harness.companion_check_devices') IS NOT NULL").Scan(&ready); err != nil {
 		t.Fatal(err)
 	}
 	return ready
@@ -115,6 +115,10 @@ func TestPostgresCompanionAccountDeletionRemovesTheCompanionRows(t *testing.T) {
 				VALUES ($1,'reminder-1',$3,$2,$2)`, []any{id, now, []byte("sealed")}},
 			{`INSERT INTO harness.companion_signals (owner_id,id,kind,payload_enc,started_at,created_at)
 				VALUES ($1,'44444444-4444-4444-8444-444444444444','walking',$3,$2,$2)`, []any{id, now, []byte("sealed")}},
+			{`INSERT INTO harness.companion_check_devices(owner_id,id,binding,token_hash,token_enc,environment,expires_at)
+                VALUES ($1,gen_random_uuid(),gen_random_uuid(),$3,$3,'development',$2)`, []any{id, now, []byte(id)}},
+			{`INSERT INTO harness.companion_checks (owner_id,id,conversation_id,revision,settings_enc)
+                VALUES ($1,'55555555-5555-4555-8555-555555555555','66666666-6666-4666-8666-666666666666',1,$2)`, []any{id, []byte("sealed")}},
 			{`INSERT INTO harness.companion_events (owner_id,id,type,content_enc,dedupe_key,created_at)
 				VALUES ($1,'55555555-5555-4555-8555-555555555555','stay',$3,'dedupe-1',$2)`, []any{id, now, []byte("sealed")}},
 		}

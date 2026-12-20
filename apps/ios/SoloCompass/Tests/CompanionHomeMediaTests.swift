@@ -13,14 +13,12 @@ final class CompanionHomeMediaTests: XCTestCase {
         let attachment = file()
         store.composerDraft = "Plan tomorrow"
         XCTAssertTrue(store.stageAttachment(attachment))
-        store.nextTurnUsesCurrentLocation = true
         await store.sendSuggestion("Plan tomorrow")
         XCTAssertEqual(store.entries.count, 1)
         let entry = try XCTUnwrap(store.entries.first)
         XCTAssertEqual(entry.text, "Plan tomorrow")
         XCTAssertNil(entry.attachments)
         XCTAssertNil(entry.usesCurrentLocation)
-        XCTAssertTrue(store.nextTurnUsesCurrentLocation)
         XCTAssertEqual(store.composerDraft, "Plan tomorrow")
         XCTAssertEqual(store.draftAttachments, [attachment])
     }

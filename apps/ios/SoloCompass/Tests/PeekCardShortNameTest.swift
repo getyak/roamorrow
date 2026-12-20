@@ -26,7 +26,7 @@ final class PeekCardShortNameTest: XCTestCase {
         XCTAssertNotNil(image, "PeekSummaryCard with shortName should render")
 
         if let data = image?.pngData() {
-            try data.write(to: URL(fileURLWithPath: "/tmp/peek_card_shortname_render.png"))
+            try data.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("peek_card_shortname_render.png"))
         }
     }
 

@@ -1,0 +1,139 @@
+package harness
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"time"
+
+	"github.com/getyak/solo-compass/api/internal/dailybrief"
+	"github.com/gin-gonic/gin"
+)
+
+type checkFeedback struct {
+	Choice string `json:"choice"`
+	Note   string `json:"note,omitempty"`
+}
+type checkExample struct {
+	Mode      string         `json:"mode,omitempty"`
+	Stage     string         `json:"stage,omitempty"`
+	LocalTime string         `json:"localTime,omitempty"`
+	Feedback  *checkFeedback `json:"feedback,omitempty"`
+}
+type checkHistory struct {
+	ID       string         `json:"id"`
+	Text     string         `json:"text"`
+	At       time.Time      `json:"at"`
+	Feedback *checkFeedback `json:"feedback,omitempty"`
+}
+
+func (s *Server) putCheckFeedback(c *gin.Context) {
+	id := strings.ToLower(c.Param("id"))
+	var b checkFeedback
+	if !dailybrief.ValidID(id) || decodeStrict(c, &b, 4096) != nil || len([]rune(b.Note)) > 500 {
+		c.AbortWithStatus(400)
+		return
+	}
+	owner, _ := IdentityFrom(c)
+	var blob []byte
+	switch b.Choice {
+	case "helpful", "bad_time", "less":
+		b.Note = strings.TrimSpace(b.Note)
+		raw, _ := json.Marshal(b)
+		var err error
+		blob, err = s.crypto.Seal(TokenAAD(owner.ID, "check-feedback/"+id), raw)
+		if err != nil {
+			dailyBriefError(c, err)
+			return
+		}
+	case "clear":
+	default:
+		c.AbortWithStatus(400)
+		return
+	}
+	ctx := c.Request.Context()
+	tx, err := beginCompanionWrite(ctx, s.companionRuns.postgres, owner.ID)
+	if err != nil {
+		dailyBriefError(c, err)
+		return
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `UPDATE harness.companion_check_results SET feedback_enc=$3,feedback_at=$4 WHERE owner_id=$1 AND id=$2 AND outcome IN ('chat','notify') AND NOT local_reminder`, owner.ID, id, blob, s.now())
+	if err != nil {
+		dailyBriefError(c, err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		c.AbortWithStatus(404)
+		return
+	}
+	// Discard any in-flight inference that used an earlier preference.
+	_, err = tx.ExecContext(ctx, `UPDATE harness.companion_checks c SET lease=NULL,leased_until=NULL FROM harness.companion_check_results r
+ JOIN harness.companion_checks src ON src.id=r.check_id AND src.owner_id=r.owner_id
+ WHERE r.owner_id=$1 AND r.id=$2 AND c.owner_id=r.owner_id AND c.conversation_id=src.conversation_id AND c.lease IS NOT NULL`, owner.ID, id)
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		dailyBriefError(c, err)
+		return
+	}
+	c.Status(204)
+}
+
+// The model sees the original timing and explicit reactions, never private past
+// locations or message contents. The owner can still edit or clear every example.
+func (s *Server) checkHistory(ctx context.Context, owner, conversation string, forModel bool) ([]checkHistory, []checkExample, error) {
+	rows, err := s.companionRuns.postgres.db.QueryContext(ctx, `WITH history AS (
+ SELECT r.id::text,r.occurred_at,r.context_enc,r.feedback_enc,r.feedback_at,
+ CASE WHEN $3 THEN NULL ELSE m.text_enc END AS body,row_number() OVER (ORDER BY r.occurred_at DESC) AS pos
+ FROM harness.companion_check_results r JOIN harness.companion_checks c ON c.owner_id=r.owner_id AND c.id=r.check_id
+ JOIN harness.companion_messages m ON m.owner_id=c.owner_id AND m.conversation_id=c.conversation_id AND m.id=r.id
+ WHERE r.owner_id=$1 AND c.conversation_id=$2 AND r.outcome IN ('chat','notify') AND NOT r.local_reminder AND (NOT $3 OR r.feedback_enc IS NOT NULL))
+ SELECT id,occurred_at,context_enc,feedback_enc,body FROM history WHERE pos<=10 OR feedback_enc IS NOT NULL
+ ORDER BY CASE WHEN $3 THEN feedback_at ELSE occurred_at END DESC`, owner, conversation, forModel)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	var history []checkHistory
+	var examples []checkExample
+	for rows.Next() {
+		var h checkHistory
+		var ex checkExample
+		var meta, fb, body []byte
+		if err = rows.Scan(&h.ID, &h.At, &meta, &fb, &body); err != nil {
+			return nil, nil, err
+		}
+		if fb != nil {
+			data, e := s.crypto.Open(TokenAAD(owner, "check-feedback/"+h.ID), fb)
+			if e != nil {
+				return nil, nil, e
+			}
+			if e = json.Unmarshal(data, &h.Feedback); e != nil {
+				return nil, nil, e
+			}
+		}
+		if forModel {
+			if meta != nil {
+				data, e := s.crypto.Open(TokenAAD(owner, "check-context/"+h.ID), meta)
+				if e != nil {
+					return nil, nil, e
+				}
+				if e = json.Unmarshal(data, &ex); e != nil {
+					return nil, nil, e
+				}
+			}
+			ex.Feedback = h.Feedback
+			examples = append(examples, ex)
+		} else {
+			data, e := s.crypto.Open(companionMessageAAD(owner, conversation, h.ID, "text"), body)
+			if e != nil {
+				return nil, nil, e
+			}
+			h.Text = string(data)
+			history = append(history, h)
+		}
+	}
+	return history, examples, rows.Err()
+}

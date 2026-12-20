@@ -102,8 +102,8 @@ func TestBoundCompanionToolContentRejectsOversizedOtherResults(t *testing.T) {
 	}
 }
 
-func newCompanionLoopServer(model DeepSeekClient) *Server {
-	return &Server{deepseek: model, now: func() time.Time { return time.Unix(0, 0).UTC() }}
+func newCompanionLoopServer(model AgentModel) *Server {
+	return &Server{agentModel: model, now: func() time.Time { return time.Unix(0, 0).UTC() }}
 }
 
 // answeredCallIDs lists the tool messages of a transcript in order. The model
@@ -208,57 +208,35 @@ func toolAnswer(transcript []ChatMsg, callID string) string {
 	return ""
 }
 
-// TestCompanionLoopServesTheCallsThatFit: a round that asks for more calls
-// than the cap allows serves the ones that fit and refuses the rest. Only the
-// calls that ran spend the budget of the run.
-func TestCompanionLoopServesTheCallsThatFit(t *testing.T) {
+// Exercise the former limits of four rounds, five calls per round and twelve per run.
+func TestCompanionLoopLongResearch(t *testing.T) {
 	ran := 0
 	stubCompanionServerTool(t, "get_city_kit", &ran)
-	calls := []ToolCallReq{}
-	for i := 0; i <= companionMaxCallsPerRound; i++ {
-		calls = append(calls, companionTestCall(fmt.Sprintf("call_%d", i), "get_city_kit", "{}"))
+	model := &scriptedModel{}
+	for round := 0; round < 6; round++ {
+		var calls []ToolCallReq
+		for i := 0; i < 6; i++ {
+			calls = append(calls, companionTestCall(fmt.Sprintf("call_%d_%d", round, i), "get_city_kit", "{}"))
+		}
+		model.responses = append(model.responses, ChatResponse{ToolCalls: calls})
 	}
-	model := &scriptedModel{responses: []ChatResponse{
-		{ToolCalls: calls},
-		{Content: "here is what I could verify"},
-	}}
+	model.responses = append(model.responses, ChatResponse{Content: "done"})
 	s := newCompanionLoopServer(model)
+	s.cfg.TavilyAPIKey = "fixture"
+	s.accountAuth = &firstPartyAuth{}
 	state := &companionCheckpoint{}
 	save := func(companionCheckpoint) error { return nil }
-	park := func(companionCheckpoint) error {
-		t.Fatal("a round of server tools must not park on the device")
-		return nil
-	}
-
-	result, err := s.runCompanionTurn(context.Background(), Identity{ID: "owner"}, state, nil, "what did I do", save, park)
-	if err != nil {
-		t.Fatalf("expected the loop to finish, got %v", err)
-	}
-	if result.Reply != "here is what I could verify" {
-		t.Fatalf("unexpected reply %q", result.Reply)
-	}
-	if ran != companionMaxCallsPerRound {
-		t.Fatalf("the calls that fit must run, got %d of %d", ran, companionMaxCallsPerRound)
-	}
-	if state.ToolCalls != companionMaxCallsPerRound {
-		t.Fatalf("only the calls that ran may spend the budget, got %d", state.ToolCalls)
-	}
-	if answered := answeredCallIDs(state.Transcript); len(answered) != len(calls) {
-		t.Fatalf("every call of the round must be answered, got %d of %d", len(answered), len(calls))
-	}
-	if refused := toolAnswer(state.Transcript, fmt.Sprintf("call_%d", companionMaxCallsPerRound)); !strings.Contains(refused, "tool_budget_exhausted") {
-		t.Fatalf("the call beyond the cap must be refused with the budget error, got %q", refused)
+	result, err := s.runCompanionTurn(context.Background(), Identity{ID: "owner"}, state, nil, "compare", save, save)
+	if err != nil || result.Reply != "done" || ran != 36 || state.ToolCalls != 36 || len(answeredCallIDs(state.Transcript)) != 36 || state.Rounds != 7 {
+		t.Fatalf("incomplete long run: %v calls=%d rounds=%d", err, ran, state.Rounds)
 	}
 }
 
-// TestCompanionLoopRefusedCallsDoNotSpendTheBudget: a call the loop cannot
-// serve runs nothing, so it never spends the budget of the run. The loop
-// keeps asking for tools while the budget is left.
-func TestCompanionLoopRefusedCallsDoNotSpendTheBudget(t *testing.T) {
+func TestCompanionLoopRefusedCallsAreNotCounted(t *testing.T) {
 	ran := 0
 	stubCompanionServerTool(t, "get_city_kit", &ran)
 	calls := []ToolCallReq{}
-	for i := 0; i <= companionMaxCallsPerRound; i++ {
+	for i := 0; i <= 6; i++ {
 		calls = append(calls, companionTestCall(fmt.Sprintf("call_%d", i), "made_up_tool", "{}"))
 	}
 	model := &scriptedModel{responses: []ChatResponse{
@@ -281,43 +259,6 @@ func TestCompanionLoopRefusedCallsDoNotSpendTheBudget(t *testing.T) {
 	}
 	if len(model.requests) != 2 {
 		t.Fatalf("the loop must keep asking while the budget is left, got %d rounds", len(model.requests))
-	}
-}
-
-// TestCompanionLoopStopsAskingWhenTheBudgetIsSpent: the loop stops asking
-// for tools once the run budget is spent and answers from the evidence it
-// collected.
-func TestCompanionLoopStopsAskingWhenTheBudgetIsSpent(t *testing.T) {
-	ran := 0
-	stubCompanionServerTool(t, "get_city_kit", &ran)
-	model := &scriptedModel{responses: []ChatResponse{
-		{ToolCalls: []ToolCallReq{
-			companionTestCall("call_a", "get_city_kit", "{}"),
-			companionTestCall("call_b", "get_city_kit", "{}"),
-		}},
-		{Content: "here is what I could verify"},
-	}}
-	s := newCompanionLoopServer(model)
-	state := &companionCheckpoint{ToolCalls: companionMaxToolCalls - 1}
-	save := func(companionCheckpoint) error { return nil }
-	park := func(companionCheckpoint) error { return nil }
-
-	result, err := s.runCompanionTurn(context.Background(), Identity{ID: "owner"}, state, nil, "what did I do", save, park)
-	if err != nil {
-		t.Fatalf("expected the loop to finish, got %v", err)
-	}
-	if result.Reply != "here is what I could verify" {
-		t.Fatalf("unexpected reply %q", result.Reply)
-	}
-	if ran != 1 {
-		t.Fatalf("only the calls the budget allowed must run, got %d", ran)
-	}
-	if refused := toolAnswer(state.Transcript, "call_b"); !strings.Contains(refused, "tool_budget_exhausted") {
-		t.Fatalf("the call beyond the run budget must be refused, got %q", refused)
-	}
-	last := model.requests[len(model.requests)-1]
-	if len(last.Tools) != 0 {
-		t.Fatal("the closing round must not offer tools")
 	}
 }
 
@@ -416,5 +357,162 @@ func TestCompanionHostedTurnCannotUseConnectedAppFootprintTools(t *testing.T) {
 				t.Fatal("a legacy footprint reply lost its privacy marker")
 			}
 		})
+	}
+}
+
+func TestAgentSelectsLocalPresentations(t *testing.T) {
+	for _, tc := range []struct {
+		name, arguments string
+		ok              bool
+	}{
+		{journalView, `{"view":"overview"}`, true},
+		{journalView, `{"view":"day","date":"2026-02-30"}`, false},
+		{journalView, `{"view":"day","date":"yesterday"}`, true},
+		{journalView, `{"view":"recent","days":7}`, true},
+		{journalView, `{"view":"overview","coordinates":[1,2]}`, false},
+		{calendarView, `{}`, true},
+		{calendarView, `{"send":true}`, false},
+		{briefView, `{"time":"24:00"}`, false},
+		{briefView, `{"time":"09:00","zone":"Invalid"}`, false},
+		{briefView, `{"time":"08:30","include_footprints":true}`, true},
+	} {
+		t.Run(tc.name+tc.arguments, func(t *testing.T) {
+			model := &scriptedModel{responses: []ChatResponse{
+				{ToolCalls: []ToolCallReq{companionTestCall("a", tc.name, tc.arguments), companionTestCall("b", tc.name, tc.arguments)}},
+				{Content: "See the device."},
+			}}
+			srv := newCompanionLoopServer(model)
+			state := &companionCheckpoint{Context: companionTurnContext{DeviceTools: []string{journalView, briefView, calendarView}}}
+			save := func(companionCheckpoint) error { return nil }
+			result, err := srv.runCompanionTurn(context.Background(), Identity{ID: "owner"}, state, nil, "您能看到我的轨迹吗？", save, save)
+			if err != nil || len(result.Trace) != 2 || result.Trace[1].Status != "error" || (result.Trace[0].Status == "scheduled") != tc.ok {
+				t.Fatalf("trace: %+v err: %v", result.Trace, err)
+			}
+			if tc.ok && (string(result.Trace[0].Presentation) != tc.arguments || !strings.Contains(toolAnswer(state.Transcript, "a"), "private_data_returned")) {
+				t.Fatal("presentation or privacy receipt missing")
+			}
+			if tc.name == journalView && !result.readPrivateRecords() {
+				t.Fatal("journal trace persisted as public")
+			}
+		})
+	}
+}
+
+func TestCompanionCatalogNarrowsOnlyAfterPrivateRead(t *testing.T) {
+	state := companionCheckpoint{Context: companionTurnContext{DeviceTools: []string{"plan_route", "recall_memory", "manage_follow_up"}}, Trace: []companionTrace{{Name: "recall_memory", Status: "waiting"}}}
+	state.Context.enablePresentations()
+	if len(companionOfferedServerTools(state.Context)) == 0 || len(companionOfferedDeviceTools(state.Context)) != 8 {
+		t.Fatal("unified catalog was prefiltered")
+	}
+	state.recordDeviceReceipt("recall_memory", json.RawMessage(`{"status":"ok"}`))
+	if len(companionOfferedServerTools(state.Context)) != 0 || len(companionOfferedDeviceTools(state.Context)) != 1 || state.Trace[0].Status != "ok" {
+		t.Fatal("a private result retained external tools or lost the receipt")
+	}
+}
+
+func TestCompanionJournalHandoffSkipsRedundantModelTurn(t *testing.T) {
+	model := &scriptedModel{responses: []ChatResponse{{ToolCalls: []ToolCallReq{
+		companionTestCall("a", journalView, `{"view":"recent","days":7,"language":"zh-Hans","metric":"walking_distance"}`),
+	}}}}
+	srv := newCompanionLoopServer(model)
+	state := &companionCheckpoint{Context: companionTurnContext{Locale: "en", DeviceTools: []string{journalView}}}
+	var saved companionCheckpoint
+	save := func(next companionCheckpoint) error { saved = next; return nil }
+	result, err := srv.runCompanionTurn(context.Background(), Identity{ID: "owner"}, state, nil, "这周走了几公里？", save, save)
+	if err != nil || len(model.requests) != 1 || len(result.Trace) != 1 || result.Trace[0].Status != "scheduled" || result.Reply == "" {
+		t.Fatalf("expected a single private handoff, got %+v %v", result, err)
+	}
+	if saved.ToolCalls != 1 || len(saved.Trace) != 1 {
+		t.Fatal("missing persisted journal handoff")
+	}
+	replayed, err := srv.runCompanionTurn(context.Background(), Identity{ID: "owner"}, &saved, nil, "", save, save)
+	if err != nil || replayed.Reply != result.Reply || len(model.requests) != 1 {
+		t.Fatal("resuming a scheduled journal called the provider again")
+	}
+	encoded, _ := json.Marshal(model.requests[0])
+	if strings.Contains(string(encoded), "web_search") {
+		t.Fatal("advertised an unconfigured search provider")
+	}
+	if validPresentation(journalView, json.RawMessage(`{"view":"overview","language":"other"}`)) {
+		t.Fatal("unrecognized locale")
+	}
+}
+
+func TestJournalHandoffRepairsOmissionsAndReportsRejectedCalls(t *testing.T) {
+	for _, raw := range []string{
+		`{"view":"recent","days":0}`, `{"view":"recent","days":100}`,
+		`{"view":"recent","date":"today"}`, `{"view":"overview","days":3}`,
+		`{"view":"recent","coordinates":[1,2]}`, `{"view":"day"}`,
+	} {
+		if validPresentation(journalView, json.RawMessage(raw)) {
+			t.Fatalf("accepted %s", raw)
+		}
+	}
+	model := &scriptedModel{responses: []ChatResponse{
+		{ToolCalls: []ToolCallReq{companionTestCall("bad", journalView, `{"view":"recent","days":-1}`)}},
+		{ToolCalls: []ToolCallReq{companionTestCall("ok", journalView, `{"view":"recent","language":"zh-CN"}`)}},
+		{Content: "See your stops locally."},
+	}}
+	state := &companionCheckpoint{Context: companionTurnContext{CatalogVersion: 2, DeviceTools: []string{journalView}}}
+	save := func(companionCheckpoint) error { return nil }
+	result, err := newCompanionLoopServer(model).runCompanionTurn(context.Background(), Identity{ID: "owner"}, state, nil, "你能看到我最近去了哪里吗", save, save)
+	if err != nil || len(result.Trace) != 2 || result.Trace[0].Status != "error" || result.Trace[1].Status != "scheduled" {
+		t.Fatalf("journal handoff: %+v %v", result.Trace, err)
+	}
+	if receipt := toolAnswer(state.Transcript, "bad"); !strings.Contains(receipt, "invalid_journal_arguments") || !strings.Contains(receipt, `"executed":false`) {
+		t.Fatal("rejected call misrepresented as a device failure")
+	}
+	if got := string(result.Trace[1].Presentation); got != `{"days":7,"language":"zh-Hans","view":"recent"}` {
+		t.Fatal(got)
+	}
+}
+
+func TestDeviceDiningRequiresNearbyOriginAndTypedScope(t *testing.T) {
+	state := &companionCheckpoint{Context: companionTurnContext{CatalogVersion: 2, DeviceTools: []string{diningTool, locationTool}}}
+	for raw, valid := range map[string]bool{`{}`: true, `{"radius_meters":500,"offset":12}`: true, `{"latitude":1}`: false, `{"offset":-2}`: false, `{"radius_meters":5}`: false} {
+		if validTravelDeviceArguments(state, diningTool, json.RawMessage(raw), "") != valid {
+			t.Fatal(raw)
+		}
+	}
+	model := &scriptedModel{responses: []ChatResponse{
+		{ToolCalls: []ToolCallReq{companionTestCall("d", diningTool, `{}`)}},
+		{Content: "Unbound."},
+	}}
+	save := func(companionCheckpoint) error { return nil }
+	result, err := newCompanionLoopServer(model).runCompanionTurn(context.Background(), Identity{ID: "owner"}, state, nil, "附近吃喝", save, save)
+	if err != nil || len(result.Trace) != 1 || !strings.Contains(toolAnswer(state.Transcript, "d"), "requires_authorized_nearby_origin") {
+		t.Fatalf("unbound device search: %+v %v", result.Trace, err)
+	}
+	for _, ctx := range []companionTurnContext{
+		{CatalogVersion: 2, DeviceTools: []string{diningTool}},
+		{CatalogVersion: 2, DeviceTools: []string{locationTool, diningTool}, PrivateEvidence: true},
+		{DeviceTools: []string{locationTool, diningTool}},
+	} {
+		for _, name := range companionOfferedDeviceTools(ctx) {
+			if name == diningTool {
+				t.Fatal("advertised unauthorized search")
+			}
+		}
+	}
+}
+
+// Keep the existing boolean fixture assertions against the production entry point.
+func validTravelDeviceArguments(state *companionCheckpoint, name string, raw json.RawMessage, user string) bool {
+	_, problem := state.prepareArguments(name, raw, user)
+	return problem == nil
+}
+
+func validPresentation(name string, raw json.RawMessage) bool {
+	return validTravelDeviceArguments(&companionCheckpoint{}, name, raw, "")
+}
+
+func TestCompanionPromptKeepsMapNamesInline(t *testing.T) {
+	for _, tools := range [][]string{nil, {diningTool}} {
+		prompt := companionSystemPrompt(companionTurnContext{}, nil, tools)
+		for _, phrase := range []string{"**Place Name**", "including the branch", "never invent map links"} {
+			if !strings.Contains(prompt, phrase) {
+				t.Errorf("missing place guidance %q", phrase)
+			}
+		}
 	}
 }

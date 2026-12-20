@@ -1,16 +1,22 @@
 # Roamorrow AI 能力与授权
 
-此清单以本分支源码为准。是否生效取决于后端部署、客户端构建和用户授权。每日简报的 OpenAI 路径已在线，其余项目按下表核对发布与验证状态。
+各功能所需的密钥、服务地址和验证方法见[部署与 API Key 清单](companion-deployment.md)。下表说明各入口如何调用模型。实际可用范围取决于服务器配置、客户端构建和用户授权。
 
-| 入口                                                                                             | 模型及执行位置                                                                                                                                                                                                                                                                                        |
-| ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| iOS 普通文字聊天、语音 Agent 的文本推理、推荐/说明、体验生成、路线和行程生成、口味与 AI 记忆摘要 | 共享的 `AIService`。配置 Roamorrow Harness 时，已登录账号通过 `/v1/harness/model/completions` 调用 OpenAI Agents。语音输入及播报由现有语音系统处理。                                                                                                                                                  |
-| 每日简报咖啡馆选择                                                                               | 后端把公开候选咖啡馆名称与地址交给相同的 OpenAI Worker。简报任务、数据查询、足迹权限和推送仍由 Roamorrow 执行。                                                                                                                                                                                       |
-| 服务端账号助理、可恢复对话、个人 A2A                                                             | 配置 `HARNESS_MODEL_PROVIDER=openai_agents` 后跟随同一个私有 Worker。已有令牌、任务存储、连接器及每账号授权仍需就绪。                                                                                                                                                                                 |
-| 行程导入                                                                                         | 文本规范化可以使用同一个 OpenAI Worker。PDF、图片、表格等源文件的后端读取仍有独立的 DeepSeek 文件和 OCR 路径。                                                                                                                                                                                        |
-| 旧 Supabase Edge 和定时任务                                                                      | `chat-proxy`、`enrich-user-experience`、`synthesize-experiences`、`compile-city-brief` 仍包含旧调用路径。深度体验补全和城市简报的持久化另由这些入口处理。                                                                                                                                             |
-| Web 附近卡片、Telegram 文本意图和共享数据处理库                                                  | `rankExperiences` 与 `structureExperience` 在配置 `ROAMORROW_MODEL_ORIGIN`、`ROAMORROW_MODEL_SERVICE`、`ROAMORROW_MODEL_TOKEN` 时改走 `/v1/harness/service-model/<service>/chat/completions`：只生成文本，不能调用账号或设备工具；缺少配置时仍回退 DeepSeek。Telegram 音频转录使用 OpenAI Audio API。 |
-| 本地运行模式和 Mac 上显式选择的 ACP                                                              | 使用该模式配置的本地模型或外部 Agent。                                                                                                                                                                                                                                                                |
+| 入口                                                                                             | 模型及执行位置                                                                                                                                                                                                                                                                                                  |
+| ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| iOS 普通文字聊天、语音 Agent 的文本推理、推荐/说明、体验生成、路线和行程生成、口味与 AI 记忆摘要 | 共享的 `AIService`。配置 Roamorrow Harness 时，已登录账号通过 `/v1/harness/model/completions` 调用 OpenAI Agents。语音输入及播报由现有语音系统处理。                                                                                                                                                            |
+| 每日简报咖啡馆选择                                                                               | 后端把公开候选咖啡馆名称与地址交给相同的 OpenAI Worker。简报任务、数据查询、足迹权限和推送仍由 Roamorrow 执行。                                                                                                                                                                                                 |
+| 服务端账号助理与可恢复对话                                                                       | 配置 `HARNESS_MODEL_PROVIDER=openai_agents` 后跟随同一个私有 Worker。账号需要有效的令牌和授权，服务端需配置任务存储及相应连接器。独立 A2A 进程另见 [API 说明](../../apps/api/README.md#local-roamorrow-agent-for-agentroom)。                                                                                   |
+| 行程导入                                                                                         | 文本规范化可以使用同一个 OpenAI Worker。PDF、图片、表格等源文件的后端读取仍有独立的 DeepSeek 文件和 OCR 路径。                                                                                                                                                                                                  |
+| 旧 Supabase Edge 和定时任务                                                                      | `chat-proxy`、`enrich-user-experience`、`synthesize-experiences`、`compile-city-brief` 仍包含旧调用路径。深度体验补全和城市简报的持久化另由这些入口处理。                                                                                                                                                       |
+| Web 附近卡片、Telegram 文本意图和共享数据处理库                                                  | `rankExperiences` 与 `structureExperience` 在配置 `ROAMORROW_MODEL_ORIGIN`、`ROAMORROW_MODEL_SERVICE`、`ROAMORROW_MODEL_TOKEN` 时改走 `/v1/harness/service-model/<service>/chat/completions`。这个接口只生成文本，不能调用账号或设备工具。未设置这三项时使用 DeepSeek。Telegram 音频转录使用 OpenAI Audio API。 |
+| 本地运行模式和 Mac 上显式选择的 ACP                                                              | 使用该模式配置的本地模型或外部 Agent。                                                                                                                                                                                                                                                                          |
+
+## Companion 主对话
+
+当前构建的 [DSH 旅行调研](../qa/dsh-travel-research.md)支持 OpenAI Responses、兼容服务的 Chat Completions 或原生 DeepSeek Messages。启用后由该运行时决定检索与行程规划步骤。公开搜索由 API 代理。手机只返回候选地点匹配序号，路线回执只包含核实过的路段。旧版客户端不声明多站能力，服务端就不会投递中间站。
+
+主对话通过 `/v1/harness/companion-runs` 创建和恢复任务。查看[执行目录和部署顺序](../architecture/agent-orchestration.md)。下表中的旧工具名用于辨认设备日志与其他入口。普通模型不能直接调用足迹 MCP。设备展示使用 `present_device_journal`，账号路线工具 `get_recent_routes` 只读已保存的结构化路线。
 
 ## 工具及权限
 
@@ -26,6 +32,8 @@
 ## 位置数据与运行边界
 
 - 选择城市、地图区域或地点即可查询公开数据。App 会在结果中标明所用区域。
-- 设备位置由 iOS 读取。App 检查前台授权和定位精度，可在当前会话记住附近搜索授权两小时。位置、会话或账号授权失效后需重新取得。附近搜索及步行估算由 App 把当次所需位置传给地图提供方，模型收到生成回答所需的地点和路线结果。后台足迹采集、足迹同步和共享另有各自开关。
+- 首次需要设备位置时，旅伴会询问是否允许前台使用。授权保存在本机，按账号区分，私有账号还按服务器隔离。新对话或重启后仍然有效，可随时在「设置 → 数据与隐私」关闭。每次查询都要检查系统权限和定位时效，旧坐标不能随授权沿用。
+- 直接问「我在哪」时，Agent 调用 `get_current_location(display)`。2135 起，授权后设备会将系统地图解析的地名、街道和地标提供给模型。回执不含坐标，文字回答保留在对话里。查附近地点会重新核实定位。
+- 主对话的 `search_places` 由 Go 把本轮查询中心传给配置的 Overpass 服务。设备地图工具可以直接使用系统地图服务。模型收到生成回答所需的地点和路线结果。后台足迹采集、足迹同步和共享另有各自开关。
 - App 与 Go 后端提供允许的函数定义并执行真实操作。OpenAI Agents 请求使用 `environment: none`，收到的函数请求仍要通过 Roamorrow 的授权检查。生产 OpenAI 密钥保存在私有 Worker 中。
 - 切换生产前需核对认证模式、同一账号登录与新客户端相容性，并在真机检查普通聊天、公开地点工具、位置同意/拒绝和每日简报。仅凭模型调用成功无法证明整条链路已经切换。

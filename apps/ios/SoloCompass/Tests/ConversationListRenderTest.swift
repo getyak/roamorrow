@@ -88,7 +88,7 @@ final class ConversationListRenderTest: XCTestCase {
 
     private func dump(_ image: UIImage, to name: String) {
         guard let data = image.pngData() else { return }
-        try? data.write(to: URL(fileURLWithPath: "/tmp/\(name).png"))
+        try? data.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("\(name).png"))
     }
 
     private func render<Content: View>(content: Content) throws -> UIImage {

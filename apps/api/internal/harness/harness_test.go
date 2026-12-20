@@ -405,7 +405,7 @@ func newTestHarness(t *testing.T) *testHarness {
 	fd := &fakeDeepSeek{}
 	srv.verifier = fv
 	srv.google = fg
-	srv.deepseek = fd
+	srv.agentModel = fd
 
 	engine := gin.New()
 	logs := &syncBuffer{}

@@ -39,11 +39,19 @@ final class AccountOnboardingUITests: XCTestCase {
 
     func test02GuestCanStartWithoutGoogleOrEmail() {
         app.buttons["account.guest"].tap()
-        let start = app.buttons["account.welcome.continue"]
-        XCTAssertTrue(start.waitForExistence(timeout: 6))
+        let start = app.buttons["companion.guide.now"]
+        XCTAssertTrue(start.waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["footprints.setup.enable"].exists)
+        XCTAssertTrue(app.buttons["companion.guide.trip"].exists)
+        XCTAssertTrue(app.buttons["companion.guide.daily"].exists)
         capture("guest-welcome")
         start.tap()
-        XCTAssertTrue(app.buttons["companion.surface.now"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["companion.guide.signIn"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["companion.guide.coffee"].exists)
+        app.buttons["companion.guide.back"].tap()
+        app.buttons["companion.guide.daily"].tap()
+        XCTAssertTrue(app.buttons["companion.guide.journal"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["dailyBrief.confirm"].exists)
         capture("guest-companion-started")
     }
 

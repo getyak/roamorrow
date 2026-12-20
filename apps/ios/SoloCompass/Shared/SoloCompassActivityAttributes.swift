@@ -154,6 +154,7 @@ public struct SoloCompassActivityState: Codable, Hashable, Sendable {
     // MARK: soloAgentHint — Solo Agent 建议 (Phase 2 P2.2 #220)
 
     /// Short proactive hint, e.g. "河堤傍晚人不多，要不要去坐一会".
+    public var checkDate: Date? = nil
     public var hintText: String
     /// Optional anchor Experience shortName, e.g. "湄公河河堤".
     public var hintAnchorName: String

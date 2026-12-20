@@ -145,78 +145,32 @@ struct DailyBriefReport: Decodable, Identifiable, Sendable {
     let createdAt: String
 }
 
-enum DailyBriefChatIntent {
-    static func schedule(_ text: String, timeZone: TimeZone = .current) -> DailyBriefScheduleDraft? {
-        let input = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let repeated = #"每天|每日|每早|每晚|\bdaily\b|\bevery\s+(?:day|morning|evening|night)\b"#
-        let report = #"晨报|早报|行程.{0,8}(?:报告|总结|回顾)|旅行.{0,8}(?:简报|报告)|\b(?:brief(?:ing)?|(?:travel|itinerary|trip)\s+(?:report|summary))\b"#
-        let request = #"给(?:我|一个|一份|一条)|发给我|发我|生成|安排|设置|提醒我|推送|定时|\b(?:schedule|create|set\s+up|send|give|prepare|remind)\b"#
-        let negated = #"^(?:不要|别|取消|停掉|怎么|如何|what\b|how\b|why\b|don't\b|cancel\b|stop\b)"#
-        guard input.count <= 1_200,
-              input.range(of: repeated, options: .regularExpression) != nil,
-              input.range(of: report, options: .regularExpression) != nil,
-              input.range(of: request, options: .regularExpression) != nil,
-              input.range(of: negated, options: .regularExpression) == nil else { return nil }
+extension DailyBriefScheduleDraft {
+    init?(presentation fields: [String: CompanionJSONValue]) {
+        guard let time = fields["time"]?.stringValue,
+              time.range(of: #"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"#, options: .regularExpression) != nil else { return nil }
+        let zone = fields["zone"]?.stringValue ?? TimeZone.current.identifier
+        guard TimeZone(identifier: zone) != nil else { return nil }
+        self.init(localTime: time, timeZone: zone, includeFootprints: fields["include_footprints"] == .bool(true),
+                  notify: fields["notify"] == .bool(true))
+    }
+}
 
-        let explicitTimeZone = match(#"([a-z][a-z_+-]*/[a-z][a-z0-9_+/-]*)"#, in: input)
-            .flatMap { value in
-                TimeZone.knownTimeZoneIdentifiers.first { $0.caseInsensitiveCompare(value[1]) == .orderedSame }
-            }
-        let zone = input.contains("北京时间") ? "Asia/Shanghai" : explicitTimeZone ?? timeZone.identifier
-        let footprintRequest = #"足迹|轨迹|昨天.{0,4}行程|yesterday.{0,12}(?:trip|itinerary|route|footprints)|\bfootprints\b"#
-        let notifyRequest = #"提醒|通知|推送|\b(?:notify|notification|remind)\b"#
-        return .init(localTime: parsedTime(input) ?? "09:00", timeZone: zone,
-                     includeFootprints: input.range(of: footprintRequest, options: .regularExpression) != nil,
-                     notify: input.range(of: notifyRequest, options: .regularExpression) != nil)
+
+/// A local observation exercise, independent of place lookup and account history.
+/// Use the report's civil day so opening an older brief never changes its idea.
+enum DailyWalkIdea {
+    static func key(for date: Date) -> String {
+        let calendar = Calendar(identifier: .gregorian)
+        return "walkIdea" + String(calendar.component(.weekday, from: date))
     }
 
-    private static func parsedTime(_ input: String) -> String? {
-        if let value = match(#"\b(\d{1,2})(?::([0-5]\d))?\s*(am|pm)\b"#, in: input),
-           let hour = Int(value[1]), (1...12).contains(hour) {
-            return wallTime(hour % 12 + (value[3] == "pm" ? 12 : 0), Int(value[2]) ?? 0)
-        }
-        if let value = match(#"(?:^|\D)(\d{1,2}):([0-5]\d)(?!\d)"#, in: input),
-           let hour = Int(value[1]), let minute = Int(value[2]) {
-            return wallTime(hour, minute)
-        }
-        if let value = match(#"(早上|上午|中午|下午|晚上|凌晨)?\s*([0-9一二三四五六七八九十零〇两]{1,3})\s*[点時时]\s*(?:(半)|([0-9一二三四五六七八九十零〇两]{1,3})\s*分)?"#, in: input),
-           let hour = number(value[2]) {
-            let afternoon = ["下午", "晚上", "中午"].contains(value[1])
-            return wallTime(afternoon && hour < 12 ? hour + 12 : hour,
-                            value[3].isEmpty ? number(value[4]) ?? 0 : 30)
-        }
-        if let value = match(#"\bat\s+(\d{1,2})\b"#, in: input), let hour = Int(value[1]) {
-            return wallTime(hour, 0)
-        }
-        return nil
-    }
-
-    private static func wallTime(_ hour: Int, _ minute: Int) -> String? {
-        guard (0..<24).contains(hour), (0..<60).contains(minute) else { return nil }
-        return String(format: "%02d:%02d", hour, minute)
-    }
-
-    private static func number(_ input: String) -> Int? {
-        if let result = Int(input) { return result }
-        let digits: [Character: Int] = ["零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
-                                        "五": 5, "六": 6, "七": 7, "八": 8, "九": 9]
-        let parts = input.split(separator: "十", omittingEmptySubsequences: false)
-        if parts.count == 2 {
-            let tens = parts[0].isEmpty ? 1 : parts[0].first.flatMap { digits[$0] }
-            let ones = parts[1].isEmpty ? 0 : parts[1].first.flatMap { digits[$0] }
-            if let tens, let ones { return tens * 10 + ones }
-        }
-        if input.count == 1, let digit = input.first { return digits[digit] }
-        return nil
-    }
-
-    private static func match(_ pattern: String, in input: String) -> [String]? {
-        guard let expression = try? NSRegularExpression(pattern: pattern),
-              let match = expression.firstMatch(in: input, range: NSRange(input.startIndex..<input.endIndex, in: input)) else {
-            return nil
-        }
-        return (0..<match.numberOfRanges).map { index in
-            Range(match.range(at: index), in: input).map { String(input[$0]) } ?? ""
-        }
+    static func key(localDate: String) -> String {
+        let parts = localDate.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return "walkIdea1" }
+        let calendar = Calendar(identifier: .gregorian)
+        let components = DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12)
+        guard let date = calendar.date(from: components) else { return "walkIdea1" }
+        return key(for: date)
     }
 }

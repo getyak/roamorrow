@@ -33,11 +33,7 @@ function object(value, allowed) {
 
 function boundedText(value, max, optional = false) {
   if (value === undefined && optional) return "";
-  if (
-    typeof value !== "string" ||
-    value.length > max ||
-    /[\u0000-\u001f\u007f]/u.test(value)
-  ) {
+  if (typeof value !== "string" || value.length > max || /[\u0000-\u001f\u007f]/u.test(value)) {
     rejectInput();
   }
   return value.trim();
@@ -54,7 +50,14 @@ function date(value) {
 }
 
 function parseBrief(body) {
-  object(body, ["localDate", "timeZone", "destination", "footprintCoverage", "visitCount", "cafes"]);
+  object(body, [
+    "localDate",
+    "timeZone",
+    "destination",
+    "footprintCoverage",
+    "visitCount",
+    "cafes",
+  ]);
   date(body.localDate);
   const timeZone = boundedText(body.timeZone, 96);
   try {
@@ -148,7 +151,7 @@ function json(response, status, value) {
   response.end(JSON.stringify(value));
 }
 
-export function createBriefServer({ token, select, complete, timeoutMs = 25_000 }) {
+export function createBriefServer({ token, select, complete, companion, timeoutMs = 25_000 }) {
   if (typeof token !== "string" || token.length < 32 || /\s/u.test(token)) {
     throw new Error("Worker requires a private peer bearer token");
   }
@@ -159,7 +162,10 @@ export function createBriefServer({ token, select, complete, timeoutMs = 25_000 
     { requestTimeout: 10_000, headersTimeout: 5_000, connectionsCheckingInterval: 500 },
     async (request, response) => {
       const isModel = request.url === modelPath && typeof complete === "function";
-      if (request.url !== briefingPath && !isModel) return json(response, 404, { error: "not_found" });
+      const isRun = !!companion && request.url === "/v1/companion/run";
+      const isReceipt = !!companion && request.url === "/v1/companion/receipt";
+      if (request.url !== briefingPath && !isModel && !isRun && !isReceipt)
+        return json(response, 404, { error: "not_found" });
       const presented = Buffer.from(request.headers.authorization ?? "");
       if (presented.length !== expected.length || !timingSafeEqual(presented, expected)) {
         return json(response, 401, { error: "unauthorized" });
@@ -168,15 +174,47 @@ export function createBriefServer({ token, select, complete, timeoutMs = 25_000 
         response.setHeader("Allow", "POST");
         return json(response, 405, { error: "method_not_allowed" });
       }
-      if (isModel ? activeModelTurns >= 4 : activeBriefs >= 2) {
+      if (isReceipt) {
+        try {
+          const ok = companion.complete(await readBody(request, modelLimit));
+          return json(response, ok ? 200 : 409, { ok });
+        } catch {
+          return json(response, 400, { error: "invalid_receipt" });
+        }
+      }
+      if (isModel || isRun ? activeModelTurns >= 4 : activeBriefs >= 2) {
         return json(response, 503, { error: "worker_busy" });
       }
-      if (isModel) activeModelTurns++;
+      if (isModel || isRun) activeModelTurns++;
       else activeBriefs++;
       const disconnect = new AbortController();
-      const signal = AbortSignal.any([AbortSignal.timeout(isModel ? 45_000 : timeoutMs), disconnect.signal]);
+      const signal =
+        isModel || isRun
+          ? disconnect.signal
+          : AbortSignal.any([AbortSignal.timeout(timeoutMs), disconnect.signal]);
       response.once("close", () => disconnect.abort());
       try {
+        if (isRun) {
+          const input = await readBody(request, 16 * 1024 * 1024);
+          response.writeHead(200, {
+            "Content-Type": "application/x-ndjson",
+            "Cache-Control": "no-store",
+            Connection: "close",
+          });
+          const send = (event) => response.write(JSON.stringify(event) + "\n");
+          send({ type: "running" });
+          const heartbeat = setInterval(() => send({ type: "running" }), 15000);
+          try {
+            await companion.run(input, send, signal);
+          } catch {
+            if (!signal.aborted) send({ type: "error" });
+          } finally {
+            clearInterval(heartbeat);
+            disconnect.abort();
+            response.end();
+          }
+          return;
+        }
         if (isModel) {
           const input = await readBody(request, modelLimit);
           signal.throwIfAborted();
@@ -197,7 +235,7 @@ export function createBriefServer({ token, select, complete, timeoutMs = 25_000 
         }
         return json(response, 502, { error: "model_unavailable" });
       } finally {
-        if (isModel) activeModelTurns--;
+        if (isModel || isRun) activeModelTurns--;
         else activeBriefs--;
       }
     },

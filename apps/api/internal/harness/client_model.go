@@ -70,7 +70,7 @@ func (r clientModelRequest) valid() bool {
 }
 
 func (s *Server) handleClientModel(c *gin.Context) {
-	provider, ok := s.deepseek.(*deepseekClient)
+	provider, ok := s.agentModel.(*deepseekClient)
 	if s.modelRelay == nil && (!ok || provider == nil) {
 		failJSON(c, http.StatusServiceUnavailable, "model service unavailable")
 		return

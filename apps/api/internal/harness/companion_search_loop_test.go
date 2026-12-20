@@ -119,3 +119,94 @@ func TestCompanionLoopShortensAnOversizedSearchForTheModelOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestCompanionOverpassScopedFallback(t *testing.T) {
+	// A failed node sometimes returns an HTML error page with HTTP 200.
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/failed":
+			fmt.Fprint(w, "<html>runtime error</html>")
+		case "/empty":
+			fmt.Fprint(w, `{"elements":[]}`)
+		case "/regional", "/city":
+			if !strings.Contains(r.FormValue("data"), "35.011640,135.768029") {
+				t.Error("query center changed")
+			}
+			fmt.Fprint(w, `{"elements":[{"type":"node","id":42,"lat":35.011,"lon":135.768,"tags":{"name":"Fixture Cafe","amenity":"cafe"}}]}`)
+		default:
+			t.Error("unexpected request")
+		}
+	}))
+	defer server.Close()
+	old := http.DefaultTransport
+	http.DefaultTransport = server.Client().Transport
+	t.Cleanup(func() { http.DefaultTransport = old })
+	s := NewServer(Config{DailyBriefOverpassURL: server.URL + "/failed", DailyBriefOverpassFallbackURL: server.URL + "/city", DailyBriefOverpassFallbackDestinations: "Thun",
+		CompanionOverpassRegionURL: server.URL + "/regional", CompanionOverpassBounds: "67,0,146,49"}, nil, nil)
+	if s.companionFallback(&companionArea{Name: "Thun"}, 46.75, 7.62) != server.URL+"/city" ||
+		s.companionFallback(nil, 46.75, 7.62) != "" || s.companionFallback(nil, 35, 135) != server.URL+"/regional" ||
+		s.companionFallback(&companionArea{Name: "London"}, 51, -0.1) != "" {
+		t.Fatal("incorrect geographic scope")
+	}
+	state := &companionTurnContext{UsesCurrentLocation: true, Location: &companionFix{Latitude: 35.01164, Longitude: 135.768029}}
+	call := func() ToolResult {
+		result, err := toolSearchPlaces.run(context.Background(), &toolEnv{s: s, companion: state}, json.RawMessage(`{"categories":["cafe"]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	result := call()
+	cards := companionCardsFromSearch(result.Data, nil)
+	if result.Status != "ok" || cards == nil || cards.PlaceOrigin != "authorized_location" || !strings.Contains(string(cards.Places), "Fixture Cafe") {
+		t.Fatal("missing backup card")
+	}
+	s.cfg.DailyBriefOverpassURL = server.URL + "/empty"
+	if result := call(); result.Status != "ok" || result.Data.(map[string]any)["provider"] != "primary" {
+		t.Fatal("empty success retried")
+	}
+	s.cfg.DailyBriefOverpassURL = server.URL + "/failed"
+	for _, bad := range []string{"", "67,0,146", "0,0,NaN,45", "-181,0,146,49", "135,35,67,0", "-10,0,50,50"} {
+		s.cfg.CompanionOverpassBounds = bad
+		if call().Status == "ok" {
+			t.Fatal("forwarded an out-of-scope position")
+		}
+	}
+}
+
+func TestCompanionBroadSearchScansOnce(t *testing.T) {
+	var filters []string
+	for _, name := range companionDefaultPlaceCategories() {
+		filters = append(filters, companionPlaceCategoryFilters[name]...)
+	}
+	for _, selection := range [][]string{filters, companionPlaceCategoryFilters["cafe"]} {
+		query := companionOverpassQuery(selection, 1000, 35.01164, 135.768029)
+		if strings.Count(query, "(around:") != 1 || !strings.Contains(query, `["name"](around:1000,35.011640,135.768029)`) || !strings.Contains(query, ".hits out tags center qt 60;") {
+			t.Fatalf("invalid spatial query: %s", query)
+		}
+		for _, filter := range selection {
+			if !strings.Contains(query, filter) {
+				t.Errorf("missing filter: %s", filter)
+			}
+		}
+	}
+}
+
+func TestCompanionEarlierSearchMentionsStaySeparateFromLatestCard(t *testing.T) {
+	cards := companionCardsFromSearch(map[string]any{"origin_source": "authorized_location", "places": []companionSearchPlace{
+		{ID: "osm:way:8", Name: "早茶", Latitude: 31, Longitude: 121, DistanceMeters: 300},
+		{ID: "osm:way:9", Name: "未提及", Latitude: 31, Longitude: 121},
+	}}, nil)
+	cards = companionCardsFromSearch(map[string]any{"origin_source": "selected_area", "places": []companionSearchPlace{
+		{ID: "osm:node:8", Name: "公园", Latitude: 32, Longitude: 120},
+	}}, cards)
+	model := &scriptedModel{responses: []ChatResponse{{Content: "先去 **早茶**，再去 **公园**。"}}}
+	s := newCompanionLoopServer(model)
+	save := func(companionCheckpoint) error { return nil }
+	result, err := s.runCompanionTurn(context.Background(), Identity{ID: "owner"}, &companionCheckpoint{Cards: cards},
+		nil, "怎么安排", save, save)
+	if err != nil || result.Cards == nil || len(result.Cards.Mentions) != 1 || result.Cards.Mentions[0].ID != "osm:way:8" ||
+		result.Cards.PlaceOrigin != "selected_area" || strings.Contains(string(result.Cards.Places), "早茶") {
+		t.Fatalf("unexpected map evidence %#v, error %v", result.Cards, err)
+	}
+}

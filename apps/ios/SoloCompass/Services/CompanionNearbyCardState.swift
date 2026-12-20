@@ -27,7 +27,6 @@ struct CompanionNearbyCardState: Identifiable, Codable, Equatable, Sendable {
     var phase: Phase = .locating
     var route: Route?
     var preferredMode: String = "walk"
-    var replacesRouteText = false
 
     var selection: Candidate? { candidates.first { $0.id == selectedPlaceID } }
     var activityMessageID: String { "nearby-route-\(id.uuidString)" }

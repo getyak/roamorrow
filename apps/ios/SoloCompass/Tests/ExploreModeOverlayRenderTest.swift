@@ -4,10 +4,10 @@ import CoreLocation
 @testable import SoloCompass
 
 /// Visual smoke test for the Explore-Mode overlay: render three
-/// representative states to PNGs in /tmp, then assert (a) the write
+/// representative states to PNGs in the test temporary directory, then assert (a) the write
 /// actually happened and (b) the image has enough non-background pixels
 /// somewhere in the frame to have "drawn something". Pixel diffing
-/// lives out-of-band — the dev opens /tmp/exploreOverlay_*.png to
+/// lives out-of-band — the dev opens `exploreOverlay_*.png` in the test temporary directory to
 /// eye-check the render.
 ///
 /// Why not a strict pixel-count assertion? `regularMaterial` and other
@@ -102,7 +102,7 @@ final class ExploreModeOverlayRenderTest: XCTestCase {
 
     private func dump(_ image: UIImage, to name: String) {
         guard let data = image.pngData() else { return }
-        try? data.write(to: URL(fileURLWithPath: "/tmp/\(name).png"))
+        try? data.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("\(name).png"))
     }
 
     /// Write the PNG and assert its byte length crosses the "not a
@@ -113,7 +113,7 @@ final class ExploreModeOverlayRenderTest: XCTestCase {
             XCTFail("PNG encoding failed for \(name)")
             return
         }
-        let url = URL(fileURLWithPath: "/tmp/\(name).png")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(name).png")
         try data.write(to: url)
         XCTAssertTrue(
             data.count >= Self.minSensibleBytes,

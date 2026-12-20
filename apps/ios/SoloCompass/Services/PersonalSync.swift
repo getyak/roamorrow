@@ -5,6 +5,8 @@ import Observation
 // Values are typed JSON. A zero-length wire value is a deletion, never JSON null.
 typealias PersonalRecords = [String: Data]
 
+enum PersonalSyncFailure: Error { case serverBehind }
+
 struct PersonalSyncRequest: Encodable {
     let domain: String
     let revision: Int64
@@ -166,6 +168,8 @@ final class PersonalSync {
                     default:
                         try await sync(domain, scope, read: notes.personalNotes, apply: notes.applyPersonalNotes)
                     }
+                } catch PersonalSyncFailure.serverBehind {
+                    failure = "personalSync.behind"
                 } catch TravelerHarnessClient.Failure.network {
                     failure = "personalSync.network"
                 } catch TravelerHarnessClient.Failure.signInRequired {
@@ -185,7 +189,9 @@ final class PersonalSync {
         var base = try defaults.data(forKey: key).map { try JSONDecoder().decode(PersonalBaseline.self, from: $0) } ?? PersonalBaseline()
         let local = try read()
         let changes = canUpload ? base.changes(in: local) : [:]
+        // A rollback must not repopulate an empty or restored server from stale device data.
         let response = try await client.personalSync(.init(domain: domain, revision: base.revision, changes: changes))
+        guard response.revision >= base.revision else { throw PersonalSyncFailure.serverBehind }
         try Task.checkCancellation()
         guard scope == TripWorkspace.currentScope, enabled else { throw CancellationError() }
         let latest = try read()

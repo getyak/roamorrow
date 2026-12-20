@@ -13,7 +13,7 @@ private typealias MarkdownTheme = MarkdownUI.Theme
 /// via `@Environment(\.colorScheme)`. Headings/lists/quotes use modest margins
 /// because this lives inside a bubble — full document spacing would look loud.
 ///
-/// Only the assistant bubble uses this; user bubbles stay plain `Text`.
+/// This sheet keeps its experience citation links and editorial typography.
 @MainActor
 struct MarkdownMessageText: View {
     let text: String
@@ -104,6 +104,25 @@ struct MarkdownMessageText: View {
             .listItem { configuration in
                 configuration.label
                     .markdownMargin(top: .em(0.08))
+            }
+            .table { configuration in
+                ViewThatFits(in: .horizontal) {
+                    configuration.label.fixedSize()
+                    ScrollView(.horizontal) { configuration.label }
+                }
+                .markdownTableBorderStyle(.init(.horizontalBorders, color: CompanionHomeStyle.line))
+                .markdownTableBackgroundStyle(.alternatingRows(.clear, CompanionHomeStyle.ink.opacity(0.04)))
+                .markdownMargin(top: .em(0.3), bottom: .em(0.3))
+            }
+            .tableCell { configuration in
+                configuration.label
+                    .markdownTextStyle {
+                        FontSize(.em(0.9))
+                        if configuration.row == 0 { FontWeight(.semibold) }
+                    }
+                    .frame(maxWidth: 185)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(8)
             }
             // Blockquote: accent left rule, muted fg, light inset.
             .blockquote { configuration in

@@ -114,7 +114,7 @@ struct CompanionMessageActionsView<Content: View>: View {
             controls(around: content()
                 .padding(.horizontal, 13).padding(.vertical, desktop ? 8 : 9)
                 .frame(minHeight: desktop ? 36 : 44)
-                .background(isOutgoing ? CompanionHomeStyle.outgoing : CompanionHomeStyle.incoming,
+                .background(isOutgoing ? CompanionHomeStyle.sentBubble : CompanionHomeStyle.receivedBubble,
                             in: CompanionHomeStyle.messageShape(outgoing: isOutgoing, desktop: desktop)),
                 previewShape: CompanionHomeStyle.messageShape(outgoing: isOutgoing, desktop: desktop))
                 .accessibilityLabel(text.isEmpty ? attachmentNames.joined(separator: ", ") : text)
@@ -179,12 +179,16 @@ struct CompanionMessageActionsView<Content: View>: View {
             ForEach(Array(attachmentNames.enumerated()), id: \.offset) { _, name in
                 Label(name, systemImage: "paperclip").font(.subheadline)
             }
-            if !text.isEmpty { Text(text).font(.body).lineSpacing(4).fixedSize(horizontal: false, vertical: true) }
+            if !text.isEmpty {
+                CompanionFormattedMessageText(response: text, isUser: isOutgoing)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .allowsHitTesting(false)
+            }
         }
         .padding(.horizontal, 13).padding(.vertical, 9)
         .frame(maxWidth: 320, alignment: .leading)
         .foregroundStyle(CompanionHomeStyle.ink)
-        .background(isOutgoing ? CompanionHomeStyle.outgoing : CompanionHomeStyle.incoming,
+        .background(isOutgoing ? CompanionHomeStyle.sentBubble : CompanionHomeStyle.receivedBubble,
                     in: CompanionHomeStyle.messageShape(outgoing: isOutgoing, desktop: desktop))
         .accessibilityIdentifier("companion.preview.\(identity)")
     }

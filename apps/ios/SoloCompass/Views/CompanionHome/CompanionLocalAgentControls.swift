@@ -98,7 +98,7 @@ struct CompanionLocalAgentActivity: View {
                     .padding(.vertical, 8)
                     .frame(minHeight: 36, alignment: .leading)
                     .foregroundStyle(CompanionHomeStyle.ink)
-                    .background(CompanionHomeStyle.incoming, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .background(CompanionHomeStyle.receivedBubble, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .accessibilityIdentifier("companion.activity.agent.reply")
             }
             if let approval {

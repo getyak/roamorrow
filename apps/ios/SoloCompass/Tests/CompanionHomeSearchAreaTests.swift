@@ -3,9 +3,15 @@ import XCTest
 
 @MainActor
 final class CompanionHomeSearchAreaTests: XCTestCase {
-    /// The device no longer assembles a model prompt. The selected public area
-    /// travels to the backend as the frozen turn context, so that is the
-    /// boundary this file guards.
+    private static func readMap(_ agent: CompanionHomeAgent, _ request: CompanionTurnRequest) async throws -> CompanionRunContext.Area? {
+        XCTAssertNil(request.context.searchArea, "No unsolicited map upload")
+        let response = try await agent.deviceContext(.init(callID: "map", name: "get_map_context", arguments: .object([:])),
+            request: request, session: agent.journalStore?.agentSession ?? .init(id: "companion-home", scope: "global"))
+        guard response?["status"] == .string("ok"), let name = response?["name"]?.stringValue,
+              let lat = response?["latitude"]?.numberValue, let lon = response?["longitude"]?.numberValue else { return nil }
+        return .init(name: name, latitude: lat, longitude: lon)
+    }
+
     private static func backendRun(reply: String) -> CompanionRun {
         CompanionRun(id: "run-1", conversationID: "conversation-1", messageID: "message-1",
                      status: .completed, phase: .finished, toolCalls: nil, error: nil,
@@ -21,8 +27,10 @@ final class CompanionHomeSearchAreaTests: XCTestCase {
             let provider = { selection }
             if registerBeforeAgent { store.configure(searchArea: provider) }
             let agent = CompanionHomeAgent(aiService: AIService(useSharedCache: false), experienceService: ExperienceService(seed: []))
+            var areas: [CompanionRunContext.Area?] = []
             var requests: [CompanionTurnRequest] = []
             agent.backendTurn = { request, _ in
+                areas.append(try await Self.readMap(agent, request))
                 requests.append(request)
                 return Self.backendRun(reply: "可以按你选择的城市范围查找。")
             }
@@ -38,12 +46,12 @@ final class CompanionHomeSearchAreaTests: XCTestCase {
             let second = try XCTUnwrap(requests.dropFirst().first)
             XCTAssertEqual(first.text, firstQuestion)
             XCTAssertEqual(second.text, secondQuestion)
-            let firstArea = try XCTUnwrap(first.context.searchArea)
+            let firstArea = try XCTUnwrap(areas.first ?? nil)
             XCTAssertEqual(firstArea.name, "杭州")
             XCTAssertEqual(firstArea.latitude, 30.2741)
             XCTAssertEqual(firstArea.longitude, 120.1551)
             XCTAssertFalse(firstArea.name.contains("新加坡"))
-            let secondArea = try XCTUnwrap(second.context.searchArea)
+            let secondArea = try XCTUnwrap(areas.last ?? nil)
             XCTAssertEqual(secondArea.name, "新加坡")
             XCTAssertEqual(secondArea.latitude, 1.3521)
             XCTAssertEqual(secondArea.longitude, 103.8198)
@@ -67,7 +75,9 @@ final class CompanionHomeSearchAreaTests: XCTestCase {
             .init(role: .user, text: "现在选的是哪里？")
         ]
         var sent: CompanionTurnRequest?
+        var area: CompanionRunContext.Area?
         agent.backendTurn = { request, _ in
+            area = try await Self.readMap(agent, request)
             sent = request
             return Self.backendRun(reply: "仅用于结束受控传输，不证明模型遵从。")
         }
@@ -75,9 +85,9 @@ final class CompanionHomeSearchAreaTests: XCTestCase {
         XCTAssertEqual(reads, 1)
         let request = try XCTUnwrap(sent)
         XCTAssertEqual(request.text, "现在选的是哪里？")
-        XCTAssertEqual(request.context.searchArea?.name, "清迈")
-        XCTAssertEqual(request.context.searchArea?.latitude, 18.7883)
-        XCTAssertEqual(request.context.searchArea?.longitude, 98.9853)
+        XCTAssertEqual(area?.name, "清迈")
+        XCTAssertEqual(area?.latitude, 18.7883)
+        XCTAssertEqual(area?.longitude, 98.9853)
         XCTAssertFalse(request.text.contains("万象"), "A past assistant city claim never travels to the backend")
         XCTAssertEqual(entries[1].text, "当前选中的是万象。")
     }
@@ -89,6 +99,8 @@ final class CompanionHomeSearchAreaTests: XCTestCase {
             agent.searchArea = { selection }
             var sent: CompanionTurnRequest?
             agent.backendTurn = { request, _ in
+                let selection = try await Self.readMap(agent, request)
+                XCTAssertNil(selection)
                 sent = request
                 return Self.backendRun(reply: "受控传输结束。")
             }

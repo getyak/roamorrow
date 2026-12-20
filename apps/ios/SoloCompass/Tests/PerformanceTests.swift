@@ -317,6 +317,6 @@ final class InteractionLatencySummaryTests: XCTestCase {
         XCTAssertGreaterThan(image.size.width, 0)
         XCTAssertGreaterThan(image.size.height, 0)
         let data = try XCTUnwrap(image.pngData())
-        try data.write(to: URL(fileURLWithPath: "/tmp/ux-performance-diagnostics.png"))
+        try data.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("ux-performance-diagnostics.png"))
     }
 }

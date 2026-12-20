@@ -4,6 +4,7 @@ import UIKit
 @MainActor
 struct CompanionMessageRow: View {
     let entry: CompanionHomeEntry
+    var position: CompanionNearbySearch.PositionReply?
     var replyContext: String? = nil
     var isActive = true
     var desktop = false
@@ -18,7 +19,8 @@ struct CompanionMessageRow: View {
     let onMedia: (CompanionMediaAttachment) -> Void
     let onQuote: (CompanionQuotedMessage) -> Void
     let onReaction: (Int, String) -> Void
-    let onTranscript: (UUID, String?) -> Bool
+    let onTranscript: (UUID, CompanionRecognition, String?) -> Bool
+    let onVoiceDraft: (String) -> Void
     @Environment(ExperienceService.self) private var experiences
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.openURL) private var openURL
@@ -40,10 +42,9 @@ struct CompanionMessageRow: View {
         return nil
     }
     private var parts: [String] {
-        if !isUser, entry.nearbyRouteCard?.replacesRouteText == true { return [] }
         let response = isUser
             ? ([entry.text] + (entry.nearbyRequest?.amendments ?? [])).filter { !$0.isEmpty }.joined(separator: "\n\n")
-            : (localAgentName == nil ? CompanionHomeAgent.userFacingResponse(entry.text) : entry.text)
+            : entry.text
         guard !isUser, (entry.attachments ?? []).isEmpty, entry.quotedMessage == nil,
               replyContext == nil, entry.placeID == nil else { return response.isEmpty ? [] : [response] }
         return CompanionReplyLayout.parts(response)
@@ -53,6 +54,7 @@ struct CompanionMessageRow: View {
 
     var body: some View {
         let prose = self.parts
+        let names = placeNames
         let parts = prose.isEmpty ? [""] : prose
         return HStack(alignment: .top, spacing: 8) {
             if isUser { Spacer(minLength: typeSize.isAccessibilitySize ? 8 : 30) }
@@ -95,7 +97,7 @@ struct CompanionMessageRow: View {
                             reactions: entry.reactions(forPart: index), hasSources: hasSources,
                             onQuote: { onQuote(quotation(partIndex: index, text: selectedText)) },
                             onReaction: { onReaction(index, $0) }, onSources: onSources) {
-                            bubbleContent(part: part, index: index, isLast: isLast)
+                            bubbleContent(part: part, index: index, isLast: isLast, names: names)
                         }
                     }
                 }
@@ -135,7 +137,7 @@ struct CompanionMessageRow: View {
     }
 
     @ViewBuilder
-    private func bubbleContent(part: String, index: Int, isLast: Bool) -> some View {
+    private func bubbleContent(part: String, index: Int, isLast: Bool, names: [CompanionPlaceLinks.Name]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             if isLast {
                 if let quote = entry.quotedMessage { quoteBlock(quote.text) }
@@ -144,7 +146,7 @@ struct CompanionMessageRow: View {
                     if attachment.kind == .audio {
                         CompanionAudioMessage(attachment: attachment, isActive: isActive,
                             isPreparingReply: isUser && (entry.status == .queued || entry.status == .working),
-                            onTranscript: { onTranscript(attachment.id, $0) },
+                            onTranscript: { onTranscript(attachment.id, $0, $1) }, onDraft: onVoiceDraft,
                             onOpen: { onMedia(attachment) })
                     } else {
                         CompanionMediaTile(attachment: attachment) { onMedia(attachment) }
@@ -163,9 +165,25 @@ struct CompanionMessageRow: View {
                     }
                 }
             }
+            if index == 0, let position, position.showsFallback {
+                Text(verbatim: position.text)
+                    .privacySensitive()
+                    .accessibilityIdentifier("companion.position.label")
+            }
             if !part.isEmpty {
                 // Long press has one owner: the bubble's native action menu.
-                formatted(part).font(.body).lineSpacing(4)
+                CompanionFormattedMessageText(response: part, isUser: isUser,
+                    sources: entry.sourceTitles, places: names).equatable()
+                    .environment(\.openURL, OpenURLAction { url in
+                        guard url.scheme == "roamorrow-mention" else {
+                            openURL(url)
+                            return .handled
+                        }
+                        guard isActive, let index = names.indices.first(where: { CompanionPlaceLinks.url($0) == url })
+                        else { return .discarded }
+                        onPlace(names[index].id)
+                        return .handled
+                    })
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier(index == 0 ? bodyIdentifier : "companion.message.part.\(entry.id).\(index)")
             }
@@ -175,6 +193,11 @@ struct CompanionMessageRow: View {
 
     @ViewBuilder
     private var trailingContent: some View {
+        if let position {
+            CompanionRequestedLocationMap(preview: position.preview, publicArea: nil)
+                .clipShape(.rect(cornerRadius: 12))
+                .accessibilityIdentifier("companion.position.map")
+        }
         if !isUser, let reference = entry.researchReference {
             TravelResearchCard(reference: reference).companionMessageControl()
         }
@@ -220,7 +243,7 @@ struct CompanionMessageRow: View {
             .buttonStyle(.plain).companionMessageControl()
             .accessibilityIdentifier("companion.nearby.chooseArea.\(entry.id)")
         }
-        ForEach(entry.nearbyRouteCard == nil ? Array(entry.mapPlaceIDs.prefix(3)) : [], id: \.self) { id in
+        ForEach(entry.nearbyRouteCard == nil ? Array(unlinkedPlaces.prefix(3)) : [], id: \.self) { id in
             if let experience = experiences.getExperience(id: id) {
                 Button { onPlace(id) } label: {
                     HStack(spacing: 10) {
@@ -240,7 +263,7 @@ struct CompanionMessageRow: View {
             }
         }
         if !entry.mapPlaceIDs.isEmpty || entry.sourceTitles.contains(where: {
-            $0.hasPrefix("本轮网页检索") || $0.hasPrefix("工具返回资料") || AgentPrivateRecordReference(label: $0) != nil
+            CompanionSourceLink.url(in: $0) != nil || AgentPrivateRecordReference(label: $0) != nil
         }) {
             Button(action: onSources) {
                 Label(companionText("companion.sources.open", "查看依据"), systemImage: "text.quote")
@@ -300,7 +323,7 @@ struct CompanionMessageRow: View {
         return ([part] + spoken).filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
     private func quotation(partIndex: Int, text: String) -> CompanionQuotedMessage {
-        .init(entryID: entry.id, role: entry.role,
+        return .init(entryID: entry.id, role: entry.role,
               text: String((text.isEmpty ? (entry.attachments?.first?.name ?? "") : text).prefix(600)), partIndex: partIndex)
     }
     private func quoteBlock(_ text: String) -> some View {
@@ -312,23 +335,103 @@ struct CompanionMessageRow: View {
     private var bodyIdentifier: String {
         entry.replyToID.map { "companion.reply-to.\($0)" } ?? "companion.message.body.\(entry.id)"
     }
-    private func formatted(_ response: String) -> some View {
-        CompanionFormattedMessageText(response: response, isUser: isUser).equatable()
+    private var placeNames: [CompanionPlaceLinks.Name] {
+        guard !isUser else { return [] }
+        var names = (entry.mapPlaces ?? []).filter { place in
+            place.isValid && (place.provider != nil || experiences.getExperience(id: place.id)?.coordinate != nil)
+        }.map { CompanionPlaceLinks.Name(id: $0.id, name: $0.name) }
+        for id in entry.mapPlaceIDs where !names.contains(where: { $0.id == id }) {
+            guard let place = experiences.getExperience(id: id), place.coordinate != nil else { continue }
+            for name in Set([place.title, place.shortName, place.location.placeNameLocal].compactMap { $0 }) {
+                names.append(.init(id: id, name: name))
+            }
+        }
+        return names
+    }
+
+    private var unlinkedPlaces: [String] {
+        let ids = entry.mapPlaceIDs.filter { id in entry.mapPlaces?.contains(where: { $0.id == id }) != true }
+        guard !ids.isEmpty else { return [] }
+        let names = placeNames
+        let parsed = CompanionMarkdown(entry.text, sources: entry.sourceTitles, places: names)
+        let linked = Set(parsed.mentions.map { names[$0].id })
+        return ids.filter { !linked.contains($0) }
     }
 }
 
-/// Value-only inputs let SwiftUI retain parsed text while scroll state changes.
-struct CompanionFormattedMessageText: View, Equatable {
-    let response: String
-    let isUser: Bool
-    var body: some View { rendered }
+/// The first line is a translated label. Only the separate tool-provided URL
+/// can authorize a link in the assistant's Markdown.
+enum CompanionSourceLink {
+    static func url(in label: String) -> URL? {
+        guard let separator = label.lastIndex(of: "\n") else { return nil }
+        return webURL(String(label[label.index(after: separator)...]))
+    }
 
-    private var rendered: Text {
-        guard !isUser else { return Text(response) }
-        guard var formatted = try? AttributedString(markdown: response,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) else { return Text(response) }
-        let ranges = formatted.runs.compactMap { $0.link == nil ? nil : $0.range }
-        for range in ranges { formatted[range].link = nil }
-        return Text(formatted)
+    static func webURL(_ raw: String) -> URL? {
+        guard let url = URL(string: raw),
+              let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
+              url.user == nil, url.password == nil, url.host?.isEmpty == false else { return nil }
+        return url
+    }
+}
+
+/// Map destinations are generated here, after source URL validation. A model
+/// cannot supply a deep link or use a place ID from another message.
+enum CompanionPlaceLinks {
+    struct Name: Hashable {
+        let id: String
+        let name: String
+    }
+
+    static func url(_ index: Int) -> URL {
+        URL(string: "roamorrow-mention://place/\(index)")!
+    }
+
+    static func mentioned(in text: String, candidates: [CompanionMapPlace]) -> [CompanionMapPlace] {
+        let places = candidates.filter(\.isValid)
+        guard !places.isEmpty else { return [] }
+        let names = places.map { Name(id: $0.id, name: $0.name) }
+        return CompanionMarkdown(text, places: names).mentions.map { places[$0] }
+    }
+
+    /// Match rendered text, including Markdown emphasis. Longer names take
+    /// precedence, and duplicate branch names never resolve by array order.
+    @discardableResult
+    static func apply(to value: inout AttributedString, names: [Name]) -> [Int] {
+        guard !names.isEmpty else { return [] }
+        let text = String(value.characters)
+        let groups = Dictionary(grouping: names.indices, by: { names[$0].name.lowercased() })
+        var occupied: [Range<String.Index>] = []
+        var hits: [(String.Index, Int)] = []
+        for name in groups.keys.sorted(by: { $0.count > $1.count }) where !name.isEmpty {
+            guard let indices = groups[name], let index = indices.first else { continue }
+            let unique = indices.allSatisfy { names[$0].id == names[index].id }
+            var start = text.startIndex
+            while let range = text.range(of: name, options: .caseInsensitive, range: start..<text.endIndex) {
+                start = range.upperBound
+                guard !range.isEmpty else { break }
+                guard !occupied.contains(where: { $0.overlaps(range) }),
+                      !splitsWord(in: text, at: range.lowerBound), !splitsWord(in: text, at: range.upperBound),
+                      let span = Range(range, in: value) else { continue }
+                occupied.append(range)
+                guard unique, !value[span].runs.contains(where: {
+                    $0.link != nil || $0.inlinePresentationIntent?.contains(.code) == true
+                }) else { continue }
+                value[span].link = url(index)
+                value[span].underlineStyle = .init(pattern: .solid, color: CompanionHomeStyle.accent.opacity(0.5))
+                hits.append((range.lowerBound, index))
+            }
+        }
+        var seen = Set<String>()
+        return hits.sorted { $0.0 < $1.0 }.compactMap { seen.insert(names[$0.1].id).inserted ? $0.1 : nil }
+    }
+
+    // Chinese prose may touch a Latin name without a separating space.
+    private static func splitsWord(in text: String, at index: String.Index) -> Bool {
+        guard index > text.startIndex, index < text.endIndex else { return false }
+        func word(_ character: Character) -> Bool {
+            character.isNumber || (character.isLetter && (character.isUppercase || character.isLowercase))
+        }
+        return word(text[text.index(before: index)]) && word(text[index])
     }
 }

@@ -34,7 +34,7 @@ final class SoloScoreBadgeScaleTest: XCTestCase {
             XCTAssertNotNil(image, "Compact badge should render for \(label) score \(overall)")
 
             if let data = image?.pngData() {
-                try data.write(to: URL(fileURLWithPath: "/tmp/solo_badge_compact_\(label).png"))
+                try data.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("solo_badge_compact_\(label).png"))
             }
         }
     }
@@ -63,7 +63,7 @@ final class SoloScoreBadgeScaleTest: XCTestCase {
         XCTAssertNotNil(image, "Full badge should render with /10 scale")
 
         if let data = image?.pngData() {
-            try data.write(to: URL(fileURLWithPath: "/tmp/solo_badge_full.png"))
+            try data.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("solo_badge_full.png"))
         }
     }
 

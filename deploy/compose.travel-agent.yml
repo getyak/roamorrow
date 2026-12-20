@@ -8,6 +8,7 @@ services:
     env_file:
       - "${TRAVEL_AGENT_WORKER_ENV:?Set the path to the private Agent Worker environment}"
     restart: unless-stopped
+    stop_grace_period: 75s
     read_only: true
     cap_drop: [ALL]
     security_opt:

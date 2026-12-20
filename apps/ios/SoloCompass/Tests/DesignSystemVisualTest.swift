@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Visual verification for the aesthetic-audit remediation. Renders the new
 /// warm-amber surfaces (SoloEmptyState, skeleton) in BOTH light and dark and
-/// dumps PNGs to /tmp for eyeballing, then asserts the dark render is actually
+/// dumps PNGs to the test temporary directory for eyeballing, then asserts the dark render is actually
 /// dark — the whole point of the color-01 / skeleton-01 fixes was that these
 /// surfaces stop being a light-locked white page in dark mode.
 @MainActor
@@ -72,7 +72,7 @@ final class DesignSystemVisualTest: XCTestCase {
 
     private func dump(_ image: UIImage, _ name: String) {
         if let data = image.pngData() {
-            try? data.write(to: URL(fileURLWithPath: "/tmp/\(name).png"))
+            try? data.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("\(name).png"))
         }
     }
 

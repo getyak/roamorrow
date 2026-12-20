@@ -578,7 +578,7 @@ func (s *Server) listCompanionRoutes(c *gin.Context) {
 		limit = value
 	}
 	ident, _ := IdentityFrom(c)
-	routes, err := s.readCompanionRoutes(c.Request.Context(), store, ident.ID, limit, nil)
+	routes, err := s.readCompanionRoutes(c.Request.Context(), store, ident.ID, limit, nil, 0)
 	if err != nil {
 		failJSON(c, http.StatusServiceUnavailable, "companion data unavailable")
 		return
@@ -613,13 +613,13 @@ func (s *Server) listCompanionReminders(c *gin.Context) {
 
 // readCompanionRoutes decrypts the stored routes of one owner, newest first.
 func (s *Server) readCompanionRoutes(ctx context.Context, store *PostgresStore, owner string,
-	limit int, since *time.Time) ([]companionRoute, error) {
+	limit int, since *time.Time, offset int) ([]companionRoute, error) {
 	if limit <= 0 || limit > companionDataMaxList {
 		limit = companionDataPageSize
 	}
 	rows, err := store.db.QueryContext(ctx, `SELECT id, payload_enc FROM harness.companion_routes
 		WHERE owner_id=$1 AND ($2::timestamptz IS NULL OR started_at >= $2)
-		ORDER BY started_at DESC, id LIMIT $3`, owner, since, limit)
+		ORDER BY started_at DESC, id LIMIT $3 OFFSET $4`, owner, since, limit, offset)
 	if err != nil {
 		return nil, err
 	}

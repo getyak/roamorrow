@@ -1,0 +1,21 @@
+# TRAVEL_AGENT_WORKER_ENV for deploy/compose.travel-agent.yml only.
+# Copy to a private mode-0600 file outside Git. Never use as the Go API env file.
+# The Go API needs the SAME peer value in HARNESS_DAILY_BRIEF_WORKER_TOKEN.
+ROAMORROW_BRIEF_PEER_TOKEN=replace-with-a-generated-64-character-hex-token
+ROAMORROW_BRIEF_WORKER_HOST=0.0.0.0
+ROAMORROW_BRIEF_WORKER_PORT=4368
+
+# OpenAI with the built-in model. On Go select openai_agents and dsh_openai.
+ROAMORROW_BRIEF_PROVIDER=openai
+OPENAI_API_KEY=replace-with-provider-key
+
+# To select a model as in Mac Host, set BOTH lines. Use the chosen provider's
+# key in OPENAI_API_KEY even when the endpoint is OpenAI-compatible.
+# ROAMORROW_MODEL_BASE_URL=https://api.openai.com/v1
+# ROAMORROW_MODEL_NAME=replace-with-model-id
+
+# Native DeepSeek alternative: replace the openai provider and key lines above
+# with these two lines. Omit both ROAMORROW_MODEL_* overrides.
+# On Go select deepseek and dsh_deepseek.
+# ROAMORROW_BRIEF_PROVIDER=deepseek
+# DEEPSEEK_API_KEY=replace-with-provider-key

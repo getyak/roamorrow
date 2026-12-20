@@ -26,7 +26,7 @@ func TestDeepSeekLiveHarness(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatal("synthetic confirmed profile setup failed")
 	}
-	h.srv.deepseek = newDeepSeekClient(Config{DeepSeekAPIKey: key, DeepSeekBaseURL: "https://api.deepseek.com/v1"})
+	h.srv.agentModel = newDeepSeekClient(Config{DeepSeekAPIKey: key, DeepSeekBaseURL: "https://api.deepseek.com/v1"})
 	w = doJSON(t, h, "POST", "/v1/harness/chat", "synthetic-live-token", map[string]any{
 		"message": "Use get_traveler_profile to read my confirmed home city, then answer with that city in one short sentence. Do not infer it. This is synthetic acceptance data.",
 	})

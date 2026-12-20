@@ -1,4 +1,5 @@
 import SwiftUI
+import MarkdownUI
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -92,18 +93,17 @@ public struct MessageBubble: View {
     /// affordance. Tapping the bubble expands to the full text.
     private var collapsedUserBubble: some View {
         VStack(alignment: .trailing, spacing: 6) {
-            Text(text)
-                .font(.system(size: 15, weight: .regular, design: .default))
+            Text(verbatim: MarkdownContent(text).renderPlainText())
+                .font(.body)
                 .lineSpacing(4)
-                .foregroundStyle(.white)
+                .foregroundStyle(CompanionHomeStyle.ink)
                 .lineLimit(3)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: 260, alignment: .leading)
                 .padding(.horizontal, 18)
                 .padding(.top, 12)
                 .padding(.bottom, 8)
-                .background(CT.accent, in: userBubbleShape)
-                .shadow(color: CT.accent.opacity(0.14), radius: 8, y: 3)
+                .background(CompanionHomeStyle.sentBubble, in: userBubbleShape)
 
             Button {
                 withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
@@ -137,16 +137,14 @@ public struct MessageBubble: View {
     /// spacing + rounded corners tuned to iMessage/Claude-style aesthetics.
     private var expandedUserBubble: some View {
         VStack(alignment: .trailing, spacing: 4) {
-            Text(text)
-                .font(.system(size: 15, weight: .regular, design: .default))
-                .lineSpacing(4)
-                .foregroundStyle(.white)
+            CompanionFormattedMessageText(response: text, isUser: true)
+                .equatable()
+                .foregroundStyle(CompanionHomeStyle.ink)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 18)
                 .padding(.vertical, 13)
-                .background(CT.accent, in: userBubbleShape)
-                .shadow(color: CT.accent.opacity(0.14), radius: 8, y: 3)
+                .background(CompanionHomeStyle.sentBubble, in: userBubbleShape)
                 .accessibilityLabel(Text(String(
                     format: NSLocalizedString("chat.bubble.user.a11y", comment: "You said: %@"),
                     text

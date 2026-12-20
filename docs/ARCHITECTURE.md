@@ -32,7 +32,16 @@ Map gestures and meaningful viewport changes use the shared
 
 ## Agent execution
 
-The companion and debug map adapters share the device Agent models, bounded
+The [Agent orchestration decision](architecture/agent-orchestration.md) defines
+the target architecture and migration checks. The description below covers the
+current runtime.
+
+Hosted Companion uses [DSH for travel research](architecture/dsh-travel-runtime.md)
+when a private worker and provider are configured. Go persists encrypted progress.
+iOS computes route legs and compares proposed stops against local visit labels.
+The [live tests](qa/dsh-travel-research.md) document the device fixtures and evidence limits.
+
+The local companion and debug map adapters share the device Agent models, bounded
 model-planning policy, durable tool executor and memory interfaces. The scoped
 nearby and route flows keep their own smaller tool catalogs. A completed
 operation retains its receipt and interrupted effects remain uncertain. The

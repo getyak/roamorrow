@@ -26,8 +26,53 @@ class RuntimeConfigTests(unittest.TestCase):
     def load(self,text):
         self.path.write_text(text);self.path.chmod(0o600);return self.config.load_runtime(self.path)
 
+    def test_scoped_apns_keys(self):
+        production = dict.fromkeys(self.config.BRIEF_APNS, 'fixture')
+        sandbox = dict.fromkeys(self.config.APNS_SANDBOX, 'fixture')
+        validate = self.config.validate_daily_brief
+        validate(production)
+        validate({**production, **sandbox})
+        with self.assertRaises(ValueError):
+            validate(sandbox)
+        with self.assertRaises(ValueError):
+            validate({**production, 'HARNESS_DAILY_BRIEF_APNS_SANDBOX_KEY_ID': 'x'})
+
+    def test_companion_runtime_and_social_connector(self):
+        first_party = self.good.split('SUPABASE_URL=')[0] + 'HARNESS_FIRST_PARTY_AUTH=true\n'
+        worker = 'HARNESS_DAILY_BRIEF_WORKER_URL=http://agent-worker:4368\nHARNESS_DAILY_BRIEF_WORKER_TOKEN=' + 'a'*32 + '\n'
+        with self.assertRaises(ValueError):
+            self.load(first_party + worker + 'HARNESS_COMPANION_RUNTIME=legacy\n')
+        for provider in ('dsh_openai', 'dsh_deepseek'):
+            setting = 'HARNESS_COMPANION_RUNTIME=' + provider + '\n'
+            cfg = self.load(first_party + worker + setting + 'TIKHUB_API_KEY=fixture\n')
+            self.assertEqual(cfg['HARNESS_COMPANION_RUNTIME'], provider)
+            with self.assertRaises(ValueError):
+                self.load(first_party + setting)
+        with self.assertRaises(ValueError):
+            self.load(self.good + 'TIKHUB_API_KEY=fixture\n')
+        with self.assertRaises(ValueError):
+            self.load(first_party + worker + 'HARNESS_COMPANION_RUNTIME=other\n')
+
     def test_literal_config_for_own_database_is_valid(self):
         self.assertEqual(self.load(self.good)['POSTGRES_DB'],'travel')
+
+    def test_voice_requires_account_and_both_credentials(self):
+        first = self.good.split('SUPABASE_URL=')[0] + 'HARNESS_FIRST_PARTY_AUTH=true\n'
+        keys = 'DOUBAO_ASR_APP_ID=fixture\nDOUBAO_ASR_ACCESS_TOKEN=fixture\n'
+        owner = 'HARNESS_DOUBAO_ACCOUNT=11a00000-0000-4000-8000-000000000001\n'
+        self.assertIn('HARNESS_DOUBAO_ACCOUNT', self.load(first + keys + owner))
+        for invalid in (first + owner, first + keys, self.good + keys + owner, first + keys + 'HARNESS_DOUBAO_ACCOUNT=invalid\n'):
+            with self.assertRaises(ValueError):
+                self.load(invalid)
+
+    def test_scoped_public_routes(self):
+        first_party = self.good.split('SUPABASE_URL=')[0] + 'HARNESS_FIRST_PARTY_AUTH=true\n'
+        key = 'GOOGLE_ROUTES_API_KEY=fixture\n'
+        scope = 'HARNESS_GOOGLE_ROUTES_ACCOUNT=11a00000-0000-4000-8000-000000000001\n'
+        self.assertIn('HARNESS_GOOGLE_ROUTES_ACCOUNT', self.load(first_party + key + scope))
+        for invalid in (self.good + key, first_party + scope, first_party + key + 'HARNESS_GOOGLE_ROUTES_ACCOUNT=invalid\n'):
+            with self.assertRaises(ValueError):
+                self.load(invalid)
 
     def test_compose_normalized_authority_cannot_bypass_guard(self):
         for line in ['DEEPSEEK_API_KEY = fixture',' DEEPSEEK_API_KEY=fixture','export DEEPSEEK_API_KEY=fixture','DEEPSEEK_API_KEY=fixture','GOOGLE_CLIENT_SECRET=fixture','LD_PRELOAD=fixture']:
@@ -40,6 +85,16 @@ class RuntimeConfigTests(unittest.TestCase):
     def test_private_file_permissions_required(self):
         self.load(self.good);self.path.chmod(0o644)
         with self.assertRaises(ValueError):self.config.load_runtime(self.path)
+
+    def test_companion_overpass_coordinate_scope(self):
+        primary = 'HARNESS_DAILY_BRIEF_OVERPASS_URL=https://example.test/api/interpreter\n'
+        service = 'HARNESS_COMPANION_OVERPASS_REGION_URL=https://region.example.test/api/interpreter\n'
+        scope = 'HARNESS_COMPANION_OVERPASS_BOUNDS=67,0,146,49\n'
+        self.assertIn('HARNESS_COMPANION_OVERPASS_BOUNDS', self.load(self.good + primary + service + scope))
+        for bad in [service, scope, service + scope.replace('67,0','180,0'),
+                    service + scope.replace('146,49','NaN,49'), service.replace('https:', 'http:') + scope]:
+            with self.assertRaises(ValueError):
+                self.load(self.good + primary + bad)
 
     def test_daily_brief_requires_narrow_optional_provider_configuration(self):
         brief = (

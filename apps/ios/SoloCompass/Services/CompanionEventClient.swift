@@ -62,13 +62,16 @@ final class CompanionEventClient: CompanionEventServing {
     /// Route prefix below the harness origin.
     private static let route = "v1/harness/companion-events"
 
-    private let baseURL: URL?
+    private let configuredOrigin: URL?
+    private var baseURL: URL? {
+        account === EmailAccountService.shared ? Secrets.resolvedHarnessBaseURL() : configuredOrigin
+    }
     private let transport: URLSession
     private let account: EmailAccountService
 
     init(baseURL: URL? = Secrets.resolvedHarnessBaseURL(), transport: URLSession = AccountHTTP.transport(),
          account: EmailAccountService = .shared) {
-        self.baseURL = baseURL.flatMap { TravelerHarnessClient.validatedOrigin($0.absoluteString) }
+        self.configuredOrigin = baseURL.flatMap { TravelerHarnessClient.validatedOrigin($0.absoluteString) }
         self.transport = transport
         self.account = account
     }
@@ -150,7 +153,7 @@ final class CompanionEventClient: CompanionEventServing {
         let response: URLResponse
         // Refreshing an access token can suspend across a change in consent.
         guard whileAuthorized() else { throw CancellationError() }
-        do { (data, response) = try await transport.data(for: request) }
+        do { (data, response) = try await PrivateRoute.data(request, via: transport) }
         catch {
             if Task.isCancelled { throw CancellationError() }
             throw Failure.network

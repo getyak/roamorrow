@@ -57,6 +57,7 @@ enum CompanionTurnPreparation: Sendable {
     case local(CompanionHomeAgentResult)
 }
 @MainActor final class CompanionRunClient {
+    func supportsLocationPresentation() async -> Bool { false }
     /// The production copy lives in CompanionRunClient.swift; the host only
     /// needs the shape the store switches on, and the same nil description the
     /// store already falls back from.
@@ -78,7 +79,9 @@ enum CompanionFootprintDay {
         var recent: Bool? = nil
     }
 }
+enum CompanionPreview: Equatable, Sendable { case calendar(String) }
 struct CompanionHomeAgentResult: Sendable {
+    var preview: CompanionPreview? = nil
     var researchReference: TravelResearchReference? = nil
     var text: String
     var sourceTitles: [String] = []
@@ -87,11 +90,14 @@ struct CompanionHomeAgentResult: Sendable {
     var privateFootprintAccessIsCurrent: (@MainActor @Sendable () -> Bool)? = nil
     var placeID: String?
     var placeIDs: [String] = []
+    var mapPlaces: [CompanionMapPlace]? = nil
     var requestsSearchArea = false
     var locationProblem: CompanionLocationProblem?
     var nearbyRequestState: CompanionNearbySearch.Request.State?
 }
 @MainActor final class CompanionHomeAgent: CompanionHomeResponding {
+    var locationCatalog: (@MainActor () async -> Bool)?
+    var agentSchedulesLocation = false
     static let journalToolNames: Set<String> = [
         "search_places", "web_search", "show_details", "manage_follow_up",
         CompanionCurrentLocationRoute.tool.name,
@@ -150,7 +156,9 @@ struct CompanionHomeAgentResult: Sendable {
     func executeBackendTurn(_ request: CompanionTurnRequest, conversationID: UUID) async throws -> CompanionRun {
         throw URLError(.notConnectedToInternet)
     }
-    func reply(for run: CompanionRun) throws -> CompanionHomeAgentResult { .init(text: "") }
+    func finish(_ run: CompanionRun, request: CompanionTurnRequest, entries: [CompanionHomeEntry]) async throws -> CompanionHomeAgentResult {
+        throw URLError(.notConnectedToInternet)
+    }
 }
 
 @MainActor final class NotificationService {

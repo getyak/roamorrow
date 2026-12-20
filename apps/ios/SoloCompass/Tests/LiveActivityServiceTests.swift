@@ -1,4 +1,7 @@
 import XCTest
+#if targetEnvironment(simulator)
+import ActivityKit
+#endif
 @testable import SoloCompass
 
 /// Tests for the daily-budget ring behind Phase 2 P2.2 Live Activities
@@ -168,3 +171,32 @@ final class LiveActivityServiceTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(SoloCompassActivityState.self, from: data), state)
     }
 }
+
+#if targetEnvironment(simulator)
+extension LiveActivityServiceTests {
+    func testPinnedCheckReschedulesAndEndsWithoutDisplacingAnotherActivity() async throws {
+        guard service.isEnabled, service.current == nil else { throw XCTSkip("Requires an idle simulator with Live Activities enabled") }
+        let first = Date.now.addingTimeInterval(1800)
+        let identifier = UUID().uuidString
+        await service.syncCheck(id: identifier, date: first, reminder: false)
+        let activity = try XCTUnwrap(service.current)
+        XCTAssertEqual(activity.attributes.kind, .soloAgentHint)
+        XCTAssertEqual(activity.content.state.checkDate, first)
+        XCTAssertEqual(activity.content.staleDate, first)
+        let second = first.addingTimeInterval(-600)
+        await service.syncCheck(id: identifier, date: second, reminder: false)
+        XCTAssertEqual(service.current?.id, activity.id)
+        // ActivityKit may publish the new snapshot after update returns.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while service.current?.content.state.checkDate != second && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(service.current?.content.state.checkDate, second)
+        XCTAssertEqual(service.current?.content.staleDate, second)
+        await service.syncCheck(id: nil, date: nil, reminder: false)
+        XCTAssertNil(service.current)
+        await service.syncCheck(id: identifier, date: .distantPast, reminder: false)
+        XCTAssertNil(service.current)
+    }
+}
+#endif

@@ -403,6 +403,9 @@ public final class VoiceAgentToolRouter {
     }
 
     private weak var mapViewModel: MapViewModel?
+    var companionVisibleExperiences: [Experience]? { mapViewModel?.visibleExperiences }
+    var companionFavoriteIDs: Set<String> { preferences.favoritedExperiences }
+
     private let preferences: UserPreferences
     /// Used by `build_route` to string nearby experiences into a walk. Optional
     /// so legacy callers (and tests) that don't build routes compile unchanged;

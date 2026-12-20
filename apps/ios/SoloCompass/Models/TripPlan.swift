@@ -5,11 +5,12 @@ struct TripPlace: Codable, Equatable, Sendable {
     var name: String
     var latitude: Double
     var longitude: Double
+    var address: String?
 
     var coordinate: CLLocationCoordinate2D { .init(latitude: latitude, longitude: longitude) }
     var isValid: Bool {
         (1...160).contains(name.trimmingCharacters(in: .whitespacesAndNewlines).count)
-            && CLLocationCoordinate2DIsValid(coordinate)
+            && (address?.count ?? 0) <= 400 && CLLocationCoordinate2DIsValid(coordinate)
     }
 }
 
@@ -41,6 +42,7 @@ struct TripStop: Codable, Equatable, Identifiable, Sendable {
     var place: TripPlace?
     var locked: Bool
     var note: String?
+    var kind: TripStopKind?
 
     var startMinute: Int { TripPlan.minute(of: time) ?? 0 }
     var minutes: Range<Int> { startMinute..<(startMinute + durationMinutes) }
@@ -188,4 +190,49 @@ struct TripProposal: Codable, Equatable, Sendable {
     var baseVersion: Int?
     var summary: String
     var plan: TripPlan
+}
+
+
+enum TripStopKind: String, Codable, Sendable, CaseIterable {
+    case visit, food, stay, travel, free
+
+    var symbol: String {
+        switch self {
+        case .visit: "camera.fill"
+        case .food: "fork.knife"
+        case .stay: "bed.double.fill"
+        case .travel: "tram.fill"
+        case .free: "leaf.fill"
+        }
+    }
+}
+
+extension TripStop {
+    var dayKind: TripStopKind { kind ?? (activity == .transit ? .travel : .visit) }
+    var endLabel: String { Self.clock(startMinute + durationMinutes) }
+    static func clock(_ minute: Int) -> String { String(format: "%02d:%02d", minute / 60, minute % 60) }
+}
+
+extension TripDay {
+    var ordered: [TripStop] { stops.sorted { $0.time < $1.time } }
+}
+
+extension TripDay {
+    /// The user moves activities between existing slots. Locked rows keep both identity and time.
+    func assigning(_ order: [String]) throws -> [TripStop] {
+        let slots = ordered
+        let movable = slots.filter { !$0.locked }
+        guard movable.count == order.count, Set(movable.map(\.id)) == Set(order) else {
+            throw TravelResearchError.lockedField
+        }
+        var ids = order.makeIterator()
+        return try slots.map { slot in
+            if slot.locked { return slot }
+            guard let id = ids.next(), var value = movable.first(where: { $0.id == id }) else {
+                throw TravelResearchError.invalidArguments
+            }
+            value.time = slot.time
+            return value
+        }
+    }
 }

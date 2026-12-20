@@ -35,6 +35,17 @@ enum CompanionHomeStyle {
         traits.userInterfaceStyle == .dark ? UIColor(red: 0.13, green: 0.18, blue: 0.15, alpha: 1)
             : UIColor(red: 0.939, green: 0.945, blue: 0.902, alpha: 1)
     })
+    // Chat has its own palette. The older incoming/outgoing fills also tint maps and filters.
+    static let sentBubble = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.12, green: 0.31, blue: 0.27, alpha: 1)
+            : UIColor(red: 0.78, green: 0.91, blue: 0.86, alpha: 1)
+    })
+    static let receivedBubble = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.15, green: 0.17, blue: 0.18, alpha: 1)
+            : UIColor(red: 0.93, green: 0.94, blue: 0.945, alpha: 1)
+    })
     static let composerSurface = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
             ? UIColor(red: 0.12, green: 0.15, blue: 0.13, alpha: 1)
@@ -95,5 +106,59 @@ extension View {
     /// A secondary hierarchy using the system's complete text-style metrics.
     func companionMetadata(weight: Font.Weight = .regular) -> some View {
         font(.subheadline.weight(weight))
+    }
+}
+
+/// A quiet edge between a desktop pane and the window. Glass is reserved for controls.
+struct CompanionDesktopPane: ViewModifier {
+    var radius: CGFloat = 22
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.displayScale) private var scale
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content
+            .clipShape(shape)
+            .background {
+                shape.fill(CompanionHomeStyle.desktopCanvas)
+                    .shadow(color: .black.opacity(scheme == .dark ? 0.22 : 0.07), radius: 7, y: 2)
+            }
+            .overlay {
+                shape.strokeBorder(
+                    LinearGradient(colors: [.white.opacity(scheme == .dark ? 0.16 : 0.72), .clear],
+                                   startPoint: .top, endPoint: .bottom),
+                    lineWidth: 1)
+                    .overlay(shape.stroke(CompanionHomeStyle.ink.opacity(contrast == .increased ? 0.58 : 0.19),
+                                          lineWidth: contrast == .increased ? 1.5 : 1 / scale))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+    }
+}
+
+extension View {
+    @ViewBuilder func desktopPane(_ enabled: Bool) -> some View {
+        if enabled { modifier(CompanionDesktopPane()) } else { self }
+    }
+
+    @ViewBuilder func desktopToolbarTitle() -> some View {
+        #if targetEnvironment(macCatalyst) && compiler(>=6.4.2)
+        if #available(macCatalyst 27.2, *) {
+            toolbarTitleAlignment(.leading)
+        } else { self }
+        #else
+        self
+        #endif
+    }
+}
+
+struct CompanionDesktopBackdrop: View {
+    var body: some View {
+        LinearGradient(colors: [CompanionHomeStyle.incoming, CompanionHomeStyle.paper,
+                                CompanionHomeStyle.outgoing],
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
     }
 }

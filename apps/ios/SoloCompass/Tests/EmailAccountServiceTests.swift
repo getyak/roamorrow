@@ -38,6 +38,39 @@ final class EmailAccountServiceTests: XCTestCase {
         return "footprints.v1.\(scope).cloud"
     }
 
+    func testPrivatePairingDoesNotReplayRejectedTicketOrSendPassword() async throws {
+        let account = service(firstParty: true)
+        let origin = try XCTUnwrap(URL(string: "https://pair-test.ts.net:19487"))
+        let ticket = String(repeating: "a", count: 43)
+        let settings = Data(#"{"account_provider":"roamorrow","private_server":true,"protocol":1}"#.utf8)
+        AccountTestURLProtocol.reset([(200, settings), (401, Data())])
+        do {
+            try await account.connectPrivate(origin, password: "unused", ticket: ticket)
+            XCTFail("An expired ticket must not sign in")
+        } catch EmailAccountService.Failure.rejected {}
+        let requests = AccountTestURLProtocol.requests
+        XCTAssertEqual(requests.compactMap(\.httpMethod), ["GET", "POST"])
+        XCTAssertEqual(requests.compactMap { $0.url?.path }, ["/auth/v1/settings", "/auth/v1/token"])
+        let body = try XCTUnwrap(requests.last?.httpBody)
+        XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: body), ["ticket": ticket])
+        XCTAssertNil(account.identity)
+        XCTAssertFalse(account.isWorking)
+    }
+
+    func testPrivatePairingChecksServerBeforeSendingCredentials() async throws {
+        let account = service(firstParty: true)
+        let origin = try XCTUnwrap(URL(string: "https://pair-test.ts.net:19487"))
+        let settings = Data(#"{"account_provider":"roamorrow","private_server":false,"protocol":1}"#.utf8)
+        AccountTestURLProtocol.reset([(200, settings)])
+        do {
+            try await account.connectPrivate(origin, password: "unused", ticket: nil)
+            XCTFail("Managed servers cannot accept a private login")
+        } catch EmailAccountService.Failure.unavailable {}
+        XCTAssertEqual(AccountTestURLProtocol.requests.compactMap(\.httpMethod), ["GET"])
+        XCTAssertNil(account.identity)
+        XCTAssertFalse(account.isWorking)
+    }
+
     func testFirstPartySignOutKeepsLegacyBearerLocal() async {
         let box = SessionBox()
         box.identity = .init(userID: userID, email: "traveler@example.test")

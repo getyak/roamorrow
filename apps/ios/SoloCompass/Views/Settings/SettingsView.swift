@@ -567,6 +567,17 @@ public struct SettingsView: View {
 
     private var dataPage: some View {
         List {
+            if !Secrets.usesLocalOnlyRuntime {
+                let access = CompanionLocationAccess.forOwner(account.identity.flatMap { UUID(uuidString: $0.userID) })
+                Section {
+                    Toggle(isOn: Binding(get: { access.isEnabled }, set: { access.setEnabled($0) })) {
+                        Text(NSLocalizedString("settings.companionLocation", comment: "Allow location for Companion"))
+                    }
+                    .accessibilityIdentifier("settings.companionLocation")
+                } footer: {
+                    Text(NSLocalizedString("settings.companionLocation.detail", comment: "Scope of Companion location access"))
+                }
+            }
             if !Secrets.usesLocalOnlyRuntime, let owner = account.identity.flatMap({ UUID(uuidString: $0.userID) }) {
                 Section {
                     Toggle(isOn: Binding(

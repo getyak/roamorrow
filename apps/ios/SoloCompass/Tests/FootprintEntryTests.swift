@@ -6,6 +6,24 @@ import XCTest
 @testable import SoloCompass
 
 final class FootprintEntryTests: XCTestCase {
+    func testJournalDefaultsAndSavedChoices() {
+        let cases: [(Bool, Bool, Bool?, Bool?, Bool, Bool)] = [
+            // Account, Mac, stored sync and read choices, expected sync and read-only.
+            (true, false, nil, nil, true, false),
+            (true, true, nil, nil, false, true),
+            (false, false, true, true, false, false),
+            (true, false, false, false, false, false),
+            (true, false, false, true, false, true),
+            (true, false, nil, false, false, false),
+            (true, true, true, nil, true, false)
+        ]
+        for (connected, mac, sync, read, upload, readOnly) in cases {
+            let mode = FootprintRecorder.journalSyncMode(connected: connected, isMac: mac, sync: sync, read: read)
+            XCTAssertEqual(mode.sync, upload)
+            XCTAssertEqual(mode.readOnly, readOnly)
+        }
+    }
+
     @MainActor
     func testOnlySavedNameIsPresentedAsThePlace() {
         var visit = FootprintEntry(kind: .visit, at: 0, end: 3_600_000,
@@ -482,6 +500,9 @@ final class FootprintEntryTests: XCTestCase {
                                          gapPoint.entry.segment, gapPoint.entry.segment, laterSegment]
         XCTAssertEqual(entries.map(\.segment), expectedSegments)
         XCTAssertEqual(try FootprintDisk.localSummary(at: disk.url).pending, 6)
+        let window = DateInterval(start: Date(timeIntervalSince1970: 1), end: Date(timeIntervalSince1970: 61))
+        XCTAssertEqual(try FootprintDisk.sampleCount(at: disk.url, in: window), 2)
+        XCTAssertEqual(try FootprintDisk.localSummary(at: disk.url).visits, 0)
         let map = FootprintMapDay(entries: entries)
         XCTAssertEqual(map.routes.map(\.count), [3, 2])
         XCTAssertEqual(map.isolatedPoints.count, 1)

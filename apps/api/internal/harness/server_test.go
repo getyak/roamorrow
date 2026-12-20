@@ -305,8 +305,8 @@ func TestNewServerNoTypedNilClients(t *testing.T) {
 	if srv.google != nil {
 		t.Fatalf("unconfigured google must be a true nil interface, got %#v", srv.google)
 	}
-	if srv.deepseek != nil {
-		t.Fatalf("unconfigured deepseek must be a true nil interface, got %#v", srv.deepseek)
+	if srv.agentModel != nil {
+		t.Fatalf("unconfigured deepseek must be a true nil interface, got %#v", srv.agentModel)
 	}
 }
 

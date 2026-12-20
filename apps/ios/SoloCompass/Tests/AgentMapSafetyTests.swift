@@ -25,16 +25,24 @@ final class AgentMapSafetyTests: XCTestCase {
     }
 
     func testPolicyCatalogIsExhaustiveAndUnknownActionsAreConservative() {
-        let registeredTools = Set(VoiceAgentToolRouter.allTools.map(\.name))
+        let modelTools = Set(VoiceAgentToolRouter.allTools.map(\.name))
             .union(TravelResearchTools.all.map(\.name))
-            .union([CompanionHomeAgent.followUpTool.name, CompanionCurrentLocationRoute.tool.name, CompanionFootprintDay.toolName])
+        let footprintTools = [CompanionFootprintDay.toolName, CompanionFootprintDay.recentToolName]
+        let registeredTools = modelTools
+            .union([CompanionHomeAgent.followUpTool.name, CompanionCurrentLocationRoute.tool.name])
+            .union(footprintTools)
         XCTAssertEqual(AgentToolPolicy.knownTools, registeredTools)
+        // Footprint reads are planned on device and replayed under the current access scope.
+        XCTAssertTrue(modelTools.isDisjoint(with: footprintTools))
+        for tool in footprintTools {
+            XCTAssertTrue(CompanionHomeAgent.journalToolNames.contains(tool), tool)
+            XCTAssertEqual(AgentToolPolicy.recovery(for: tool), .retryRead, tool)
+        }
         for tool in ["navigate_to", "expand_radius", "save_to_favorites", "unknown_future_action",
                      "save_research", "save_itinerary_draft", "preview_itinerary_changes", "preview_calendar_changes"] {
             XCTAssertEqual(AgentToolPolicy.recovery(for: tool), .neverReplayStarted)
         }
         XCTAssertEqual(AgentToolPolicy.recovery(for: "recall_memory"), .retryRead)
-        XCTAssertEqual(AgentToolPolicy.recovery(for: CompanionFootprintDay.toolName), .retryRead)
         XCTAssertEqual(AgentToolPolicy.recovery(for: CompanionCurrentLocationRoute.tool.name), .retryRead)
     }
 

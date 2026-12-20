@@ -8,12 +8,12 @@ import OSLog
 struct CompanionConversation: View {
     let store: CompanionHomeStore
     let desktop: Bool
+    let guideProgress: String?
     let isActive: Bool
     let onSources: (CompanionHomeEntry) -> Void
     let onPlace: (CompanionHomeEntry, String?) -> Void
     let onCommitments: () -> Void
     let onMedia: (CompanionMediaAttachment) -> Void
-    let onPrompt: (String) -> Void
     let onQuote: (CompanionQuotedMessage) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
@@ -24,18 +24,14 @@ struct CompanionConversation: View {
     @State private var scrolling: CompanionScrollState
     /// The last reply the traveler was told about — the arrival tap fires once.
     @State private var announcedEntryID: String?
-    /// The empty state fades in once the transcript is ready.
-    @State private var introductionVisible = false
-
-    init(store: CompanionHomeStore, desktop: Bool, isActive: Bool,
+    init(store: CompanionHomeStore, desktop: Bool, guideProgress: String?, isActive: Bool,
          onSources: @escaping (CompanionHomeEntry) -> Void,
          onPlace: @escaping (CompanionHomeEntry, String?) -> Void,
          onCommitments: @escaping () -> Void, onMedia: @escaping (CompanionMediaAttachment) -> Void,
-         onPrompt: @escaping (String) -> Void,
          onQuote: @escaping (CompanionQuotedMessage) -> Void) {
+        self.guideProgress = guideProgress
         self.store = store; self.desktop = desktop; self.isActive = isActive; self.onSources = onSources
         self.onPlace = onPlace; self.onCommitments = onCommitments; self.onMedia = onMedia
-        self.onPrompt = onPrompt
         self.onQuote = onQuote
         _legacyAnchorID = State(initialValue: store.readingState.anchorID)
         _scrolling = State(initialValue: CompanionScrollState(reading: store.readingState))
@@ -71,17 +67,6 @@ struct CompanionConversation: View {
                             .accessibilityIdentifier("companion.commitments")
                             .id("stream-commitments")
                     }
-                    if projection.events.isEmpty {
-                        introduction
-                            .id("stream-introduction")
-                            .opacity(introductionVisible ? 1 : 0)
-                            .onAppear {
-                                guard !introductionVisible else { return }
-                                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.28)) {
-                                    introductionVisible = true
-                                }
-                            }
-                    }
                     ForEach(projection.rowIDs, id: \.self) { id in
                         VStack(alignment: .leading, spacing: 0) {
                             if let event = projection.event(forID: id) {
@@ -90,7 +75,7 @@ struct CompanionConversation: View {
                                     if (desktop ? projection.timestampIDs : projection.dayStartIDs).contains(entry.id) {
                                         timestamp(entry.createdAt)
                                     }
-                                    CompanionMessageRow(entry: entry,
+                                    CompanionMessageRow(entry: entry, position: store.visiblePosition(for: entry),
                                         replyContext: projection.replyContexts[entry.id], isActive: isActive,
                                         desktop: desktop,
                                         replyNotice: inlineNoticeID == entry.id && notice?.requiresSignIn != true ? notice?.message : nil,
@@ -103,9 +88,18 @@ struct CompanionConversation: View {
                                         onRetryLocation: { Task { await store.retryLocation(replyID: entry.id) } },
                                         onMedia: onMedia, onQuote: onQuote,
                                         onReaction: { part, emoji in store.toggleReaction(entryID: entry.id, partIndex: part, emoji: emoji) },
-                                        onTranscript: { attachmentID, text in
-                                            store.setMessageTranscript(entryID: entry.id, attachmentID: attachmentID, text: text)
+                                        onTranscript: { attachmentID, result, expected in
+                                            store.setMessageTranscript(entryID: entry.id, attachmentID: attachmentID,
+                                                text: result.text, source: result.source, replacing: expected)
+                                        },
+                                        onVoiceDraft: { text in
+                                            guard store.isTranscriptAccountCurrent else { return }
+                                            store.composerDraft += (store.composerDraft.isEmpty ? "" : "\n") + text
                                         })
+                                    if let input = entry.replyToID, entry.role == .companion,
+                                       entry.sourceTitles.contains(where: { $0.contains("draft_chat_trip") || $0.contains("edit_chat_trip") }) {
+                                        CompanionTripCard(store: store, message: input)
+                                    }
                                     #if targetEnvironment(macCatalyst)
                                     if let proposal = store.localRouteProposal(for: entry) {
                                         CompanionLocalRouteCard(proposal: proposal, onPlace: { onPlace(entry, $0.id) })
@@ -114,13 +108,16 @@ struct CompanionConversation: View {
                                     #endif
                                     let preview = store.nearbyLocationPreview.flatMap { $0.turnID == entry.id ? $0 : nil }
                                     if entry.role == .user, entry.status != .working, let request = entry.nearbyRequest,
+                                       (!request.state.isPending || store.entries.last(where: { $0.role == .user })?.id == entry.id),
                                        request.state != .completed || preview != nil {
                                         CompanionNearbyLocationRequestCard(request: request, preview: preview,
                                             publicArea: store.selectedSearchArea, enabled: isActive && !store.isWorking,
                                             onLocate: { Task { await store.provideNearbyLocation(turnID: entry.id) } },
                                             onManual: { store.chooseNearbyManualArea(turnID: entry.id) },
                                             onArea: { name in Task { await store.submitNearbyManualArea(name, turnID: entry.id) } },
-                                            onCancel: { _ = store.cancelNearbyRequest(turnID: entry.id) })
+                                            onCancel: { _ = store.cancelNearbyRequest(turnID: entry.id) },
+                                            isExternalAgent: entry.agentLoop != nil,
+                                            hasAccess: entry.agentLoop == nil && store.locationAccess.isEnabled)
                                             .padding(.top, 8)
                                             .transition(.opacity)
                                     }
@@ -131,7 +128,7 @@ struct CompanionConversation: View {
                                                 Task { await store.replanNearbyRoute(turnID: entry.id, placeID: placeID) }
                                             }, onMap: { placeID in
                                                 if let reply = store.nearbyReply(for: entry.id) { onPlace(reply, placeID) }
-                                            })
+                                            }, locationAccess: entry.agentLoop == nil ? store.locationAccess : nil)
                                             .padding(.top, 8)
                                             .transition(.opacity)
                                     }
@@ -283,7 +280,7 @@ struct CompanionConversation: View {
     @ViewBuilder
     private var workingIndicator: some View {
         if store.isWorking && store.liveNearbyCard == nil {
-            CompanionWorkingIndicator(store: store, scrolling: scrolling, isActive: isActive)
+            CompanionWorkingIndicator(store: store, guideProgress: guideProgress)
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("companion.activity.working")
                 .id("stream-working")
@@ -416,76 +413,6 @@ struct CompanionConversation: View {
             .padding(.bottom, 3)
     }
 
-    static var suggestions: [(text: String, symbol: String)] {
-        [
-            (companionText("companion.example.care", "在附近规划一条散步路线"), symbol: "figure.walk"),
-            (companionText("companion.example.coffee", "找一家能安静坐会儿的咖啡馆"), symbol: "cup.and.saucer"),
-            (companionText("companion.example.plan", "帮我理一理明天的行程"), symbol: "calendar")
-        ]
-    }
-
-    private var introduction: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(Date.now, format: .dateTime.month(.wide).day().weekday(.wide))
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
-                Text(companionText("companion.welcome.title", "今天想去哪儿？"))
-                    .font(.largeTitle.weight(.bold))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-            }
-            .padding(.horizontal, 4)
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Self.suggestions, id: \.symbol) { item in
-                    if item.symbol != Self.suggestions.first?.symbol { Divider().padding(.leading, 42) }
-                    prompt(item.text, symbol: item.symbol)
-                }
-            }
-            .padding(.horizontal, 16)
-            .background(CompanionHomeStyle.composerSurface, in: .rect(cornerRadius: 22))
-            .overlay {
-                RoundedRectangle(cornerRadius: 22).strokeBorder(CompanionHomeStyle.line, lineWidth: 0.5)
-                    .allowsHitTesting(false)
-            }
-            Text(promptHint)
-                .font(.footnote)
-                .foregroundStyle(CompanionHomeStyle.secondaryInk)
-                .padding(.horizontal, 4)
-        }
-        .foregroundStyle(CompanionHomeStyle.ink)
-        .padding(.vertical, desktop ? 24 : 12)
-    }
-
-    private var promptHint: String {
-        companionText("companion.welcome.hint", "轻点一句，直接发送。")
-    }
-
-    private func prompt(_ value: String, symbol: String) -> some View {
-        Button { onPrompt(value) } label: {
-            HStack(spacing: 10) {
-                Image(systemName: symbol)
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(CompanionHomeStyle.accent)
-                    .frame(width: 32, height: 32)
-                    .background(CompanionHomeStyle.incoming, in: Circle())
-                    .accessibilityHidden(true)
-                Text(value).font(.body).multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "paperplane")
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
-                    .accessibilityHidden(true)
-            }
-            .padding(.vertical, 12)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!isActive || store.isWorking)
-        .accessibilityHint(promptHint)
-        .accessibilityIdentifier("companion.prompt.\(symbol)")
-    }
 }
 
 private struct CompanionConversationViewport: PreferenceKey {
@@ -525,8 +452,7 @@ private struct CompanionScrollLatestControl: View {
 @MainActor
 private struct CompanionWorkingIndicator: View {
     let store: CompanionHomeStore
-    let scrolling: CompanionScrollState
-    let isActive: Bool
+    let guideProgress: String?
     var body: some View {
         HStack(spacing: 10) {
             ProgressView().controlSize(.small).accessibilityHidden(true)
@@ -535,14 +461,18 @@ private struct CompanionWorkingIndicator: View {
     }
     private var progressText: String {
         switch store.workingProgress {
-        case .thinking: return companionText("companion.progress.thinking", "正在整理回复…")
+        case .working(let calls):
+            if let guideProgress { return guideProgress }
+            return String(format: companionText("companion.progress.calls", "正在处理 · 已调用工具 %d 次"), calls)
+        case .thinking: return guideProgress ?? companionText("companion.progress.thinking", "正在整理回复…")
         case .authorizingLocation: return companionText("companion.nearby.authorizing", "正在等待定位授权…")
         case .locating: return companionText("companion.location.progress", "正在获取当前位置…")
         case .nearbyActivity, .locationPreview: return ""
         case .tool(let name):
             switch name {
             case "search_places": return companionText("companion.progress.search", "正在查找地点…")
-            case "plan_route_from_current_location": return companionText("companion.location.planningRoute", "正在规划路线…")
+            case "plan_route", "plan_route_from_current_location": return companionText("companion.location.planningRoute", "正在规划路线…")
+            case "check_visit_history": return companionText("companion.progress.visits", "正在本机核对到访记录…")
             case "manage_follow_up": return companionText("companion.progress.followup", "正在记录待办…")
             default: return companionText("companion.progress.sources", "正在核对资料…")
             }

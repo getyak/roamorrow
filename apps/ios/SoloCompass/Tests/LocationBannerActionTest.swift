@@ -24,7 +24,7 @@ final class LocationBannerActionTest: XCTestCase {
         XCTAssertNotNil(image, "Banner with Open Settings button should render")
 
         if let data = image?.pngData() {
-            try data.write(to: URL(fileURLWithPath: "/tmp/location_banner_settings.png"))
+            try data.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("location_banner_settings.png"))
         }
     }
 
@@ -46,7 +46,7 @@ final class LocationBannerActionTest: XCTestCase {
         XCTAssertNotNil(image, "Banner without action should still render")
 
         if let data = image?.pngData() {
-            try data.write(to: URL(fileURLWithPath: "/tmp/location_banner_no_action.png"))
+            try data.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("location_banner_no_action.png"))
         }
     }
 }

@@ -49,28 +49,28 @@ struct CompanionMediaTile: View {
     private var audioTile: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button { audio.togglePlayback(attachment) } label: {
-                HStack(spacing: 10) {
+                HStack(spacing: 9) {
                     Image(systemName: audio.playingID == attachment.id ? "pause.fill" : "play.fill")
-                        .frame(width: 44, height: 44)
+                        .font(.system(size: 14, weight: .bold))
+                        .offset(x: audio.playingID == attachment.id ? 0 : 1)
+                        .frame(width: 34, height: 34).foregroundStyle(CompanionHomeStyle.paper)
+                        .background(CompanionHomeStyle.ink, in: Circle())
                     if let samples = attachment.samples, !samples.isEmpty, !typeSize.isAccessibilitySize {
-                        HStack(spacing: 3) {
-                            let reduced = Self.waveform(samples, count: compact ? 10 : 28)
-                            ForEach(Array(reduced.enumerated()), id: \.offset) { _, value in
-                                Capsule().frame(width: 3, height: max(3, CGFloat(value) * 27))
-                            }
-                        }.frame(maxWidth: .infinity).accessibilityHidden(true)
+                        CompanionWaveform(samples: samples, progress: playback)
+                            .frame(maxWidth: .infinity).frame(height: 32).accessibilityHidden(true)
                     } else {
-                        Text(companionText("companion.media.voice", "语音消息")).font(.body)
+                        Text(companionText("companion.media.voice", "语音消息")).font(.subheadline)
                         Spacer(minLength: 0)
                     }
-                    Text(Self.duration(attachment.duration ?? 0)).font(.subheadline.monospacedDigit())
-                }.contentShape(Rectangle())
+                    Text(Self.duration((attachment.duration ?? 0) * (playback > 0 ? playback : 1)))
+                        .font(.subheadline.monospacedDigit().weight(.medium)).fixedSize()
+                }.frame(minHeight: 44).contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(audio.isRecording)
                 .accessibilityLabel((audio.playingID == attachment.id
                     ? companionText("companion.media.pause", "暂停语音") : companionText("companion.media.play", "播放语音"))
                     + "，" + Self.duration(attachment.duration ?? 0))
                 .accessibilityIdentifier("companion.audio.play.\(attachment.id)")
-            if audio.playbackAttachmentID == attachment.id {
+            if audio.playbackAttachmentID == attachment.id && (typeSize.isAccessibilitySize || attachment.samples?.isEmpty != false) {
                 ProgressView(value: audio.playbackProgress).tint(CompanionHomeStyle.accent)
                     .accessibilityLabel(companionText("companion.media.playbackProgress", "播放进度"))
             }
@@ -81,15 +81,40 @@ struct CompanionMediaTile: View {
                 }.buttonStyle(.plain)
                     .accessibilityIdentifier("companion.audio.details.\(attachment.id)")
             }
-        }.padding(.horizontal, 10)
+        }.padding(.horizontal, compact ? 0 : 10)
+    }
+    private var playback: Double {
+        audio.playbackAttachmentID == attachment.id ? audio.playbackProgress : 0
     }
     static func duration(_ value: Double) -> String {
         let seconds = Int(max(0, value.isFinite ? value : 0).rounded())
         return String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
-    private static func waveform(_ samples: [Float], count maximum: Int) -> [Float] {
-        let count = min(maximum, samples.count)
-        return (0..<count).map { samples[$0 * samples.count / count] }
+}
+
+private struct CompanionWaveform: View {
+    let samples: [Float]
+    let progress: Double
+
+    var body: some View {
+        Canvas { context, size in
+            let count = min(samples.count, max(1, Int(size.width / 4.5)))
+            guard count > 0, let peak = samples.max() else { return }
+            let step = size.width / CGFloat(count)
+            let width = min(3, step * 0.62)
+            for index in 0..<count {
+                let lower = index * samples.count / count
+                let upper = (index + 1) * samples.count / count
+                let level = (samples[lower..<upper].max() ?? 0) / max(peak, 0.015)
+                let height = max(3, CGFloat(sqrt(level)) * size.height)
+                let bar = CGRect(x: (CGFloat(index) + 0.5) * step - width / 2, y: (size.height - height) / 2,
+                                 width: width, height: height)
+                let played = Double(index) < progress * Double(count)
+                let opacity = played ? 1.0 : progress == 0 ? 0.72 : 0.3
+                context.fill(Path(roundedRect: bar, cornerRadius: width / 2),
+                             with: .color(CompanionHomeStyle.ink.opacity(opacity)))
+            }
+        }
     }
 }
 

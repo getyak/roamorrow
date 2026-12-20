@@ -24,7 +24,7 @@ final class FilterBarLabeledPillsTest: XCTestCase {
         XCTAssertNotNil(image, "FilterBar with labeled category pills should render")
 
         if let data = image?.pngData() {
-            try data.write(to: URL(fileURLWithPath: "/tmp/filterbar_labeled_pills.png"))
+            try data.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("filterbar_labeled_pills.png"))
         }
     }
 
@@ -48,7 +48,7 @@ final class FilterBarLabeledPillsTest: XCTestCase {
         XCTAssertNotNil(image, "FilterBar with food selected should render")
 
         if let data = image?.pngData() {
-            try data.write(to: URL(fileURLWithPath: "/tmp/filterbar_food_selected.png"))
+            try data.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("filterbar_food_selected.png"))
         }
     }
 }

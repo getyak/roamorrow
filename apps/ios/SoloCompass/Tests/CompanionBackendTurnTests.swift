@@ -157,6 +157,20 @@ final class CompanionBackendTurnTests: XCTestCase {
 
     // MARK: - Unknown status
 
+    func testProgressTracksCallsAndOnlyShowsPendingWorkWhileWaiting() {
+        func progress(_ status: CompanionRunStatus, _ count: Int?) -> CompanionRun.Progress? {
+            CompanionRun(id: "r", conversationID: "c", messageID: "m", status: status, phase: .tools,
+                         toolCalls: count, error: nil, result: nil,
+                         pendingTool: .init(callID: "p", name: "check_visit_history", arguments: nil)).progress
+        }
+        XCTAssertNil(progress(.queued, nil))
+        XCTAssertNil(progress(.running, 0))
+        XCTAssertEqual(progress(.waiting, 2), .init(calls: 2, pendingName: "check_visit_history"))
+        XCTAssertEqual(progress(.running, 2), .init(calls: 2, pendingName: nil))
+        XCTAssertNil(progress(.completed, 2))
+        XCTAssertNil(progress(.unknown, 2))
+    }
+
     func testAnUnknownStatusEndsTheTurnInsteadOfCostingTheWholeBudget() {
         var watch = CompanionRunStatusWatch(tolerance: 1)
         XCTAssertTrue(watch.observe(.unknown), "The server gets one more answer")

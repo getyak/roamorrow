@@ -26,6 +26,8 @@ struct CompanionComposer: View {
     @State private var transcriptionTask: Task<Void, Never>?
     @State private var transcribingID: UUID?
     @State private var transcriptionToken = UUID()
+    @State private var showsSpeechOptions = false
+    @State private var speechMode = CompanionSpeechMode.current
     @State private var notice: String?
     @State private var isFocused = false
     @State private var isComposing = false
@@ -40,9 +42,7 @@ struct CompanionComposer: View {
         return false
         #endif
     }
-    private var acceptsFollowUp: Bool {
-        store?.acceptsNearbyFollowUp(text) == true
-    }
+
     private var canSendText: Bool {
         #if targetEnvironment(macCatalyst)
         if isLocalAgentSelected, let store,
@@ -50,7 +50,7 @@ struct CompanionComposer: View {
             return false
         }
         #endif
-        return isActive && (!isWorking || acceptsFollowUp) && !isComposing && recordTask == nil
+        return isActive && !isWorking && !isComposing && recordTask == nil
             && !audio.isRecording && transcribingID == nil && hasContent
     }
 
@@ -60,19 +60,20 @@ struct CompanionComposer: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            if let store, store.nextTurnUsesCurrentLocation {
-                HStack(spacing: 8) {
-                    Label(isLocalAgentSelected
-                        ? companionText("acp.chat.nearby_chip", "使用当前位置查询，所选助手会收到地点结果")
-                        : companionText("companion.location.nextMessage", "本条消息使用当前位置"), systemImage: "location.fill")
-                        .font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityIdentifier("companion.location.selected")
-                    CompanionIconButton(symbol: "xmark", label: companionText("companion.location.remove", "取消使用当前位置")) {
-                        store.nextTurnUsesCurrentLocation = false
-                    }.accessibilityIdentifier("companion.location.remove")
+            if audio.isRecording || store?.draftAttachments.contains(where: { $0.kind == .audio }) == true {
+                Button { showsSpeechOptions = true } label: {
+                    Label(speechMode.title, systemImage: "globe")
+                        .font(.footnote.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle())
                 }
-                .padding(.leading, 12)
-                .background(CompanionHomeStyle.incoming, in: RoundedRectangle(cornerRadius: 16))
+                .buttonStyle(.plain).disabled(transcribingID != nil)
+                .accessibilityIdentifier("companion.voice.language")
+                .sheet(isPresented: $showsSpeechOptions) {
+                    CompanionVoiceOptions(isRetry: false) { choice in
+                        UserDefaults.standard.set(choice.id, forKey: CompanionSpeechMode.key)
+                        speechMode = choice
+                    }
+                }
+                .onAppear { speechMode = .current }
             }
             if let scopeName {
                 HStack(spacing: 8) {
@@ -151,7 +152,7 @@ struct CompanionComposer: View {
             composerSurface
         }
         .foregroundStyle(CompanionHomeStyle.ink)
-        .padding(.horizontal, CompanionHomeStyle.inset).padding(.top, 5).padding(.bottom, isFocused ? 5 : 3)
+        .padding(.horizontal, CompanionHomeStyle.inset).padding(.top, 5).padding(.bottom, desktop || !isFocused ? 3 : 5)
         .onAppear {
             focusIfRequested()
             traceComposer("appeared")
@@ -199,12 +200,18 @@ struct CompanionComposer: View {
     }
 
     private var composerSurface: some View {
-        let shape = RoundedRectangle(cornerRadius: desktop ? 18 : (store?.draftQuote == nil ? 24 : 21), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: desktop ? 22 : (store?.draftQuote == nil ? 24 : 21), style: .continuous)
         return Group {
             if desktop {
                 composerContents.background {
                     shape.fill(CompanionHomeStyle.desktopComposerSurface)
-                        .shadow(color: .black.opacity(0.05), radius: 10, y: 3)
+                        .shadow(color: CompanionHomeStyle.accent.opacity(isFocused ? 0.12 : 0.06),
+                                radius: isFocused ? 14 : 7, y: 3)
+                        .overlay {
+                            shape.inset(by: -2).stroke(CompanionHomeStyle.accent.opacity(isFocused ? 0.14 : 0),
+                                                       lineWidth: 3)
+                        }
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isFocused)
                 }
             } else {
                 composerContents.background(CompanionHomeStyle.composerSurface, in: shape)
@@ -295,9 +302,8 @@ struct CompanionComposer: View {
                 }
             HStack(spacing: 2) {
                 if !isLocalAgentSelected {
-                    addMediaButton
-                    if let store { locationButton(store) }
-                    recordingButton.disabled(isWorking || isComposing)
+                    if onAddMedia != nil { addMediaButton }
+                    if store != nil { recordingButton.disabled(isWorking || isComposing) }
                 }
                 #if targetEnvironment(macCatalyst)
                 if let store {
@@ -314,7 +320,7 @@ struct CompanionComposer: View {
                     }
                     .accessibilityHidden(true)
                 }
-                if isWorking && !acceptsFollowUp {
+                if isWorking {
                     stopButton
                 } else {
                     desktopSendButton
@@ -364,6 +370,8 @@ struct CompanionComposer: View {
         }
         .buttonStyle(.plain)
         .layoutPriority(1)
+        .hoverEffect(.highlight)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.18), value: canSendText)
         .disabled(!canSendText)
         .accessibilityLabel(label)
         .accessibilityIdentifier("companion.send")
@@ -376,14 +384,13 @@ struct CompanionComposer: View {
                 messageField.padding(.horizontal, 13)
             }
             HStack(alignment: .bottom, spacing: 3) {
-                addMediaButton
-                if let store { locationButton(store) }
+                if onAddMedia != nil { addMediaButton }
                 if typeSize.isAccessibilitySize {
                     Spacer(minLength: 0)
                 } else {
                     messageField
                 }
-                if isWorking && !acceptsFollowUp {
+                if isWorking {
                     stopButton
                 } else if hasContent {
                     Button(action: sendText) {
@@ -392,7 +399,7 @@ struct CompanionComposer: View {
                             .background(CompanionHomeStyle.ink, in: Circle()).frame(width: 44, height: 44).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityLabel(companionText("companion.send", "发送"))
                         .accessibilityIdentifier("companion.send").disabled(!canSendText)
-                } else {
+                } else if store != nil {
                     recordingButton
                 }
             }
@@ -406,19 +413,6 @@ struct CompanionComposer: View {
         }
         .disabled(onAddMedia == nil || transcribingID != nil || isComposing)
         .accessibilityIdentifier("companion.media.add")
-    }
-
-    private func locationButton(_ store: CompanionHomeStore) -> some View {
-        let selected = store.nextTurnUsesCurrentLocation
-        return composerButton(selected ? "location.fill" : "location",
-                       label: selected ? companionText("companion.location.remove", "取消使用当前位置")
-                           : companionText("companion.location.use", "使用当前位置"),
-                       highlighted: selected) {
-            store.nextTurnUsesCurrentLocation.toggle()
-        }
-        .accessibilityIdentifier("companion.location.use")
-        .accessibilityAddTraits(store.nextTurnUsesCurrentLocation ? .isSelected : [])
-        .disabled(isWorking)
     }
 
     private var recordingButton: some View {
@@ -472,6 +466,7 @@ struct CompanionComposer: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .hoverEffect(.highlight, isEnabled: desktop)
         .accessibilityLabel(label)
         .help(label)
     }
@@ -548,7 +543,7 @@ struct CompanionComposer: View {
         transcriptionTask = Task {
             defer { if transcriptionToken == token { transcribingID = nil; transcriptionTask = nil } }
             do {
-                let transcript = try await transcriber.transcribe(attachment)
+                let transcript = try await transcriber.recognizeMessage(attachment, forAgent: false).text
                 try Task.checkCancellation()
                 guard isActive, transcriptionToken == token,
                       store?.draftAttachments.contains(where: { $0.id == attachment.id }) == true else { return }
@@ -565,7 +560,7 @@ struct CompanionComposer: View {
                 isFocused = true
             } catch {
                 if !Task.isCancelled, transcriptionToken == token {
-                    notice = companionText("companion.media.transcriptFailed", "暂时无法转写，原始录音仍已保留，可以直接发送或打字补充。")
+                    notice = (error as? CompanionVoiceFailure)?.errorDescription ?? companionText("companion.media.transcriptFailed", "暂时无法转写，原始录音仍已保留，可以直接发送或打字补充。")
                 }
             }
         }

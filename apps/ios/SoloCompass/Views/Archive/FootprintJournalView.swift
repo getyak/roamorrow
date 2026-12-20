@@ -57,7 +57,10 @@ extension MapCameraPosition {
 }
 
 struct FootprintMapDay: Sendable {
-    let entries: [FootprintEntry]
+    private let entryGroups: [[FootprintEntry]]
+    var entries: [FootprintEntry] {
+        entryGroups.count == 1 ? entryGroups[0] : entryGroups.flatMap { $0 }
+    }
     let rows: [FootprintEntry]
     let stops: [FootprintEntry]
     let photos: [FootprintEntry]
@@ -65,6 +68,8 @@ struct FootprintMapDay: Sendable {
     static let routeLimit = 72
     static let routePointLimit = 128
     private let routeBounds: [MKMapRect]
+    private let routeBlocks: [[MKMapRect]]
+    private static let blockSize = 64
     let routes: [[CLLocationCoordinate2D]]
     let recordedSegments: [[FootprintEntry]]
     let routeSamples: [[FootprintEntry]]
@@ -74,8 +79,10 @@ struct FootprintMapDay: Sendable {
     let calibrationCoordinates: [CLLocationCoordinate2D]
 
     init(entries: [FootprintEntry] = [], breakBefore: Set<UUID> = [], allowedEntryIDs: Set<UUID>? = nil) {
-        self.entries = entries.filter { $0.deleted != true && (allowedEntryIDs?.contains($0.id) ?? true) }
-        rows = self.entries.filter { $0.kind != .point }
+        let included = allowedEntryIDs == nil && !entries.contains(where: { $0.deleted == true })
+            ? entries : entries.filter { $0.deleted != true && (allowedEntryIDs?.contains($0.id) ?? true) }
+        entryGroups = [included]
+        rows = included.filter { $0.kind != .point }
         stops = rows.filter { $0.kind == .visit }
         photos = rows.filter { $0.kind == .photo && $0.coordinate != nil }
         let routeEnds = [
@@ -119,17 +126,51 @@ struct FootprintMapDay: Sendable {
         recordedSegments = segments
         routeSamples = segments.filter { $0.count > 1 }
         routes = routeSamples.map { $0.compactMap(\.coordinate) }
-        routeBounds = routes.map { segment in
-            segment.reduce(MKMapRect.null) { bounds, coordinate in
+        let blocks = routes.map { route -> [MKMapRect] in
+            var result: [MKMapRect] = []
+            var bounds = MKMapRect.null
+            for (index, coordinate) in route.enumerated() {
                 let point = MKMapPoint(coordinate)
-                return bounds.union(MKMapRect(x: point.x, y: point.y, width: 1, height: 1))
+                let rect = MKMapRect(x: point.x, y: point.y, width: 1, height: 1)
+                bounds = bounds.union(rect)
+                if (index + 1).isMultiple(of: Self.blockSize) && index + 1 < route.count {
+                    result.append(bounds)
+                    bounds = rect // include the edge crossing the block boundary
+                }
             }
+            result.append(bounds)
+            return result
         }
+        routeBlocks = blocks
+        routeBounds = blocks.map { $0.reduce(.null) { $0.union($1) } }
         isolatedPoints = segments.compactMap { $0.count == 1 ? $0.first?.coordinate : nil }
         routeEndpoint = segments.last.flatMap { $0.count > 1 ? $0.last?.coordinate : nil }
-        var cells: Set<String> = []
-        calibrationCoordinates = entries.compactMap(\.coordinate).filter { coordinate in
-            let cell = "\(Int(floor(coordinate.latitude * 10)))|\(Int(floor(coordinate.longitude * 10)))"
+        calibrationCoordinates = Self.representatives(entries.lazy.compactMap(\.coordinate))
+    }
+
+    /// Independent days share the original segment buffers. Only the small
+    /// lists used by MapKit are assembled when a day changes.
+    init(joining maps: [Self]) {
+        entryGroups = maps.flatMap(\.entryGroups)
+        rows = maps.flatMap(\.rows)
+        stops = maps.flatMap(\.stops)
+        photos = maps.flatMap(\.photos)
+        recordedSegments = maps.flatMap(\.recordedSegments)
+        routeSamples = maps.flatMap(\.routeSamples)
+        routes = maps.flatMap(\.routes)
+        routeBounds = maps.flatMap(\.routeBounds)
+        routeBlocks = maps.flatMap(\.routeBlocks)
+        isolatedPoints = maps.flatMap(\.isolatedPoints)
+        routeEndpoint = recordedSegments.last.flatMap { $0.count > 1 ? $0.last?.coordinate : nil }
+        postcardRedactions = [maps.lazy.compactMap { $0.postcardRedactions.first }.first,
+                              maps.reversed().lazy.compactMap { $0.postcardRedactions.last }.first].compactMap { $0 }
+        calibrationCoordinates = Self.representatives(maps.lazy.flatMap(\.calibrationCoordinates))
+    }
+
+    private static func representatives(_ coordinates: some Sequence<CLLocationCoordinate2D>) -> [CLLocationCoordinate2D] {
+        var cells = Set<Int>()
+        return coordinates.filter { coordinate in
+            let cell = Int(floor(coordinate.latitude * 10)) * 4096 + Int(floor(coordinate.longitude * 10))
             return cells.insert(cell).inserted
         }
     }
@@ -208,17 +249,33 @@ struct FootprintMapDay: Sendable {
     }
 
     private func drawableTrails(in bounds: [MKMapRect]) -> [Drawing.Trail] {
-        let maximum = Self.routePointLimit
-        let trails = routes.indices.reversed().lazy.filter { index in
-            bounds.contains { $0.intersects(routeBounds[index]) }
-        }.prefix(Self.routeLimit).map { index in
+        var trails: [Drawing.Trail] = []
+        for index in routes.indices.reversed() {
+            if Task.isCancelled || trails.count == Self.routeLimit { break }
+            guard bounds.contains(where: { $0.intersects(routeBounds[index]) }) else { continue }
             let route = routes[index]
-            let points = route.count <= maximum ? route : (0..<maximum).map {
-                route[$0 * (route.count - 1) / (maximum - 1)]
+            let points: [CLLocationCoordinate2D]
+            if route.count <= Self.routePointLimit {
+                points = route
+            } else {
+                let all = bounds.contains { $0.contains(routeBounds[index]) }
+                let blocks = routeBlocks[index]
+                var first = 0
+                var last = route.count - 1
+                if !all {
+                    let visible = blocks.indices.filter { i in bounds.contains { $0.intersects(blocks[i]) } }
+                    guard let start = visible.first, let end = visible.last else { continue }
+                    first = max(0, start * Self.blockSize - 1)
+                    last = min(last, (end + 1) * Self.blockSize - 1)
+                }
+                // Refine the portion near the viewport, preserving actual
+                // boundary points and the ordering of the original trail.
+                let count = min(last - first + 1, Self.routePointLimit)
+                points = (0..<count).map { route[first + $0 * (last - first) / (count - 1)] }
             }
-            return Drawing.Trail(id: index, coordinates: points, isLatest: index == routes.indices.last)
+            trails.append(.init(id: index, coordinates: points, isLatest: index == routes.indices.last))
         }
-        return Array(trails.reversed())
+        return trails.reversed()
     }
 
     func liveRegion(centeredOn position: CLLocationCoordinate2D) -> MKCoordinateRegion {
@@ -275,6 +332,17 @@ struct FootprintMapDay: Sendable {
     }
 
     func cameraFrame(focusRecent: Bool) -> CameraFrame? {
+        if !focusRecent {
+            var rect = routeBounds.reduce(MKMapRect.null) { $0.union($1) }
+            for coordinate in rows.compactMap(\.coordinate) + isolatedPoints {
+                let point = MKMapPoint(coordinate)
+                rect = rect.union(.init(x: point.x, y: point.y, width: 1, height: 1))
+            }
+            guard !rect.isNull else { return nil }
+            if rect.width - 1 <= MKMapRect.world.width / 2 {
+                return .rect(rect.insetBy(dx: -max(rect.width * 0.15, 1_600), dy: -max(rect.height * 0.17, 1_600)))
+            }
+        }
         let coordinates = routes.flatMap { $0 } + rows.compactMap(\.coordinate) + isolatedPoints
         guard !coordinates.isEmpty else { return nil }
         let focus = focusRecent
@@ -516,25 +584,15 @@ struct FootprintSession: ViewModifier {
     @State private var recorder = FootprintRecorder.shared
     @State private var account = EmailAccountService.shared
     @State private var network = NetworkMonitor.shared
-    @State private var showSetup = false
 
     func body(content: Content) -> some View {
         content
             .onChange(of: ready, initial: true) { _, _ in update() }
             .onChange(of: phase) { _, _ in update() }
             .onChange(of: experiences.allExperiences) { _, items in recorder.useJourneyCatalog(items) }
-            .onChange(of: account.identityGeneration) { _, _ in
-                showSetup = false
-                update()
-            }
-            .onChange(of: recorder.scopeNeedsSetup) { _, needed in
-                if needed { presentIfNeeded() }
-            }
+            .onChange(of: account.identityGeneration) { _, _ in update() }
             .onChange(of: network.isConnected) { _, online in
                 if ready && online { recorder.networkRestored() }
-            }
-            .sheet(isPresented: $showSetup) {
-                FootprintRecordingWelcome(recorder: recorder)
             }
     }
 
@@ -542,19 +600,19 @@ struct FootprintSession: ViewModifier {
         guard ready else { return }
         recorder.useJourneyCatalog(experiences.allExperiences)
         recorder.refresh(foreground: phase == .active)
-        presentIfNeeded()
-    }
-
-    private func presentIfNeeded() {
-        guard ready, phase == .active, recorder.scopeNeedsSetup, !ProcessInfo.processInfo.isMac else { return }
-        showSetup = true
     }
 }
 
+/// Opened explicitly from the companion or journal, never over the first conversation.
 @MainActor
-private struct FootprintRecordingWelcome: View {
+struct FootprintRecordingWelcome: View {
     let recorder: FootprintRecorder
     @Environment(\.dismiss) private var dismiss
+
+    @Environment(NotificationService.self) private var notifications
+    @State private var favorites = true
+    @State private var reminders = true
+    @State private var starting = false
 
     var body: some View {
         ScrollView {
@@ -563,6 +621,8 @@ private struct FootprintRecordingWelcome: View {
                     .font(.largeTitle).foregroundStyle(FootprintStyle.accent)
                 Text(FootprintText.text("setupTitle")).font(.largeTitle.bold())
                 Text(FootprintText.text("setupDetail")).foregroundStyle(.secondary)
+                Toggle(FootprintText.text("favorites"), isOn:$favorites)
+                    .accessibilityIdentifier("footprints.setup.favorites")
                 if recorder.isAccountReady && !Secrets.usesLocalOnlyRuntime {
                     Toggle(isOn: Binding(get: { recorder.cloudEnabled }, set: { recorder.setCloud($0) })) {
                         VStack(alignment: .leading, spacing: 4) {
@@ -573,7 +633,13 @@ private struct FootprintRecordingWelcome: View {
                     .accessibilityIdentifier("footprints.setup.sync")
                     FootprintCloudReadingToggle(recorder: recorder)
                     Divider()
-                    FootprintReminderToggle(recorder: recorder)
+                    Toggle(isOn:$reminders) {
+                        VStack(alignment:.leading,spacing:4) {
+                            Text(NSLocalizedString("settings.companionEvents", comment:""))
+                            Text(NSLocalizedString("settings.companionEvents.detail", comment:"")).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }.disabled(!recorder.cloudEnabled)
+                        .accessibilityIdentifier("settings.companionEvents")
                 }
             }
             .padding(24)
@@ -581,8 +647,25 @@ private struct FootprintRecordingWelcome: View {
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 8) {
                 Button {
-                    recorder.enable(favorites: recorder.favoritesEnabled, cloud: recorder.cloudEnabled)
-                    dismiss()
+                    guard !starting else { return }
+                    starting = true
+                    let generation = EmailAccountService.shared.identityGeneration
+                    let includeFavorites = favorites
+                    let remind = reminders && recorder.isAccountReady && recorder.cloudEnabled
+                    Task { @MainActor in
+                        defer { starting = false }
+                        if remind { await notifications.requestAuthorization() }
+                        guard generation == EmailAccountService.shared.identityGeneration else { return }
+                        if includeFavorites && PHPhotoLibrary.authorizationStatus(for: .readWrite) == .notDetermined {
+                            _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+                        }
+                        guard generation == EmailAccountService.shared.identityGeneration else { return }
+                        if recorder.isAccountReady {
+                            ProactiveNudgeScheduler.shared.setCompanionEventsEnabled(remind && notifications.isAuthorized)
+                        }
+                        recorder.enable(favorites: includeFavorites)
+                        dismiss()
+                    }
                 } label: {
                     Text(FootprintText.text("enable")).frame(maxWidth: .infinity)
                 }
@@ -594,6 +677,8 @@ private struct FootprintRecordingWelcome: View {
             .padding(.horizontal, 24)
             .background(.regularMaterial)
         }
+        .disabled(starting)
+        .interactiveDismissDisabled(starting)
         .presentationDragIndicator(.visible)
         .onAppear { recorder.deferSetup() }
     }
@@ -646,6 +731,7 @@ struct FootprintJournalView: View {
     @State private var date: Date
     @State private var day = FootprintMapDay()
     @State private var loadedQuery: JournalQuery?
+    @State private var loadedRevision: Int?
     @State private var drawingRevision = 0
     @State private var renderedDrawing = ProjectedFootprintDrawing.empty
     @State private var routePreview: FootprintRoutePreviewData?
@@ -712,6 +798,7 @@ struct FootprintJournalView: View {
         .onChange(of: date) { old, new in
             guard !Calendar.current.isDate(old, inSameDayAs: new) else { return }
             loadedQuery = nil
+            loadedRevision = nil
             showDay(FootprintMapDay())
             loadingDay = true
             selectedID = nil
@@ -722,6 +809,7 @@ struct FootprintJournalView: View {
             pendingJourneyPermission = false
             guard loadedQuery?.snapshot != snapshot || snapshot == nil else { return }
             loadedQuery = nil
+            loadedRevision = nil
             showDay(FootprintMapDay())
             selectedPhoto = nil
             selectedID = nil
@@ -1395,7 +1483,7 @@ struct FootprintJournalView: View {
 
             VStack(spacing: 9) {
                 Button {
-                    recorder.enable(favorites: favorites, cloud: recorder.cloudEnabled)
+                    recorder.enable(favorites: favorites)
                 } label: {
                     Text(t("enable")).fontWeight(.semibold).frame(maxWidth: .infinity)
                 }
@@ -1437,29 +1525,29 @@ struct FootprintJournalView: View {
             loadingDay = false
             return
         }
-        if !framedDay { showDay(FootprintMapDay()) }
-        loadingDay = true
-        var loadedRevision: Int?
-        while !Task.isCancelled {
+        if loadedQuery != query {
+            showDay(FootprintMapDay())
+            loadedRevision = nil
+            loadingDay = true
+        }
+        while !Task.isCancelled && journalQuery == query {
             let revision = recorder.revision
             if loadedRevision != revision {
-                if loadedRevision == nil && day.entries.isEmpty {
-                    if let movement = try? await recorder.journalDay(on: query.date, allowedEntryIDs: allowedEntryIDs, includePhotos: false),
-                       !Task.isCancelled, query == journalQuery {
-                        showDay(movement)
-                        loadedQuery = query
-                        if !framedDay { frameDay() }
-                    }
-                }
-                let completed = try? await recorder.journalDay(on: query.date, allowedEntryIDs: allowedEntryIDs, includePhotos: true)
-                guard !Task.isCancelled, query == journalQuery else { return }
-                if let completed {
-                    showDay(completed)
+                var preview = loadedRevision == nil && day.entries.isEmpty
+                repeat {
+                    let result = try? await recorder.journalDay(on: query.date, allowedEntryIDs: allowedEntryIDs, preview: preview)
+                    guard !Task.isCancelled, query == journalQuery else { return }
+                    guard let result else { break }
+                    showDay(result.map)
                     loadedQuery = query
                     if !framedDay { frameDay() }
-                }
+                    if !result.hasMore {
+                        loadedRevision = revision
+                        break
+                    }
+                    preview = false
+                } while !Task.isCancelled
                 loadingDay = false
-                loadedRevision = revision
             }
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
         }
@@ -2013,7 +2101,7 @@ struct FootprintSettingsView: View {
                         .accessibilityIdentifier("footprints.pause")
                 } else {
                     Button(t("enable")) {
-                        recorder.enable(favorites: recorder.favoritesEnabled, cloud: recorder.cloudEnabled)
+                        recorder.enable(favorites: recorder.favoritesEnabled)
                     }
                     .accessibilityIdentifier("footprints.resume")
                 }

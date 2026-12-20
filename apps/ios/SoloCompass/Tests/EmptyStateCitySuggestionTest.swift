@@ -46,10 +46,10 @@ final class EmptyStateCitySuggestionTest: XCTestCase {
         let image = renderer.uiImage
         XCTAssertNotNil(image, "EmptySheetListView should render")
 
-        let path = "/tmp/empty_state_city_suggestion.png"
+        let screenshot = FileManager.default.temporaryDirectory.appendingPathComponent("empty_state_city_suggestion.png")
         if let data = image?.pngData() {
-            try data.write(to: URL(fileURLWithPath: path))
-            print("Wrote screenshot to \(path)")
+            try data.write(to: screenshot)
+            print("Wrote screenshot to \(screenshot.path)")
         }
     }
 
@@ -66,10 +66,10 @@ final class EmptyStateCitySuggestionTest: XCTestCase {
         let image = renderer.uiImage
         XCTAssertNotNil(image, "EmptySheetListView should render without suggestion")
 
-        let path = "/tmp/empty_state_no_suggestion.png"
+        let screenshot = FileManager.default.temporaryDirectory.appendingPathComponent("empty_state_no_suggestion.png")
         if let data = image?.pngData() {
-            try data.write(to: URL(fileURLWithPath: path))
-            print("Wrote screenshot to \(path)")
+            try data.write(to: screenshot)
+            print("Wrote screenshot to \(screenshot.path)")
         }
     }
 

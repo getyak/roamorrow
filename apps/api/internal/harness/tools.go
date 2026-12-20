@@ -43,7 +43,8 @@ type toolEnv struct {
 	referenceAt      time.Time
 	// companion carries the authoritative current-turn UI state for companion
 	// runs. It is nil for the account chat loop and for direct tool calls.
-	companion *companionTurnContext
+	currentRequest string
+	companion      *companionTurnContext
 }
 
 // companionLocation reports the authorized device position for this turn, if

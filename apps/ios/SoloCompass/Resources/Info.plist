@@ -44,6 +44,7 @@
 	<string>public.app-category.travel</string>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
+		<string>roamorrow-host</string>
 		<string>comgooglemaps</string>
 		<string>iosamap</string>
 	</array>
@@ -69,6 +70,8 @@
 	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>Roamorrow uses the camera to take photos you choose to attach to a conversation or a place.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Connect to your Roamorrow Mac over the same Wi-Fi when you pair.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>Roamorrow uses background location to record your routes and stops when you turn on Footprints, and to notify you near saved experiences.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
@@ -86,7 +89,9 @@
 	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
 	<true/>
 	<key>RoamorrowFirstPartyAuth</key>
-	<string>$(ROAMORROW_FIRST_PARTY_AUTH)</string>
+	<string>true</string>
+	<key>RoamorrowPushEnvironment</key>
+	<string>$(ROAMORROW_PUSH_ENVIRONMENT)</string>
 	<key>RoamorrowSourceRevision</key>
 	<string>$(ROAMORROW_SOURCE_REVISION)</string>
 	<key>UIBackgroundModes</key>

@@ -299,6 +299,44 @@ public final class LiveActivityService {
         activity.activityState == .active || activity.activityState == .stale
     }
 
+    private var lastCheckProjection: String?
+
+    /// The foreground app reconciles an explicitly pinned check. Never displace a walk, route or recording.
+    func syncCheck(id: String?, date: Date?, reminder: Bool) async {
+        let running = Activity<SoloCompassActivityAttributes>.activities.filter(Self.isOngoing)
+        let tracked = current.flatMap { $0.content.state.checkDate != nil && Self.isOngoing($0) ? $0 : nil }
+        let pinned = tracked ?? running.first { $0.content.state.checkDate != nil }
+        guard let id, let date, date > .now, date.timeIntervalSinceNow <= 8 * 3600 else {
+            if let pinned {
+                if current?.id == pinned.id { current = nil; currentKind = nil }
+                await pinned.end(nil, dismissalPolicy: .immediate)
+            }
+            if id == nil { lastCheckProjection = nil }
+            return
+        }
+        guard isEnabled, !running.contains(where: { $0.content.state.checkDate == nil }),
+              current == nil || current?.content.state.checkDate != nil else { return }
+        var state = SoloCompassActivityState(hintText: checkText(reminder ? "islandReminder" : "islandCheck"),
+                                            hintAnchorName: date.formatted(date: .omitted, time: .shortened))
+        state.contextID = "check-" + id
+        state.checkDate = date
+        let content = ActivityContent(state: state, staleDate: date)
+        let signature = id + String(date.timeIntervalSince1970)
+        if let pinned {
+            current = pinned
+            currentKind = .soloAgentHint
+            lastCheckProjection = signature
+            if pinned.content.state != state { await pinned.update(content) }
+        } else if lastCheckProjection != signature {
+            if let activity = try? Activity.request(attributes: SoloCompassActivityAttributes(kind: .soloAgentHint),
+                                                    content: content, pushType: nil) {
+                current = activity
+                currentKind = .soloAgentHint
+                lastCheckProjection = signature
+            }
+        }
+    }
+
     // MARK: - Solo Agent Hint — 主动一句话建议 (Phase 2 P2.2 #222)
 
     /// Begin a proactive Solo Agent hint activity. Rate-limited to `maxPerDay`
