@@ -351,8 +351,30 @@ M18 在旧代码上复现了一次真实的 panic（`note` 越界）。它暴露
 
 未做与限制：panic 被转成失败后会走退避阶梯，但 panic 往往意味着代码缺陷而不是暂时故障——本轮没有区分（与 M16 的「未按错误类型区分退避」是同一个缺口）。日志只有 panic 值，没有堆栈；需要堆栈时得靠复现。M19 没有新增迁移，也没有 iOS 改动。
 
-## PR
+### M20 编辑任务不该让旅伴失忆
 
+旅行者改的是规则，不是旅伴已经知道的事。`saveCheck` 每次编辑都用一份全新的 `checkState` 覆盖整行，只保留规则本身，于是编辑一次就丢掉三样东西：
+
+- `Granted` 被重置为编辑时刻 → 下一次唤醒的会话窗口从编辑时刻起算，旅行者刚说的「行李我已经拿了」看不见了；
+- `MutedUntil` 丢失 → 「今天别提醒我」的承诺被打破；
+- `Resolved` / `Resolution` / `Last` / `LastAt` / `Previous` / `Failures` 丢失 → 退役原因没了，失败退避阶梯也被重置。
+
+改动（`companion_checks.go`）：
+
+- `saveCheck` 在 `r.Revision != 0` 时，于写事务内（`beginCompanionWrite` 之后、`FOR UPDATE`）先读回真实状态再写，不再在事务外凭请求体重建整行。这同时满足目标文档「恢复前先读回真实状态，避免重复写入或补发已无意义的提醒」。读不到匹配 `owner + id + conversation + revision` 的行时直接返回冲突，与原先 UPDATE 影响 0 行的结果一致。
+- 新增 `carryCheckState(item, before)`：保留 `Granted`、`Reference`、`Previous`、`Last`、`LastAt`、`Failures`、`MutedUntil`，以及仅当本次编辑仍是 `Enabled=false` 时的 `Resolved` / `Resolution`。
+- **不**保留 `Observation` / `PreviousObservation` / `Waiting` / `Next` / `Base`。`Next` / `Base` 由 `first()` 按新规则重算；观测若被保留，编辑后的旅程检查会把下一条上报当成「同一次转换的复查」而直接 204 吞掉（`!v.Waiting` 且 `v.Next == nil`），永远不再唤醒。`Waiting` 随观测一起丢弃。
+- 显式重新启用（`Enabled=true`）是旅行者自己的 reopen：清掉 `Resolved` / `Resolution`，按新规则重算 `Next`。
+
+证据：`companion_check_edit_test.go`（3 个测试）。**先在未改代码上跑过，三个全部失败**，症状分别是 `recentConversation: []`、`MutedUntil:<nil>`、`Resolved:<nil>`；改后转绿，harness 全包通过、`gofmt -l` 空、`go vet ./...` 干净。已证明：
+
+1. 旅行者先在聊天里说「行李我已经拿了」，再在 App 里改写任务措辞 → 下一次唤醒的请求体里仍然带着这句话。
+2. 对一条提醒选「今天别提醒我」之后改写同一任务 → 静音仍在，下一次 `notify` 降级为 `chat`，`push_reason=muted_today`，没有排队推送。
+3. 退役任务被改写措辞（保持停用）→ 仍然退役并保留退役原因；显式重新启用才重开且原因被清空。
+
+未做与限制：编辑仍然会重置 `Next` / `Base`（这是对的——规则变了），因此处于失败退避中的任务被编辑后会回到规则自己的下一次时间；`Failures` 计数保留，所以下一次失败仍按原阶梯退避。跨会话移动任务仍然返回冲突，本次没有放宽。M20 没有新增迁移，也没有 iOS 改动。
+
+## PR
 - 分支 `codex/proactive-agent-goal-20261221`，PR <https://github.com/getyak/roamorrow/pull/816>，等用户确认，不自动合并。
 - 服务端提交已推送；M2/M3 的 iOS 改动已补进同一个 PR。
 
@@ -409,7 +431,7 @@ M18 在旧代码上复现了一次真实的 panic（`note` 越界）。它暴露
     cd apps/api && GOTOOLCHAIN=local \
       DAILY_BRIEF_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5433/daily_brief_eval_proactive?sslmode=disable' \
       TRAVEL_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5433/travel_eval_proactive?sslmode=disable' \
-      $TC/bin/go test ./internal/harness/ -count=1 -timeout 900s -run 'TestCompanionCheckJourneyWaitsRestartsAndChanges|TestCompanionCheckOfflineCatchUpAndMidnightRecheck|TestCompanionCheckTellsTheModelBothClocks|TestCheckTravelTimeReadsOnlyTheTravelersOwnLabels|TestCompanionCheckVerifiesTravelTimeOnlyWhenRoutesAreAuthorized|TestCompanionCheckRecomputesDepartureAndWithdrawsOutdatedAdvice|TestCompanionCheckDriftCostsOneWakeUpNotOnePerFlip|TestCompanionCheckModelTimeoutLeavesNoTraceAndBacksOff|TestCheckEditOnAnOlderRevisionIsRefused|TestCompanionCheckRereadsAfterAStaleEdit|TestCheckChangedUnderTheWakeUpIsNotRetried|TestCheckManageCheckInvalidArgumentsAreCorrectable|TestChatManageCheckRetiresFromTheTravelersOwnWords|TestCompanionCheckRecordsWhyItStayedQuiet|TestCompanionCheckKeepsTheReasonBoundedAndNeverInventsOne|TestCheckPanicCostsOnlyThatWakeUp' -v
+      $TC/bin/go test ./internal/harness/ -count=1 -timeout 900s -run 'TestCompanionCheckJourneyWaitsRestartsAndChanges|TestCompanionCheckOfflineCatchUpAndMidnightRecheck|TestCompanionCheckTellsTheModelBothClocks|TestCheckTravelTimeReadsOnlyTheTravelersOwnLabels|TestCompanionCheckVerifiesTravelTimeOnlyWhenRoutesAreAuthorized|TestCompanionCheckRecomputesDepartureAndWithdrawsOutdatedAdvice|TestCompanionCheckDriftCostsOneWakeUpNotOnePerFlip|TestCompanionCheckModelTimeoutLeavesNoTraceAndBacksOff|TestCheckEditOnAnOlderRevisionIsRefused|TestCompanionCheckRereadsAfterAStaleEdit|TestCheckChangedUnderTheWakeUpIsNotRetried|TestCheckManageCheckInvalidArgumentsAreCorrectable|TestChatManageCheckRetiresFromTheTravelersOwnWords|TestCompanionCheckRecordsWhyItStayedQuiet|TestCompanionCheckKeepsTheReasonBoundedAndNeverInventsOne|TestCheckPanicCostsOnlyThatWakeUp|TestCompanionCheckEditKeepsWhatTheTravelerJustSaid|TestCompanionCheckEditKeepsTheTravelersNotToday|TestCompanionCheckEditKeepsARetiredTaskRetired' -v
 
 复跑 eval 校验：
 
@@ -424,7 +446,7 @@ M18 在旧代码上复现了一次真实的 panic（`note` 越界）。它暴露
 回滚：
 
 - 代码：`git revert` 对应提交，或把分支整体丢弃；本轮没有改任何既有表结构，只新增列。
-- M12–M19 没有新增迁移：`checkState.Failures` 封存在既有密文里，旧数据解出为 0；`check_travel_time`、去抖/退避、revision 校验、理由记录与 panic 隔离都是纯代码路径，回滚对应提交即可。回滚 M17 会让 `manage_check` 重新接受不带 revision 的调用——旧版 iOS 与旧模型提示词都不受影响，但会失去「不覆盖旅行者编辑」的保护。
+- M12–M20 没有新增迁移：`checkState.Failures` 封存在既有密文里，旧数据解出为 0；`check_travel_time`、去抖/退避、revision 校验、理由记录、panic 隔离与编辑时的状态保留都是纯代码路径，回滚对应提交即可。回滚 M20 会让编辑任务重新清空 `Granted` / `MutedUntil` / `Resolved`——已存的旧行不受影响，但编辑一次就再次失忆。回滚 M17 会让 `manage_check` 重新接受不带 revision 的调用——旧版 iOS 与旧模型提示词都不受影响，但会失去「不覆盖旅行者编辑」的保护。
 - 迁移 0029 只加列，可安全回滚：`ALTER TABLE harness.companion_check_results DROP COLUMN push_reason, DROP COLUMN push_status;`。回滚后旧代码仍可运行（列有默认值）。
 - 测试环境：`docker rm -f roamorrow-proactive-testdb`；本轮没有触碰既有的 `roamorrow-candidate-*` 栈和任何官方服务。
 - iOS：改动集中在 `PushTokenService`、`CompanionChecks`、`DailyBriefClient`、`CompanionChecksPanel` 与两份 `Localizable.strings`，回滚这些文件即可；没有改签名、entitlement 或 Info.plist。
@@ -452,4 +474,4 @@ M18 在旧代码上复现了一次真实的 panic（`note` 越界）。它暴露
 - APNs 接受 ≠ 真机横幅 ≠ 物理锁屏 ≠ 灵动岛；本轮只验证到「服务端原因分类」，端到端投递仍需真机验收。
 - M2 遗留：`CompanionCheckMessage` 增加 `checkId` 时没有给默认值，`DailyBriefTests` 的两处构造会编译失败，已在 M3 一并修复。另有 `DailyBriefPanel` / `CompanionHomeView` 两个已提交但从未编译过的错误，在本次构建中修掉。
 - `cases.json` 曾被上一轮压成单行并打乱键顺序，已恢复为原格式（01–36 与原文件逐字节一致）。
-- M12–M19 的证据来自脚本化 worker 与桩 provider：它们证明系统承诺（闸门、标签来源、trace、去抖、退避、版本校验、理由留痕、panic 隔离），不证明模型的判断质量。
+- M12–M20 的证据来自脚本化 worker 与桩 provider：它们证明系统承诺（闸门、标签来源、trace、去抖、退避、版本校验、理由留痕、panic 隔离、编辑不失忆），不证明模型的判断质量。
