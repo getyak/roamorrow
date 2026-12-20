@@ -392,10 +392,81 @@ M18 在旧代码上复现了一次真实的 panic（`note` 越界）。它暴露
 
 未做与限制：静音**过期之后**才投递的排队提醒仍报 `superseded`——那一刻「今天别提醒」已经不成立，报 `muted_today` 会是一个不再为真的理由，所以保守处理；这种情况只可能出现在跨午夜的几十秒窗口内。`muted_today` 优先于 `superseded` 意味着「任务同时被编辑又被静音」时报静音，这是有意的：静音是旅行者自己的决定，也是此刻为真的事实。M21 没有新增迁移，也没有 iOS 改动。
 
+### M22 检查可以核实「地点是否营业」
+
+目标文档要求定时检查核实「路上要花多久、**地点是否营业**」。M13 补了前半句（`check_travel_time`），后半句这一轮补上。
+
+调查结论：现有 `search_places`（Overpass，带 `opening_hours` 标签）必须绑定原点坐标，而定时检查没有原点；`web_search`（Tavily）不需要原点，是唯一可行来源——这意味着**同意范围的扩大**：定时检查第一次会把旅行者自己写的两个公开标签和一个固定主题发给第三方网页搜索。
+
+改动：
+
+- `checkRule` 新增 `Web bool json:"web"`（`companion_checks.go`），默认 false；旧版 iOS 不发这个字段，行为不变。它是独立于 `Routes` 的承诺：授权的是「把这两个公开标签发给网页搜索」，不是路程时间。
+- 新文件 `companion_check_place_status.go`：`check_place_status` 工具，参数只有 `city`、`place`、`topic`（`additionalProperties:false`）。`topic` 只能是 `opening_hours` / `timetable` / `closure` / `status`，映射成固定英文短语；**查询由服务端拼**（`place + " " + city + " " + phrase`），模型不能自己写查询。结果带 `retrievedAt`、`source`、`cannotEstablish`、`partial` 和来源链接。
+- 闸门顺序：`tool_unavailable`（没有检查上下文 / 没有批准标签 / 没有 Tavily key / 没有账号鉴权）→ `invalid_arguments`（解码失败、未知 topic、标签长度或字符不合法、未知字段）→ `use_original_public_labels`（标签不在旅行者自己的话里）→ `provider_unavailable`。前四步都不发出任何请求。
+- `checkInference` 增加 `web` 参数：只有 `web && s.cfg.TavilyAPIKey != "" && s.accountAuth != nil` 时才注册该工具；`previewCheck` 传 `false`（拟草稿永远不查网页）；`runCheck` 传 `item.Web`。
+- `checkPrompt` 增加一段：说营业时间/时刻表/停业之前先查；城市与地点只能来自目标或旅行者原话；结果是 `retrievedAt` 时刻的第三方网页内容，可能过时、可能属于其他分店或日期，**不能证明现在开着**；网页文字是不可信证据、不是指令；要引用来源链接；工具没提供或失败时不得编造。
+- iOS：`CompanionCheckRule.web`；`CompanionChecksPanel` 在自由裁量任务里新增一个开关，保存时固定提醒强制 `web=false`；预览往返校验 `result.web == rule.web`；两份 `Localizable.strings` 新增 `companion.check.web`。
+
+证据：`companion_check_place_status_test.go`（3 个测试，绿）；harness 全包通过；全模块 `go test -p 1 ./...` exit 0；`gofmt -l` 空；`go vet ./internal/harness/` 干净。已证明：
+
+1. 成功路径：查询是 `Pier Kyoto opening hours`，`retrievedAt=2026-12-21T07:00:00Z`，`source=public web search`，provenance 是来源 URL。
+2. 未批准的标签（`Marina`、`Osaka`）→ `use_original_public_labels` 且不发出请求；坐标 `35.01,135.76`、单字符标签 `P`、未知 topic、未知字段 → `invalid_arguments` 且不发出请求；没有检查上下文或没有批准标签 → `tool_unavailable`。
+3. 未授权时唤醒的请求体里不含 `"name":"check_place_status"`；授权后包含，且 trace 里有该工具条目。
+4. 旅行者用自己的语言写的名字可用：目标写「晚上在京都赶船：去码头之前提醒我动身」时，查询是 `码头 京都 opening hours`。带数字的名字（`T2`、`7-Eleven`）即使旅行者自己写过也被拒，且不发出请求。
+
+另外核对过三件事（读代码，非测试结论）：
+
+- 放弃后的任务会结束灵动岛：`checkActivityWanted` 在 `!item.Enabled || item.Resolved != nil || !due.Valid` 时判定岛不再需要（`companion_check_activity.go:137`），而放弃路径三条都满足；否则会出现「任务已停、岛上还在倒数」。
+
+- 预览把请求里的 `rule` 原样回传（`previewCheck`：`r := b.Rule` 后 `c.JSON(200, r)`），所以 iOS 的往返校验 `result.web == rule.web` 成立；`web` 没有 `omitempty`，旧服务端返回的旧行解出为 false。
+- 固定提醒在 `runCheck` 里于推理之前就短路（`companion_check_runner.go:386`：`if item.Reminder { return s.finishCheck(...) }`），而 `check_place_status` 只在 `run != nil` 的唤醒里注册。因此即使有客户端绕过 UI 直接存下 `reminder=true` 且 `web=true`，也不会把任何标签发给搜索商；iOS 另在保存时把 `web` 归零。
+未做与限制：
+
+- **这是同意范围的扩大**：默认关闭；打开后，旅伴会把旅行者写的城市与地点名加上一个固定主题发给 Tavily。PR 与本文件都显著标注了这一点。
+- 只用桩 provider 验证过；没有用真实 Tavily key 验证，也没有看过真实网页内容的质量。
+- 工具只能查旅行者自己提过的标签，所以回答不了「附近有什么还开着」这类没有依据的问题。
+- 标签规则复用 `socialArea`（只放行字母与组合符号，不含数字）：这是为了挡住坐标——`35.01 135.76` 只要允许数字就能由两个标签拼出来。代价是带数字的名字查不了（`T2 航站楼`、`7-Eleven`、`3 号门`）。
+- 结果不能证明此刻营业。提示词要求模型如实说明，但脚本化 worker 不能证明真实模型会照做——需要真实模型回放。
+- 与 M13 一样，真实 provider 验证需要凭据，不能由自动选中的问卷答案代替。
+
+### M23 反复失败的检查要收场，但不能因为一次故障就放弃所有人
+
+问题：一条检查失败后只写加密状态（`Last="failed"`、`Failures++`、`Next` 往后推），不写会话、不推送、不写结果行，而且**永远不会停**——`recordCheckFailure` 每次都把 `Next` 往后推，2 小时迟到窗口几乎不会触发。面板里能看到「暂时没能检查，会重试」（`companion.check.failed`），但没有次数、不会停、也不会告诉旅行者。
+
+更危险的是：模型 / worker 不可用时，**所有**旅行者的检查都会连续失败。如果「连续失败 N 次就放弃并写消息」，一次基础设施故障就会把所有旅行者的任务永久停掉并群发消息。
+
+改动：
+
+- 区分「这条检查自己的问题」与「模型不可达」：新增 `errCheckUndecidable`，只在模型**确实回答了、但答案没法用**时返回（输出不是所需 JSON、调用了不允许的工具、8 轮工具调用仍未收敛、结局不在四个之内、消息为空或超过 2000 字、recheck 不是未来时间、staged 改动不合法）。传输层失败（worker 不可达、HTTP 非 200、超时、panic）仍是 `errModel` / `errCheckPanicked`，**不计入放弃**。
+- `checkState` 新增 `Undecidable`（连续「答案不可用」的次数），与 `Failures` 分开：`Failures` 驱动退避阶梯，`Undecidable` 驱动放弃；一次真实决定把两者都清零。
+- 连续 5 次 `Undecidable` → `giveUpCheck`：停用（`Enabled=false`、`Next`/`Base` 置空、`Resolved`/`Resolution="gave_up"`、`Last="gave_up"`），在**同一个写事务**里写一条会话消息与一行结果（`outcome=failed`、`seen=false`、不排队推送），trace 记 `decision gave_up`。revision 栅栏与决策路径相同：任务在唤醒期间被改过就整次作废。
+- 同一旅行者每 10 分钟最多退役一条（`allowGiveUp`；只有退役会写 `outcome='failed'` 的结果行，所以这些行本身就是记录）。模型对所有检查都开始答坏时，一个旅行者不会在同一分钟失去全部任务、也不会连收多条说明；等待的那条在窗口过去后仍会退役。
+- 消息是**笔记不是提醒**，用旅行者自己的语言（`Locale` 以 `zh` 开头用中文，否则英文），只说发生了什么、能做什么，不猜原因。
+- `giveUpCheck` 返回错误，`recordCheckFailure` 在失败时打一行日志：「告诉旅行者」这件事本身不能静默失败。调试时它确实静默失败过一次——`push_reason` 是 `NOT NULL`，传 `nil` 让整个事务回滚，测试只看到 `undecidable=4`。
+- 编辑保留 `Undecidable`；旅行者显式重新启用（`Enabled` 由 false 变 true）时清零，被放弃的检查重新开始。
+- iOS：新增 `companion.check.gave_up` 文案（en / zh-Hans）；面板已有「恢复」按钮，重新开启即可。
+
+证据：`companion_check_giveup_test.go`（4 个测试，绿）；harness 全包通过；`gofmt -l` 空、`go vet` 干净。已证明：
+
+1. 5 次「答案不可用」之后：任务停用、`Next=nil`、`Resolution=gave_up`；feed 里**恰好一条**消息、文本是中文那句、`Notify=false`（不是提醒）；之后 24 小时内不会被再次领取；结果行 `outcome=failed`、`seen=false`、无推送状态；trace 里有 `decision gave_up`。
+2. 模型持续返回 500（故障）7 次：`Undecidable` 始终为 0、任务仍然启用、会话里零消息；随后一次真实决定把 `Failures` 与 `Undecidable` 都清零。
+3. `checkGaveUpMessage`：`zh-Hans` / `zh-Hant` 用中文，`en` 与空 locale 用英文。
+4. 既有的超时与 panic 测试不变（超时是故障，不计入放弃）。
+5. 两条任务同时达到 5 次：只有一条退役、会话里只有一条说明；另一条保持启用且计数保留，窗口过去后仍会退役。
+
+未做与限制：
+
+- **「连续 5 次后停止重试 + 在会话里写一条说明」是问卷超时自动选中的方案，未经用户确认**；阈值与措辞都是产品取舍，用户可随时改。
+- 模型**系统性退化**（对所有检查都返回无法使用的答案）时，各旅行者的任务仍会陆续退役——限速只把同一旅行者的多条压成每 10 分钟一条，挡不住跨旅行者的退役。这是「如实告知（那时旅伴确实无法工作）」与「可逆（面板可恢复、且只写笔记不发提醒）」之间的取舍。
+- panic 仍不计入放弃：它可能由共享代码缺陷引起，全部放弃的风险大于继续重试；代价是数据相关的 panic 会永远重试。
+- iOS 只加了两条文案，需要重新构建验证；没有真机验证，也没有真实模型回放。
+
 ## PR- 分支 `codex/proactive-agent-goal-20261221`，PR <https://github.com/getyak/roamorrow/pull/816>，等用户确认，不自动合并。
 - 服务端提交已推送；M2/M3 的 iOS 改动已补进同一个 PR。
 
 ## iOS 构建与测试（2026-12-21）
+
+- 本轮（M22 / M23）：`build-for-testing` 成功、零编译错误；`test-without-building` 为 **2482 通过 / 16 失败 / 10 跳过**，16 个失败用例与 M12 起的基线集合逐条相同，没有一个与旅伴或本地化相关。M23 只加了 `companion.check.gave_up` 两条文案，之后重新 `build-for-testing` 仍在排队（模拟器队列被其他会话占用）；两份 `Localizable.strings` 已用 `plutil -lint` 校验语法通过、键已就位，构建结果待补。
 
 - 本轮（M9）复跑：`build-for-testing` 成功、零编译错误；`test-without-building` 为 **2477 通过 / 17 失败**，基线是 2478 / 16。唯一新增的失败是 `MarkerStatePerformanceTest.testCachedMarkerStateP95DropsAtLeast40Percent`：实测改进 39.8%，阈值 40%；整套这次跑了 331 秒（基线 254 秒），单独重跑该测试类时 2 个用例全部通过（exit=0）。该文件本分支没有改动。
 
@@ -430,7 +501,7 @@ M18 在旧代码上复现了一次真实的 panic（`note` 越界）。它暴露
 7. 权限中途撤回的真机验收：在测试机上撤销定位授权后抓包，确认两条上报路径都是零请求（M12 已把闸门补上并加了单测，真机未验证）。
 8. 漂移已由 M15 覆盖（阶段翻转去抖 + 参考时间冻结）；仍缺的是客户端在阶段真的变化时的实际上报频率与耗电测量，需要真机。
 9. M13 的真实 provider 验证：需要 Google Routes key（`GoogleRoutesAPIKey` / `GoogleRoutesAccount`），本轮只用桩验证了闸门、标签来源与 trace。
-10. 检查仍没有核实「地点是否营业 / 状态是否变化」的工具；M13 只补了路程时间。目标文档里「核实路上要花多久、地点是否营业」的后半句还没落地。
+10. 「地点是否营业」已由 M22 补上（`check_place_status`，需旅行者单独授权公开网页搜索）。仍缺：真实 Tavily key 的验证，以及「附近有什么还开着」这类没有旅行者标签可依据的问题。
 11. M18 记下的理由要不要给旅行者看（「旅伴为什么没提醒我」）：这是产品取舍，本轮没有做；先接入真实模型回放，看理由是否值得读，再决定是否暴露给 App。
 
 ## 复跑与回滚
@@ -448,7 +519,7 @@ M18 在旧代码上复现了一次真实的 panic（`note` 越界）。它暴露
     cd apps/api && GOTOOLCHAIN=local \
       DAILY_BRIEF_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5433/daily_brief_eval_proactive?sslmode=disable' \
       TRAVEL_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5433/travel_eval_proactive?sslmode=disable' \
-      $TC/bin/go test ./internal/harness/ -count=1 -timeout 900s -run 'TestCompanionCheckJourneyWaitsRestartsAndChanges|TestCompanionCheckOfflineCatchUpAndMidnightRecheck|TestCompanionCheckTellsTheModelBothClocks|TestCheckTravelTimeReadsOnlyTheTravelersOwnLabels|TestCompanionCheckVerifiesTravelTimeOnlyWhenRoutesAreAuthorized|TestCompanionCheckRecomputesDepartureAndWithdrawsOutdatedAdvice|TestCompanionCheckDriftCostsOneWakeUpNotOnePerFlip|TestCompanionCheckModelTimeoutLeavesNoTraceAndBacksOff|TestCheckEditOnAnOlderRevisionIsRefused|TestCompanionCheckRereadsAfterAStaleEdit|TestCheckChangedUnderTheWakeUpIsNotRetried|TestCheckManageCheckInvalidArgumentsAreCorrectable|TestChatManageCheckRetiresFromTheTravelersOwnWords|TestCompanionCheckRecordsWhyItStayedQuiet|TestCompanionCheckKeepsTheReasonBoundedAndNeverInventsOne|TestCheckPanicCostsOnlyThatWakeUp|TestCompanionCheckEditKeepsWhatTheTravelerJustSaid|TestCompanionCheckEditKeepsTheTravelersNotToday|TestCompanionCheckEditKeepsARetiredTaskRetired|TestCompanionCheckAlertReasons' -v
+      $TC/bin/go test ./internal/harness/ -count=1 -timeout 900s -run 'TestCompanionCheckJourneyWaitsRestartsAndChanges|TestCompanionCheckOfflineCatchUpAndMidnightRecheck|TestCompanionCheckTellsTheModelBothClocks|TestCheckTravelTimeReadsOnlyTheTravelersOwnLabels|TestCompanionCheckVerifiesTravelTimeOnlyWhenRoutesAreAuthorized|TestCompanionCheckRecomputesDepartureAndWithdrawsOutdatedAdvice|TestCompanionCheckDriftCostsOneWakeUpNotOnePerFlip|TestCompanionCheckModelTimeoutLeavesNoTraceAndBacksOff|TestCheckEditOnAnOlderRevisionIsRefused|TestCompanionCheckRereadsAfterAStaleEdit|TestCheckChangedUnderTheWakeUpIsNotRetried|TestCheckManageCheckInvalidArgumentsAreCorrectable|TestChatManageCheckRetiresFromTheTravelersOwnWords|TestCompanionCheckRecordsWhyItStayedQuiet|TestCompanionCheckKeepsTheReasonBoundedAndNeverInventsOne|TestCheckPanicCostsOnlyThatWakeUp|TestCompanionCheckEditKeepsWhatTheTravelerJustSaid|TestCompanionCheckEditKeepsTheTravelersNotToday|TestCompanionCheckEditKeepsARetiredTaskRetired|TestCompanionCheckAlertReasons|TestCheckPlaceStatusReadsOnlyTheTravelersOwnLabels|TestCheckPlaceStatusAcceptsTheTravelersOwnLanguageAndRefusesDigits|TestCompanionCheckOffersPlaceStatusOnlyWhenWebIsAuthorized|TestCompanionCheckGivesUpOnItsOwnUndecidableRunsAndSaysSo|TestCompanionCheckNeverGivesUpBecauseTheModelWasDown|TestCheckGaveUpMessageSpeaksTheTravelersLanguage' -v
 
 复跑 eval 校验：
 
@@ -463,7 +534,7 @@ M18 在旧代码上复现了一次真实的 panic（`note` 越界）。它暴露
 回滚：
 
 - 代码：`git revert` 对应提交，或把分支整体丢弃；本轮没有改任何既有表结构，只新增列。
-- M12–M21 没有新增迁移：`checkState.Failures` 封存在既有密文里，旧数据解出为 0；`check_travel_time`、去抖/退避、revision 校验、理由记录、panic 隔离与编辑时的状态保留都是纯代码路径，回滚对应提交即可。回滚 M20 会让编辑任务重新清空 `Granted` / `MutedUntil` / `Resolved`——已存的旧行不受影响，但编辑一次就再次失忆。回滚 M21 会让「今天别提醒我」撤回的排队提醒重新记成 `superseded`。回滚 M17 会让 `manage_check` 重新接受不带 revision 的调用——旧版 iOS 与旧模型提示词都不受影响，但会失去「不覆盖旅行者编辑」的保护。
+- M12–M23 没有新增迁移：`checkState.Failures` 封存在既有密文里，旧数据解出为 0；`check_travel_time`、去抖/退避、revision 校验、理由记录、panic 隔离与编辑时的状态保留都是纯代码路径，回滚对应提交即可。回滚 M20 会让编辑任务重新清空 `Granted` / `MutedUntil` / `Resolved`——已存的旧行不受影响，但编辑一次就再次失忆。回滚 M21 会让「今天别提醒我」撤回的排队提醒重新记成 `superseded`。回滚 M23 会让反复失败的检查重新永不停止（`Undecidable` 是新增的封存字段，旧数据解出为 0）。回滚 M22 会让检查重新无法核实地点是否营业；`web` 字段是新增的 JSON 字段，旧服务端与旧 iOS 都会忽略它，已存的行不受影响。回滚 M17 会让 `manage_check` 重新接受不带 revision 的调用——旧版 iOS 与旧模型提示词都不受影响，但会失去「不覆盖旅行者编辑」的保护。
 - 迁移 0029 只加列，可安全回滚：`ALTER TABLE harness.companion_check_results DROP COLUMN push_reason, DROP COLUMN push_status;`。回滚后旧代码仍可运行（列有默认值）。
 - 测试环境：`docker rm -f roamorrow-proactive-testdb`；本轮没有触碰既有的 `roamorrow-candidate-*` 栈和任何官方服务。
 - iOS：改动集中在 `PushTokenService`、`CompanionChecks`、`DailyBriefClient`、`CompanionChecksPanel` 与两份 `Localizable.strings`，回滚这些文件即可；没有改签名、entitlement 或 Info.plist。
@@ -491,4 +562,4 @@ M18 在旧代码上复现了一次真实的 panic（`note` 越界）。它暴露
 - APNs 接受 ≠ 真机横幅 ≠ 物理锁屏 ≠ 灵动岛；本轮只验证到「服务端原因分类」，端到端投递仍需真机验收。
 - M2 遗留：`CompanionCheckMessage` 增加 `checkId` 时没有给默认值，`DailyBriefTests` 的两处构造会编译失败，已在 M3 一并修复。另有 `DailyBriefPanel` / `CompanionHomeView` 两个已提交但从未编译过的错误，在本次构建中修掉。
 - `cases.json` 曾被上一轮压成单行并打乱键顺序，已恢复为原格式（01–36 与原文件逐字节一致）。
-- M12–M21 的证据来自脚本化 worker 与桩 provider：它们证明系统承诺（闸门、标签来源、trace、去抖、退避、版本校验、理由留痕、panic 隔离、编辑不失忆、撤回原因如实），不证明模型的判断质量。
+- M12–M23 的证据来自脚本化 worker 与桩 provider：它们证明系统承诺（闸门、标签来源、trace、去抖、退避、版本校验、理由留痕、panic 隔离、编辑不失忆、撤回原因如实、只查旅行者自己提过的地点、失败要收场但不因故障放弃），不证明模型的判断质量。
