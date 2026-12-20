@@ -16,11 +16,31 @@ type checkFeedback struct {
 	Note   string `json:"note,omitempty"`
 }
 type checkExample struct {
-	Mode      string         `json:"mode,omitempty"`
-	Stage     string         `json:"stage,omitempty"`
-	LocalTime string         `json:"localTime,omitempty"`
-	Feedback  *checkFeedback `json:"feedback,omitempty"`
+	Mode      string `json:"mode,omitempty"`
+	Stage     string `json:"stage,omitempty"`
+	LocalTime string `json:"localTime,omitempty"`
+	// CheckID and Goal name the task the traveler reacted to. A reaction
+	// belongs to the goal it was given on, never to whichever check happens
+	// to be running now.
+	CheckID  string         `json:"checkId,omitempty"`
+	Goal     string         `json:"goal,omitempty"`
+	Feedback *checkFeedback `json:"feedback,omitempty"`
 }
+
+// The model sees the most recently edited reactions only. A long trip must not
+// turn one wake-up into a transcript of every past reaction.
+const checkExampleCap = 8
+
+// exampleGoal labels a reaction with the task it was about instead of
+// repeating the whole instruction.
+func exampleGoal(goal string) string {
+	goal = strings.TrimSpace(goal)
+	if r := []rune(goal); len(r) > 120 {
+		return string(r[:120]) + "…"
+	}
+	return goal
+}
+
 type checkHistory struct {
 	ID       string         `json:"id"`
 	Text     string         `json:"text"`
@@ -161,13 +181,14 @@ func (s *Server) muteConversationChecks(ctx context.Context, tx *sql.Tx, owner, 
 // locations or message contents. The owner can still edit or clear every example.
 func (s *Server) checkHistory(ctx context.Context, owner, conversation string, forModel bool) ([]checkHistory, []checkExample, error) {
 	rows, err := s.companionRuns.postgres.db.QueryContext(ctx, `WITH history AS (
- SELECT r.id::text,r.occurred_at,r.context_enc,r.feedback_enc,r.feedback_at,
+ SELECT r.id::text,r.check_id::text,r.occurred_at,r.context_enc,r.feedback_enc,r.feedback_at,
  CASE WHEN $3 THEN NULL ELSE m.text_enc END AS body,row_number() OVER (ORDER BY r.occurred_at DESC) AS pos
  FROM harness.companion_check_results r JOIN harness.companion_checks c ON c.owner_id=r.owner_id AND c.id=r.check_id
  JOIN harness.companion_messages m ON m.owner_id=c.owner_id AND m.conversation_id=c.conversation_id AND m.id=r.id
  WHERE r.owner_id=$1 AND c.conversation_id=$2 AND r.outcome IN ('chat','notify') AND NOT r.local_reminder AND (NOT $3 OR r.feedback_enc IS NOT NULL))
- SELECT id,occurred_at,context_enc,feedback_enc,body FROM history WHERE pos<=10 OR feedback_enc IS NOT NULL
- ORDER BY CASE WHEN $3 THEN feedback_at ELSE occurred_at END DESC`, owner, conversation, forModel)
+ SELECT id,check_id,occurred_at,context_enc,feedback_enc,body FROM history WHERE pos<=10 OR feedback_enc IS NOT NULL
+ ORDER BY CASE WHEN $3 THEN feedback_at ELSE occurred_at END DESC NULLS LAST
+ LIMIT CASE WHEN $3 THEN $4::int ELSE NULL END`, owner, conversation, forModel, checkExampleCap)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -177,8 +198,9 @@ func (s *Server) checkHistory(ctx context.Context, owner, conversation string, f
 	for rows.Next() {
 		var h checkHistory
 		var ex checkExample
+		var checkID string
 		var meta, fb, body []byte
-		if err = rows.Scan(&h.ID, &h.At, &meta, &fb, &body); err != nil {
+		if err = rows.Scan(&h.ID, &checkID, &h.At, &meta, &fb, &body); err != nil {
 			return nil, nil, err
 		}
 		if fb != nil {
@@ -200,6 +222,9 @@ func (s *Server) checkHistory(ctx context.Context, owner, conversation string, f
 					return nil, nil, e
 				}
 			}
+			// The result row still knows which check produced the message when
+			// the sealed context predates goal labels.
+			ex.CheckID = checkID
 			ex.Feedback = h.Feedback
 			examples = append(examples, ex)
 		} else {

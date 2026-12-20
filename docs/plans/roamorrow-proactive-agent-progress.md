@@ -133,6 +133,22 @@ iOS 半边（已补齐并通过构建）：
 - widget 在 `hintText` 为空时用 `checkReminder` 自己本地化标题，时间也由设备按 `checkDate` 格式化（`checkTimeText`），服务端不产生任何展示文案；widget 的 en / zh-Hans 各补两条文案。
 - 服务端形状守卫的 `checkActivityAhead` 因此清空：`checkReminder` 现在由 Swift 定义。
 
+### M7 反馈只作用于它被给出的那个目标，进入提示词的数量有上限
+
+问题（上一轮末尾发现、当时未修）：`checkHistory` 的 `WHERE pos<=10 OR feedback_enc IS NOT NULL` 在模型路径（只筛有反馈的行）下等于**全取**——一次唤醒会把整段旅程的每一条反馈都塞进提示词，违反目标文档「不要把整份轨迹塞进提示词」。而且 `checkExample` 只有 `mode`/`stage`/`localTime`，**没有标注这条反馈是针对哪个目标**：对咖啡馆建议说「少一点」，在赶船检查里会被读成对赶船提醒的判决。
+
+改动：
+
+- companion_check_feedback.go：`checkExample` 增加 `checkId` 与 `goal`；模型路径按 `feedback_at DESC` 只取最近 `checkExampleCap = 8` 条（`LIMIT CASE WHEN $3 THEN $4::int ELSE NULL END`，App 路径不设上限，主人仍能编辑或清除每一条）；查询多取 `r.check_id::text`，早于标注的旧数据也能知道是哪个检查产生的反馈；`exampleGoal` 把标签截到 120 字（标签只用来认领任务，不是指令原文）。
+- companion_check_runner.go：封存上下文时写入 `CheckID` 与 `Goal`（当时的目标原文，之后目标被改写也不影响已封存的标签）；提示词写明「每条反馈带着它被给出时的 checkId 与 goal：把这条反应用在那个目标上，绝不用在当前正在跑的目标上；没有 goal 的条目早于标注，按对整个会话的偏好处理」。
+
+已证明的行为（companion_check_feedback_scope_test.go，2 个测试全绿）：
+
+1. 同一会话里对「咖啡馆专注」的建议给「少一点」，随后跑「赶船」和「去码头」两次检查：模型收到的反馈带着咖啡馆那条检查的 `checkId` 与 goal，赶船的 goal 文本完全不出现在请求里。
+2. 11 条反馈时模型只看到最近编辑的 8 条（新的在前，最旧保留的是第 3 条），而 App 侧仍然拿到全部 11 条。
+
+注意：App 侧 `checkFeed.History` 仍然不设上限——主人要能编辑或清除每一条。会话很长且每条都给了反馈时这个响应会变大，本轮没有改这一点。
+
 ## PR
 
 - 分支 `codex/proactive-agent-goal-20261221`，PR <https://github.com/getyak/roamorrow/pull/816>，等用户确认，不自动合并。
@@ -157,11 +173,12 @@ iOS 半边（已补齐并通过构建）：
 
 ## 下一步（按用户影响排序）
 
-1. M6 的 iOS 半边：`pushType: .token`、`pushTokenUpdates` 令牌上传与注销、`checkReminder` 字段与 widget 文案。构建已通，可以直接做。
+1. 真实模型回放：需要 Node ≥24.22.3、`apps/agent-worker` 依赖、模型凭据，以及付费 provider 的显式 opt-in（`deepseek_live_test.go` 目前 `t.Skip`）。凭据与付费调用不能由自动选中的问卷答案代替。
 2. `/Volumes/AgentColdStore` 仍 100% 满，需要用户决定怎么清。
-3. 真实模型回放（需要可用的 DSH worker）与对照实验、盲评材料。
+3. 对照实验（PostgreSQL 调度 vs DSH Schedule）与盲评材料；DSH 文档在未安装的 `apps/agent-worker/node_modules/@deepseek-ai/dsh/` 里。
 4. 真机验收：区分 API 成功 / APNs 接受 / 真机横幅 / 物理锁屏 / 灵动岛 / 点击回流；开发签名与正式签名分开报告。
-5. 测量定位唤醒、请求量与耗电变化。
+5. 灵动岛远程启动（push-to-start），以及定位唤醒、请求量与耗电测量。
+6. eval 补一条「跨目标反馈不串味」的案例：等真实模型回放接入后再加，避免再次改动 `cases.json` 的手写格式。
 
 ## 复跑与回滚
 
