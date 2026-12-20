@@ -189,12 +189,12 @@ iOS 半边（已补齐并通过构建）：
 
 ## 本轮核查（结论与证据）
 
-1. **初次使用的一句话建检查：iOS 侧未实现。** 服务端 `POST /v1/harness/companion-checks/preview`（`previewCheck`）已经能把一句话变成提案（goal / mode / clock / at / minutes / reminder），但 iOS 客户端没有任何调用：`DailyBriefClient` 只用 `companion-checks` 的 devices / delivery / activity / feedback 与通用的 PUT / GET / DELETE，全仓 `preview` 的命中都是 SwiftUI 预览；引导页 `CompanionWelcomeView` 的 `.checks` 入口只是打开任务面板。目标文档 P1「初次使用让用户用一句话说明什么时候想被帮忙，看到下一次检查，可跳过、改时间和撤销」因此还差 iOS 半边。
+1. **初次使用的一句话建检查：已实现（上一轮结论有误，此处更正）。** `CompanionChecks.preview(_:text:store:)` 通过通用入口 `client.checkRequest(["preview"], method: "POST", ...)` 调用服务端 `POST /v1/harness/companion-checks/preview`——上一轮只 grep 了 `DailyBriefClient.swift`，漏了这个通用入口。`CheckEditor` 里有一句话输入框（`checks.request`）、「让旅伴拟个安排」按钮、预览后提示「已更新下方草稿，核对后保存」，频率 / 时间 / 时区都可改，取消即跳过，保存后可暂停 / 恢复 / 删除；「09:00 出门前」「21:00 回顾今天」「沿途有变化时」是可改的示例；`DailyBriefTests` 断言预览不会创建任务。**唯一的小缺口**：引导页入口「让旅伴在合适的时候提醒我」只打开任务面板，要再点一次「自己定时间，或让旅伴安排」才看到一句话输入框（`CompanionHomeView.swift:191` 的 `.checks` 不带 prompt）。
 2. **锁屏默认隐藏敏感细节：已实现，方向正确。** 检查推送的 `aps.alert` 只有 `title` 与 `loc-key: companion.check.message`（en「Your companion sent a message.」/ zh-Hans「旅伴发来了一条消息。」），消息正文不进载荷（`TestCompanionCheckPush` 断言载荷里不含消息文本），点击后按 messageId / conversationId / checkId 直达该任务。**未在真机锁屏上验证。**
 
 ## 下一步（按用户影响排序）
 
-1. 初次引导的一句话建检查（iOS）：接 `POST /companion-checks/preview`，在任务面板里给出「说一句话 → 看提案与下一次检查时间 → 确认 / 改时间 / 跳过 / 撤销」。这是剩下唯一不需要凭据或真机就能做完的一项。
+1. 引导页入口直接进入一句话输入（iOS 小改）：`CompanionChecksPanel` 增加一个 compose 入口，让「让旅伴在合适的时候提醒我」直接打开编辑器，而不是先落在任务面板。仍然不需要凭据或真机。
 2. 真实模型回放：需要 Node ≥24.22.3、`apps/agent-worker` 依赖、模型凭据，以及付费 provider 的显式 opt-in（`deepseek_live_test.go` 目前 `t.Skip`）。凭据与付费调用不能由自动选中的问卷答案代替。
 3. `/Volumes/AgentColdStore` 仍 100% 满，需要用户决定怎么清。
 4. 对照实验（PostgreSQL 调度 vs DSH Schedule）与盲评材料；DSH 文档在未安装的 `apps/agent-worker/node_modules/@deepseek-ai/dsh/` 里。
