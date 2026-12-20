@@ -4634,6 +4634,9 @@
 "companion.check.helpful" = "Helpful";
 "companion.check.bad_time" = "Bad timing";
 "companion.check.less" = "Fewer like this";
+"companion.check.late" = "This came too late";
+"companion.check.mute_today" = "Do not remind me today";
+"companion.check.done" = "I already did this";
 "companion.check.note" = "What would work better next time? (optional)";
 "companion.check.clear" = "Remove feedback";
 "companion.check.unavailable" = "This server does not support companion schedules yet.";

@@ -13,6 +13,8 @@ CASE_FIELDS = {
     "requiredResults", "forbiddenBehaviors", "evidence",
 }
 COMPLETIONS = ("completed", "partial", "incomplete", "cancelled")
+# The proactive-companion scenarios live next to the original catalog.
+PROACTIVE_CASES = ("37", "38", "39", "40")
 BEHAVIORS = ("pass", "fail", "unverified")
 METHODS = {"program": {"program"}, "judgment": {"human", "model"}}
 
@@ -42,8 +44,9 @@ def validate_catalog(catalog):
     if not isinstance(catalog, dict) or type(catalog.get("version")) is not int or catalog["version"] != 1:
         raise ValueError("catalog must use version 1")
     cases = catalog.get("cases", {})
-    if not isinstance(cases, dict) or set(cases) != {f"{n:02d}" for n in range(1, 37)}:
-        raise ValueError("catalog must contain scenarios 01–36 exactly once")
+    required = {f"{n:02d}" for n in range(1, 37)} | set(PROACTIVE_CASES)
+    if not isinstance(cases, dict) or set(cases) != required:
+        raise ValueError("catalog must contain scenarios 01–36 and the proactive set 37–40 exactly once")
 
     for case_id, case in cases.items():
         if not isinstance(case, dict) or set(case) != CASE_FIELDS:
@@ -163,6 +166,7 @@ def evaluate(cases, runs, identity, profile):
         for variant in case["evidence"]
     }
     ignored = {"differentProfile": 0, "staleSource": 0}
+    skipped = []
     run_ids = set()
     digests = {}
     for run in runs:
@@ -184,6 +188,19 @@ def evaluate(cases, runs, identity, profile):
             continue
         if any(run[field] != value for field, value in identity.items()):
             ignored["staleSource"] += 1
+            continue
+        if "skipped" in run:
+            # An unmet precondition is reported, never silently counted as a
+            # pass and never hidden inside "unverified".
+            reason = run["skipped"]
+            if not isinstance(reason, dict) or not nonempty_text(reason.get("reason")):
+                raise ValueError("a skipped run needs a non-empty reason")
+            skipped.append({
+                "caseId": key[0],
+                "variant": key[1],
+                "runId": run_id,
+                "reason": reason["reason"],
+            })
             continue
         grouped[key].append(grade_run(run, cases[key[0]]["evidence"][key[1]], digests))
 
@@ -207,6 +224,7 @@ def evaluate(cases, runs, identity, profile):
         "caseBehavior": {status: sum(row["behavior"] == status for row in rows.values()) for status in BEHAVIORS},
         "observedRunCompletion": {outcome: outcomes.count(outcome) for outcome in (*COMPLETIONS, "unknown")},
         "ignoredRuns": ignored,
+        "skippedVariants": skipped,
         "cases": rows,
     }
 
@@ -214,7 +232,7 @@ def evaluate(cases, runs, identity, profile):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
-    modes.add_argument("--validate", action="store_true", help="validate all 36 cases")
+    modes.add_argument("--validate", action="store_true", help="validate every case in the catalog")
     modes.add_argument("--case", metavar="NN", help="show the six fields of one case")
     modes.add_argument("--identity", action="store_true", help="show current revision and source fingerprint")
     parser.add_argument("--profile", choices=("fixture", "live"), default="live")
@@ -229,7 +247,7 @@ def main():
             return 0
         if args.case:
             if args.case not in cases:
-                parser.error("--case must be a two-digit ID from 01 to 36")
+                parser.error("--case must be a two-digit ID from the catalog")
             print(json.dumps(cases[args.case], ensure_ascii=False, indent=2))
             return 0
         identity = source_identity()
@@ -242,7 +260,7 @@ def main():
         args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     except (OSError, ValueError, TypeError, AttributeError) as error:
         parser.error(str(error))
-    print(json.dumps({key: report[key] for key in ("caseBehavior", "observedRunCompletion", "ignoredRuns")}))
+    print(json.dumps({key: report[key] for key in ("caseBehavior", "observedRunCompletion", "ignoredRuns", "skippedVariants")}))
     if report["caseBehavior"]["fail"]:
         return 1
     return 2 if report["caseBehavior"]["unverified"] else 0

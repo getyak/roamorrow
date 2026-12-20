@@ -86,17 +86,22 @@ struct CompanionChecksPanel: View {
             .refreshable { await checks.refresh(store) }
             .task {
                 await checks.refresh(store)
-                guard let prompt, !prompt.isEmpty, !openedDraft else { return }
-                openedDraft = true
-                autoDraft = true
+                guard !openedDraft else { return }
                 if let target {
+                    // An alert tap names one task. A task that no longer exists
+                    // is reported instead of silently opening an empty list.
+                    openedDraft = true
                     guard let rule = checks.items.first(where: { $0.id == target.lowercased() })?.rule else {
                         error = checkText("missing")
                         autoDraft = false
                         return
                     }
                     editing = rule
-                } else { create("custom") }
+                } else if let prompt, !prompt.isEmpty {
+                    openedDraft = true
+                    autoDraft = true
+                    create("custom")
+                }
             }
             .sheet(item: $reaction) { message in
                 CheckReactionEditor(message: message, choice: message.feedback?.choice ?? "",
@@ -270,7 +275,7 @@ private struct CheckReactionEditor: View {
             Form {
                 Section { Text(message.text) } header: { Text(message.at.formatted()) }
                 Section {
-                    ForEach(["helpful", "bad_time", "less"], id: \.self) { value in
+                    ForEach(["helpful", "bad_time", "late", "less", "mute_today", "done"], id: \.self) { value in
                         Button { choice = value } label: {
                             HStack {
                                 Text(checkText(value)).foregroundStyle(.primary)

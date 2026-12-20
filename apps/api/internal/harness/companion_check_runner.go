@@ -107,7 +107,7 @@ var checkListTool = &toolDef{name: "list_schedules", description: "Read this acc
 		}
 		summary := []gin.H{}
 		for _, v := range items {
-			summary = append(summary, gin.H{"id": v.ID, "revision": v.Revision, "goal": v.Goal, "mode": v.Mode, "clock": v.Clock, "minutes": v.Minutes, "base": v.Base, "fixedReminder": v.Reminder, "enabled": v.Enabled, "next": v.Next, "zone": v.Zone, "last": v.Last, "resolved": v.Resolved, "resolution": v.Resolution})
+			summary = append(summary, gin.H{"id": v.ID, "revision": v.Revision, "goal": v.Goal, "mode": v.Mode, "clock": v.Clock, "minutes": v.Minutes, "base": v.Base, "fixedReminder": v.Reminder, "enabled": v.Enabled, "next": v.Next, "zone": v.Zone, "last": v.Last, "resolved": v.Resolved, "resolution": v.Resolution, "mutedUntil": v.MutedUntil})
 		}
 		reminders, err := e.s.readCompanionReminders(ctx, e.s.companionRuns.postgres, e.ident.ID, companionDataMaxList)
 		if err != nil {
@@ -217,6 +217,14 @@ func (s *Server) finishCheck(ctx context.Context, c checkClaim, d checkDecision)
 	resolved := item.Resolved != nil
 	if d.Outcome == "notify" && !item.Notify {
 		d.Outcome = "chat"
+	}
+	// "Not today" keeps the note in the conversation without an alert. A
+	// fixed reminder is never muted by this path.
+	if d.Outcome == "notify" && !item.Reminder && item.MutedUntil != nil && item.MutedUntil.After(now) {
+		d.Outcome = "chat"
+		if c.Run != nil {
+			c.Run.note("mute_today", "applied", "")
+		}
 	}
 	emits := d.Outcome == "notify" || d.Outcome == "chat"
 	if !emits && d.Outcome != "quiet" && d.Outcome != "later" && d.Outcome != "expired" && d.Outcome != "waiting" && d.Outcome != "failed" {
@@ -369,7 +377,7 @@ func (s *Server) runCheck(ctx context.Context, c checkClaim) error {
 	if err != nil {
 		return err
 	}
-	facts := gin.H{"explicitFeedback": examples, "recentConversation": recent, "previousObservation": item.PreviousObservation, "notificationsAllowed": item.Notify, "now": now.In(loc), "goal": item.Goal, "locale": item.Locale, "zone": item.Zone, "mode": item.Mode, "priorOutcome": item.Last, "referenceTime": item.Reference, "previousMessage": item.Previous, "lastCheck": item.LastAt, "observation": item.Observation, "id": item.ID}
+	facts := gin.H{"explicitFeedback": examples, "recentConversation": recent, "mutedUntil": item.MutedUntil, "previousObservation": item.PreviousObservation, "notificationsAllowed": item.Notify, "now": now.In(loc), "goal": item.Goal, "locale": item.Locale, "zone": item.Zone, "mode": item.Mode, "priorOutcome": item.Last, "referenceTime": item.Reference, "previousMessage": item.Previous, "lastCheck": item.LastAt, "observation": item.Observation, "id": item.ID}
 	if obs := item.Observation; obs != nil {
 		facts["stageElapsedSeconds"] = int64(obs.Observed.Sub(obs.Start).Seconds())
 		if obs.Region != nil {

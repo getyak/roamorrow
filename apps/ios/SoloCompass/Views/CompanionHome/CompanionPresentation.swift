@@ -11,6 +11,7 @@ enum CompanionHomePresentation: Identifiable {
     case place(Experience, distanceOrigin: CLLocationCoordinate2D?, usesGPS: Bool)
     case cities(MapViewModel, onSelect: () -> Void)
     case checkDraft(String, String?)
+    case checkTask(String)
     case checks
     case dailyBrief(DailyBriefPresentation)
     case routeDetail(Route)
@@ -19,6 +20,7 @@ enum CompanionHomePresentation: Identifiable {
     var id: String {
         switch self {
         case .checkDraft: return "checkDraft"
+        case .checkTask: return "checkTask"
         case .checks: return "checks"
         case .addMedia: return "addMedia"
         case .media(let attachment): return "media-\(attachment.id)"

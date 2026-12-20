@@ -2,6 +2,7 @@ package harness
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"strings"
 	"time"
@@ -37,7 +38,7 @@ func (s *Server) putCheckFeedback(c *gin.Context) {
 	owner, _ := IdentityFrom(c)
 	var blob []byte
 	switch b.Choice {
-	case "helpful", "bad_time", "less":
+	case "helpful", "bad_time", "less", "late", "done", "mute_today":
 		b.Note = strings.TrimSpace(b.Note)
 		raw, _ := json.Marshal(b)
 		var err error
@@ -67,6 +68,13 @@ func (s *Server) putCheckFeedback(c *gin.Context) {
 		c.AbortWithStatus(404)
 		return
 	}
+	if b.Choice == "mute_today" {
+		// "Not today" is a promise the system keeps, not a hint to the model.
+		if err = s.muteConversationChecks(ctx, tx, owner.ID, id); err != nil {
+			dailyBriefError(c, err)
+			return
+		}
+	}
 	// Discard any in-flight inference that used an earlier preference.
 	_, err = tx.ExecContext(ctx, `UPDATE harness.companion_checks c SET lease=NULL,leased_until=NULL FROM harness.companion_check_results r
  JOIN harness.companion_checks src ON src.id=r.check_id AND src.owner_id=r.owner_id
@@ -79,6 +87,74 @@ func (s *Server) putCheckFeedback(c *gin.Context) {
 		return
 	}
 	c.Status(204)
+}
+
+// muteConversationChecks applies the traveler's "not today" to every
+// discretionary check of the conversation that produced the message. A fixed
+// reminder is the traveler's own promise and keeps its alert.
+func (s *Server) muteConversationChecks(ctx context.Context, tx *sql.Tx, owner, resultID string) error {
+	var conversation string
+	err := tx.QueryRowContext(ctx, `SELECT c.conversation_id::text FROM harness.companion_check_results r
+ JOIN harness.companion_checks c ON c.owner_id=r.owner_id AND c.id=r.check_id
+ WHERE r.owner_id=$1 AND r.id=$2`, owner, resultID).Scan(&conversation)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id::text,settings_enc FROM harness.companion_checks
+ WHERE owner_id=$1 AND conversation_id=$2 FOR UPDATE`, owner, conversation)
+	if err != nil {
+		return err
+	}
+	type pending struct {
+		id   string
+		item checkState
+	}
+	var items []pending
+	for rows.Next() {
+		var id string
+		var blob []byte
+		if err = rows.Scan(&id, &blob); err != nil {
+			rows.Close()
+			return err
+		}
+		item, err := s.openCheck(owner, id, blob)
+		if err != nil {
+			rows.Close()
+			return err
+		}
+		items = append(items, pending{id: id, item: item})
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	now := s.now()
+	for _, p := range items {
+		if p.item.Reminder {
+			continue
+		}
+		loc, err := time.LoadLocation(p.item.Zone)
+		if err != nil {
+			return err
+		}
+		local := now.In(loc)
+		until := time.Date(local.Year(), local.Month(), local.Day(), 23, 59, 59, 0, loc).UTC()
+		if !until.After(now) {
+			until = now.Add(24 * time.Hour)
+		}
+		item := p.item
+		item.MutedUntil = &until
+		item.Revision++
+		blob, err := s.sealCheck(owner, item)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE harness.companion_checks SET revision=revision+1,settings_enc=$1,lease=NULL,leased_until=NULL
+ WHERE owner_id=$2 AND id=$3`, blob, owner, p.id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // The model sees the original timing and explicit reactions, never private past

@@ -192,6 +192,8 @@ struct CompanionHomeView: View {
                 CompanionChecksPanel(checks: checks, store: store)
             case .checkDraft(let prompt, let id):
                 CompanionChecksPanel(checks: checks, store: store, prompt: prompt, target: id)
+            case .checkTask(let id):
+                CompanionChecksPanel(checks: checks, store: store, target: id)
             case .dailyBrief(let presentation):
                 DailyBriefPanel(presentation: presentation, destination: dailyBriefDestination) { sourceDraft in
                     if store.composerDraft == sourceDraft { store.composerDraft = "" }
@@ -371,6 +373,14 @@ struct CompanionHomeView: View {
         case .companionChecks:
             selectTab(.now)
             sheet = EmailAccountService.shared.identity == nil ? .signIn : .checks
+        case .companionCheck(let checkId):
+            // A tap on a check alert opens exactly that task, so the traveler
+            // can change its time or drop it. The conversation stays one
+            // dismissal away for continuing the thread.
+            selectTab(.now)
+            guard EmailAccountService.shared.identity != nil else { sheet = .signIn; return }
+            dismissKeyboard(reason: "open-check")
+            sheet = .checkTask(checkId)
         case .activeCompanionRoute:
             guard routeSession.active != nil else {
                 navigationError = companionText("companion.link.noActiveRoute", "当前没有进行中的路线。")

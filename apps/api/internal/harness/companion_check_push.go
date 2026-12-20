@@ -15,6 +15,14 @@ import (
 
 type checkPushSender func(context.Context, dailybrief.Delivery) briefPushOutcome
 
+// nullableDevice keeps an unknown device empty instead of storing a blank id.
+func nullableDevice(id string) any {
+	if id == "" {
+		return nil
+	}
+	return id
+}
+
 func (s *Server) checkDevice(c *gin.Context) {
 	var b struct {
 		Token, Environment string
@@ -102,10 +110,10 @@ func (s *Server) deliverCheck(ctx context.Context) error {
 		return err
 	}
 	var blob []byte
-	err = db.QueryRowContext(ctx, `SELECT d.id::text,d.token_enc,d.environment FROM harness.companion_check_devices d
+	err = db.QueryRowContext(ctx, `SELECT d.id::text,d.token_enc,d.environment,c.conversation_id::text,r.check_id::text FROM harness.companion_check_devices d
  JOIN harness.companion_check_results r ON r.owner_id=d.owner_id AND r.push_binding=d.binding
  JOIN harness.companion_checks c ON c.owner_id=r.owner_id AND c.id=r.check_id
- WHERE d.owner_id=$1 AND r.id=$2 AND d.binding=$3 AND d.expires_at>$4 AND NOT r.seen AND c.revision=r.revision+1 AND r.push_state='sending'`, d.OwnerID, d.ID, d.BindingID, now).Scan(&d.DeviceID, &blob, &d.Environment)
+ WHERE d.owner_id=$1 AND r.id=$2 AND d.binding=$3 AND d.expires_at>$4 AND NOT r.seen AND c.revision=r.revision+1 AND r.push_state='sending'`, d.OwnerID, d.ID, d.BindingID, now).Scan(&d.DeviceID, &blob, &d.Environment, &d.ConversationID, &d.CheckID)
 	result := briefPushOutcome{state: dailybrief.DeliverySkipped}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
@@ -123,6 +131,8 @@ func (s *Server) deliverCheck(ctx context.Context) error {
 			return err
 		}
 	}
-	_, err = db.ExecContext(ctx, `UPDATE harness.companion_check_results SET push_state=$3,retry_at=$4 WHERE owner_id=$1 AND id=$2 AND push_state='sending'`, d.OwnerID, d.ID, result.state, s.now().Add(time.Minute))
+	// The device that actually received the alert stays recorded even after
+	// the binding is revoked or the token rotates.
+	_, err = db.ExecContext(ctx, `UPDATE harness.companion_check_results SET push_state=$3,retry_at=$4,push_device=COALESCE($5,push_device) WHERE owner_id=$1 AND id=$2 AND push_state='sending'`, d.OwnerID, d.ID, result.state, s.now().Add(time.Minute), nullableDevice(d.DeviceID))
 	return err
 }

@@ -17,8 +17,13 @@ class CatalogTests(unittest.TestCase):
 
     def test_covers_all_requested_scenarios_with_six_fields(self):
         cases = gate.validate_catalog(self.catalog)
-        self.assertEqual(set(cases), {f"{n:02d}" for n in range(1, 37)})
+        self.assertEqual(set(cases), {f"{n:02d}" for n in range(1, 37)} | set(gate.PROACTIVE_CASES))
         self.assertTrue(all(len(case) == 6 for case in cases.values()))
+
+    def test_proactive_scenarios_are_part_of_the_catalog(self):
+        cases = gate.validate_catalog(self.catalog)
+        self.assertEqual(set(gate.PROACTIVE_CASES), {"37", "38", "39", "40"})
+        self.assertTrue(all("primary" in cases[case]["evidence"] for case in gate.PROACTIVE_CASES))
 
     def test_missing_case_or_seventh_field_is_rejected(self):
         del self.catalog["cases"]["36"]
@@ -157,6 +162,20 @@ class GateTests(unittest.TestCase):
         report = self.report([self.receipt()])
         self.assertEqual(report["cases"]["01"]["variants"]["primary"]["behavior"], "pass")
         self.assertEqual(report["cases"]["01"]["behavior"], "unverified")
+
+    def test_unmet_precondition_is_reported_not_counted_as_a_pass(self):
+        run = {**self.receipt(), "skipped": {"reason": "requires a private DSH worker"}}
+        del run["completion"]
+        del run["checks"]
+        report = self.report([run])
+        self.assertEqual(report["cases"]["01"]["variants"]["primary"]["behavior"], "unverified")
+        self.assertEqual(len(report["skippedVariants"]), 1)
+        self.assertEqual(report["skippedVariants"][0]["reason"], "requires a private DSH worker")
+
+    def test_a_skip_without_a_reason_is_rejected(self):
+        run = {**self.receipt(), "skipped": {"reason": "  "}}
+        with self.assertRaises(ValueError):
+            self.report([run])
 
     def test_duplicate_run_ids_are_rejected(self):
         run = self.receipt()

@@ -66,6 +66,8 @@ struct CompanionCheckMessage: Decodable {
     let at: Date
     let text: String
     let notify: Bool
+    /// The task that produced this message, when the server knows it.
+    let checkId: String?
 }
 
 struct CheckRegion: Codable, Equatable {
@@ -175,7 +177,7 @@ final class CompanionChecks {
                 guard version == revision, valid(store), !store.isWorking else { return }
                 let fresh = !store.entries.contains { $0.id == message.id }
                 guard store.acceptScheduledMessage(message) else { return }
-                if fresh && message.notify { _ = await notices.showCheck(id: message.id.uuidString, due: nil) }
+                if fresh && message.notify { _ = await notices.showCheck(id: message.id.uuidString, due: nil, checkId: message.checkId) }
                 guard valid(store) else { return }
                 _ = try await client.checkRequest(["seen", message.id.uuidString], method: "POST")
             }

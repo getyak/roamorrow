@@ -46,6 +46,18 @@
 4. 另一会话的任务不可被跨会话修改。
 5. 每次唤醒的工具轨迹被加密落库，可事后回答「调用了什么工具」。
 
+### M2 推送直达任务、反馈四分类与「今天别提醒」
+
+改动：
+
+- 服务端：推送载荷带上 conversationId 与 checkId；会话消息带上 checkId；结果表记录实际收到推送的设备；反馈新增 late / done / mute_today；mute_today 写入该会话所有 discretionary 检查的 mutedUntil（当地日末），静音期间 notify 降级为 chat、不入推送队列，固定提醒不受影响。
+- iOS：新增 companionCheck 深链，点击提醒直达该任务（可改期或删除），任务已不存在时给出明确说明；反馈界面新增「这条来晚了 / 今天别提醒我 / 这件事我已经做完了」。
+- eval：新增 37 专注安静、38 赶船重算、39 已取行李、40 今天别提醒；gate 接受带 reason 的跳过回执并在报告里单列 skippedVariants。
+
+证据：companion_check_mute_test.go（静音与反馈词表）、companion_check_context_test.go（载荷断言）、scripts/evals/agent-harness 18 个单测通过、`gate.py --validate` 输出 40 cases, 58 variants。
+
+注意：多包并行跑测试时，两个包会同时对同一个库执行迁移，出现 `tuple concurrently updated`。复跑请用 `go test -p 1 ./...`。
+
 ## 下一步（按用户影响排序）
 
 1. iOS：推送点击带上 messageId 直达会话/续聊，任务已删除与换账号时给出明确说明。

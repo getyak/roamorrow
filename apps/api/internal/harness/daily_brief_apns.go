@@ -130,7 +130,7 @@ func (s *briefAPNs) send(ctx context.Context, delivery dailybrief.Delivery) brie
 func (s *briefAPNs) sendCheck(ctx context.Context, delivery dailybrief.Delivery) briefPushOutcome {
 	payload, _ := json.Marshal(map[string]any{
 		"aps":  map[string]any{"alert": map[string]string{"title": "Roamorrow", "loc-key": "companion.check.message"}, "sound": "default", "category": "sc.check"},
-		"type": "companion_check", "messageId": delivery.ID,
+		"type": "companion_check", "messageId": delivery.ID, "conversationId": delivery.ConversationID, "checkId": delivery.CheckID,
 	})
 	return s.sendPayload(ctx, delivery, payload)
 }

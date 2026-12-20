@@ -312,14 +312,21 @@ extension DailyBriefTests {
         } catch DailyBriefClient.Failure.conflict {}
     }
 
-    func testScheduledCheckURLAndNotificationOpenOnlySchedulePanel() {
+    func testCheckAlertOpensTheTaskThatProducedIt() {
         let service = NotificationService.shared
         _ = service.takeDeepLink(whenReady: true)
         XCTAssertTrue(service.handleURL(URL(string: "solocompass://companion/checks")!))
         XCTAssertNil(service.takeDeepLink(whenReady: false))
         XCTAssertEqual(service.takeDeepLink(whenReady: true), .companionChecks)
+        // An older payload without a task id still opens the list.
         service.handleRemotePayload(["type": "companion_check"])
         XCTAssertEqual(service.takeDeepLink(whenReady: true), .companionChecks)
+        // A payload that names the task opens exactly that task, so the
+        // traveler can change its time or drop it.
+        let message = "6a0d0f1c-6f3e-4a3a-9f0e-2b7d5c1a9e44"
+        let check = "3f1c9a52-6c1d-4a2f-9a63-0f4b6f2f7c11"
+        service.handleRemotePayload(["type": "companion_check", "messageId": message, "checkId": check])
+        XCTAssertEqual(service.takeDeepLink(whenReady: true), .companionCheck(checkId: check, messageId: message))
         XCTAssertFalse(service.handleURL(URL(string: "solocompass://companion/checks/delete")!))
     }
 

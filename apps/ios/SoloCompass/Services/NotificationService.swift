@@ -27,6 +27,9 @@ public final class NotificationService {
         /// `solocompass://route/<id>`.
         case routePreview(routeId: String)
         case companionChecks
+        /// Open the exact task that produced an alert, so the traveler can
+        /// change its time or drop it. `messageId` identifies the alert.
+        case companionCheck(checkId: String, messageId: String?)
         case activeCompanionRoute
         case activeFootprintJourney(sessionID: UUID)
         case dailyBrief(reportID: UUID)
@@ -127,7 +130,14 @@ public final class NotificationService {
     /// Routes a remote-notification payload to the matching deep link.
     public func handleRemotePayload(_ userInfo: [AnyHashable: Any]) {
         switch userInfo["type"] as? String {
-        case "companion_check": pendingDeepLink = .companionChecks
+        case "companion_check":
+            // A payload that names the task opens that task. An older payload
+            // without it still opens the list.
+            if let checkId = userInfo["checkId"] as? String, !checkId.isEmpty {
+                pendingDeepLink = .companionCheck(checkId: checkId, messageId: userInfo["messageId"] as? String)
+            } else {
+                pendingDeepLink = .companionChecks
+            }
         case "friend_request":
             let requestId = userInfo["requestId"] as? String
             pendingDeepLink = .friendRequestInbox(requestId: requestId)
@@ -426,7 +436,7 @@ public final class NotificationService {
     /// Shared scheduling tail — removes any prior request with the same id, then
     /// adds a short-delay one-shot trigger. Errors are non-critical (the in-app
     /// surface is primary).
-    func showCheck(id: String, due: Date?) async -> Bool {
+    func showCheck(id: String, due: Date?, checkId: String? = nil) async -> Bool {
         await checkAuthorizationStatus()
         guard isAuthorized else { return false }
         let content = UNMutableNotificationContent()
@@ -437,6 +447,7 @@ public final class NotificationService {
         if due == nil {
             content.categoryIdentifier = SCNotificationCategory.companionCheck
             content.userInfo["messageId"] = id
+            if let checkId, !checkId.isEmpty { content.userInfo["checkId"] = checkId }
         }
         return await deliver(content, id: "companion-check-" + id, after: due?.timeIntervalSinceNow ?? 1)
     }

@@ -4645,6 +4645,9 @@
 "companion.check.helpful" = "这条有用";
 "companion.check.bad_time" = "时机不合适";
 "companion.check.less" = "少些这类提醒";
+"companion.check.late" = "这条来晚了";
+"companion.check.mute_today" = "今天别提醒我";
+"companion.check.done" = "这件事我已经做完了";
 "companion.check.note" = "下次希望怎样提醒你？（选填）";
 "companion.check.clear" = "撤回这条反馈";
 "companion.check.unavailable" = "当前服务还不支持旅伴调度。";

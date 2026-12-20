@@ -63,9 +63,14 @@ type checkState struct {
 	// traveler's own words made its goal done or untrue. It is reversible.
 	Resolved   *time.Time `json:"resolved,omitempty"`
 	Resolution string     `json:"resolution,omitempty"`
+	// MutedUntil is the traveler's own "not today". While it holds, a
+	// discretionary check may still write to the conversation but never
+	// raises an alert. A fixed reminder is unaffected.
+	MutedUntil *time.Time `json:"mutedUntil,omitempty"`
 }
 type checkResult struct {
 	ID     string    `json:"id"`
+	Check  string    `json:"checkId"`
 	Text   string    `json:"text"`
 	Notify bool      `json:"notify"`
 	At     time.Time `json:"at"`
@@ -194,7 +199,7 @@ func (s *Server) checkFeed(ctx context.Context, owner, conversation string) (che
 	if err != nil {
 		return f, err
 	}
-	rows, err := s.companionRuns.postgres.db.QueryContext(ctx, `SELECT r.id::text,r.outcome,r.occurred_at,m.text_enc,
+	rows, err := s.companionRuns.postgres.db.QueryContext(ctx, `SELECT r.id::text,r.check_id::text,r.outcome,r.occurred_at,m.text_enc,
     r.local_reminder OR r.push_state NOT IN ('','failed') OR c.revision<>r.revision+1 FROM harness.companion_check_results r
  JOIN harness.companion_checks c ON c.owner_id=r.owner_id AND c.id=r.check_id
  JOIN harness.companion_messages m ON m.owner_id=c.owner_id AND m.conversation_id=c.conversation_id AND m.id=r.id
@@ -208,7 +213,7 @@ func (s *Server) checkFeed(ctx context.Context, owner, conversation string) (che
 		var outcome string
 		var localReminder bool
 		var blob []byte
-		if err = rows.Scan(&v.ID, &outcome, &v.At, &blob, &localReminder); err != nil {
+		if err = rows.Scan(&v.ID, &v.Check, &outcome, &v.At, &blob, &localReminder); err != nil {
 			return f, err
 		}
 		raw, err := s.crypto.Open(companionMessageAAD(owner, conversation, v.ID, "text"), blob)

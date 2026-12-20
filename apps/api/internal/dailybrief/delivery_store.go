@@ -33,6 +33,12 @@ type Delivery struct {
 	ClaimToken  string
 	Attempt     int
 	ExpiresAt   time.Time
+	// ConversationID carries the conversation a companion check message
+	// belongs to, so a tap can continue that exact thread.
+	ConversationID string
+	// CheckID names the task that produced the message, so a tap can open
+	// exactly that task for rescheduling.
+	CheckID string
 }
 
 func (s Store) PutDevice(ctx context.Context, owner, id, token, environment string, enabled bool, now time.Time) error {

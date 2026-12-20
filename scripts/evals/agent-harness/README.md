@@ -1,6 +1,6 @@
 # Roamorrow Agent acceptance
 
-[cases.json](cases.json) defines scenarios 01–36. Each case has initial conditions, a user input, follow-up actions, required results, forbidden behaviors, and evidence. The evidence field lists a primary path and additional variants where distinct outcomes matter. The catalog covers location and nearby recommendations (01–07), private knowledge and memory (08–13), connectors and actions (14–19), asynchronous execution (20–26), Agent Room relationships (27–34), and external-content and execution boundaries (35–36).
+[cases.json](cases.json) defines scenarios 01–40: the original 01–36 catalog plus the proactive-companion scenarios 37 (focus stays quiet), 38 (ferry departure recomputation), 39 (a finished errand retires its reminder) and 40 (not today). Each case has initial conditions, a user input, follow-up actions, required results, forbidden behaviors, and evidence. The evidence field lists a primary path and additional variants where distinct outcomes matter. The catalog covers location and nearby recommendations (01–07), private knowledge and memory (08–13), connectors and actions (14–19), asynchronous execution (20–26), Agent Room relationships (27–34), and external-content and execution boundaries (35–36).
 
 ```sh
 python3 scripts/evals/agent-harness/gate.py --validate
@@ -74,6 +74,25 @@ This example illustrates the shape for case 25. Substitute actual producer outpu
   }
 }
 ```
+
+## Unmet preconditions
+
+A run that could not be executed at all is recorded as a skip instead of being left out:
+
+```json
+{
+  "runId": "live-37-primary-001",
+  "caseId": "37",
+  "variant": "primary",
+  "profile": "live",
+  "sourceRevision": "<sourceRevision from --identity>",
+  "sourceFingerprint": "<sourceFingerprint from --identity>",
+  "command": ["<producing command>", "<argument>"],
+  "skipped": { "reason": "requires a private DSH worker" }
+}
+```
+
+Skips appear in `skippedVariants` of the report. A skipped variant stays `unverified` — it never counts as a pass and never hides inside a silent gap.
 
 Put receipts and reports outside the source tree so they stay out of the source fingerprint. Pass one `--evidence` argument per receipt.
 
