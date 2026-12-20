@@ -18,6 +18,7 @@ struct CompanionCheckRule: Codable, Identifiable, Equatable {
     var nearby = false
     var regions: Bool? = false
     var calendar = false
+    var web = false
     var reminder = false
     var locale = Locale.preferredLanguages.first ?? "en"
 
@@ -260,7 +261,7 @@ final class CompanionChecks {
         let data = try await client.checkRequest(["preview"], method: "POST", body: CompanionCheckFeed.encode(Draft(text: text, rule: rule)))
         let result: CompanionCheckRule = try CompanionCheckFeed.decode(data)
         guard valid(store), result.id == rule.id, result.revision == rule.revision,
-              (result.regions ?? false) == (rule.regions ?? false), result.calendar == rule.calendar, result.notify == rule.notify, result.routes == rule.routes, result.nearby == rule.nearby else { throw DailyBriefClient.Failure.invalid }
+              (result.regions ?? false) == (rule.regions ?? false), result.calendar == rule.calendar, result.notify == rule.notify, result.routes == rule.routes, result.nearby == rule.nearby, result.web == rule.web else { throw DailyBriefClient.Failure.invalid }
         return result
     }
 

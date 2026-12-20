@@ -31,8 +31,12 @@ type checkRule struct {
 	Regions      bool       `json:"regions"`
 	Nearby       bool       `json:"nearby"`
 	Calendar     bool       `json:"calendar"`
-	Reminder     bool       `json:"reminder"`
-	Locale       string     `json:"locale"`
+	// Web authorizes looking up what public sources say about a place the
+	// traveler named. It is a separate promise from Routes: it sends two
+	// public labels and a fixed topic to a web search provider.
+	Web      bool   `json:"web"`
+	Reminder bool   `json:"reminder"`
+	Locale   string `json:"locale"`
 }
 type checkRegion struct {
 	City    string `json:"city,omitempty"`
