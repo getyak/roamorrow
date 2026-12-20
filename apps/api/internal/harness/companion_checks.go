@@ -147,17 +147,37 @@ func (s *Server) saveCheck(ctx context.Context, owner string, r checkRule) (chec
 	if err != nil {
 		return checkState{}, err
 	}
-	item := checkState{Granted: s.now().UTC().Truncate(time.Second), Reference: s.now(), checkRule: r, Next: next, Base: next}
-	item.Revision++
-	blob, err := s.sealCheck(owner, item)
-	if err != nil {
-		return checkState{}, err
-	}
+	now := s.now()
+	item := checkState{Granted: now.UTC().Truncate(time.Second), Reference: now, checkRule: r, Next: next, Base: next}
 	db, err := beginCompanionWrite(ctx, s.companionRuns.postgres, owner)
 	if err != nil {
 		return checkState{}, err
 	}
 	defer db.Rollback()
+	if r.Revision != 0 {
+		// An edit must not make the companion forget. The real state is
+		// read back under the same lock the write takes, so nothing is
+		// ever written on top of what changed in between.
+		var sealed []byte
+		err = db.QueryRowContext(ctx, `SELECT settings_enc FROM harness.companion_checks
+ WHERE owner_id=$1 AND id=$2 AND conversation_id=$3 AND revision=$4 FOR UPDATE`, owner, r.ID, r.Conversation, r.Revision).Scan(&sealed)
+		if errors.Is(err, sql.ErrNoRows) {
+			return checkState{}, dailybrief.ErrConflict
+		}
+		if err != nil {
+			return checkState{}, err
+		}
+		before, err := s.openCheck(owner, r.ID, sealed)
+		if err != nil {
+			return checkState{}, err
+		}
+		carryCheckState(&item, before)
+	}
+	item.Revision++
+	blob, err := s.sealCheck(owner, item)
+	if err != nil {
+		return checkState{}, err
+	}
 	var result sql.Result
 	if r.Revision == 0 {
 		result, err = db.ExecContext(ctx, `INSERT INTO harness.companion_checks(owner_id,id,conversation_id,revision,settings_enc,due)
@@ -173,6 +193,32 @@ func (s *Server) saveCheck(ctx context.Context, owner string, r checkRule) (chec
 		return checkState{}, dailybrief.ErrConflict
 	}
 	return item, db.Commit()
+}
+
+// carryCheckState keeps what an edit must not erase. The traveler owns the
+// rule; everything else is what the companion already learned or was
+// promised: the window its next wake-up reads the conversation from, the
+// reference time its relative waits count from, the last thing it said, how
+// often it failed, and the traveler's own "not today".
+//
+// A journey observation is deliberately not carried. An edited journey check
+// must wake on fresh evidence, and a stale observation would make the next
+// report look like a recheck of a transition that no longer exists, which
+// silently swallows it.
+func carryCheckState(item *checkState, before checkState) {
+	item.Granted = before.Granted
+	item.Reference = before.Reference
+	item.Previous = before.Previous
+	item.Last = before.Last
+	item.LastAt = before.LastAt
+	item.Failures = before.Failures
+	item.MutedUntil = before.MutedUntil
+	if !item.Enabled {
+		// Still retired: keep when and why. Turning the task back on is the
+		// traveler's own reopen and clears it.
+		item.Resolved = before.Resolved
+		item.Resolution = before.Resolution
+	}
 }
 func (s *Server) checks(ctx context.Context, owner, conversation string) ([]checkState, error) {
 	rows, err := s.companionRuns.postgres.db.QueryContext(ctx, `SELECT id::text,settings_enc FROM harness.companion_checks WHERE owner_id=$1 AND ($2='' OR conversation_id::text=$2) ORDER BY due NULLS LAST,id`, owner, conversation)
