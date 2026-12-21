@@ -385,7 +385,7 @@ public final class VoiceAgentOrchestrator: Identifiable {
         let routesThroughEdge = FeatureFlags.routeAIThroughEdge
             && FeatureFlags.backendSync
             && aiService.isProTier
-        if !Secrets.usesFirstPartyAccountAuth && !routesThroughEdge && Secrets.resolvedDeepSeekApiKey.isEmpty {
+        if !aiService.usesHostedModelRelay && !routesThroughEdge && Secrets.resolvedDeepSeekApiKey.isEmpty {
             uiState = .unconfigured
             return
         }

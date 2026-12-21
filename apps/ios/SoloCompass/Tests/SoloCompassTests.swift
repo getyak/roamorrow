@@ -1985,7 +1985,7 @@ final class SoloCompassTests: XCTestCase {
         let context = ModelContext(container)
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [StubURLProtocol.self]
-        let ai = AIService(session: URLSession(configuration: config), modelContext: context)
+        let ai = AIService(session: URLSession(configuration: config), modelContext: context, relay: nil)
 
         let pois: [OverpassService.POI] = [
             .init(osmId: 55, name: "Cache Test Cafe", nameEn: nil, lat: 21.03, lon: 105.85,
@@ -2150,7 +2150,7 @@ final class SoloCompassTests: XCTestCase {
         let context = ModelContext(container)
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [StubURLProtocol.self]
-        let ai = AIService(session: URLSession(configuration: config), modelContext: context)
+        let ai = AIService(session: URLSession(configuration: config), modelContext: context, relay: nil)
 
         let pois: [OverpassService.POI] = [
             .init(osmId: 1, name: "Cafe", nameEn: nil, lat: 21.03, lon: 105.85, tags: ["amenity": "cafe"])
@@ -2193,7 +2193,7 @@ final class SoloCompassTests: XCTestCase {
         let context = ModelContext(container)
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [StubURLProtocol.self]
-        let ai = AIService(session: URLSession(configuration: config), modelContext: context)
+        let ai = AIService(session: URLSession(configuration: config), modelContext: context, relay: nil)
 
         let pois: [OverpassService.POI] = [
             .init(osmId: 1, name: "Cafe", nameEn: nil, lat: 21.03, lon: 105.85, tags: ["amenity": "cafe"])
@@ -2271,7 +2271,7 @@ final class SoloCompassTests: XCTestCase {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [StubURLProtocol.self]
         let session = URLSession(configuration: config)
-        let ai = AIService(session: session, modelContext: context)
+        let ai = AIService(session: session, modelContext: context, relay: nil)
 
         let pois: [OverpassService.POI] = [
             .init(osmId: 1, name: "X", nameEn: nil, lat: 0, lon: 0, tags: ["amenity": "cafe"])
@@ -3652,7 +3652,7 @@ final class SoloCompassTests: XCTestCase {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [StubURLProtocol.self]
         let session = URLSession(configuration: config)
-        return AIService(session: session, modelContext: nil)
+        return AIService(session: session, modelContext: nil, relay: nil)
     }
 
     func testSendAgentMessageSerialisesToolsAndMessagesCorrectly() async throws {
@@ -5207,7 +5207,7 @@ final class VoiceAgentOrchestratorUnconfiguredTests: XCTestCase {
 
         // Force the non-Edge path: isProTier = false so the local-key guard
         // is the only thing standing between start() and .unconfigured.
-        let ai = AIService()
+        let ai = AIService(session: nil, relay: nil)
         ai.isProTier = false
 
         let orch = VoiceAgentOrchestrator(
@@ -5238,7 +5238,7 @@ final class VoiceAgentOrchestratorUnconfiguredTests: XCTestCase {
     /// the server. start() should proceed to the listening state even when
     /// `resolvedDeepSeekApiKey` is empty, provided the Edge-routing flags +
     /// isProTier are all on.
-    func testProUserSkipsLocalKeyGuardWhenRoutingThroughEdge() {
+    func testProUserUsesAccountRelayEvenWhenEdgeFlagIsRequested() {
         // Force-empty the local key so the only way start() can succeed is
         // via the Edge-routing bypass. `resolvedDeepSeekApiKey` consults the
         // in-app `runtimeAIApiKey` FIRST, so blank + restore both overrides and
@@ -5267,7 +5267,7 @@ final class VoiceAgentOrchestratorUnconfiguredTests: XCTestCase {
         defer { if hadEnvKey { setenv("DEEPSEEK_API_KEY", savedEnvKey ?? "", 1) } }
         XCTAssertTrue(
             Secrets.resolvedDeepSeekApiKey.isEmpty,
-            "precondition: the Edge bypass is the only reason start() can proceed"
+            "precondition: no local provider key is available"
         )
 
         // Inject Edge-routing flags via env vars (FeatureFlags.readBool reads
@@ -5280,7 +5280,7 @@ final class VoiceAgentOrchestratorUnconfiguredTests: XCTestCase {
             if let v = savedBackendSync { setenv("FF_BACKEND_SYNC", v, 1) } else { unsetenv("FF_BACKEND_SYNC") }
             if let v = savedRouteEdge { setenv("FF_ROUTE_AI_THROUGH_EDGE", v, 1) } else { unsetenv("FF_ROUTE_AI_THROUGH_EDGE") }
         }
-        XCTAssertTrue(FeatureFlags.routeAIThroughEdge, "precondition: env override should turn the flag on")
+        XCTAssertFalse(FeatureFlags.routeAIThroughEdge, "First-party accounts must not route through legacy Edge")
         XCTAssertTrue(FeatureFlags.backendSync, "precondition: env override should turn the flag on")
 
         let ai = AIService()
@@ -5301,9 +5301,9 @@ final class VoiceAgentOrchestratorUnconfiguredTests: XCTestCase {
         orch.start()
 
         XCTAssertNotEqual(orch.uiState, .unconfigured,
-                          "Pro + Edge routing must bypass the empty-key guard")
+                          "The account relay must bypass the empty-key guard")
         XCTAssertTrue(orch.isRunning,
-                      "orchestrator must enter the running state for Pro users on Edge")
+                      "orchestrator must enter the running state for Pro users on the relay")
     }
 
     func testFirstPartyAgentStartsWithoutOnDeviceModelKey() {
@@ -5590,7 +5590,7 @@ final class VoiceAgentOrchestratorUnconfiguredTests: XCTestCase {
         defer { if hadEnvKey { setenv("DEEPSEEK_API_KEY", "", 1) } }
 
         // Force the non-Edge path so the local-key guard governs the state.
-        let ai = AIService()
+        let ai = AIService(session: nil, relay: nil)
         ai.isProTier = false
 
         let orch = VoiceAgentOrchestrator(
@@ -5634,7 +5634,7 @@ final class VoiceAgentOrchestratorUnconfiguredTests: XCTestCase {
         unsetenv("DEEPSEEK_API_KEY")
         defer { if hadEnvKey { setenv("DEEPSEEK_API_KEY", "", 1) } }
 
-        let ai = AIService()
+        let ai = AIService(session: nil, relay: nil)
         ai.isProTier = false
 
         let orch = VoiceAgentOrchestrator(
