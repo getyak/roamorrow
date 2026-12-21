@@ -105,6 +105,7 @@ func NewServer(cfg Config, store Store, domainDB *sql.DB) *Server {
 func (s *Server) Register(r *gin.Engine) {
 	if s.accountAuth != nil {
 		s.registerAccountAuth(r)
+		registerCompanionWeb(r)
 	}
 	h := r.Group("/v1/harness")
 	h.GET("/capabilities", s.handleCapabilities)

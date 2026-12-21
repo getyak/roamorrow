@@ -60,7 +60,7 @@ func companionTestPostgres(t *testing.T) *sql.DB {
 func companionSchemaReady(t *testing.T, db *sql.DB) bool {
 	t.Helper()
 	var ready bool
-	if err := db.QueryRow("SELECT to_regclass('harness.companion_check_devices') IS NOT NULL").Scan(&ready); err != nil {
+	if err := db.QueryRow("SELECT to_regclass('harness.companion_owner_sync') IS NOT NULL").Scan(&ready); err != nil {
 		t.Fatal(err)
 	}
 	return ready
@@ -474,5 +474,57 @@ func TestPostgresCompanionPrunesExpiredRunWithoutAnotherOwnerRequest(t *testing.
   WHERE owner_id=$1 AND conversation_id=$2 AND id=$3)`,
 		key.owner, key.conversation, key.id).Scan(&stored); err != nil || stored {
 		t.Fatalf("expired run is still stored: exists=%t err=%v", stored, err)
+	}
+}
+
+func TestPostgresCompanionAccountTimeline(t *testing.T) {
+	db := companionTestPostgres(t)
+	s := &companionRunStore{postgres: NewPostgresStore(db), cipher: newCompanionTestCipher(t)}
+	owner, other := "continuity-test-a", "continuity-test-b"
+	for _, o := range []string{owner, other} {
+		companionClearOwner(t, db, o)
+		defer companionClearOwner(t, db, o)
+	}
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	ids := make([]string, 6)
+	for i := range ids {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			id, err := s.home(ctx, owner)
+			if err != nil {
+				t.Error(err)
+			}
+			ids[i] = id
+		}()
+	}
+	wg.Wait()
+	for _, id := range ids {
+		if id == "" || id != ids[0] {
+			t.Fatal("divergent home")
+		}
+	}
+	for i := 0; i < 35; i++ {
+		id := fmt.Sprintf("cc330000-0000-4000-8000-%012d", i)
+		conv := ids[0]
+		if i%2 == 0 {
+			conv = "cb330000-0000-4000-8000-0000000000ce"
+		}
+		if err := s.appendMessage(ctx, owner, conv, id, "user", "example", nil, companionTestNow); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, err := s.timeline(ctx, owner, 0)
+	if err != nil || !a.More || len(a.Messages) != 32 {
+		t.Fatal(err, len(a.Messages))
+	}
+	b, err := s.timeline(ctx, owner, a.Cursor)
+	if err != nil || b.More || len(b.Messages) != 3 || b.Home != ids[0] {
+		t.Fatal(err, len(b.Messages))
+	}
+	c, err := s.timeline(ctx, other, 0)
+	if err != nil || len(c.Messages) != 0 || c.Home == ids[0] {
+		t.Fatal("owner isolation", err)
 	}
 }

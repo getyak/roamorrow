@@ -494,6 +494,25 @@ struct CompanionHomeView: View {
                     .contentShape(Rectangle())
                     .simultaneousGesture(dismissKeyboardOnConversationTap)
             }
+            if checks.restoring || checks.restoreFailed || (store.remoteActive > 0 && !store.isWorking) {
+                HStack(spacing: 10) {
+                    if checks.restoring {
+                        ProgressView().controlSize(.small)
+                        Text(companionText("companion.sync.loading", "正在恢复对话…"))
+                    } else if checks.restoreFailed {
+                        Image(systemName: "icloud.slash")
+                        Text(companionText("companion.sync.failed", "对话尚未同步"))
+                        Button(companionText("companion.sync.retry", "重试")) { Task { await checks.pullHistory(store) } }
+                            .frame(minHeight: 44)
+                    } else {
+                        ProgressView().controlSize(.small)
+                        Text(companionText("companion.sync.active", "Agent 正在处理任务"))
+                    }
+                }
+                .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 16)
+                .frame(minHeight: 36)
+                .accessibilityIdentifier("companion.accountSync")
+            }
             if let returnNotice {
                 HStack {
                     Text(returnNotice).font(.footnote)
@@ -587,6 +606,7 @@ struct CompanionHomeView: View {
                     composerFocused = focused
                     if focused { focusComposer = false }
                 })
+                .disabled(checks.restoring && store.entries.isEmpty)
                 .onChange(of: store.pendingPreview) { _, preview in
                     guard let preview else { return }
                     store.pendingPreview = nil

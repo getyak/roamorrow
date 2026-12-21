@@ -837,6 +837,19 @@ struct FootprintJournalView: View {
         ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    if recorder.scopeNeedsSetup && recorder.hasStarted && !ProcessInfo.processInfo.isMac {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(t("deviceSetup")).font(.headline)
+                            Text(t("deviceSetupDetail")).font(.subheadline).foregroundStyle(.secondary)
+                            Toggle(t("favorites"), isOn: $favorites)
+                            HStack {
+                                Button(t("enable")) { recorder.enable(favorites: favorites) }
+                                    .buttonStyle(.borderedProminent)
+                                Button(t("later")) { recorder.deferSetup() }.frame(minHeight: 44)
+                            }
+                        }
+                        .accessibilityIdentifier("footprints.deviceSetup")
+                    }
                     if recorder.hasStarted || FootprintRoutePreviewFixture.isEnabled {
                         journal(scroll: scroll)
                     } else if ProcessInfo.processInfo.isMac {
