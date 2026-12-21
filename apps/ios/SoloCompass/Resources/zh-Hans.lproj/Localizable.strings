@@ -4588,7 +4588,7 @@
 "companion.check.resume" = "恢复";
 "companion.check.reschedule" = "重新安排";
 "companion.check.delete" = "删除";
-"companion.check.done" = "完成";
+"companion.check.close" = "关闭";
 "companion.check.confirmDelete" = "删除这项安排和后续复查？";
 "companion.check.example" = "例如，明天下午三点提醒我去车站";
 "companion.check.plan" = "让旅伴拟个安排";

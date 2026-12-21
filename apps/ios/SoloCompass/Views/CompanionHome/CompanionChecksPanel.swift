@@ -113,7 +113,7 @@ struct CompanionChecksPanel: View {
             }
             .disabled(busy)
             .navigationTitle(checkText("title"))
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(checkText("done")) { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(checkText("close")) { dismiss() } } }
             .refreshable { await checks.refresh(store) }
             .task {
                 await checks.refresh(store)

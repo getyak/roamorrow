@@ -379,6 +379,13 @@ extension DailyBriefTests {
         XCTAssertFalse(try submit(item(enabled: false), japan))
     }
 
+    func testClosingChecksAndCompletingATaskHaveDistinctLabels() {
+        for key in ["close", "done"] {
+            XCTAssertFalse(checkText(key).hasPrefix("companion.check."))
+        }
+        XCTAssertNotEqual(checkText("close"), checkText("done"))
+    }
+
     func testCheckActionRequiresMatchingMessageAndType() throws {
         let id = UUID()
         let payload = ["type": "companion_check", "messageId": id.uuidString]

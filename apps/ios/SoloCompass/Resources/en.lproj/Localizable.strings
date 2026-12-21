@@ -4577,7 +4577,7 @@
 "companion.check.resume" = "Resume";
 "companion.check.reschedule" = "Reschedule";
 "companion.check.delete" = "Delete";
-"companion.check.done" = "Done";
+"companion.check.close" = "Close";
 "companion.check.confirmDelete" = "Delete this check-in and its follow-ups?";
 "companion.check.example" = "For example, remind me tomorrow at 3 PM to leave for the station";
 "companion.check.plan" = "Suggest a schedule";
