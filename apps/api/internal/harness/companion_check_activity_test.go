@@ -318,3 +318,57 @@ func TestCheckActivityStateShape(t *testing.T) {
 		t.Fatal("test activity id must be a uuid")
 	}
 }
+
+func TestStableActivityYieldsToOtherTasksAndWakesAtDeadline(t *testing.T) {
+	f, r := newCheckFixture(t)
+	s := f.h.srv
+	seen := attachActivityAPNs(t, s, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) })
+	var first, second checkState
+	f.check("PUT", "", r, 200, &first)
+	f.pinActivity(first.ID, checkActivityTestID, strings.Repeat("11", 32))
+	f.reconcile()
+	idle := func() {
+		t.Helper()
+		if err := s.reconcileCheckActivity(context.Background()); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("stable activity reclaimed immediately: %v", err)
+		}
+	}
+	idle()
+	f.clock = f.clock.Add(time.Second)
+	r.ID = checkSiblingID
+	f.check("PUT", "", r, 200, &second)
+	f.pinActivity(second.ID, "9c2f5a10-3a1e-4a55-9d1e-0f2b7c6d4e88", strings.Repeat("22", 32))
+	f.check("DELETE", "/"+second.ID, map[string]int64{"revision": second.Revision}, 204, nil)
+	f.reconcile()
+	if len(*seen) != 1 || (*seen)[0].token != strings.Repeat("22", 32) {
+		t.Fatal("older stable activity starved the deleted task")
+	}
+	idle()
+	f.clock = *first.Next
+	f.reconcile()
+	if len(*seen) != 2 {
+		t.Fatal("countdown did not end at the deadline")
+	}
+	idle()
+}
+
+func TestLateActivityFailureCannotDeleteRotatedToken(t *testing.T) {
+	f, r := newCheckFixture(t)
+	s := f.h.srv
+	var v checkState
+	f.check("PUT", "", r, 200, &v)
+	s.checkActivityPush = func(context.Context, checkActivityDelivery) briefPushOutcome {
+		f.pinActivity(v.ID, checkActivityTestID, strings.Repeat("22", 32))
+		return briefPushOutcome{state: dailybrief.DeliveryFailed}
+	}
+	f.pinActivity(v.ID, checkActivityTestID, strings.Repeat("11", 32))
+	later := v.Next.Add(30 * time.Minute)
+	edit := v.checkRule
+	edit.At = &later
+	f.check("PUT", "", edit, 200, nil)
+	f.reconcile()
+	var count int
+	if err := f.db.QueryRow("SELECT count(*) FROM harness.companion_check_activities WHERE owner_id=$1 AND NOT ended", f.owner).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("lost the new registration: %d %v", count, err)
+	}
+}

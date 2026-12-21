@@ -100,6 +100,7 @@ public final class PushTokenService {
     }
 
     func disableChecksForSignOut(accessToken: String, userID: String, origin: URL?) async {
+        serverCheckDelivery = nil
         guard UserDefaults.standard.string(forKey: Self.checkOwnerKey) == userID else { return }
         UserDefaults.standard.removeObject(forKey: Self.checkOwnerKey)
         checkDelivery = .off

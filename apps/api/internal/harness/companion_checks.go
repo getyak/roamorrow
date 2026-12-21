@@ -28,9 +28,12 @@ type checkRule struct {
 	Enabled      bool       `json:"enabled"`
 	Notify       bool       `json:"notify"`
 	Routes       bool       `json:"routes"`
-	Regions      bool       `json:"regions"`
-	Nearby       bool       `json:"nearby"`
-	Calendar     bool       `json:"calendar"`
+	// Older clients granted access to saved routes only. Never turn that
+	// grant into permission to disclose labels to an external provider.
+	TravelTime bool `json:"travelTime"`
+	Regions    bool `json:"regions"`
+	Nearby     bool `json:"nearby"`
+	Calendar   bool `json:"calendar"`
 	// Web authorizes looking up what public sources say about a place the
 	// traveler named. It is a separate promise from Routes: it sends two
 	// public labels and a fixed topic to a web search provider.
@@ -55,6 +58,10 @@ type checkState struct {
 	Granted   time.Time `json:"granted"`
 	Reference time.Time `json:"referenceTime"`
 	Previous  string    `json:"previousMessage,omitempty"`
+	// A model rewrite must not authorize new provider inputs on the next run.
+	ModelGoal bool `json:"modelGoal,omitempty"`
+	// Earlier feedback belongs to a different goal or activation.
+	GoalRevision int64 `json:"goalRevision,omitempty"`
 	checkRule
 	Next   *time.Time `json:"next,omitempty"`
 	Base   *time.Time `json:"base,omitempty"`
@@ -215,6 +222,11 @@ func (s *Server) saveCheck(ctx context.Context, owner string, r checkRule) (chec
 // report look like a recheck of a transition that no longer exists, which
 // silently swallows it.
 func carryCheckState(item *checkState, before checkState) {
+	item.GoalRevision = before.GoalRevision
+	if item.Goal != before.Goal || (item.Enabled && !before.Enabled) {
+		item.GoalRevision = before.Revision + 1
+	}
+	item.ModelGoal = before.ModelGoal && item.Goal == before.Goal
 	item.Granted = before.Granted
 	item.Reference = before.Reference
 	item.Previous = before.Previous

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // checkTraceEntries reads back the tool trace one wake-up left behind.
@@ -263,5 +264,37 @@ func TestCheckManageCheckInvalidArgumentsAreCorrectable(t *testing.T) {
 	stored, err := s.readCheck(ctx, f.owner, r.ID)
 	if err != nil || stored.Resolved != nil || stored.Revision != v.Revision {
 		t.Fatalf("a malformed call changed the task: %+v %v", stored, err)
+	}
+}
+
+func TestReclaimedWakeCannotChangeSibling(t *testing.T) {
+	f, r := newCheckFixture(t)
+	ctx := context.Background()
+	s := f.h.srv
+	var first, other checkState
+	f.check("PUT", "", r, 200, &first)
+	r.ID = checkSiblingID
+	r.Mode = "daily"
+	r.At = nil
+	r.Clock = "19:00"
+	f.check("PUT", "", r, 200, &other)
+	f.clock = *first.Next
+	claim, err := s.claimCheck(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := &checkRunContext{currentID: first.ID, conversation: first.Conversation, lease: claim.Lease, revision: first.Revision}
+	f.clock = f.clock.Add(4 * time.Minute)
+	if _, err = s.claimCheck(ctx); err != nil {
+		t.Fatal(err)
+	}
+	args := json.RawMessage(fmt.Sprintf(`{"id":"%s","action":"resolve","revision":%d}`, other.ID, other.Revision))
+	result, err := checkManageTool.run(ctx, &toolEnv{s: s, ident: Identity{ID: f.owner}, check: run}, args)
+	if err != nil || result.Error != "changed" {
+		t.Fatalf("late edit: %+v %v", result, err)
+	}
+	stored, err := s.readCheck(ctx, f.owner, other.ID)
+	if err != nil || !stored.Enabled || stored.Revision != other.Revision {
+		t.Fatalf("sibling changed: %+v %v", stored, err)
 	}
 }

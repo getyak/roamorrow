@@ -4619,7 +4619,8 @@
 "companion.check.islandCheck" = "Next check-in";
 "companion.check.missing" = "The original check-in was not found. Refresh and try again.";
 
-"companion.check.routes" = "Use saved routes and look up travel time between places I name";
+"companion.check.routes" = "Use saved routes";
+"companion.check.travelTime" = "Send city and place names I mention to Google Maps to check travel times";
 "companion.check.web" = "Look up opening hours, timetables and closures for places I name via a public web search";
 "companion.check.nearby" = "Share nearby public names, which may reveal my area";
 "companion.check.remote" = "Remote alerts on this iPhone";

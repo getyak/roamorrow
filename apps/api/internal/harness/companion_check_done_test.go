@@ -314,3 +314,34 @@ func TestFeedbackDoneCanBeUndoneAndIsAnnouncedOnce(t *testing.T) {
 		t.Fatalf("the reopened task wakes in the past: %s", back.Next)
 	}
 }
+
+func TestOldDoneCannotRetireReplacementGoal(t *testing.T) {
+	f, r := newCheckFixture(t)
+	ctx := context.Background()
+	s := f.h.srv
+	r.Mode = "interval"
+	r.Minutes = 30
+	r.At = nil
+	var item checkState
+	f.check("PUT", "", r, 200, &item)
+	f.clock = *item.Next
+	c, err := s.claimCheck(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.finishCheck(ctx, c, checkDecision{Outcome: "chat", Message: "Get your bag"}); err != nil {
+		t.Fatal(err)
+	}
+	current, err := s.readCheck(ctx, f.owner, r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := current.checkRule
+	replacement.Goal = "Watch the ferry departure"
+	f.check("PUT", "", replacement, 200, &item)
+	f.check("PUT", "/feedback/"+c.Lease, map[string]string{"choice": "done"}, 204, nil)
+	got, err := s.readCheck(ctx, f.owner, r.ID)
+	if err != nil || !got.Enabled || got.Revision != item.Revision {
+		t.Fatalf("old feedback retired the replacement: %v %+v", err, got)
+	}
+}

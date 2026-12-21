@@ -4630,7 +4630,8 @@
 "companion.check.islandCheck" = "旅伴下次查看";
 "companion.check.missing" = "没有找到原安排，请刷新后再试。";
 
-"companion.check.routes" = "允许使用已保存的路线，并查询我提到的地点之间的路程时间";
+"companion.check.routes" = "允许读取已保存的路线";
+"companion.check.travelTime" = "把我提到的城市和地点名发给 Google 地图，查询路程时间";
 "companion.check.web" = "通过公开网页搜索查询我提到的地点的营业时间、时刻表与停业信息";
 "companion.check.nearby" = "分享附近公开体验名，可能透露大致位置";
 "companion.check.remote" = "这台 iPhone 接收远程提醒";

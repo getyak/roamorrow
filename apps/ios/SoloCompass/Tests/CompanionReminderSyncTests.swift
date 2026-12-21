@@ -92,4 +92,36 @@ final class CompanionReminderSyncTests: XCTestCase {
         XCTAssertTrue(result.cancel.isEmpty, "a banner that is about to appear must never be mistaken for a reminder")
         XCTAssertTrue(result.schedule.isEmpty)
     }
+
+    func testLegacyCheckDoesNotExpandProviderConsentOrBreakStrictWrites() throws {
+        let json = """
+        {"id":"\(ruleID)","conversation":"0201b739-c562-4114-9eb8-6c0075d8e676","revision":3,
+         "goal":"Visit museum","mode":"daily","zone":"Asia/Shanghai","clock":"09:00",
+         "minutes":60,"enabled":true,"notify":false,"routes":true,"nearby":false,
+         "regions":false,"calendar":false,"reminder":false,"locale":"en"}
+        """
+        let legacy: CompanionCheckItem = try CompanionCheckFeed.decode(Data(json.utf8))
+        var rule = legacy.rule
+        XCTAssertTrue(rule.routes)
+        XCTAssertNil(rule.web)
+        XCTAssertNil(rule.travelTime)
+        let encoded = try CompanionCheckFeed.encode(rule)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertNil(body["web"])
+        XCTAssertNil(body["travelTime"])
+        rule.travelTime = true
+        rule.web = true
+        let updated: CompanionCheckRule = try CompanionCheckFeed.decode(CompanionCheckFeed.encode(rule))
+        XCTAssertEqual(updated, rule)
+    }
+
+    func testRefreshOnlyOwnsThisConversationsRequests() {
+        func owns(_ scope: String?, known: Set<String> = []) -> Bool {
+            CompanionChecks.belongsToFeed(identifier: identifier, scope: scope, conversation: "abc", known: known)
+        }
+        XCTAssertTrue(owns("ABC"))
+        XCTAssertFalse(owns("def"))
+        XCTAssertFalse(owns(nil))
+        XCTAssertTrue(owns(nil, known: [ruleID]))
+    }
 }

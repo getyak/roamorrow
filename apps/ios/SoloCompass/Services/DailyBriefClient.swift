@@ -132,9 +132,14 @@ final class DailyBriefClient {
     }
 
     /// Drop a binding this app ended itself, so the server stops pushing to it.
-    func dropCheckActivity(activityID: String) async throws {
+    func dropCheckActivity(activityID: String, departingToken: String? = nil) async throws {
         let body = try JSONEncoder().encode(["activityId": activityID])
-        _ = try await request(["companion-checks", "activity", "unregister"], method: "POST", body: body, timeout: 15)
+        let path = ["companion-checks", "activity", "unregister"]
+        if let departingToken {
+            _ = try await perform(path, method: "POST", body: body, timeout: 8, token: departingToken)
+        } else {
+            _ = try await request(path, method: "POST", body: body, timeout: 15)
+        }
     }
 
     func reactToCheck(_ id: UUID, feedback: CheckFeedback) async throws {

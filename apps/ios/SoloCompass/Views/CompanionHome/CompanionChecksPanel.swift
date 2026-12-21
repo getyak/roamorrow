@@ -220,7 +220,8 @@ private struct CheckEditor: View {
                     if !rule.reminder {
                         Toggle(checkText("calendar"), isOn: $rule.calendar)
                         Toggle(checkText("routes"), isOn: $rule.routes)
-                        Toggle(checkText("web"), isOn: $rule.web)
+                        Toggle(checkText("travelTime"), isOn: Binding(get: { rule.travelTime == true }, set: { rule.travelTime = $0 ? true : nil }))
+                        Toggle(checkText("web"), isOn: Binding(get: { rule.web == true }, set: { rule.web = $0 ? true : nil }))
                         if rule.mode == "journey" {
                             Toggle(checkText("nearby"), isOn: $rule.nearby)
                             Toggle(checkText("regions"), isOn: Binding(get: { rule.regions == true }, set: { rule.regions = $0 }))
@@ -290,7 +291,7 @@ private struct CheckEditor: View {
                     previewed = true
                 } else {
                     rule.enabled = true
-                    if rule.reminder { rule.calendar = false; rule.routes = false; rule.web = false }
+                    if rule.reminder { rule.calendar = false; rule.routes = false; rule.web = nil; rule.travelTime = nil }
                     if rule.mode != "journey" { rule.nearby = false; rule.regions = false }
                     try await checks.save(rule, island: island, store: store)
                     dismiss()

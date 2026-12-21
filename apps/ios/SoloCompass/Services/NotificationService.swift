@@ -444,7 +444,7 @@ public final class NotificationService {
     /// Shared scheduling tail — removes any prior request with the same id, then
     /// adds a short-delay one-shot trigger. Errors are non-critical (the in-app
     /// surface is primary).
-    func showCheck(id: String, due: Date?, checkId: String? = nil) async -> Bool {
+    func showCheck(id: String, due: Date?, checkId: String? = nil, conversation: String? = nil) async -> Bool {
         await checkAuthorizationStatus()
         guard isAuthorized else { return false }
         let content = UNMutableNotificationContent()
@@ -452,7 +452,11 @@ public final class NotificationService {
         content.body = checkText(due == nil ? "message" : "due")
         content.sound = .default
         content.userInfo = ["type": "companion_check"]
-        if due == nil {
+        if let due {
+            content.userInfo["checkId"] = id
+            content.userInfo["due"] = due.timeIntervalSince1970
+            if let conversation { content.userInfo["conversationId"] = conversation }
+        } else {
             content.categoryIdentifier = SCNotificationCategory.companionCheck
             content.userInfo["messageId"] = id
             if let checkId, !checkId.isEmpty { content.userInfo["checkId"] = checkId }

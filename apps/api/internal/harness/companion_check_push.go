@@ -40,6 +40,11 @@ func (s *Server) checkDevice(c *gin.Context) {
 		return
 	}
 	defer tx.Rollback()
+	// Owner locks alone do not serialize two accounts registering the same installation.
+	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 2726))", id); err != nil {
+		dailyBriefError(c, err)
+		return
+	}
 	if !b.Enabled {
 		// The app on this device no longer wants companion alerts, so no
 		// account may keep a registration for it — including the account that

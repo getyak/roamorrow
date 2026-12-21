@@ -220,7 +220,7 @@ func (s *Server) putCheckActivity(c *gin.Context) {
  ON CONFLICT(owner_id,activity_id) DO UPDATE SET
    check_id=excluded.check_id,token_hash=excluded.token_hash,token_enc=excluded.token_enc,
    environment=excluded.environment,shown_due=excluded.shown_due,ended=FALSE,
-   claimed_until=NULL,updated_at=excluded.updated_at`,
+   checked_revision=NULL,claim_id=NULL,claimed_until=NULL,updated_at=excluded.updated_at`,
 			owner.ID, activityID, checkID, hash[:], blob, b.Environment, due, s.now())
 	}
 	if err == nil {
@@ -274,14 +274,23 @@ func (s *Server) reconcileCheckActivity(ctx context.Context) error {
 	var owner, activityID, checkID, environment string
 	var blob []byte
 	var shownDue sql.NullTime
+	// Do not immediately reclaim a stable binding. Revisit it when the
+	// task changes (including a mute), disappears, or reaches its deadline.
+	// Remember the revision from the claim, never a later read: a concurrent
+	// edit must remain eligible even if APNs accepts the old projection.
+	var revision sql.NullInt64
+	var claim string
 	err := db.QueryRowContext(ctx, `WITH q AS (
- SELECT owner_id,activity_id FROM harness.companion_check_activities
- WHERE NOT ended AND (claimed_until IS NULL OR claimed_until<=$1)
- ORDER BY updated_at FOR UPDATE SKIP LOCKED LIMIT 1)
- UPDATE harness.companion_check_activities a SET claimed_until=$2 FROM q
+ SELECT a.owner_id,a.activity_id,c.revision FROM harness.companion_check_activities a
+ LEFT JOIN harness.companion_checks c ON c.owner_id=a.owner_id AND c.id=a.check_id
+ WHERE NOT a.ended AND (a.claimed_until IS NULL OR a.claimed_until<=$1)
+ AND (c.due IS NULL OR c.due<=$1 OR c.due IS DISTINCT FROM a.shown_due
+      OR c.revision IS DISTINCT FROM a.checked_revision)
+ ORDER BY a.updated_at,a.activity_id FOR UPDATE OF a SKIP LOCKED LIMIT 1)
+ UPDATE harness.companion_check_activities a SET claimed_until=$2, claim_id=gen_random_uuid() FROM q
  WHERE a.owner_id=q.owner_id AND a.activity_id=q.activity_id
- RETURNING a.owner_id,a.activity_id::text,a.check_id::text,a.token_enc,a.environment,a.shown_due`,
-		now, now.Add(checkActivityLease)).Scan(&owner, &activityID, &checkID, &blob, &environment, &shownDue)
+ RETURNING a.owner_id,a.activity_id::text,a.check_id::text,a.token_enc,a.environment,a.shown_due,q.revision,a.claim_id::text`,
+		now, now.Add(checkActivityLease)).Scan(&owner, &activityID, &checkID, &blob, &environment, &shownDue, &revision, &claim)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			// An ended binding only exists to prove the island was told to
@@ -291,7 +300,7 @@ func (s *Server) reconcileCheckActivity(ctx context.Context) error {
 		return err
 	}
 	release := func() error {
-		_, err := db.ExecContext(ctx, `UPDATE harness.companion_check_activities SET claimed_until=NULL WHERE owner_id=$1 AND activity_id=$2`, owner, activityID)
+		_, err := db.ExecContext(ctx, `UPDATE harness.companion_check_activities SET claimed_until=NULL,claim_id=NULL WHERE owner_id=$1 AND activity_id=$2 AND claim_id=$3`, owner, activityID, claim)
 		return err
 	}
 	due, reminder, wanted, err := s.checkActivityWanted(ctx, owner, checkID, now)
@@ -302,7 +311,8 @@ func (s *Server) reconcileCheckActivity(ctx context.Context) error {
 	if wanted && shownDue.Valid && shownDue.Time.Equal(due) {
 		// Nothing changed. The island already shows this; a push would only
 		// cost the traveler battery.
-		return release()
+		_, err = db.ExecContext(ctx, `UPDATE harness.companion_check_activities SET checked_revision=$3,claimed_until=NULL,claim_id=NULL WHERE owner_id=$1 AND activity_id=$2 AND claim_id=$4`, owner, activityID, revision, claim)
+		return err
 	}
 	token, err := s.crypto.Open(TokenAAD(owner, "check-activity/"+activityID), blob)
 	if err != nil {
@@ -321,18 +331,18 @@ func (s *Server) reconcileCheckActivity(ctx context.Context) error {
 		// not at once, and not in a loop. Nothing was told to the island, so
 		// the binding keeps what it should show; holding the claim for a
 		// minute paces the next attempt without losing it.
-		_, err = db.ExecContext(ctx, `UPDATE harness.companion_check_activities SET claimed_until=$3 WHERE owner_id=$1 AND activity_id=$2`, owner, activityID, now.Add(checkActivityRetryBackoff))
+		_, err = db.ExecContext(ctx, `UPDATE harness.companion_check_activities SET claimed_until=$3,claim_id=NULL WHERE owner_id=$1 AND activity_id=$2 AND claim_id=$4`, owner, activityID, now.Add(checkActivityRetryBackoff), claim)
 		return err
 	default:
 		// The token is dead or the payload is unacceptable. Keeping the
 		// binding would retry forever; the app re-registers when it next runs.
-		_, err = db.ExecContext(ctx, `DELETE FROM harness.companion_check_activities WHERE owner_id=$1 AND activity_id=$2`, owner, activityID)
+		_, err = db.ExecContext(ctx, `DELETE FROM harness.companion_check_activities WHERE owner_id=$1 AND activity_id=$2 AND claim_id=$3`, owner, activityID, claim)
 		return err
 	}
 	if !wanted {
-		_, err = db.ExecContext(ctx, `UPDATE harness.companion_check_activities SET ended=TRUE,claimed_until=NULL,updated_at=$3 WHERE owner_id=$1 AND activity_id=$2`, owner, activityID, now)
+		_, err = db.ExecContext(ctx, `UPDATE harness.companion_check_activities SET ended=TRUE,claimed_until=NULL,claim_id=NULL,updated_at=$3 WHERE owner_id=$1 AND activity_id=$2 AND claim_id=$4`, owner, activityID, now, claim)
 		return err
 	}
-	_, err = db.ExecContext(ctx, `UPDATE harness.companion_check_activities SET shown_due=$3,claimed_until=NULL,updated_at=$4 WHERE owner_id=$1 AND activity_id=$2`, owner, activityID, due, now)
+	_, err = db.ExecContext(ctx, `UPDATE harness.companion_check_activities SET shown_due=$3,claimed_until=NULL,claim_id=NULL,updated_at=$4,checked_revision=$5 WHERE owner_id=$1 AND activity_id=$2 AND claim_id=$6`, owner, activityID, due, now, revision, claim)
 	return err
 }

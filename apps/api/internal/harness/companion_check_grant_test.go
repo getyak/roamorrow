@@ -55,6 +55,7 @@ func TestAGrantWithdrawnDuringTheWakeUpStopsTheRead(t *testing.T) {
 	r.Minutes = 30
 	r.At = nil
 	r.Routes = true
+	r.TravelTime = true
 	var v checkState
 	f.check("PUT", "", r, 200, &v)
 
@@ -88,6 +89,7 @@ func TestAGrantWithdrawnDuringTheWakeUpStopsTheRead(t *testing.T) {
 					edited := item.checkRule
 					edited.Revision = item.Revision
 					edited.Routes = false
+					edited.TravelTime = false
 					_, err = s.saveCheck(req.Context(), f.owner, edited)
 				}
 				select {
@@ -144,6 +146,7 @@ func TestTheWakeUpFollowsTheTaskAsItIsNow(t *testing.T) {
 	r.Minutes = 30
 	r.At = nil
 	r.Routes = true
+	r.TravelTime = true
 	var v checkState
 	f.check("PUT", "", r, 200, &v)
 
@@ -156,6 +159,7 @@ func TestTheWakeUpFollowsTheTaskAsItIsNow(t *testing.T) {
 	edited := v.checkRule
 	edited.Revision = c.Item.Revision
 	edited.Routes = false
+	edited.TravelTime = false
 	f.check("PUT", "", edited, 200, nil)
 
 	ts, worker := newScriptedCheckWorker(t, completeEvent(`{"outcome":"chat","message":"路上还顺利。","reason":"nothing new"}`))
@@ -165,8 +169,10 @@ func TestTheWakeUpFollowsTheTaskAsItIsNow(t *testing.T) {
 	if err = s.runCheck(ctx, c); !errors.Is(err, dailybrief.ErrStale) {
 		t.Fatalf("a wake-up on a task that changed must not deliver: %v", err)
 	}
-	if body := <-worker.runBody; strings.Contains(body, `"name":"check_travel_time"`) || strings.Contains(body, `"name":"get_recent_routes"`) {
-		t.Fatalf("a withdrawn grant was still offered: %s", body)
+	select {
+	case <-worker.runBody:
+		t.Fatal("a stale claim still disclosed the changed task to the model")
+	default:
 	}
 	if calls != 0 {
 		t.Fatalf("the provider was read after the grant was withdrawn: %d", calls)

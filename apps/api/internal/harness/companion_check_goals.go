@@ -53,6 +53,7 @@ type checkRunContext struct {
 	// for. Its decision is fenced on it, so a task that changed under the
 	// wake-up loses the whole wake-up, not just one edit.
 	revision int64
+	lease    string
 	staged   []checkGoalChange
 	trace    []checkTraceEntry
 }
@@ -89,12 +90,30 @@ func validCheckChange(c checkGoalChange) bool {
 // the same transaction: a change the agent made on its own must never be
 // something they discover later by noticing a task is gone.
 func (s *Server) applyCheckChange(ctx context.Context, owner, conversation string, change checkGoalChange, announce bool) (checkState, error) {
+	return s.applyCheckChangeFromRun(ctx, owner, conversation, change, announce, nil)
+}
+
+func (s *Server) applyCheckChangeFromRun(ctx context.Context, owner, conversation string, change checkGoalChange, announce bool, run *checkRunContext) (checkState, error) {
 	now := s.now()
 	tx, err := beginCompanionWrite(ctx, s.companionRuns.postgres, owner)
 	if err != nil {
 		return checkState{}, err
 	}
 	defer tx.Rollback()
+	// A sibling edit commits before the final decision. Lock and verify
+	// the initiating claim here too, including same-revision lease takeovers.
+	if run != nil && run.currentID != "" {
+		var ok bool
+		err := tx.QueryRowContext(ctx, `SELECT TRUE FROM harness.companion_checks
+            WHERE owner_id=$1 AND id=$2 AND conversation_id=$3 AND revision=$4 AND lease=$5 AND leased_until>$6 FOR UPDATE`,
+			owner, run.currentID, conversation, run.revision, run.lease, s.now()).Scan(&ok)
+		if errors.Is(err, sql.ErrNoRows) {
+			return checkState{}, dailybrief.ErrStale
+		}
+		if err != nil {
+			return checkState{}, err
+		}
+	}
 	var id string
 	var blob []byte
 	err = tx.QueryRowContext(ctx, `SELECT id::text,settings_enc FROM harness.companion_checks
@@ -111,7 +130,7 @@ func (s *Server) applyCheckChange(ctx context.Context, owner, conversation strin
 	}
 	// One conversation's plan never reaches into another conversation's
 	// tasks. Asked first, so no answer reveals that a task exists elsewhere.
-	if conversation != "" && item.Conversation != conversation {
+	if conversation == "" || !strings.EqualFold(item.Conversation, conversation) {
 		return checkState{}, errCheckNotFound
 	}
 	if item.Reminder {
@@ -201,8 +220,11 @@ func (s *Server) appendCheckNoteTx(ctx context.Context, tx *sql.Tx, owner string
 	if err = s.companionRuns.appendMessageTx(ctx, tx, owner, item.Conversation, id, "assistant", text, nil, at); err != nil {
 		return err
 	}
+	// Results are unique per (owner, check, revision). The next run
+	// consumes the new positive revision, so reserve its negative for the
+	// accompanying note. Notes never participate in push eligibility.
 	_, err = tx.ExecContext(ctx, `INSERT INTO harness.companion_check_results(owner_id,check_id,id,revision,occurred_at,outcome,seen,local_reminder,context_enc,trace_enc,runtime,push_reason)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, owner, item.ID, id, item.Revision, at, "chat", false, item.Reminder, nil, nil, s.cfg.CompanionRuntime, "")
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, owner, item.ID, id, -item.Revision, at, "chat", false, item.Reminder, nil, nil, s.cfg.CompanionRuntime, "")
 	return err
 }
 
@@ -217,6 +239,10 @@ var errCheckStale = errors.New("harness: the check changed since it was read")
 func applyCheckChangeToState(item *checkState, change checkGoalChange, now time.Time) error {
 	switch change.Action {
 	case checkActionUpdateGoal:
+		if strings.TrimSpace(change.Goal) != item.Goal {
+			item.ModelGoal = true
+			item.GoalRevision = item.Revision + 1
+		}
 		item.Goal = strings.TrimSpace(change.Goal)
 		if item.Resolved != nil {
 			// A rewrite of a retired check is a reopen with a new goal.
@@ -239,6 +265,7 @@ func applyCheckChangeToState(item *checkState, change checkGoalChange, now time.
 		if item.Resolved == nil && item.Enabled {
 			return nil
 		}
+		item.GoalRevision = item.Revision + 1
 		item.Resolved, item.Resolution = nil, ""
 		item.Enabled = true
 		next, err := item.checkRule.first(now)
@@ -300,6 +327,7 @@ var checkManageTool = &toolDef{
 			run.note("manage_check", "error", "invalid_arguments")
 			return invalidCheckChangeResult(), nil
 		}
+		change.ID = strings.ToLower(change.ID)
 		if change.ID == run.currentID {
 			// The task this wake-up was claimed for may have changed under it.
 			// Its decision is fenced on the version it was claimed for, so
@@ -325,8 +353,11 @@ var checkManageTool = &toolDef{
 		}
 		// In a chat turn the model's own reply is the answer; in a wake-up
 		// nobody else is talking, so the traveler is told here.
-		item, err := e.s.applyCheckChange(ctx, e.ident.ID, run.conversation, change, run.currentID != "")
+		item, err := e.s.applyCheckChangeFromRun(ctx, e.ident.ID, run.conversation, change, run.currentID != "", run)
 		switch {
+		case errors.Is(err, dailybrief.ErrStale):
+			run.note("manage_check", "error", "changed")
+			return changedCheckResult(), nil
 		case errors.Is(err, errCheckNotFound):
 			run.note("manage_check", "error", "not_found")
 			return toolErr("not_found"), nil

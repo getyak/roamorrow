@@ -18,7 +18,9 @@ struct CompanionCheckRule: Codable, Identifiable, Equatable {
     var nearby = false
     var regions: Bool? = false
     var calendar = false
-    var web = false
+    // Missing means no grant. Omit unset fields for older strict servers.
+    var web: Bool?
+    var travelTime: Bool?
     var reminder = false
     var locale = Locale.preferredLanguages.first ?? "en"
 
@@ -239,7 +241,7 @@ final class CompanionChecks {
             CompanionTravelSignals.shared.configure(items, conversation: conversation)
             failure = nil
             await syncIsland()
-            await syncReminders()
+            await syncReminders(store, version: version)
             for message in feed.messages {
                 guard version == revision, valid(store), !store.isWorking else { return }
                 let fresh = !store.entries.contains { $0.id == message.id }
@@ -294,7 +296,8 @@ final class CompanionChecks {
         let data = try await client.checkRequest(["preview"], method: "POST", body: CompanionCheckFeed.encode(Draft(text: text, rule: rule)))
         let result: CompanionCheckRule = try CompanionCheckFeed.decode(data)
         guard valid(store), result.id == rule.id, result.revision == rule.revision,
-              (result.regions ?? false) == (rule.regions ?? false), result.calendar == rule.calendar, result.notify == rule.notify, result.routes == rule.routes, result.nearby == rule.nearby, result.web == rule.web else { throw DailyBriefClient.Failure.invalid }
+              (result.regions ?? false) == (rule.regions ?? false), result.calendar == rule.calendar, result.notify == rule.notify, result.routes == rule.routes, result.nearby == rule.nearby, (result.web ?? false) == (rule.web ?? false),
+              (result.travelTime ?? false) == (rule.travelTime ?? false) else { throw DailyBriefClient.Failure.invalid }
         return result
     }
 
@@ -322,7 +325,7 @@ final class CompanionChecks {
         center.removePendingNotificationRequests(withIdentifiers: [identifier])
         scheduledDue[identifier] = nil
         if enabled && rule.reminder && rule.notify, let at = rule.at {
-            if !(await notices.showCheck(id: rule.id, due: at)) {
+            if !(await notices.showCheck(id: rule.id, due: at, conversation: conversation)) {
                 await refresh(store)
                 throw CheckError.local
             }
@@ -364,44 +367,63 @@ final class CompanionChecks {
         return CompanionReminderSync(schedule: schedule, cancel: cancel)
     }
 
-    /// Keeps this device's pending reminder notifications equal to what the
-    /// server says the traveler's fixed reminders are. An account has one
-    /// conversation on this device, the same assumption sign-out already makes
-    /// when it clears the whole prefix.
-    private func syncReminders() async {
+    // A feed only describes one conversation. A legacy request without
+    // metadata may be adopted when its rule appears, never deleted on absence.
+    static func belongsToFeed(identifier: String, scope: String?, conversation: String, known: Set<String>) -> Bool {
+        guard identifier.hasPrefix(prefix) else { return false }
+        if let scope { return scope.lowercased() == conversation.lowercased() }
+        return known.contains(String(identifier.dropFirst(prefix.count)))
+    }
+
+    private func syncReminders(_ store: CompanionHomeStore, version: UUID) async {
         let center = UNUserNotificationCenter.current()
+        let requests = await center.pendingNotificationRequests()
+        guard valid(store), revision == version else { return }
+        let known = Set(items.map(\.id))
         var pending: [String: Date?] = [:]
-        for request in await center.pendingNotificationRequests() {
-            pending[request.identifier] = scheduledDue[request.identifier]
+        for request in requests {
+            let info = request.content.userInfo
+            guard Self.belongsToFeed(identifier: request.identifier, scope: info["conversationId"] as? String,
+                                     conversation: conversation, known: known) else { continue }
+            let due = (info["due"] as? Double).map { Date(timeIntervalSince1970: $0) }
+            pending[request.identifier] = .some(due ?? scheduledDue[request.identifier])
         }
         let plan = Self.reminderSync(items: items, pending: pending, now: .now)
-        guard !plan.schedule.isEmpty || !plan.cancel.isEmpty else { return }
         if !plan.cancel.isEmpty {
             center.removePendingNotificationRequests(withIdentifiers: plan.cancel)
             for identifier in plan.cancel { scheduledDue[identifier] = nil }
         }
         for reminder in plan.schedule {
-            guard await notices.showCheck(id: reminder.id, due: reminder.due) else { continue }
-            scheduledDue[NotificationService.checkReminderPrefix + reminder.id] = reminder.due
+            guard valid(store), revision == version else { return }
+            guard await notices.showCheck(id: reminder.id, due: reminder.due, conversation: conversation) else { continue }
+            let key = Self.prefix + reminder.id
+            guard owner == account.identityGeneration, account.identity != nil else {
+                center.removePendingNotificationRequests(withIdentifiers: [key])
+                return
+            }
+            scheduledDue[key] = reminder.due
         }
     }
 
     private func syncIsland() async {
         #if !targetEnvironment(macCatalyst)
-        let next = items.first { $0.id == activeIsland && $0.rule.enabled }
+        let next = items.first {
+            $0.id == activeIsland && $0.rule.enabled && ($0.rule.reminder || ($0.mutedUntil ?? .distantPast) <= .now)
+        }
         let island = LiveActivityService.shared
-        if island.onCheckToken == nil {
-            // Registering the island's own token is what lets the server move
-            // or end it after the app stops running.
-            island.onCheckToken = { [weak self] activityID, checkID, token in
-                guard let self, account.identity != nil else { return }
-                try? await client.putCheckActivity(activityID: activityID, checkID: checkID, token: token,
-                                                   environment: PushTokenService.dailyBriefPushEnvironment)
-            }
-            island.onCheckActivityEnded = { [weak self] activityID in
-                guard let self, account.identity != nil else { return }
-                try? await client.dropCheckActivity(activityID: activityID)
-            }
+        let generation = account.identityGeneration
+        island.onCheckToken = { [weak self] activityID, checkID, token in
+            guard let self, account.identity != nil, generation == account.identityGeneration,
+                  activeIsland == checkID else { return false }
+            do {
+                try await client.putCheckActivity(activityID: activityID, checkID: checkID, token: token,
+                                                  environment: PushTokenService.dailyBriefPushEnvironment)
+                return true
+            } catch { return false }
+        }
+        island.onCheckActivityEnded = { [weak self] activityID in
+            guard let self, account.identity != nil, generation == account.identityGeneration else { return }
+            try? await client.dropCheckActivity(activityID: activityID)
         }
         await island.syncCheck(id: next?.id, date: next?.next, reminder: next?.rule.reminder == true)
         #endif
@@ -428,7 +450,7 @@ final class CompanionChecks {
         return (id, CheckFeedback(choice: choice))
     }
 
-    static func signOut() async {
+    static func signOut(token: String?, origin: URL?) async {
         CompanionTravelSignals.shared.reset()
         UserDefaults.standard.removeObject(forKey: islandKey)
         let center = UNUserNotificationCenter.current()
@@ -436,7 +458,11 @@ final class CompanionChecks {
             .filter { $0.hasPrefix(prefix) || $0.hasPrefix(messagePrefix) }
         center.removePendingNotificationRequests(withIdentifiers: ids)
         #if !targetEnvironment(macCatalyst)
-        await LiveActivityService.shared.syncCheck(id: nil, date: nil, reminder: false)
+        await LiveActivityService.shared.syncCheck(id: nil, date: nil, reminder: false) { activityID in
+            guard let token, let origin else { return }
+            try? await DailyBriefClient(baseURL: origin, fixed: true)
+                .dropCheckActivity(activityID: activityID, departingToken: token)
+        }
         #endif
     }
 

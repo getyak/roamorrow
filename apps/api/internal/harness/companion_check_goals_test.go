@@ -266,6 +266,15 @@ func TestCompanionCheckRewritesItsOwnGoal(t *testing.T) {
 	if note := feed.Messages[1].Text; !strings.Contains(note, "改成了") || !strings.Contains(note, "行李已取，只在需要动身去码头时提醒") {
 		t.Fatalf("the rewrite was not announced: %q", note)
 	}
+	// A change note must not consume the revision of tomorrow's run.
+	f.clock = *item.Next
+	next, err := s.claimCheck(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.finishCheck(ctx, next, checkDecision{Outcome: "quiet"}); err != nil {
+		t.Fatalf("first run after the model rewrite: %v", err)
+	}
 }
 
 // A retired check is reversible, and invalid edits never reach the store.

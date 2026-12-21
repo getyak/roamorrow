@@ -41,6 +41,7 @@ func TestCompanionCheckRecomputesDepartureAndWithdrawsOutdatedAdvice(t *testing.
 	ferry := r
 	ferry.Goal = "晚上 18:00 的船，17:40 停止登船。从 Kyoto 的 Hotel 到 Pier 之前算好最迟出发时间；取包要 10 分钟，再留 10 分钟余量"
 	ferry.Routes = true
+	ferry.TravelTime = true
 	ferry.At = &ferryAt
 	var ferryState checkState
 	f.check("PUT", "", ferry, 200, &ferryState)

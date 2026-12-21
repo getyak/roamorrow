@@ -162,6 +162,7 @@ func TestWakeUpIsToldWhenAToolCouldNotVerify(t *testing.T) {
 	})
 	r.Goal = "在 Kyoto 赶船：从 Hotel 到 Pier 之前提醒我动身"
 	r.Routes = true
+	r.TravelTime = true
 	var v checkState
 	f.check("PUT", "", r, 200, &v)
 	ts, worker := newReceiptCapturingCheckWorker(t,

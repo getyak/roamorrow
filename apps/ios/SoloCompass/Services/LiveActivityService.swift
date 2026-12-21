@@ -6,9 +6,8 @@ import ActivityKit
 import os
 
 /// Starts, updates, and ends the four SoloCompass Live Activities (US-026):
-/// route / countdown / recording / compile. All activities are **local** —
-/// `Activity.request` + `activity.update` drive the Dynamic Island without any
-/// APNs push token, so this stays clear of the disabled push provisioning.
+/// route / countdown / recording / compile. Pinned companion checks also
+/// register an ActivityKit token for server-side updates and dismissal.
 ///
 /// One activity runs at a time (the app never overlaps these scenarios). The
 /// service keeps a single `Activity<SoloCompassActivityAttributes>` handle plus
@@ -34,7 +33,7 @@ public final class LiveActivityService {
     /// Set by the app so a pinned check can register its ActivityKit push token
     /// with the server, and drop the binding when the island goes away. The
     /// network stays out of this service so the lifecycle lives in one place.
-    @ObservationIgnored var onCheckToken: (@MainActor (String, String, String) async -> Void)?
+    @ObservationIgnored var onCheckToken: (@MainActor (String, String, String) async -> Bool)?
     @ObservationIgnored var onCheckActivityEnded: (@MainActor (String) async -> Void)?
     @ObservationIgnored private var checkTokenMonitor: Task<Void, Never>?
     @ObservationIgnored private var checkTokenActivityID: String?
@@ -309,17 +308,23 @@ public final class LiveActivityService {
     private var lastCheckProjection: String?
 
     /// The foreground app reconciles an explicitly pinned check. Never displace a walk, route or recording.
-    func syncCheck(id: String?, date: Date?, reminder: Bool) async {
+    func syncCheck(id: String?, date: Date?, reminder: Bool,
+                   onEnd: (@MainActor (String) async -> Void)? = nil) async {
         let running = Activity<SoloCompassActivityAttributes>.activities.filter(Self.isOngoing)
         let tracked = current.flatMap { $0.content.state.checkDate != nil && Self.isOngoing($0) ? $0 : nil }
-        let pinned = tracked ?? running.first { $0.content.state.checkDate != nil }
-        guard let id, let date, date > .now, date.timeIntervalSinceNow <= 8 * 3600 else {
-            if let pinned {
-                if current?.id == pinned.id { current = nil; currentKind = nil }
-                await pinned.end(nil, dismissalPolicy: .immediate)
-                // The server must stop pushing to an island this app just took down.
-                await onCheckActivityEnded?(pinned.id)
-            }
+        var pinned = tracked ?? running.first { $0.content.state.checkDate != nil }
+        // A token belongs to one task. Reusing it for a different pin lets
+        // a late update from the previous task overwrite the new countdown.
+        let wanted = id.map { "check-" + $0 }
+        let inRange = date.map { $0 > .now && $0.timeIntervalSinceNow <= 8 * 3600 } ?? false
+        if let old = pinned, !inRange || wanted == nil || old.content.state.contextID != wanted {
+            cancelCheckTokenMonitor()
+            if current?.id == old.id { current = nil; currentKind = nil }
+            pinned = nil
+            await old.end(nil, dismissalPolicy: .immediate)
+            await (onEnd ?? onCheckActivityEnded)?(old.id)
+        }
+        guard let id, let date, inRange, !Task.isCancelled else {
             if id == nil { lastCheckProjection = nil }
             return
         }
@@ -358,11 +363,30 @@ public final class LiveActivityService {
         checkTokenMonitor?.cancel()
         checkTokenActivityID = activity.id
         checkTokenMonitor = Task { [weak self] in
+            var sent: Data?
+            @MainActor func register(_ token: Data) async -> Bool {
+                guard !Task.isCancelled, let handler = self?.onCheckToken else { return false }
+                if token == sent { return true }
+                let ok = await handler(activity.id, checkID, token.map { String(format: "%02x", $0) }.joined())
+                if ok { sent = token }
+                return ok
+            }
+            // On relaunch the initial token may already be available. A
+            // failed upload becomes eligible again on the next foreground sync.
+            defer {
+                if !Task.isCancelled, self?.checkTokenActivityID == activity.id { self?.checkTokenActivityID = nil }
+            }
+            if let token = activity.pushToken, !(await register(token)) { return }
             for await token in activity.pushTokenUpdates {
-                guard !Task.isCancelled, let handler = self?.onCheckToken else { continue }
-                await handler(activity.id, checkID, token.map { String(format: "%02x", $0) }.joined())
+                if !(await register(token)) { return }
             }
         }
+    }
+
+    private func cancelCheckTokenMonitor() {
+        checkTokenMonitor?.cancel()
+        checkTokenMonitor = nil
+        checkTokenActivityID = nil
     }
 
     // MARK: - Solo Agent Hint — 主动一句话建议 (Phase 2 P2.2 #222)
@@ -581,9 +605,12 @@ public final class LiveActivityService {
     /// End the running activity immediately and drop the handle.
     public func end() async {
         guard let activity = current else { return }
-        await activity.end(nil, dismissalPolicy: .immediate)
         current = nil
         currentKind = nil
+        let unregister = activity.content.state.checkDate != nil ? onCheckActivityEnded : nil
+        if activity.id == checkTokenActivityID { cancelCheckTokenMonitor() }
+        await activity.end(nil, dismissalPolicy: .immediate)
+        await unregister?(activity.id)
     }
 
     // MARK: - Core start / update
@@ -606,7 +633,12 @@ public final class LiveActivityService {
         if let prior = current {
             current = nil
             currentKind = nil
-            Task { await prior.end(nil, dismissalPolicy: .immediate) }
+            let unregister = prior.content.state.checkDate != nil ? onCheckActivityEnded : nil
+            if prior.id == checkTokenActivityID { cancelCheckTokenMonitor() }
+            Task {
+                await prior.end(nil, dismissalPolicy: .immediate)
+                await unregister?(prior.id)
+            }
         }
 
         do {

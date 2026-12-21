@@ -167,10 +167,7 @@ func (s *Server) muteConversationChecks(ctx context.Context, tx *sql.Tx, owner, 
 			return err
 		}
 		local := now.In(loc)
-		until := time.Date(local.Year(), local.Month(), local.Day(), 23, 59, 59, 0, loc).UTC()
-		if !until.After(now) {
-			until = now.Add(24 * time.Hour)
-		}
+		until := time.Date(local.Year(), local.Month(), local.Day()+1, 0, 0, 0, 0, loc).UTC()
 		item := p.item
 		item.MutedUntil = &until
 		item.Revision++
@@ -195,7 +192,8 @@ func (s *Server) muteConversationChecks(ctx context.Context, tx *sql.Tx, owner, 
 // task never disappears without a word.
 func (s *Server) retireCheckOfResult(ctx context.Context, tx *sql.Tx, owner, resultID string) error {
 	var checkID string
-	err := tx.QueryRowContext(ctx, `SELECT check_id::text FROM harness.companion_check_results WHERE owner_id=$1 AND id=$2`, owner, resultID).Scan(&checkID)
+	var revision int64
+	err := tx.QueryRowContext(ctx, `SELECT check_id::text,abs(revision) FROM harness.companion_check_results WHERE owner_id=$1 AND id=$2`, owner, resultID).Scan(&checkID, &revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -215,7 +213,7 @@ func (s *Server) retireCheckOfResult(ctx context.Context, tx *sql.Tx, owner, res
 	if err != nil {
 		return err
 	}
-	if item.Reminder || item.Resolved != nil || !item.Enabled {
+	if revision < item.GoalRevision || item.Reminder || item.Resolved != nil || !item.Enabled {
 		return nil
 	}
 	now := s.now()

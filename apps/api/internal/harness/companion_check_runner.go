@@ -45,7 +45,7 @@ func (s *Server) checkModel(zone string) (AgentModel, func(), error) {
 
 // Read-only discovery. All writes are committed by the host after the model
 // finishes, behind the same revision fence as the chat delivery.
-func (s *Server) checkInference(ctx context.Context, owner, zone, conversation, system string, input any, out any, routes, web bool, run *checkRunContext, labels string) error {
+func (s *Server) checkInference(ctx context.Context, owner, zone, conversation, system string, input any, out any, grants checkRule, run *checkRunContext, labels string) error {
 	model, closeModel, err := s.checkModel(zone)
 	if err != nil {
 		return err
@@ -57,7 +57,7 @@ func (s *Server) checkInference(ctx context.Context, owner, zone, conversation, 
 	}
 	allowed := map[string]*toolDef{"list_schedules": checkListTool}
 	names := []string{"list_schedules"}
-	if routes {
+	if grants.Routes {
 		allowed["get_recent_routes"] = toolGetRecentRoutes
 		names = append(names, "get_recent_routes")
 	}
@@ -65,16 +65,15 @@ func (s *Server) checkInference(ctx context.Context, owner, zone, conversation, 
 		allowed["read_check_results"] = checkResultsTool
 		allowed["manage_check"] = checkManageTool
 		names = append(names, "read_check_results", "manage_check")
-		// Verifying a travel time is a route read, so it needs the same
-		// authorization as the saved routes and a configured provider.
-		if routes && s.routesEnabledFor(owner) {
+		// Saved routes and sending labels to a routing provider are separate grants.
+		if grants.TravelTime && s.routesEnabledFor(owner) {
 			allowed["check_travel_time"] = checkTravelTimeTool
 			names = append(names, "check_travel_time")
 		}
 		// Looking up a place is its own promise: the traveler has to allow
 		// the public web for this check, and the server has to be able to
 		// reach the provider at all.
-		if web && s.cfg.TavilyAPIKey != "" && s.accountAuth != nil {
+		if grants.Web && s.cfg.TavilyAPIKey != "" && s.accountAuth != nil {
 			allowed["check_place_status"] = checkPlaceStatusTool
 			names = append(names, "check_place_status")
 		}
@@ -100,7 +99,7 @@ func (s *Server) checkInference(ctx context.Context, owner, zone, conversation, 
 			return errCheckUndecidable
 		}
 		var result ToolResult
-		if run != nil && !s.checkToolStillAllowed(ctx, owner, run.currentID, call.Function.Name) {
+		if run != nil && !s.checkToolStillAllowed(ctx, owner, run, call.Function.Name) {
 			// The traveler withdrew what this tool reads while the wake-up was
 			// deciding. The read itself has to stop here: refusing only the
 			// delivery would still have read on their behalf.
@@ -120,16 +119,34 @@ func (s *Server) checkInference(ctx context.Context, owner, zone, conversation, 
 	return errCheckUndecidable
 }
 
+// Never send a new task revision to a model under an old lease. In
+// particular, the replacement may now be a private, fixed reminder.
+func (s *Server) readClaimedCheck(ctx context.Context, owner string, run *checkRunContext) (checkState, error) {
+	var blob []byte
+	err := s.companionRuns.postgres.db.QueryRowContext(ctx, `SELECT settings_enc FROM harness.companion_checks
+ WHERE owner_id=$1 AND id=$2 AND revision=$3 AND lease=$4 AND leased_until>$5`,
+		owner, run.currentID, run.revision, run.lease, s.now()).Scan(&blob)
+	if errors.Is(err, sql.ErrNoRows) {
+		return checkState{}, dailybrief.ErrStale
+	}
+	if err != nil {
+		return checkState{}, err
+	}
+	return s.openCheck(owner, run.currentID, blob)
+}
+
 // checkToolStillAllowed re-reads the task a wake-up is running for and reports
 // whether the traveler still allows what this tool reads. Anything that cannot
 // be verified answers no: an unverifiable grant is not a grant.
-func (s *Server) checkToolStillAllowed(ctx context.Context, owner, checkID, tool string) bool {
-	item, err := s.readCheck(ctx, owner, checkID)
-	if err != nil || !item.Enabled || item.Resolved != nil {
+func (s *Server) checkToolStillAllowed(ctx context.Context, owner string, run *checkRunContext, tool string) bool {
+	item, err := s.readClaimedCheck(ctx, owner, run)
+	if err != nil || !item.Enabled || item.Reminder || item.Revision != run.revision || item.Resolved != nil {
 		return false
 	}
 	switch tool {
-	case "get_recent_routes", "check_travel_time":
+	case "check_travel_time":
+		return item.TravelTime
+	case "get_recent_routes":
 		return item.Routes
 	case "check_place_status":
 		return item.Web
@@ -210,7 +227,7 @@ func (s *Server) previewCheck(c *gin.Context) {
 	}
 	err = s.checkInference(c.Request.Context(), owner.ID, b.Rule.Zone, b.Rule.Conversation,
 		`Propose a travel schedule for user confirmation. Check list_schedules first for overlaps. Return JSON only {"goal":"faithful self-contained instruction in the request language","mode":"daily|once|interval|journey","clock":"HH:mm","at":"RFC3339 timestamp with offset for once, empty otherwise","minutes":0,"reminder":false}. Use journey for behavior-triggered monitoring. Minutes is the period for interval. For an unconditional one-time reminder use reminder true, mode once and goal as the exact reminder text. For discretionary checks reminder false. Respect local date and zone. Don't execute anything. Do not include details from unrelated tasks.`,
-		gin.H{"now": s.now().In(loc), "zone": b.Rule.Zone, "request": b.Text, "current": b.Rule}, &plan, false, false, nil, "")
+		gin.H{"now": s.now().In(loc), "zone": b.Rule.Zone, "request": b.Text, "current": b.Rule}, &plan, checkRule{}, nil, "")
 	if err != nil {
 		c.AbortWithStatus(502)
 		return
@@ -284,6 +301,10 @@ func (s *Server) finishCheck(ctx context.Context, c checkClaim, d checkDecision)
 				return errCheckUndecidable
 			}
 		}
+	}
+	if before.Goal != item.Goal {
+		// This decision and the staged rewrite share the claimed revision.
+		item.GoalRevision = before.Revision
 	}
 	resolved := item.Resolved != nil
 	// Why the traveler got a note but no alert. Kept for the app and for
@@ -464,7 +485,7 @@ func (s *Server) finishCheck(ctx context.Context, c checkClaim, d checkDecision)
 // judgment behind it. The reason is audit only and never reaches the traveler.
 func (s *Server) serverSilence(ctx context.Context, c checkClaim, outcome, why string) error {
 	if c.Run == nil {
-		c.Run = &checkRunContext{currentID: c.Item.ID, conversation: c.Item.Conversation, revision: c.Item.Revision}
+		c.Run = &checkRunContext{currentID: c.Item.ID, conversation: c.Item.Conversation, revision: c.Item.Revision, lease: c.Lease}
 	}
 	return s.finishCheck(ctx, c, checkDecision{Outcome: outcome, Reason: why})
 }
@@ -484,7 +505,7 @@ func (s *Server) runCheck(ctx context.Context, c checkClaim) error {
 	if item.Reminder {
 		d := checkDecision{Outcome: "notify", Message: item.Goal}
 		if late := now.Sub(*item.Next); late > dailybrief.LateWindow {
-			c.Run = &checkRunContext{currentID: item.ID, conversation: item.Conversation, revision: c.Item.Revision}
+			c.Run = &checkRunContext{currentID: item.ID, conversation: item.Conversation, revision: c.Item.Revision, lease: c.Lease}
 			d.Reason = fmt.Sprintf("this fixed reminder was due %d minutes ago, past the late window; the traveler asked for it, so it is delivered late instead of being dropped", int(late.Minutes()))
 		}
 		return s.finishCheck(ctx, c, d)
@@ -499,12 +520,12 @@ func (s *Server) runCheck(ctx context.Context, c checkClaim) error {
 		}
 		return s.serverSilence(ctx, c, "waiting", why)
 	}
-	// The traveler may have changed this task, or withdrawn what it is allowed
-	// to read, between the claim and now. Everything this wake-up reads and
-	// sends follows the task as it is now; the commit fence still drops a
-	// decision made on a version that has moved on.
-	current, err := s.readCheck(ctx, c.Owner, item.ID)
-	if err != nil || !current.Enabled || current.Resolved != nil {
+	c.Run = &checkRunContext{currentID: item.ID, conversation: item.Conversation, revision: c.Item.Revision, lease: c.Lease}
+	current, err := s.readClaimedCheck(ctx, c.Owner, c.Run)
+	if err != nil {
+		return err
+	}
+	if !current.Enabled || current.Reminder || current.Resolved != nil {
 		return dailybrief.ErrStale
 	}
 	item = current
@@ -512,7 +533,6 @@ func (s *Server) runCheck(ctx context.Context, c checkClaim) error {
 	if err != nil {
 		return err
 	}
-	c.Run = &checkRunContext{currentID: item.ID, conversation: item.Conversation, revision: c.Item.Revision}
 	// What the traveler said in this conversation since the last wake-up is
 	// the only place a corrected plan or a finished errand becomes visible.
 	since := item.Granted
@@ -589,14 +609,17 @@ func (s *Server) runCheck(ctx context.Context, c checkClaim) error {
 	}
 	// Public place labels a check may reuse are the traveler's own words only:
 	// this goal plus their own messages since the last wake-up.
-	labels := item.Goal
+	labels := ""
+	if !item.ModelGoal {
+		labels = item.Goal
+	}
 	for _, m := range recent {
 		if m.Role == "user" {
 			labels += "\n" + m.Text
 		}
 	}
 	var d checkDecision
-	if err = s.checkInference(ctx, c.Owner, item.Zone, item.Conversation, checkPrompt, facts, &d, item.Routes, item.Web, c.Run, labels); err != nil {
+	if err = s.checkInference(ctx, c.Owner, item.Zone, item.Conversation, checkPrompt, facts, &d, item.checkRule, c.Run, labels); err != nil {
 		return err
 	}
 	switch d.Outcome {

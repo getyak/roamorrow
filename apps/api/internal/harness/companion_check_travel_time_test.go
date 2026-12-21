@@ -101,6 +101,7 @@ func TestCompanionCheckVerifiesTravelTimeOnlyWhenRoutesAreAuthorized(t *testing.
 
 	r.Goal = "在 Kyoto 赶船：从 Hotel 到 Pier 之前提醒我动身"
 	r.Routes = true
+	r.TravelTime = true
 	var v checkState
 	f.check("PUT", "", r, 200, &v)
 	ts, worker := newScriptedCheckWorker(t,
@@ -154,7 +155,8 @@ func TestCompanionCheckVerifiesTravelTimeOnlyWhenRoutesAreAuthorized(t *testing.
 	// cannot state a duration it never checked.
 	plainCheck := r
 	plainCheck.ID = checkSiblingID
-	plainCheck.Routes = false
+	plainCheck.Routes = true // Legacy saved-route access must not authorize a provider call.
+	plainCheck.TravelTime = false
 	at := f.clock.Add(30 * time.Minute)
 	plainCheck.At = &at
 	var pv checkState
