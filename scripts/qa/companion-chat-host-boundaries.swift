@@ -56,7 +56,23 @@ enum CompanionTurnPreparation: Sendable {
     case ready(CompanionTurnRequest)
     case local(CompanionHomeAgentResult)
 }
+struct CompanionCheckMessage {
+    let id: UUID
+    let at: Date
+    let text: String
+}
+
+// The offline host never starts or parks a remote run.
+@MainActor final class CompanionRunIdentityStore {
+    static let shared = CompanionRunIdentityStore()
+    func existingRunID(for messageID: UUID) -> UUID? { nil }
+    func finish(messageID: UUID) {}
+}
+
 @MainActor final class CompanionRunClient {
+    func cancelRun(conversationID: UUID, runID: UUID) async throws -> CompanionRun {
+        throw Failure.unconfigured
+    }
     func supportsLocationPresentation() async -> Bool { false }
     /// The production copy lives in CompanionRunClient.swift; the host only
     /// needs the shape the store switches on, and the same nil description the
@@ -93,9 +109,14 @@ struct CompanionHomeAgentResult: Sendable {
     var mapPlaces: [CompanionMapPlace]? = nil
     var requestsSearchArea = false
     var locationProblem: CompanionLocationProblem?
+    var deviceJournalText: String?
+    var positionReply: CompanionNearbySearch.PositionReply?
     var nearbyRequestState: CompanionNearbySearch.Request.State?
 }
 @MainActor final class CompanionHomeAgent: CompanionHomeResponding {
+    var locationAccess = CompanionLocationAccess()
+    var nearbyLocationAuthorized: @MainActor () -> Bool = { false }
+    var locationTurnID: UUID?
     var locationCatalog: (@MainActor () async -> Bool)?
     var agentSchedulesLocation = false
     static let journalToolNames: Set<String> = [
@@ -153,6 +174,10 @@ struct CompanionHomeAgentResult: Sendable {
     func prepareTurn(to entries: [CompanionHomeEntry], acceptsLocationRequest: Bool) async throws -> CompanionTurnPreparation {
         throw URLError(.notConnectedToInternet)
     }
+    func complete(_ request: CompanionTurnRequest, conversationID: UUID, entries: [CompanionHomeEntry]) async throws -> CompanionHomeAgentResult {
+        let run = try await executeBackendTurn(request, conversationID: conversationID)
+        return try await finish(run, request: request, entries: entries)
+    }
     func executeBackendTurn(_ request: CompanionTurnRequest, conversationID: UUID) async throws -> CompanionRun {
         throw URLError(.notConnectedToInternet)
     }
@@ -173,4 +198,12 @@ struct CompanionHomeAgentResult: Sendable {
                                isCurrent: @escaping @MainActor () -> Bool) -> Task<CompanionReminderStatus, Never> {
         Task { isCurrent() ? .unavailable : .superseded }
     }
+}
+
+// Persist the trip selection without linking the itinerary editing service into this host.
+struct TripChatFocus: Codable, Equatable, Sendable {
+    let tripID: String
+    let version: Int
+    let date: String
+    let stopIDs: [String]
 }

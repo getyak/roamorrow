@@ -403,10 +403,14 @@ import Observation
             let dinnerPlan = AgentToolBatch(calls: [dinnerCall])
             require(restored.savePlan(dinnerPlan, for: turn) && restored.saveStarted(callID: dinnerCall.id, for: turn),
                     "previous nearby query has a durable started checkpoint")
-            let change = "改成找适合办公的咖啡馆，预算不变"
-            await restored.send(text: change)
-            require(nearbyAgent.calls == 1 && restored.nearbyRequest(for: originalID)?.amendments == [change],
-                    "requirement update is durable without starting the location-dependent search")
+            restored.chooseNearbyManualArea(turnID: originalID)
+            let reopened = CompanionHomeStore(url: nearbyURL)
+            require(nearbyAgent.calls == 1 && reopened.nearbyRequest(for: originalID)?.state == .manual,
+                    "manual selection is durable without starting a location-dependent search")
+            nearbyAgent.response = .init(text: "", nearbyRequestState: .manual)
+            await restored.submitNearbyManualArea("静安区", turnID: originalID)
+            require(nearbyAgent.calls == 2 && restored.nearbyRequest(for: originalID)?.manualArea == "静安区",
+                    "an unresolved manual area remains editable on the original turn")
             let cafeCall = AgentToolCheckpoint(id: "cafe-search", name: "search_places",
                 argumentsJSON: #"{"query":"cafes"}"#)
             require(restored.savePlan(.init(calls: [cafeCall]), for: turn), "revised query can checkpoint without an old result")
@@ -414,8 +418,8 @@ import Observation
             late.resultJSON = #"{"ok":true}"#
             require(!restored.saveResult(late, for: turn), "late results cannot restore the previous search")
             nearbyAgent.response = .init(text: "Search centered on Jing'an Temple", placeIDs: ["cafe"])
-            await restored.send(text: "就在静安寺附近找")
-            require(nearbyAgent.calls == 2 && nearbyAgent.lastInput?.nearbyRequest?.manualArea == "静安寺",
+            await restored.submitNearbyManualArea("静安寺", turnID: originalID)
+            require(nearbyAgent.calls == 3 && nearbyAgent.lastInput?.nearbyRequest?.manualArea == "静安寺",
                     "a typed landmark restarts the existing turn with the requested public area")
             require(restored.entries.count == 2 && restored.entries.last?.replyToID == originalID
                     && restored.entries.last?.mapPlaceIDs == ["cafe"] && restored.nearbyRequest(for: originalID)?.state == .completed,
