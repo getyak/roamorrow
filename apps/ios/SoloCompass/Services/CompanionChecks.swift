@@ -160,6 +160,20 @@ struct CompanionCheckFeed: Decodable {
     }
 }
 
+/// What one device must change about its pending reminder notifications so
+/// they match what the server says the traveler's fixed reminders are.
+struct CompanionReminderSync: Equatable {
+    struct Pending: Equatable {
+        let id: String
+        let due: Date
+    }
+    /// Requests to schedule or replace, in feed order.
+    let schedule: [Pending]
+    /// Identifiers to drop: reminders this device still carries that the
+    /// server no longer has, or no longer wants to ring.
+    let cancel: [String]
+}
+
 @MainActor @Observable
 final class CompanionChecks {
     struct Draft: Encodable { let text: String; let rule: CompanionCheckRule }
@@ -181,8 +195,13 @@ final class CompanionChecks {
     private let client = DailyBriefClient()
     private let account = EmailAccountService.shared
     private let notices = NotificationService.shared
-    private static let prefix = "companion-check-"
+    private static let prefix = NotificationService.checkReminderPrefix
+    private static let messagePrefix = NotificationService.checkMessagePrefix
     private static let islandKey = "companion-check-island"
+    /// The moment this device asked the system for, per notification
+    /// identifier. The system does not say when an interval request will fire,
+    /// so this is what makes a drifted request visible.
+    private var scheduledDue: [String: Date] = [:]
     var activeIsland: String? { UserDefaults.standard.string(forKey: Self.islandKey) }
 
     func monitor(_ store: CompanionHomeStore, active: Bool) async {
@@ -220,6 +239,7 @@ final class CompanionChecks {
             CompanionTravelSignals.shared.configure(items, conversation: conversation)
             failure = nil
             await syncIsland()
+            await syncReminders()
             for message in feed.messages {
                 guard version == revision, valid(store), !store.isWorking else { return }
                 let fresh = !store.entries.contains { $0.id == message.id }
@@ -300,14 +320,70 @@ final class CompanionChecks {
         let center = UNUserNotificationCenter.current()
         let identifier = Self.prefix + rule.id
         center.removePendingNotificationRequests(withIdentifiers: [identifier])
+        scheduledDue[identifier] = nil
         if enabled && rule.reminder && rule.notify, let at = rule.at {
             if !(await notices.showCheck(id: rule.id, due: at)) {
                 await refresh(store)
                 throw CheckError.local
             }
-            guard valid(store) else { center.removePendingNotificationRequests(withIdentifiers: [identifier]); throw CancellationError() }
+            scheduledDue[identifier] = at
+            guard valid(store) else {
+                center.removePendingNotificationRequests(withIdentifiers: [identifier])
+                scheduledDue[identifier] = nil
+                throw CancellationError()
+            }
         }
         await refresh(store)
+    }
+
+    /// What this device must change about its pending reminder notifications.
+    /// Kept pure so the rules can be checked without a live notification
+    /// center: saving a rule schedules its notification once, signing out
+    /// clears every pending one, and a reinstall or a second device never had
+    /// it — without this, a reminder the traveler set would silently never
+    /// ring.
+    static func reminderSync(items: [CompanionCheckItem], pending: [String: Date?], now: Date) -> CompanionReminderSync {
+        var schedule: [CompanionReminderSync.Pending] = []
+        var keep = Set<String>()
+        for item in items {
+            let rule = item.rule
+            let identifier = NotificationService.checkReminderPrefix + rule.id
+            guard rule.enabled, rule.reminder, rule.notify, let due = item.next else { continue }
+            keep.insert(identifier)
+            // The moment has passed: the server owns what happens next, and a
+            // request that has not fired yet must still get its chance. Adding
+            // one back would ring a second time.
+            guard due > now else { continue }
+            // A request that already waits for the right moment is left alone.
+            if let scheduled = pending[identifier], let fire = scheduled, abs(fire.timeIntervalSince(due)) < 1 { continue }
+            schedule.append(.init(id: rule.id, due: due))
+        }
+        let cancel = pending.keys
+            .filter { $0.hasPrefix(NotificationService.checkReminderPrefix) && !keep.contains($0) }
+            .sorted()
+        return CompanionReminderSync(schedule: schedule, cancel: cancel)
+    }
+
+    /// Keeps this device's pending reminder notifications equal to what the
+    /// server says the traveler's fixed reminders are. An account has one
+    /// conversation on this device, the same assumption sign-out already makes
+    /// when it clears the whole prefix.
+    private func syncReminders() async {
+        let center = UNUserNotificationCenter.current()
+        var pending: [String: Date?] = [:]
+        for request in await center.pendingNotificationRequests() {
+            pending[request.identifier] = scheduledDue[request.identifier]
+        }
+        let plan = Self.reminderSync(items: items, pending: pending, now: .now)
+        guard !plan.schedule.isEmpty || !plan.cancel.isEmpty else { return }
+        if !plan.cancel.isEmpty {
+            center.removePendingNotificationRequests(withIdentifiers: plan.cancel)
+            for identifier in plan.cancel { scheduledDue[identifier] = nil }
+        }
+        for reminder in plan.schedule {
+            guard await notices.showCheck(id: reminder.id, due: reminder.due) else { continue }
+            scheduledDue[NotificationService.checkReminderPrefix + reminder.id] = reminder.due
+        }
     }
 
     private func syncIsland() async {
@@ -356,7 +432,8 @@ final class CompanionChecks {
         CompanionTravelSignals.shared.reset()
         UserDefaults.standard.removeObject(forKey: islandKey)
         let center = UNUserNotificationCenter.current()
-        let ids = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(prefix) }
+        let ids = await center.pendingNotificationRequests().map(\.identifier)
+            .filter { $0.hasPrefix(prefix) || $0.hasPrefix(messagePrefix) }
         center.removePendingNotificationRequests(withIdentifiers: ids)
         #if !targetEnvironment(macCatalyst)
         await LiveActivityService.shared.syncCheck(id: nil, date: nil, reminder: false)

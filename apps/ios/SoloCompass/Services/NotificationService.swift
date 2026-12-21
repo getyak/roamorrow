@@ -433,6 +433,14 @@ public final class NotificationService {
         }
     }
 
+    /// A fixed reminder the traveler set: one OS request per rule, kept under
+    /// its own prefix so reconciling the reminder list can never touch the
+    /// banner of a check message.
+    nonisolated static let checkReminderPrefix = "companion-check-"
+    /// The banner for a message a check just wrote. It lives for a second, so
+    /// it must never be mistaken for a reminder that is waiting for its time.
+    nonisolated static let checkMessagePrefix = "companion-message-"
+
     /// Shared scheduling tail — removes any prior request with the same id, then
     /// adds a short-delay one-shot trigger. Errors are non-critical (the in-app
     /// surface is primary).
@@ -449,7 +457,8 @@ public final class NotificationService {
             content.userInfo["messageId"] = id
             if let checkId, !checkId.isEmpty { content.userInfo["checkId"] = checkId }
         }
-        return await deliver(content, id: "companion-check-" + id, after: due?.timeIntervalSinceNow ?? 1)
+        let identifier = (due == nil ? Self.checkMessagePrefix : Self.checkReminderPrefix) + id
+        return await deliver(content, id: identifier, after: due?.timeIntervalSinceNow ?? 1)
     }
 
     @discardableResult
