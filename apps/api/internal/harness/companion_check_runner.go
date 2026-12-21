@@ -476,11 +476,21 @@ func (s *Server) runCheck(ctx context.Context, c checkClaim) error {
 	if err != nil {
 		return err
 	}
+	// A fixed reminder is a promise the traveler made to themselves, and the
+	// server does not get to decide it has become meaningless: a reminder that
+	// came due while nothing could run it is delivered late, never dropped.
+	// There is only one occurrence to make up, because a fixed reminder is a
+	// one-shot task.
+	if item.Reminder {
+		d := checkDecision{Outcome: "notify", Message: item.Goal}
+		if late := now.Sub(*item.Next); late > dailybrief.LateWindow {
+			c.Run = &checkRunContext{currentID: item.ID, conversation: item.Conversation, revision: c.Item.Revision}
+			d.Reason = fmt.Sprintf("this fixed reminder was due %d minutes ago, past the late window; the traveler asked for it, so it is delivered late instead of being dropped", int(late.Minutes()))
+		}
+		return s.finishCheck(ctx, c, d)
+	}
 	if now.Sub(*item.Next) > dailybrief.LateWindow {
 		return s.serverSilence(ctx, c, "expired", fmt.Sprintf("this check was due %d minutes ago, past the late window, so nothing was decided", int(now.Sub(*item.Next).Minutes())))
-	}
-	if item.Reminder {
-		return s.finishCheck(ctx, c, checkDecision{Outcome: "notify", Message: item.Goal})
 	}
 	if item.Mode == "journey" && (item.Observation == nil || now.Sub(item.Observation.Observed) > 2*time.Minute) {
 		why := "the device has not reported an observation for this check yet"
