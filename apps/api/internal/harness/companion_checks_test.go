@@ -24,7 +24,7 @@ func newCheckFixture(t *testing.T) (*dailyBriefPostgresFixture, checkRule) {
 	s.initCompanionRuns()
 	f.clock = time.Date(2026, 12, 21, 7, 0, 0, 0, time.UTC)
 	t.Cleanup(func() {
-		for _, table := range []string{"companion_check_devices", "companion_checks", "companion_messages", "companion_conversations"} {
+		for _, table := range []string{"companion_check_activities", "companion_check_devices", "companion_checks", "companion_messages", "companion_conversations"} {
 			if _, e := f.db.Exec("DELETE FROM harness."+table+" WHERE owner_id=$1", f.owner); e != nil {
 				t.Error(e)
 			}

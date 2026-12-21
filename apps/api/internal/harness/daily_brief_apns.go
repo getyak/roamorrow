@@ -26,6 +26,9 @@ var briefAppleTopic = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,127}$`)
 type briefPushOutcome struct {
 	state        string
 	invalidToken bool
+	// status keeps the APNs response code so a failed alert can be explained
+	// afterwards instead of collapsing into "failed".
+	status int
 }
 
 type briefAPNs struct {
@@ -35,6 +38,19 @@ type briefAPNs struct {
 	topic          string
 	providerToken  func() (string, error)
 	sandboxToken   func() (string, error)
+	providerReset  func()
+	sandboxReset   func()
+}
+
+// resetFor drops a cached provider token so the next attempt signs afresh.
+func (s *briefAPNs) resetFor(environment string) {
+	if environment == "development" && s.sandboxReset != nil {
+		s.sandboxReset()
+		return
+	}
+	if s.providerReset != nil {
+		s.providerReset()
+	}
 }
 
 type briefAppleSigner struct {
@@ -75,17 +91,26 @@ func newBriefAPNs(cfg Config) *briefAPNs {
 	// Older dual-environment credentials keep working. Never fall back when
 	// an explicitly configured sandbox credential is malformed.
 	var sandbox func() (string, error)
+	var sandboxReset func()
 	if cfg.DailyBriefAPNsSandboxKeyID != "" || cfg.DailyBriefAPNsSandboxKey != "" {
 		dev := newAppleSigner(cfg.DailyBriefAPNsTeam, cfg.DailyBriefAPNsSandboxKeyID, cfg.DailyBriefAPNsSandboxKey)
 		if dev == nil {
 			return nil
 		}
 		sandbox = dev.get
+		sandboxReset = dev.reset
 	}
 	return &briefAPNs{
 		client: noRedirectClient(10 * time.Second), topic: cfg.DailyBriefAPNsTopic, providerToken: signer.get, sandboxToken: sandbox,
+		providerReset: signer.reset, sandboxReset: sandboxReset,
 		developmentURL: "https://api.sandbox.push.apple.com", productionURL: "https://api.push.apple.com",
 	}
+}
+
+func (s *briefAppleSigner) reset() {
+	s.mu.Lock()
+	s.token, s.issuedAt = "", time.Time{}
+	s.mu.Unlock()
 }
 
 func (s *briefAppleSigner) get() (string, error) {
@@ -130,12 +155,25 @@ func (s *briefAPNs) send(ctx context.Context, delivery dailybrief.Delivery) brie
 func (s *briefAPNs) sendCheck(ctx context.Context, delivery dailybrief.Delivery) briefPushOutcome {
 	payload, _ := json.Marshal(map[string]any{
 		"aps":  map[string]any{"alert": map[string]string{"title": "Roamorrow", "loc-key": "companion.check.message"}, "sound": "default", "category": "sc.check"},
-		"type": "companion_check", "messageId": delivery.ID,
+		"type": "companion_check", "messageId": delivery.ID, "conversationId": delivery.ConversationID, "checkId": delivery.CheckID,
 	})
 	return s.sendPayload(ctx, delivery, payload)
 }
 
 func (s *briefAPNs) sendPayload(ctx context.Context, delivery dailybrief.Delivery, payload []byte) briefPushOutcome {
+	return s.sendTo(ctx, delivery.Token, delivery.Environment, "alert", s.topic, delivery.ID, delivery.ExpiresAt, payload)
+}
+
+// sendActivity drives a Live Activity. The provider token is the same, but
+// Apple routes these on their own topic and push type, and the token belongs
+// to the activity rather than to the device.
+func (s *briefAPNs) sendActivity(ctx context.Context, delivery checkActivityDelivery) briefPushOutcome {
+	return s.sendTo(ctx, delivery.Token, delivery.Environment, "liveactivity",
+		s.topic+".push-type.liveactivity", delivery.ActivityID, delivery.ExpiresAt, delivery.Payload)
+}
+
+func (s *briefAPNs) sendTo(ctx context.Context, deviceToken, environment, pushType, topic, id string, expires time.Time, payload []byte) briefPushOutcome {
+	delivery := dailybrief.Delivery{Token: deviceToken, Environment: environment, ID: id, ExpiresAt: expires}
 	baseURL := s.productionURL
 	provider := s.providerToken
 	if delivery.Environment == "development" {
@@ -154,8 +192,8 @@ func (s *briefAPNs) sendPayload(ctx context.Context, delivery dailybrief.Deliver
 	}
 	request.Header.Set("authorization", "bearer "+token)
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("apns-topic", s.topic)
-	request.Header.Set("apns-push-type", "alert")
+	request.Header.Set("apns-topic", topic)
+	request.Header.Set("apns-push-type", pushType)
 	request.Header.Set("apns-priority", "10")
 	request.Header.Set("apns-id", delivery.ID)
 	request.Header.Set("apns-collapse-id", delivery.ID)
@@ -166,15 +204,37 @@ func (s *briefAPNs) sendPayload(ctx context.Context, delivery dailybrief.Deliver
 		return briefPushOutcome{state: dailybrief.DeliveryUnknown}
 	}
 	defer response.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 1024))
+	body, _ := io.ReadAll(io.LimitReader(response.Body, 1024))
+	var failure struct {
+		Reason string `json:"reason"`
+	}
+	_ = json.Unmarshal(body, &failure)
+	outcome := briefPushOutcome{status: response.StatusCode}
 	switch response.StatusCode {
 	case http.StatusOK:
-		return briefPushOutcome{state: dailybrief.DeliveryAccepted}
+		outcome.state = dailybrief.DeliveryAccepted
 	case http.StatusGone:
-		return briefPushOutcome{state: dailybrief.DeliveryFailed, invalidToken: true}
+		outcome.state, outcome.invalidToken = dailybrief.DeliveryFailed, true
+	case http.StatusBadRequest:
+		// A token that belongs to another app or topic is as dead as an
+		// unregistered one; keeping it would fail every future alert.
+		outcome.state = dailybrief.DeliveryFailed
+		switch failure.Reason {
+		case "BadDeviceToken", "DeviceTokenNotForTopic", "Unregistered":
+			outcome.invalidToken = true
+		}
+	case http.StatusForbidden:
+		if failure.Reason == "ExpiredProviderToken" {
+			// Nothing was delivered. Re-sign and let the queue retry.
+			s.resetFor(delivery.Environment)
+			outcome.state = dailybrief.DeliveryPending
+		} else {
+			outcome.state = dailybrief.DeliveryFailed
+		}
 	case http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusServiceUnavailable:
-		return briefPushOutcome{state: dailybrief.DeliveryPending}
+		outcome.state = dailybrief.DeliveryPending
 	default:
-		return briefPushOutcome{state: dailybrief.DeliveryFailed}
+		outcome.state = dailybrief.DeliveryFailed
 	}
+	return outcome
 }

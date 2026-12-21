@@ -1774,6 +1774,12 @@ final class FootprintRecorder: NSObject {
             && (authorization == .authorizedWhenInUse || authorization == .authorizedAlways)
     }
 
+    /// Live Core Location authorization, read straight from the manager. The
+    /// cached `authorization` and the active walk only change once the delegate
+    /// callback lands, so nothing may leave the device on that ordering alone
+    /// when a permission is withdrawn mid-journey.
+    var locationAuthorizationNow: CLAuthorizationStatus { manager.authorizationStatus }
+
     var canShareTravelEvidence: Bool {
         self === Self.shared && isAccountReady && isEnabled && isRunning &&
             (manager.authorizationStatus == .authorizedAlways ||
@@ -1800,7 +1806,9 @@ final class FootprintRecorder: NSObject {
 
     /// Only requested for a check with explicit nearby access. No coordinates or user entries leave the device.
     func checkSuggestions() -> [String] {
-        guard isEnabled, isAccountReady, let walk = walkSession, let point = walkPoint,
+        let status = manager.authorizationStatus
+        guard status == .authorizedAlways || status == .authorizedWhenInUse,
+              isEnabled, isAccountReady, let walk = walkSession, let point = walkPoint,
               point.timestamp == walk.lastObservedAt, abs(point.timestamp.timeIntervalSinceNow) <= 120,
               let stopMemory else { return [] }
         let position = FootprintEntry(kind: .point, at: FootprintEntry.timestamp(point.timestamp),

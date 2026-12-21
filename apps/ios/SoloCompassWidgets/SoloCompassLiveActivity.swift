@@ -118,13 +118,24 @@ extension SoloCompassActivityState {
         case .recording: return NSLocalizedString("activity.recording", comment: "Live voice recording")
         case .compile: return compileTitle
         case .soloAgentHint:
-            return hintText.isEmpty ? NSLocalizedString("activity.hint.title", comment: "Travel tip") : hintText
+            guard hintText.isEmpty else { return hintText }
+            // A remote update carries no wording; the island writes it here.
+            if checkDate != nil {
+                return NSLocalizedString(checkReminder == true ? "companion.check.islandReminder" : "companion.check.islandCheck", comment: "Pinned task")
+            }
+            return NSLocalizedString("activity.hint.title", comment: "Travel tip")
         case .timeCapsule:
             return capsulePreview.isEmpty ? NSLocalizedString("activity.capsule.title", comment: "Time capsule") : capsulePreview
         case .dailyOmen:
             return omenLine.isEmpty ? NSLocalizedString("activity.omen.title", comment: "City fortune") : omenLine
         case .footprintWalk: return ""
         }
+    }
+
+    /// The pinned task's wall-clock time, formatted by this device. A remote
+    /// update carries only the instant, never a pre-formatted string.
+    var checkTimeText: String {
+        checkDate?.formatted(date: .omitted, time: .shortened) ?? hintAnchorName
     }
 }
 
@@ -178,7 +189,7 @@ private struct ExpandedCenter: View {
             ExpandedTitle(title: state.compileTitle, sub: state.compileSubtitle)
         case .soloAgentHint:
             ExpandedTitle(title: state.activityTitle(for: kind),
-                          sub: state.hintAnchorName,
+                          sub: state.checkTimeText,
                           subIcon: "sparkle")
         case .timeCapsule:
             ExpandedTitle(title: state.activityTitle(for: kind),

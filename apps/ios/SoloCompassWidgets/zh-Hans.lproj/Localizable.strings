@@ -33,3 +33,5 @@
 "activity.capsule.open" = "打开";
 "activity.omen.today" = "今日";
 "activity.countdown.until" = "距集合";
+"companion.check.islandReminder" = "提醒";
+"companion.check.islandCheck" = "下一次检查";

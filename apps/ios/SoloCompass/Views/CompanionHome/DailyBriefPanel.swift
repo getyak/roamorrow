@@ -359,6 +359,10 @@ private struct DailyBriefEditor: View {
         case .ready: return dailyBriefText("pushRegistered")
         case .denied: return dailyBriefText("pushDenied")
         case .unavailable: return dailyBriefText("pushRegistrationUnavailable")
+        case .noDevice, .leaseExpired, .senderUnavailable:
+            // Only the check registration ever reports these, so the brief
+            // cannot be in them. If it somehow is, registration is not working.
+            return dailyBriefText("pushRegistrationUnavailable")
         }
     }
 

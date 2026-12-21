@@ -26,6 +26,10 @@ var companionOwnerTables = []string{
 	"companion_events",
 	"companion_check_devices",
 	"companion_checks",
+	// A pinned island's binding declares no foreign key either, and it
+	// holds a sealed push token: an account deletion must not leave the
+	// server able to keep updating a deleted traveler's lock screen.
+	"companion_check_activities",
 }
 
 // companionCursor is the position of the last delivered row of an ordered
@@ -256,18 +260,20 @@ type companionRun struct {
 type companionCheckpoint struct {
 	// An already selected operation waiting on a fresh device sample. It stays
 	// in the encrypted checkpoint and never changes the model's tool call ID.
-	AfterFix      *ToolCallReq          `json:"after_fix,omitempty"`
-	RouteBound    bool                  `json:"route_bound,omitempty"`
-	Runtime       string                `json:"runtime,omitempty"`
-	DeviceResumes int                   `json:"device_resumes,omitempty"`
-	Context       companionTurnContext  `json:"context"`
-	Transcript    []ChatMsg             `json:"transcript"`
-	Rounds        int                   `json:"rounds"`
-	ToolCalls     int                   `json:"tool_calls"`
-	Trace         []companionTrace      `json:"trace"`
-	Sources       []string              `json:"sources"`
-	Cards         *companionCards       `json:"cards,omitempty"`
-	Pending       *companionPendingTool `json:"pending,omitempty"`
+	AfterFix      *ToolCallReq `json:"after_fix,omitempty"`
+	RouteBound    bool         `json:"route_bound,omitempty"`
+	Runtime       string       `json:"runtime,omitempty"`
+	DeviceResumes int          `json:"device_resumes,omitempty"`
+	// Conversation scopes server tools that may only touch this conversation.
+	Conversation string                `json:"conversation,omitempty"`
+	Context      companionTurnContext  `json:"context"`
+	Transcript   []ChatMsg             `json:"transcript"`
+	Rounds       int                   `json:"rounds"`
+	ToolCalls    int                   `json:"tool_calls"`
+	Trace        []companionTrace      `json:"trace"`
+	Sources      []string              `json:"sources"`
+	Cards        *companionCards       `json:"cards,omitempty"`
+	Pending      *companionPendingTool `json:"pending,omitempty"`
 }
 
 type claimedCompanionRun struct {
@@ -381,6 +387,47 @@ func (s *companionRunStore) history(ctx context.Context, owner, conversation str
 			continue
 		}
 		msg.Text = string(plain)
+		out = append(out, msg)
+	}
+	return out, rows.Err()
+}
+
+// historySince returns the messages of a conversation created after since,
+// oldest first. A scheduled check uses it to see what the traveler changed
+// since its last wake-up without receiving the whole transcript: the window,
+// the message count and every message length are bounded.
+func (s *companionRunStore) historySince(ctx context.Context, owner, conversation string, since time.Time, limit, maxRunes int) ([]companionMessage, error) {
+	if limit <= 0 || limit > 50 {
+		limit = 12
+	}
+	if maxRunes <= 0 || maxRunes > 2000 {
+		maxRunes = 400
+	}
+	rows, err := s.postgres.db.QueryContext(ctx, `SELECT id, role, text_enc, created_at FROM (
+		SELECT id, role, text_enc, created_at FROM harness.companion_messages
+		WHERE owner_id=$1 AND conversation_id=$2 AND created_at > $3
+		ORDER BY created_at DESC, id DESC LIMIT $4) recent
+		ORDER BY created_at, id`, owner, conversation, since, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []companionMessage{}
+	for rows.Next() {
+		var msg companionMessage
+		var sealed []byte
+		if err := rows.Scan(&msg.ID, &msg.Role, &sealed, &msg.CreatedAt); err != nil {
+			return nil, err
+		}
+		plain, err := s.cipher.Open(companionMessageAAD(owner, conversation, msg.ID, "text"), sealed)
+		if err != nil {
+			continue
+		}
+		text := []rune(string(plain))
+		if len(text) > maxRunes {
+			text = text[:maxRunes]
+		}
+		msg.Text = string(text)
 		out = append(out, msg)
 	}
 	return out, rows.Err()

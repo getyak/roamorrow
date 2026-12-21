@@ -121,6 +121,10 @@ func TestPostgresCompanionAccountDeletionRemovesTheCompanionRows(t *testing.T) {
                 VALUES ($1,'55555555-5555-4555-8555-555555555555','66666666-6666-4666-8666-666666666666',1,$2)`, []any{id, []byte("sealed")}},
 			{`INSERT INTO harness.companion_events (owner_id,id,type,content_enc,dedupe_key,created_at)
 				VALUES ($1,'55555555-5555-4555-8555-555555555555','stay',$3,'dedupe-1',$2)`, []any{id, now, []byte("sealed")}},
+			{`INSERT INTO harness.companion_check_results (owner_id,check_id,id,revision,occurred_at,outcome)
+				VALUES ($1,'55555555-5555-4555-8555-555555555555','77777777-7777-4777-8777-777777777777',1,$2,'notify')`, []any{id, now}},
+			{`INSERT INTO harness.companion_check_activities (owner_id,activity_id,check_id,token_hash,token_enc,environment,updated_at)
+				VALUES ($1,'88888888-8888-4888-8888-888888888888','55555555-5555-4555-8555-555555555555',$3,$3,'development',$2)`, []any{id, now, []byte(id)}},
 		}
 		for _, statement := range statements {
 			if _, err := db.ExecContext(ctx, statement.query, statement.args...); err != nil {
@@ -149,6 +153,22 @@ func TestPostgresCompanionAccountDeletionRemovesTheCompanionRows(t *testing.T) {
 		if kept == 0 {
 			t.Fatalf("the deletion removed the rows of another account in %s", table)
 		}
+	}
+	// The result rows are deliberately not listed: the task they belong to
+	// declares the only foreign key in this schema, so deleting the task
+	// removes them. Prove that instead of assuming it.
+	var results, otherResults int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM harness.companion_check_results WHERE owner_id=$1`, owner).Scan(&results); err != nil {
+		t.Fatalf("count results: %v", err)
+	}
+	if results != 0 {
+		t.Fatalf("the deletion left %d result rows behind", results)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM harness.companion_check_results WHERE owner_id=$1`, other).Scan(&otherResults); err != nil {
+		t.Fatalf("count other results: %v", err)
+	}
+	if otherResults == 0 {
+		t.Fatal("the deletion removed the result rows of another account")
 	}
 }
 
