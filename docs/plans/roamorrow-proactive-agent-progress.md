@@ -955,6 +955,30 @@ M18 在旧代码上复现了一次真实的 panic（`note` 越界）。它暴露
 - 提示词的改动没有真实模型回放验证（仍未接入）。
 - 4.5（Daily Brief 与检查推送之间无去重）、5.2（观测 region / suggestions 无服务端核实）仍未处理。
 
+### M43 只有真正送到过的简报才算「已经说过」（扫描 4.5）
+
+问题来源：扫描 4.5「Daily Brief 与检查推送之间无去重」。核对后发现真正的问题不是「没去重」，而是**去重的依据是错的**：`recentBriefSummaries` 把最近两份简报报告原样当作「已经告诉过旅行者」，而报告只是**写出来**，不等于**送到过**。设备没绑定、推送失败、账号关掉通知时简报照样生成；这时检查会因为「简报已经说过了」而保持沉默，旅行者两头都没听到——这正是目标文档第 53 行的「明确承诺漏掉」。
+
+改动：
+
+- `recentBriefs`（原 `recentBriefSummaries` 的数据源）现在读 `harness.daily_brief_outbox`，给每份简报一个 `reached` 和一句 `delivery`：accepted 或还在路上（pending / sending）算送到过；unknown、failed、skipped、从未作为告警发出都不算。
+- `checkRepeat` 增加对简报的拦截：只有**送到过**的简报里的建议文字，按 M42 的「同一条建议」规则（数字必须相同、字符二元组 ≥ 0.92）拦下重复；没送到的简报一律不拦。旅行者在这段对话里说过话之后同样不拦，与既有的 `said` 规则一致。
+- 提示词改写 `recentBriefs` 那一句：只有 `reached` 为真的简报才算已经说过，没送到的简报的建议仍然值得说。
+
+与 M42 的差别（有意为之）：检查自己的告警在 `unknown` 时算「已到达」（同一条通道从不重放）；简报在 `unknown` 时**不**算送到过——简报路径同样从不重放结果不明的发送，而检查是另一条通道，在这里说一次正是把承诺补上。
+
+证据：
+
+1. 新测试 `companion_check_brief_repeat_test.go`（5 个子用例）全绿：accepted / pending → 拦成 `quiet` 并写明「the daily brief already told the traveler this 20 minutes ago and …」；unknown / failed / 从未发送 → 照发，且模型看到的 `reached=false` 与原因如实。既有 `TestCompanionCheckSeesWhatTheBriefAlreadySaid` 仍绿。
+2. 反向对照两次，源文件每次逐字节还原（`diff -q` 一致）：把每份简报都当作送到过 → 三个子用例失败（`the brief is described as reached=true`）；去掉简报去重 → 两个子用例失败（`a check repeated what the brief already delivered: notify`）。
+3. 全模块 `go test -p 1 ./...` exit 0（7 个包全绿）；`gofmt -l` 空；`go vet ./internal/harness/` exit 0。无迁移、无 iOS 改动。
+
+未做与限制：
+
+- 仍然是字符层面的近似比较：简报的建议是英文模板句，检查消息是旅行者的语言，机械去重只在模型照抄简报原句时生效；跨通道的语义去重仍靠 Agent 读 `recentBriefs` 判断。
+- 「送到过」的口径与检查一致：APNs 接受不等于真机横幅，简报同样没有回执。
+- 5.2（观测 region / suggestions 无服务端核实）核对后**没有改代码**：服务端已经按授权（`Regions` / `Nearby`）、形状（城市 ≤100 字、国家两位大写、时区必须是有效 IANA 且不能是 `Local`、建议 ≤8 条且每条 ≤80 字）与严格解码（坐标字段直接 400）把关；「这些名字是否真实存在」服务端没有目录可核，提示词已声明它们只是设备目录里的可选名称、不是到访或营业的证明，工具也不允许拿观测或建议当公开地名（`checkLabels` 只含目标与旅行者自己的话）。要把它变成权威核验需要产品决定（引入服务端目录），本轮没有做。
+
 ## 覆盖审计（2026-12-21）与剩余缺口
 
 本轮用只读子任务把目标文档第 42–47 行的场景与现有测试逐条对照，得到 8 条发现。已修：#2（M32，Daily Brief 设备换号）、#1（M33，同会话并发唤醒）、#5（M34，APNs 拒绝分支）、#8（M35，工具 provider 失败分支）、#7（M36，`/preview` 离线测试）、#6（M37，推送与灵动岛的崩溃恢复扫描）、#4（M38，`done` 退役它被给出的那条任务）、#3（M39，`unmute` 撤销「今天别提醒」）。8 条发现已全部修完；其中 #3 与 #4 的处理方式都是问卷自动选中的，**未经用户确认**。这之后的两份复核 / 扫描报出的残留问题由 M40 处理（见上），其中仍有一批未处理，列在 M40 的「未做与限制」里。

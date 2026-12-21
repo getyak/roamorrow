@@ -227,6 +227,34 @@ func (s *Server) travelerSpokeSince(ctx context.Context, owner, conversation str
 	return spoke, err
 }
 
+// checkBriefSaid is one thing a daily brief that reached a device
+// already told this traveler.
+type checkBriefSaid struct {
+	text  string
+	at    time.Time
+	state string
+}
+
+// checkBriefWords reads the advice the daily briefs that reached a device
+// already gave this traveler. A brief that never arrived has not been
+// said, so its advice is not held back here.
+func (s *Server) checkBriefWords(ctx context.Context, owner string, now time.Time) ([]checkBriefSaid, error) {
+	briefs, err := s.recentBriefs(ctx, owner, now)
+	if err != nil {
+		return nil, err
+	}
+	var out []checkBriefSaid
+	for _, b := range briefs {
+		if !b.reached {
+			continue
+		}
+		for _, text := range b.suggestions {
+			out = append(out, checkBriefSaid{text: text, at: b.at, state: b.state})
+		}
+	}
+	return out, nil
+}
+
 // checkRepeatVerdict is what the repeat guard decided about one message.
 type checkRepeatVerdict struct {
 	// held is why these words were not sent; empty when they may go out.
@@ -285,6 +313,31 @@ func (s *Server) checkRepeat(ctx context.Context, owner, conversation, outcome, 
 			continue
 		}
 		verdict.held = fmt.Sprintf("the same advice was already delivered %d minutes ago in other words and %s, so nothing was sent again", minutes, v.state())
+		return verdict, nil
+	}
+	// The daily brief is the other channel that speaks to this traveler.
+	// Only what it actually delivered counts as said: a brief whose alert
+	// never reached a device has not told anybody anything.
+	briefs, err := s.checkBriefWords(ctx, owner, now)
+	if err != nil {
+		return checkRepeatVerdict{}, err
+	}
+	for _, b := range briefs {
+		if !checkSameAdvice(normalizeCheckWords(b.text), words, checkRepeatSimilar) {
+			continue
+		}
+		spoke, err := s.travelerSpokeSince(ctx, owner, conversation, b.at)
+		if err != nil {
+			return checkRepeatVerdict{}, err
+		}
+		if spoke {
+			continue
+		}
+		minutes := int(now.Sub(b.at).Minutes())
+		if minutes < 0 {
+			minutes = 0
+		}
+		verdict.held = fmt.Sprintf("the daily brief already told the traveler this %d minutes ago and %s, so nothing was sent again", minutes, b.state)
 		return verdict, nil
 	}
 	return verdict, nil
