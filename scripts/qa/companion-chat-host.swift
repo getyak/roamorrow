@@ -761,6 +761,23 @@ import Observation
             .init(id: input, role: "user", text: "Trip?", createdAt: .distantPast, conversation: home, replyTo: nil),
             .init(id: reply, role: "assistant", text: "Tomorrow", createdAt: .distantPast, conversation: home, replyTo: input)
         ], active: 0)
+        do {
+            let url = root.appendingPathComponent("parked.json")
+            let parked = CompanionHomeEntry(role: .user, text: "Interrupted", status: .failed)
+            try JSONEncoder().encode(Fixture(entries: [parked])).write(to: url)
+            let old = CompanionHomeStore(url: url)
+            let original = old.conversationID
+            let run = UUID()
+            CompanionRunIdentityStore.shared.pending[parked.id] = run
+            defer { CompanionRunIdentityStore.shared.pending.removeValue(forKey: parked.id) }
+            require(old.applyAccountPage(page, after: 0, expectedConversation: original),
+                    "parked run does not block recovery")
+            let restored = CompanionHomeStore(url: url)
+            require(restored.entries.count == 3 && restored.backendConversation(for: nil) == home &&
+                    restored.backendConversation(for: parked.id) == UUID(uuidString: original) &&
+                    CompanionRunIdentityStore.shared.existingRunID(for: parked.id) == run,
+                    "keep original run and conversation across restart")
+        }
         require(source.applyAccountPage(page, after: 0, expectedConversation: first), "recover account timeline")
         require(!source.applyAccountPage(page, after: 0, expectedConversation: first), "reject stale page")
         let reopened = CompanionHomeStore(url: accountURL)

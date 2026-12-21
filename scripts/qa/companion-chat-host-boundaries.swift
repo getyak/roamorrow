@@ -65,7 +65,8 @@ struct CompanionCheckMessage {
 // The offline host never starts or parks a remote run.
 @MainActor final class CompanionRunIdentityStore {
     static let shared = CompanionRunIdentityStore()
-    func existingRunID(for messageID: UUID) -> UUID? { nil }
+    var pending: [UUID: UUID] = [:]
+    func existingRunID(for messageID: UUID) -> UUID? { pending[messageID] }
     func finish(messageID: UUID) {}
 }
 
