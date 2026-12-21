@@ -257,7 +257,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         production.cancelPendingNearbyFix = { LocationService.shared.cancelChatForegroundFix() }
         production.conversationID = { [weak self] in
             guard let self else { return nil }
-            return UUID(uuidString: self.conversationID) ?? self.backendConversationID
+            return self.backendConversation(for: self.activeID)
         }
         productionAgent = production
         agent = production
@@ -770,7 +770,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
 
     private func cancelParkedTurn(_ id: UUID) {
         guard let run = CompanionRunIdentityStore.shared.existingRunID(for: id) else { return }
-        let conversation = UUID(uuidString: conversationID) ?? backendConversationID
+        let conversation = backendConversation(for: id)
         CompanionRunIdentityStore.shared.finish(messageID: id)
         Task { [weak self] in
             guard self?.isTranscriptAccountCurrent == true else { return }
@@ -1731,8 +1731,10 @@ final class CompanionHomeStore: AgentExecutionJournal {
             try Task.checkCancellation()
             guard self.ownsAttempt(id, attemptID, session) else { throw CancellationError() }
             // Retry a past input with only the history that preceded it.
+            let target = self.backendConversation(for: id)
+            let home = self.backendConversation(for: nil)
             let context = self.entries.prefix(index + 1).filter { row in
-                row.id == id || row.accountOrigin == nil || row.accountOrigin == UUID(uuidString: self.conversationID)
+                (row.accountOrigin ?? home) == target
             }
             if let production = agent as? CompanionHomeAgent {
                 return try await self.runHostedTurn(context: context, production: production,
@@ -1791,7 +1793,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     /// stay the mirror of that conversation.
     private func runHostedTurn(context: [CompanionHomeEntry], production: CompanionHomeAgent,
                                 acceptsLocationRequest: Bool) async throws -> CompanionHomeAgentResult {
-        let conversation = UUID(uuidString: conversationID) ?? backendConversationID
+        let conversation = backendConversation(for: context.last?.id)
         switch try await production.prepareTurn(to: context, acceptsLocationRequest: acceptsLocationRequest) {
         case .local(let result): return result
         case .ready(let request):
@@ -2142,6 +2144,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         let responseIndex = entries.firstIndex { $0.replyToID == id }
         var response = responseIndex.map { entries[$0] }
             ?? .init(role: .companion, text: "", replyToID: id)
+        response.accountOrigin = entries[inputIndex].accountOrigin
         response.agentLoop = entries[inputIndex].agentLoop
         response.researchReference = result.researchReference
         if result.positionReply != nil || positionReply?.preview.turnID == id {
@@ -2261,6 +2264,12 @@ final class CompanionHomeStore: AgentExecutionJournal {
         }
     }
 
+    // A retry or cancellation belongs to the original run even after home adoption.
+    func backendConversation(for id: UUID?) -> UUID {
+        if let id, let origin = entries.first(where: { $0.id == id })?.accountOrigin { return origin }
+        return UUID(uuidString: conversationID) ?? backendConversationID
+    }
+
     // Commit rows and cursor in one protected snapshot. Preserve local rich
     // replies, attachments and drafts; remote text never enters the outbox.
     func applyAccountPage(_ page: CompanionAccountPage, after cursor: Int64, expectedConversation: String) -> Bool {
@@ -2268,13 +2277,6 @@ final class CompanionHomeStore: AgentExecutionJournal {
               conversationID == expectedConversation, cursor == accountCursor, page.cursor >= cursor,
               !page.more || page.cursor > cursor else { return false }
         let changedHome = UUID(uuidString: conversationID) != page.home
-        if changedHome {
-            // A parked tool request must resume with its original conversation.
-            guard !entries.contains(where: {
-                $0.role == .user && $0.status != .delivered &&
-                    CompanionRunIdentityStore.shared.existingRunID(for: $0.id) != nil
-            }) else { return false }
-        }
         remoteActive = page.active
         if !changedHome && page.cursor == cursor { return true }
         let previous = entries
