@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Roamorrow · Conversation</title>
+  <link rel="stylesheet" href="/companion/app.css" />
+  <script type="module" src="/companion/app.js"></script>
+  <header><strong>Roamorrow</strong><button hidden id="logout">Sign out</button></header>
+  <form id="login" method="post">
+    <h1>Welcome back</h1>
+    <label>Email<input type="email" name="email" autocomplete="username" required /></label>
+    <label
+      >Password<input type="password" name="password" autocomplete="current-password" required
+    /></label>
+    <button>Sign in</button>
+  </form>
+  <p role="status" id="notice"></p>
+  <main hidden>
+    <section>
+      <h1>Conversation</h1>
+      <div id="messages" role="log"></div>
+      <form id="composer">
+        <input
+          aria-label="Message Roamorrow"
+          placeholder="Message Roamorrow"
+          maxlength="4000"
+          required
+          autocomplete="off"
+        /><button aria-label="Send" disabled>
+          <svg
+            viewBox="0 0 24 24"
+            width="23"
+            height="23"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+          >
+            <path d="M3 3l18 9-18 9 4-9zM7 12h14" />
+          </svg>
+        </button>
+      </form>
+    </section>
+    <aside>
+      <h2>Schedules</h2>
+      <div id="schedules"></div>
+    </aside>
+  </main>
+</html>

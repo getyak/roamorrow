@@ -2860,7 +2860,7 @@
 "companion.storage_failed" = "Unable to save on this device. Keep this screen open and try again.";
 "companion.clear_failed" = "Some local records could not be cleared. Please try again.";
 "companion.clear_partial" = "Some files could not be restored, so clearing is incomplete. Your records remain on screen. Export them before trying again.";
-"companion.clear_confirm" = "This permanently clears the current travel chat, drafts, follow-ups, companion selections, completed experiences, favorites, and preferences. Manage saved conversations separately in Me. Recipients keep copies you already shared.";
+"companion.clear_confirm" = "Clear local travel chat, drafts, follow-ups, companion selections, completed experiences, favorites and preferences. Account messages and schedules remain available after reinstalling. Recipients keep shared copies.";
 
 "companion.photo.cancel" = "Cancel image text extraction";
 "companion.photo.draft_changed" = "Your draft changed, so your current words were kept. Choose the image again if needed.";
@@ -4116,8 +4116,8 @@
 "me.desktop.unavailable" = "Cloud connection unavailable";
 "me.desktop.footprintsSynced" = "Last synced %@";
 "me.desktop.onThisMac" = "On this Mac";
-"me.cloud.enable" = "Sync conversations from this device";
-"me.cloud.disclosure" = "Sync copies of up to 60 recent completed text conversations and their map pins from this device. Messages and replies may contain private details. Attachments, drafts and pending actions stay on the device. The account keeps copies from up to six devices.";
+"me.cloud.enable" = "Save extra copies with map pins";
+"me.cloud.disclosure" = "Account Agent messages restore automatically. This option also saves up to 60 completed text exchanges and their pins per device, from up to six devices. They may contain private details. Attachments, drafts and pending actions stay on this device.";
 "me.cloud.conversations" = "Synced conversations";
 "me.cloud.empty" = "Synced conversations will appear here. Turn on sync on a device with completed conversations.";
 "me.cloud.clear" = "Erase synced conversations";
@@ -4665,3 +4665,12 @@
 "companion.check.reasonTokenInvalid" = "Apple rejected this iPhone's token. Renew the registration.";
 "companion.check.reasonRejected" = "Apple rejected it.";
 "companion.check.reasonUnknown" = "the connection dropped while sending, so delivery is unknown.";
+"companion.sync.loading" = "Restoring conversation…";
+"companion.sync.failed" = "Conversation hasn’t synced";
+"companion.sync.retry" = "Retry";
+"companion.sync.active" = "Agent task in progress";
+"footprints.deviceSetup" = "Set up Footprints";
+"footprints.deviceSetupDetail" = "You can browse past trips now. Choose whether to record on this iPhone and include favorite photos.";
+"footprints.restoring" = "Syncing footprints";
+"footprints.retryRestore" = "Retry footprint sync";
+"footprints.viewHistory" = "View past trips";

@@ -872,6 +872,10 @@ func (s *companionRunStore) finish(ctx context.Context, run claimedCompanionRun,
 			companionAssistantMessageID(run.key.id), "assistant", reply.Reply, nil, now); err != nil {
 			return err
 		}
+		if _, err = tx.ExecContext(ctx, `UPDATE harness.companion_messages SET reply_to=$4 WHERE owner_id=$1 AND conversation_id=$2 AND id=$3`,
+			run.key.owner, run.key.conversation, companionAssistantMessageID(run.key.id), run.messageID); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

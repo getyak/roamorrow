@@ -346,12 +346,12 @@ func (s *Server) unmuteChecks(c *gin.Context) {
 // locations or message contents. The owner can still edit or clear every example.
 func (s *Server) checkHistory(ctx context.Context, owner, conversation string, forModel bool) ([]checkHistory, []checkExample, error) {
 	rows, err := s.companionRuns.postgres.db.QueryContext(ctx, `WITH history AS (
- SELECT r.id::text,r.check_id::text,r.occurred_at,r.context_enc,r.feedback_enc,r.feedback_at,
+ SELECT c.conversation_id::text AS origin,r.id::text,r.check_id::text,r.occurred_at,r.context_enc,r.feedback_enc,r.feedback_at,
  CASE WHEN $3 THEN NULL ELSE m.text_enc END AS body,row_number() OVER (ORDER BY r.occurred_at DESC) AS pos
  FROM harness.companion_check_results r JOIN harness.companion_checks c ON c.owner_id=r.owner_id AND c.id=r.check_id
  JOIN harness.companion_messages m ON m.owner_id=c.owner_id AND m.conversation_id=c.conversation_id AND m.id=r.id
- WHERE r.owner_id=$1 AND c.conversation_id=$2 AND r.outcome IN ('chat','notify') AND NOT r.local_reminder AND (NOT $3 OR r.feedback_enc IS NOT NULL))
- SELECT id,check_id,occurred_at,context_enc,feedback_enc,body FROM history WHERE pos<=10 OR feedback_enc IS NOT NULL
+ WHERE r.owner_id=$1 AND ((NOT $3 AND $2='') OR c.conversation_id::text=$2) AND r.outcome IN ('chat','notify') AND NOT r.local_reminder AND (NOT $3 OR r.feedback_enc IS NOT NULL))
+ SELECT origin,id,check_id,occurred_at,context_enc,feedback_enc,body FROM history WHERE pos<=10 OR feedback_enc IS NOT NULL
  ORDER BY CASE WHEN $3 THEN feedback_at ELSE occurred_at END DESC NULLS LAST
  LIMIT CASE WHEN $3 THEN $4::int ELSE NULL END`, owner, conversation, forModel, checkExampleCap)
 	if err != nil {
@@ -365,7 +365,8 @@ func (s *Server) checkHistory(ctx context.Context, owner, conversation string, f
 		var ex checkExample
 		var checkID string
 		var meta, fb, body []byte
-		if err = rows.Scan(&h.ID, &checkID, &h.At, &meta, &fb, &body); err != nil {
+		var origin string
+		if err = rows.Scan(&origin, &h.ID, &checkID, &h.At, &meta, &fb, &body); err != nil {
 			return nil, nil, err
 		}
 		if fb != nil {
@@ -393,7 +394,7 @@ func (s *Server) checkHistory(ctx context.Context, owner, conversation string, f
 			ex.Feedback = h.Feedback
 			examples = append(examples, ex)
 		} else {
-			data, e := s.crypto.Open(companionMessageAAD(owner, conversation, h.ID, "text"), body)
+			data, e := s.crypto.Open(companionMessageAAD(owner, origin, h.ID, "text"), body)
 			if e != nil {
 				return nil, nil, e
 			}

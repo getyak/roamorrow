@@ -206,9 +206,43 @@ final class CompanionChecks {
     private var scheduledDue: [String: Date] = [:]
     var activeIsland: String? { UserDefaults.standard.string(forKey: Self.islandKey) }
 
+    private(set) var restoring = false
+    private(set) var restoreFailed = false
+    private var syncTicket = UUID()
+    private var hasRestored = false
+
+    func pullHistory(_ store: CompanionHomeStore) async {
+        guard valid(store), !store.isWorking else { return }
+        let ticket = UUID()
+        syncTicket = ticket
+        restoring = !hasRestored
+        defer { if ticket == syncTicket { restoring = false } }
+        let remote = CompanionRunClient()
+        do {
+            while valid(store), !store.isWorking, ticket == syncTicket {
+                let cursor = store.accountCursor
+                let page = try await remote.accountPage(after: cursor)
+                guard valid(store), !store.isWorking, ticket == syncTicket else { return }
+                restoreFailed = !store.applyAccountPage(page, after: cursor, expectedConversation: conversation)
+                if restoreFailed { return }
+                if !page.more {
+                    hasRestored = true
+                    return
+                }
+                await Task.yield()
+            }
+        } catch {
+            if valid(store), ticket == syncTicket { restoreFailed = true }
+        }
+    }
+
     func monitor(_ store: CompanionHomeStore, active: Bool) async {
         if owner != account.identityGeneration || conversation != store.conversationID {
             revision = UUID()
+            syncTicket = UUID()
+            hasRestored = false
+            restoring = false
+            restoreFailed = false
             items = []
             history = []
             failure = nil
@@ -216,10 +250,19 @@ final class CompanionChecks {
             conversation = store.conversationID
         }
         guard active, account.identity != nil, !Secrets.usesLocalOnlyRuntime else { return }
-        while !Task.isCancelled {
-            if store.canResolveCompanionReminder && !store.isWorking { await refresh(store) }
+        // Do not queue first login behind potentially slow scheduling or notification calls.
+        if !hasRestored { await pullHistory(store) }
+        var nextCheck = Date.distantPast
+        while valid(store) {
+            if !store.isWorking && Date() >= nextCheck {
+                await refresh(store)
+                nextCheck = Date().addingTimeInterval(30)
+                DeviceAgentMemoryStore.shared.refresh()
+            }
+            if !store.isWorking { await pullHistory(store) }
             let imminent = items.contains { $0.rule.enabled && ($0.rule.mode == "journey" || ($0.next?.timeIntervalSinceNow ?? .infinity) < 60) }
-            do { try await Task.sleep(for: .seconds(imminent ? 10 : 60)) } catch { return }
+            if imminent { nextCheck = .distantPast }
+            do { try await Task.sleep(for: .seconds(store.remoteActive > 0 ? 3 : 10)) } catch { return }
         }
     }
 
@@ -233,7 +276,7 @@ final class CompanionChecks {
         let version = UUID()
         revision = version
         do {
-            let data = try await client.checkRequest([], query: [URLQueryItem(name: "conversation", value: conversation)])
+            let data = try await client.checkRequest([], query: [URLQueryItem(name: "conversation", value: conversation), .init(name: "scope", value: "account")])
             let feed: CompanionCheckFeed = try CompanionCheckFeed.decode(data)
             guard version == revision, valid(store) else { return }
             items = feed.items
@@ -245,7 +288,8 @@ final class CompanionChecks {
             for message in feed.messages {
                 guard version == revision, valid(store), !store.isWorking else { return }
                 let fresh = !store.entries.contains { $0.id == message.id }
-                guard store.acceptScheduledMessage(message) else { return }
+                let origin = items.first { $0.id == message.checkId }.flatMap { UUID(uuidString: $0.rule.conversation) }
+                guard store.acceptScheduledMessage(message, origin: origin) else { return }
                 if fresh && message.notify { _ = await notices.showCheck(id: message.id.uuidString, due: nil, checkId: message.checkId) }
                 guard valid(store) else { return }
                 _ = try await client.checkRequest(["seen", message.id.uuidString], method: "POST")

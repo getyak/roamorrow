@@ -98,6 +98,15 @@ final class CompanionRunClient {
         try await call(Self.runPath(conversationID: conversationID, runID: runID), method: "DELETE")
     }
 
+    func accountPage(after cursor: Int64) async throws -> CompanionAccountPage {
+        let generation = account.identityGeneration
+        let bytes = try await request("v1/harness/companion-conversations/sync", method: "POST",
+            body: JSONEncoder().encode(["cursor": cursor]), maxResponseBytes: 2 * 1024 * 1024,
+            offerRecall: false, visits: false, trips: false, inventory: "", selectedTrip: false, dining: false)
+        guard generation == account.identityGeneration else { throw Failure.signInRequired }
+        return try CompanionCheckFeed.decode(bytes)
+    }
+
     func messages(conversationID: UUID) async throws -> [CompanionConversationMessage] {
         let history: CompanionConversationHistory = try await call(
             "companion-conversations/\(Self.identifier(conversationID))/messages")

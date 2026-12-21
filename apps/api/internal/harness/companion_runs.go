@@ -58,6 +58,7 @@ func (s *Server) registerCompanionRuns(r *gin.Engine) {
 		}
 	})
 	conversations.GET("/:conversation/messages", s.listCompanionMessages)
+	conversations.POST("/sync", s.syncCompanionTimeline)
 }
 
 func companionRunError(c *gin.Context, err error) {
