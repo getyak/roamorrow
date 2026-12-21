@@ -928,6 +928,33 @@ M18 在旧代码上复现了一次真实的 panic（`note` 越界）。它暴露
 - 如果撤回发生在 facts 已经发给模型之后、工具调用之前，模型已经看过那一次上下文——这一段窗口只挡工具与 provider 请求，不挡已经发出的那次模型请求。
 - 4.3（结果不明后提示词要求「换说法再说」而 `checkRepeat` 只做逐字比较，必然双发）、4.5（Daily Brief 与检查推送之间无去重）、5.2（观测 region / suggestions 无服务端核实）仍未处理。
 
+### M42 换个说法不等于一条新提醒（扫描 4.3）
+
+问题来源：M41 之后剩下的高严重度残留之一。扫描的原话是：结果不明（`unknown`）之后提示词要求「换说法再说」，而 `checkRepeat` 只做逐字比较，所以必然双发。核对后确认，而且比报告说的更宽：**改写措辞的重复在所有到达状态下都会照发**——不只 `unknown`，一条已经被设备收到的告警换个说法也会再发一次。
+
+**处理方式由问卷自动选中，未经用户确认**（可改）：对「结果不明」的那条告警允许重发一次并记账，其余近似重复一律拦下。备选是「一律拦下（宁可漏掉）」与「只改提示词、不加服务端去重」。
+
+改动：
+
+- `checkRepeat` 从逐字比较改为「同一条建议」比较（`checkSameAdvice`）：数字序列必须完全相同（`checkFigures`——一条被重算的出发时间永远不算重复），字符二元组的 Dice 系数 ≥ 0.92（`checkRepeatSimilar`）才算改写措辞的副本。阈值故意取高：服务端只能认出「几乎没动」的副本，不能把真正说了新东西的建议拦掉。
+- 到达状态不明（`unknown` 且没被读过）的告警允许用别的说法重发**一次**；这一次重发写进审计（`resend` 条目），之后任何近似副本都被拦下（`checkResentSince`，用更松的 0.6 判断「已经重发过」）。逐字相同的重放在 `unknown` 上仍然一律拦下——服务端从不重放结果不明的发送，这条没有变。
+- 模型视图 `alreadySaid` 每条新增 `resendAllowed`（这条告警的那一次重发是否还没用过）；提示词不再命令「换说法再说」，改为陈述事实，把「现在还值不值得说」留给 Agent。
+- `checkRepeat` 的返回值从 `(why, repeated, err)` 改为 `checkRepeatVerdict{held, resent}`，两个调用点同步更新；`resend` 只在 `finishCheck` 的事务里记一次，避免同一次唤醒留下两条。
+
+证据：
+
+1. 新测试 `companion_check_near_repeat_test.go`（4 个测试）全绿：已被设备接受的告警换成「出发吧」再发一次 → 拦成 `quiet`、不排队、审计里写明原因；结果不明的告警 → 允许一次重发并记账，第三次被拦；出发时间从 16:55 改成 17:10 → 照发；单元层面区分副本与新闻（改一个词、丢一个句号算副本；改数字、加新事实、换目的地、只改一分钟都不算）。
+2. 反向对照四次，源文件每次逐字节还原（`diff -q` 一致）：关掉近似比较 → 「a reworded copy of an alert that reached the traveler was sent: notify」；关掉结果不明的重发许可 → 「the one re-send of an alert nobody knows arrived was held back: quiet」；关掉「已经重发过」的记账 → 「a second re-send was let out: notify」；关掉数字比较 → 「a deadline that moved by one minute was taken for a copy」。
+3. 定向复跑 8 个测试（含既有 `TestWakeUpNeverSendsTheSameWordsTwice` / `TestWakeUpSeesWhatItAlreadySaid` / `TestWakeUpIsToldWhenArrivalIsUnknown` / `TestPushWorkerThatDiesMidSendNeverSendsTwice`）全绿；全模块 `go test -p 1 ./...` exit 0（`harness` 23.3 秒，7 个包全绿）；`gofmt -l` 空；`go vet ./internal/harness/` exit 0。无迁移、无 iOS 改动。
+
+未做与限制：
+
+- 这是字符层面的近似比较，不是语义去重：模型真正改写过的说法（换动词、换句式）仍然会通过。语义层面的判断留给 Agent（它能看到 `alreadySaid` 全文与 `resendAllowed`），服务端只兜住机械副本。
+- 阈值 0.92 / 0.6 是经验值，只用构造的字符串验证过，没有用真实模型的输出分布校准。
+- `resendAllowed` 是逐条告警的（「这条告警的那一次重发还没用过」）；服务端仍可能因为更早的条目把这次重发拦下，提示词只承诺「服务端会拦下更多副本」。
+- 提示词的改动没有真实模型回放验证（仍未接入）。
+- 4.5（Daily Brief 与检查推送之间无去重）、5.2（观测 region / suggestions 无服务端核实）仍未处理。
+
 ## 覆盖审计（2026-12-21）与剩余缺口
 
 本轮用只读子任务把目标文档第 42–47 行的场景与现有测试逐条对照，得到 8 条发现。已修：#2（M32，Daily Brief 设备换号）、#1（M33，同会话并发唤醒）、#5（M34，APNs 拒绝分支）、#8（M35，工具 provider 失败分支）、#7（M36，`/preview` 离线测试）、#6（M37，推送与灵动岛的崩溃恢复扫描）、#4（M38，`done` 退役它被给出的那条任务）、#3（M39，`unmute` 撤销「今天别提醒」）。8 条发现已全部修完；其中 #3 与 #4 的处理方式都是问卷自动选中的，**未经用户确认**。这之后的两份复核 / 扫描报出的残留问题由 M40 处理（见上），其中仍有一批未处理，列在 M40 的「未做与限制」里。

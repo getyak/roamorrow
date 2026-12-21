@@ -3,8 +3,10 @@ package harness
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // checkRepeatWindow is how long the words of one delivered message stay
@@ -20,6 +22,18 @@ const (
 	checkRepeatScan = 200
 	// checkAlreadySaidCap is how many of them the model is shown.
 	checkAlreadySaidCap = 8
+	// checkRepeatSimilar is how much of two messages has to be the same
+	// character pairs before the second one counts as the first one said
+	// again in other words. It is deliberately high: the server can only
+	// recognize a copy that barely moved, and must never hold back advice
+	// that says something else. A rewording the model chooses is the model's
+	// judgment to make; this only catches the copies it makes by accident.
+	checkRepeatSimilar = 0.92
+	// checkResendSimilar is the looser bar for recognizing that an alert
+	// whose arrival nobody knows was already said again. It never holds
+	// anything back by itself: it only decides whether the one re-send the
+	// server allows is still available.
+	checkResendSimilar = 0.6
 )
 
 // checkSaid is one message an earlier wake-up already delivered into a
@@ -53,6 +67,14 @@ func (v checkSaid) reached() bool {
 	return false
 }
 
+// ambiguous reports whether nobody knows whether this alert arrived: the
+// push worker died between claiming the send and hearing back, and the
+// server never replays such a send. The traveler may never have seen it,
+// so the advice may still be worth one more try.
+func (v checkSaid) ambiguous() bool {
+	return !v.seen && v.outcome == "notify" && v.pushReason == checkPushUnknown
+}
+
 // state describes an earlier delivery in words an audit record can keep.
 func (v checkSaid) state() string {
 	switch {
@@ -78,6 +100,80 @@ func (v checkSaid) state() string {
 // break after a comma must not make the same sentence look new.
 func normalizeCheckWords(text string) string {
 	return strings.Join(strings.Fields(strings.ToLower(text)), "")
+}
+
+// checkFigures lists the numbers a message states, in order. A moved time
+// or count is news, not a rewording: a re-computed departure time is exactly
+// what a check exists to send, and it must never be held back as a repeat.
+func checkFigures(words string) []string {
+	var out []string
+	var cur strings.Builder
+	for _, r := range words {
+		if unicode.IsDigit(r) {
+			cur.WriteRune(r)
+			continue
+		}
+		if cur.Len() > 0 {
+			out = append(out, cur.String())
+			cur.Reset()
+		}
+	}
+	if cur.Len() > 0 {
+		out = append(out, cur.String())
+	}
+	return out
+}
+
+// checkBigrams counts the character pairs of a message. Characters, not
+// words: the traveler writes Chinese, which has no spaces to split on.
+func checkBigrams(words string) map[string]int {
+	runes := []rune(words)
+	out := make(map[string]int, len(runes))
+	for i := 0; i+1 < len(runes); i++ {
+		out[string(runes[i:i+2])]++
+	}
+	return out
+}
+
+// checkSameAdvice reports whether two normalized messages tell the traveler
+// the same thing: the same words, or a copy that keeps every figure and at
+// least bar of the character pairs. Figures are compared first and exactly.
+func checkSameAdvice(a, b string, bar float64) bool {
+	if a == b {
+		return true
+	}
+	if !slices.Equal(checkFigures(a), checkFigures(b)) {
+		return false
+	}
+	x, y := checkBigrams(a), checkBigrams(b)
+	if len(x) == 0 || len(y) == 0 {
+		return false
+	}
+	shared, total := 0, 0
+	for pair, n := range x {
+		total += n
+		if m, ok := y[pair]; ok {
+			shared += min(n, m)
+		}
+	}
+	for _, n := range y {
+		total += n
+	}
+	return 2*float64(shared) >= bar*float64(total)
+}
+
+// checkResentSince reports whether a later delivery already said this
+// advice again. The bar is deliberately loose: the point is not to judge
+// the wording but to know that the one re-send an ambiguous alert is
+// allowed has been used.
+func checkResentSince(newer []checkSaid, v checkSaid) bool {
+	words := normalizeCheckWords(v.text)
+	for _, w := range newer {
+		if checkSameAdvice(normalizeCheckWords(w.text), words, checkResendSimilar) {
+			return true
+		}
+	}
+	return false
 }
 
 // checkWordsForModel keeps the model's view of an earlier message short. The
@@ -131,37 +227,65 @@ func (s *Server) travelerSpokeSince(ctx context.Context, owner, conversation str
 	return spoke, err
 }
 
+// checkRepeatVerdict is what the repeat guard decided about one message.
+type checkRepeatVerdict struct {
+	// held is why these words were not sent; empty when they may go out.
+	held string
+	// resent records why a message that repeats an earlier alert in other
+	// words was still let out. Audit only: the traveler never sees it.
+	resent string
+}
+
+// repeated reports whether the message was held back.
+func (v checkRepeatVerdict) repeated() bool { return v.held != "" }
+
 // checkRepeat answers whether these words were already said to this
 // conversation, and records why they are held back. A note is never written
 // twice: the traveler already has those words in the conversation. An alert
-// is held back only when the same words already reached the traveler, since
+// is held back only when the same advice already reached the traveler, since
 // an alert that never reached a device is a promise not yet kept and saying
 // it again is how it gets kept. Words the traveler has answered since are
-// an answer to them, not a repeat.
-func (s *Server) checkRepeat(ctx context.Context, owner, conversation, outcome, message string, said []checkSaid, now time.Time) (string, bool, error) {
+// an answer to them, not a repeat. Advice that only changed its wording is
+// the same advice, with one exception: an alert whose arrival nobody knows
+// may be said once more in other words, because the traveler may never have
+// seen the first one.
+func (s *Server) checkRepeat(ctx context.Context, owner, conversation, outcome, message string, said []checkSaid, now time.Time) (checkRepeatVerdict, error) {
 	words := normalizeCheckWords(message)
 	if words == "" {
-		return "", false, nil
+		return checkRepeatVerdict{}, nil
 	}
-	for _, v := range said {
-		if normalizeCheckWords(v.text) != words {
+	var verdict checkRepeatVerdict
+	for i, v := range said {
+		earlier := normalizeCheckWords(v.text)
+		if !checkSameAdvice(earlier, words, checkRepeatSimilar) {
 			continue
 		}
 		spoke, err := s.travelerSpokeSince(ctx, owner, conversation, v.at)
 		if err != nil {
-			return "", false, err
+			return checkRepeatVerdict{}, err
 		}
 		if spoke {
-			return "", false, nil
+			continue
 		}
 		if outcome == "notify" && !v.reached() {
-			return "", false, nil
+			continue
 		}
 		minutes := int(now.Sub(v.at).Minutes())
 		if minutes < 0 {
 			minutes = 0
 		}
-		return fmt.Sprintf("the same words were already delivered in this conversation %d minutes ago and %s, so nothing was sent again", minutes, v.state()), true, nil
+		if earlier == words {
+			verdict.held = fmt.Sprintf("the same words were already delivered in this conversation %d minutes ago and %s, so nothing was sent again", minutes, v.state())
+			return verdict, nil
+		}
+		if outcome == "notify" && v.ambiguous() && !checkResentSince(said[:i], v) {
+			if verdict.resent == "" {
+				verdict.resent = fmt.Sprintf("the same advice was sent again in other words %d minutes after an alert whose arrival is unknown; this is the one re-send the server allows", minutes)
+			}
+			continue
+		}
+		verdict.held = fmt.Sprintf("the same advice was already delivered %d minutes ago in other words and %s, so nothing was sent again", minutes, v.state())
+		return verdict, nil
 	}
-	return "", false, nil
+	return verdict, nil
 }
