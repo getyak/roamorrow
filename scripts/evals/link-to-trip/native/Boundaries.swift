@@ -8,7 +8,10 @@ import MapKit
  func accessToken() async throws -> String { "" }
 }
 enum AccountHTTP { static func transport() -> URLSession { .shared } }
-enum Secrets { static func resolvedHarnessBaseURL() -> URL? { nil } }
+enum Secrets {
+ // The shared account resolves its origin for every request, including after refresh.
+ static func resolvedHarnessBaseURL() -> URL? { URL(string: "https://travel-service-eval.invalid") }
+}
 @MainActor final class TravelerHarnessClient {
  enum Failure: Error { case unavailable, rejected }
  struct Profile { var ai_context_consent: Bool }
