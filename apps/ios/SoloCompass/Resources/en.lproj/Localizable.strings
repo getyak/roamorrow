@@ -3442,6 +3442,8 @@
 "footprints.enable" = "Start recording";
 "footprints.later" = "Later";
 "footprints.background" = "Background recording enabled";
+"footprints.backgroundContinuous" = "Continue in background";
+"footprints.backgroundContinuousDetail" = "Keep recording location after the app goes to the background to recognize walking, running, hiking and stops. Requires Always location access and uses more battery. You can turn it off anytime.";
 "footprints.foreground" = "Recording while using the app";
 "footprints.awaiting" = "Waiting for location permission";
 "footprints.always" = "Enable background location";
@@ -4258,6 +4260,9 @@
 "footprints.activity.stroll" = "Strolling";
 "footprints.activity.boat" = "On a boat";
 "footprints.activity.flight" = "In flight";
+"footprints.activity.running" = "Running";
+"footprints.activity.hiking" = "Hiking";
+"footprints.activity.cycling" = "Cycling";
 "footprints.activity.recordingJourney" = "Recording journey";
 "footprints.activity.startJourney" = "Record a journey";
 "footprints.activity.startJourneyDetail" = "Walking, stops and rides are grouped automatically.";

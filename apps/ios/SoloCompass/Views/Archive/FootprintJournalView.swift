@@ -1834,7 +1834,7 @@ extension FootprintRecorder {
     var recordingStatus: String {
         guard isEnabled else { return FootprintText.text("paused") }
         return switch authorization {
-        case .authorizedAlways: FootprintText.text("background")
+        case .authorizedAlways: FootprintText.text(backgroundContinuousEnabled ? "background" : "foreground")
         case .authorizedWhenInUse: FootprintText.text("foreground")
         case .denied, .restricted: FootprintText.text("locationOff")
         default: FootprintText.text("awaiting")
@@ -2103,8 +2103,18 @@ struct FootprintSettingsView: View {
             .accessibilityIdentifier("footprints.localHistory")
             Section(t("recording")) {
                 Label(recorder.recordingStatus, systemImage: recorder.isEnabled ? "location.fill" : "pause.circle")
+                if !ProcessInfo.processInfo.isMac {
+                    Toggle(isOn: Binding(get: { recorder.backgroundContinuousEnabled },
+                                        set: { recorder.setBackgroundContinuous($0) })) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(t("backgroundContinuous"))
+                            Text(t("backgroundContinuousDetail")).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityIdentifier("footprints.backgroundContinuous")
+                }
                 if recorder.isEnabled {
-                    if recorder.authorization == .authorizedWhenInUse {
+                    if recorder.authorization == .authorizedWhenInUse, recorder.backgroundContinuousEnabled {
                         Button(t("always")) { recorder.requestAlways() }
                     }
                     if recorder.authorization == .denied || recorder.authorization == .restricted || recorder.authorization == .authorizedWhenInUse {

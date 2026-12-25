@@ -191,6 +191,79 @@ final class FootprintJourneyClassifierTests: XCTestCase {
         XCTAssertEqual(classifier.observe(sample(190, place: .cafe))?.stage, .cafe)
     }
 
+    func testSustainedRunningMotionConfirmsRunning() {
+        var classifier = FootprintJourneyClassifier()
+        _ = classifier.observe(sample(0, speed: 2.8, motion: .running))
+        _ = classifier.observe(sample(20, east: 56, speed: 2.8, motion: .running))
+        XCTAssertEqual(classifier.observe(sample(40, east: 112, speed: 2.8, motion: .running))?.stage, .running)
+    }
+
+    func testBriefRunningSignalCannotReplaceStableWalking() {
+        var classifier = FootprintJourneyClassifier()
+        _ = classifier.observe(sample(0, speed: 1.2, motion: .walking))
+        _ = classifier.observe(sample(15, east: 18, speed: 1.2, motion: .walking))
+        let walking = classifier.observe(sample(30, east: 36, speed: 1.2, motion: .walking))
+        XCTAssertEqual(walking?.stage, .walking)
+        XCTAssertEqual(classifier.observe(sample(45, east: 78, speed: 2.8, motion: .running))?.stage, .walking)
+        XCTAssertFalse(classifier.lastObservationSupportsState)
+    }
+
+    func testCyclingMotionConfirmsCyclingWhileFastRidingRemainsTransit() {
+        var bike = FootprintJourneyClassifier()
+        _ = bike.observe(sample(0, speed: 4, motion: .cycling))
+        _ = bike.observe(sample(30, east: 120, speed: 4, motion: .cycling))
+        XCTAssertEqual(bike.observe(sample(60, east: 240, speed: 4, motion: .cycling))?.stage, .cycling)
+
+        var fast = FootprintJourneyClassifier()
+        for index in 0...3 {
+            let elapsed = index * 30
+            let state = fast.observe(sample(elapsed, east: Double(elapsed) * 12, speed: 12, motion: .cycling))
+            XCTAssertNotEqual(state?.stage, .cycling)
+        }
+    }
+
+    func testSustainedAscentAtFootPaceConfirmsHiking() {
+        var classifier = FootprintJourneyClassifier()
+        var stage: FootprintWalkActivityStage?
+        for index in 0...7 {
+            let elapsed = index * 30
+            stage = classifier.observe(sample(elapsed, east: Double(elapsed) * 1.2, accuracy: 8,
+                                              speed: 1.2, altitude: 1_200 + Double(index) * 5,
+                                              verticalAccuracy: 8, motion: .walking))?.stage
+        }
+        XCTAssertEqual(stage, .hiking)
+    }
+
+    func testFlatWalkingOrUnreliableAltitudeDoesNotConfirmHiking() {
+        var flat = FootprintJourneyClassifier()
+        var imprecise = FootprintJourneyClassifier()
+        for index in 0...7 {
+            let elapsed = index * 30
+            let flatState = flat.observe(sample(elapsed, east: Double(elapsed) * 1.2, accuracy: 8,
+                                                speed: 1.2, altitude: 1_200, verticalAccuracy: 8,
+                                                motion: .walking))
+            XCTAssertNotEqual(flatState?.stage, .hiking)
+            let impreciseState = imprecise.observe(sample(elapsed, east: Double(elapsed) * 1.2, accuracy: 8,
+                                                          speed: 1.2, altitude: 1_200 + Double(index) * 8,
+                                                          verticalAccuracy: 50, motion: .walking))
+            XCTAssertNotEqual(impreciseState?.stage, .hiking)
+        }
+    }
+
+    func testShadowLogIsBoundedAndRoundTripsWithoutCoordinates() throws {
+        var log = FootprintStateShadowLog()
+        for index in 0..<(FootprintStateShadowLog.capacity + 5) {
+            log.record(.init(at: start.addingTimeInterval(Double(index)),
+                             stage: index.isMultiple(of: 2) ? .walking : .running,
+                             motion: "walking", speedMetersPerSecond: 1.2, horizontalAccuracyMeters: 6))
+        }
+        XCTAssertEqual(log.entries.count, FootprintStateShadowLog.capacity)
+        XCTAssertEqual(log.entries.first?.at, start.addingTimeInterval(5))
+        XCTAssertEqual(FootprintStateShadowLog.decode(log.encoded()), log)
+        XCTAssertEqual(FootprintStateShadowLog.decode(nil).entries, [])
+        XCTAssertEqual(FootprintStateShadowLog.decode(Data("corrupt".utf8)).entries, [])
+    }
+
     private func sample(_ seconds: Int, east: Double = 0, accuracy: Double = 7, speed: Double? = nil,
                         altitude: Double? = nil, verticalAccuracy: Double? = nil,
                         motion: FootprintJourneyClassifier.Motion? = nil, place: FootprintJourneyClassifier.Place? = nil)
