@@ -17,6 +17,9 @@
 "walk.activity.flight" = "飞行中";
 "walk.activity.stop" = "停留中";
 "walk.activity.unknown" = "旅程记录中";
+"walk.activity.running" = "跑步中";
+"walk.activity.hiking" = "徒步中";
+"walk.activity.cycling" = "骑行中";
 "walk.activity.stale" = "等待新信号";
 "walk.activity.elapsed" = "旅程用时";
 "walk.activity.stop_elapsed" = "已停留";

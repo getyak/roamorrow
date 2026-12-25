@@ -3453,6 +3453,8 @@
 "footprints.enable" = "开始记录";
 "footprints.later" = "稍后";
 "footprints.background" = "已开启后台记录";
+"footprints.backgroundContinuous" = "后台持续记录";
+"footprints.backgroundContinuousDetail" = "App 退到后台后继续记录位置，用于识别步行、跑步、徒步和停留。需要「始终允许」定位，会更耗电，可随时关闭。";
 "footprints.foreground" = "使用 App 时记录";
 "footprints.awaiting" = "等待定位授权";
 "footprints.always" = "允许后台定位";
@@ -4269,6 +4271,9 @@
 "footprints.activity.stroll" = "散步";
 "footprints.activity.boat" = "乘船";
 "footprints.activity.flight" = "飞行";
+"footprints.activity.running" = "跑步";
+"footprints.activity.hiking" = "徒步";
+"footprints.activity.cycling" = "骑行";
 "footprints.activity.recordingJourney" = "记录中";
 "footprints.activity.startJourney" = "记录行程";
 "footprints.activity.startJourneyDetail" = "步行、停留和乘车会自动分段。";

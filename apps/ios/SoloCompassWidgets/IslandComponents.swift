@@ -18,6 +18,9 @@ private extension FootprintWalkActivityStage {
         case .flight: "airplane"
         case .stop: "pause.circle"
         case .unknown: "location.circle"
+        case .running: "figure.run"
+        case .hiking: "figure.hiking"
+        case .cycling: "bicycle"
         }
     }
 
@@ -32,6 +35,9 @@ private extension FootprintWalkActivityStage {
         case .flight: "walk.activity.flight"
         case .stop: "walk.activity.stop"
         case .unknown: "walk.activity.unknown"
+        case .running: "walk.activity.running"
+        case .hiking: "walk.activity.hiking"
+        case .cycling: "walk.activity.cycling"
         }
     }
 
@@ -39,7 +45,7 @@ private extension FootprintWalkActivityStage {
         switch self {
         case .cafe, .stop: "walk.activity.stop_elapsed"
         case .transit, .boat, .flight: "walk.activity.leg_elapsed"
-        case .walking, .stroll, .park, .unknown: nil
+        case .walking, .stroll, .park, .unknown, .running, .hiking, .cycling: nil
         }
     }
 }

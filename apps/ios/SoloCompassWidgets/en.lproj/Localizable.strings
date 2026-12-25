@@ -17,6 +17,9 @@
 "walk.activity.flight" = "In flight";
 "walk.activity.stop" = "Stopped";
 "walk.activity.unknown" = "Journey in progress";
+"walk.activity.running" = "Running";
+"walk.activity.hiking" = "Hiking";
+"walk.activity.cycling" = "Cycling";
 "walk.activity.stale" = "Awaiting signal";
 "walk.activity.elapsed" = "Journey time";
 "walk.activity.stop_elapsed" = "Time stopped";
