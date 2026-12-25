@@ -3444,6 +3444,11 @@
 "footprints.background" = "Background recording enabled";
 "footprints.backgroundContinuous" = "Continue in background";
 "footprints.backgroundContinuousDetail" = "Keep recording location after the app goes to the background to recognize walking, running, hiking and stops. Requires Always location access and uses more battery. You can turn it off anytime.";
+"footprints.islandDemo" = "Dynamic Island demo";
+"footprints.islandDemoDetail" = "Plays walking, park, café, running, hiking and cycling, about 4.5 seconds each. Only the Live Activity changes — your footprint log is untouched. Press the Home button to watch from the island.";
+"footprints.islandDemoStart" = "Start island demo";
+"footprints.islandDemoStop" = "Stop island demo";
+"footprints.islandDemoNow" = "Now showing:";
 "footprints.foreground" = "Recording while using the app";
 "footprints.awaiting" = "Waiting for location permission";
 "footprints.always" = "Enable background location";

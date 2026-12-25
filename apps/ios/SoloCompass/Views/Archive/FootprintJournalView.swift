@@ -2059,6 +2059,9 @@ struct FootprintSettingsView: View {
     @State private var showingPhotoSources = false
     @State private var removingPrivatePlace: FootprintPrivatePlace?
     @State private var privatePlaceRemovalFailed = false
+#if DEBUG && !targetEnvironment(macCatalyst)
+    @State private var islandDemo = IslandDemoDriver.shared
+#endif
 
     init(showsDone: Bool = false) {
         self.showsDone = showsDone
@@ -2129,6 +2132,20 @@ struct FootprintSettingsView: View {
                     .accessibilityIdentifier("footprints.resume")
                 }
             }
+#if DEBUG && !targetEnvironment(macCatalyst)
+            Section(t("islandDemo")) {
+                Text(t("islandDemoDetail")).font(.footnote).foregroundStyle(.secondary)
+                if let stage = islandDemo.currentStage {
+                    Text(t("islandDemoNow") + " " + t("activity." + stage.rawValue))
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Button(islandDemo.isRunning ? t("islandDemoStop") : t("islandDemoStart")) {
+                    islandDemo.toggle()
+                }
+                .disabled(!LiveActivityService.shared.isEnabled)
+                .accessibilityIdentifier("footprints.islandDemo")
+            }
+#endif
             if let journal = recorder.journalIdentity, !recorder.savedPrivatePlaces.isEmpty {
                 Section(t("recognition.privatePlaces")) {
                     ForEach(recorder.savedPrivatePlaces) { role in

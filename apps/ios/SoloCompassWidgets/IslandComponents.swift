@@ -4,9 +4,14 @@ enum WalkActivityPalette {
     static let jade = IP.hex(0x1C352B)
     static let cream = IP.hex(0xFFF1D9)
     static let ochre = IP.hex(0xF1BC65)
+    static let moss = IP.hex(0xB4C99A)
+    static let ember = IP.hex(0xF3A07C)
+    static let sky = IP.hex(0x9ACBE0)
+    static let latte = IP.hex(0xE8BD95)
+    static let mist = IP.hex(0xD9D2C2)
 }
 
-private extension FootprintWalkActivityStage {
+extension FootprintWalkActivityStage {
     var statusSymbol: String? {
         switch self {
         case .walking: nil
@@ -48,6 +53,37 @@ private extension FootprintWalkActivityStage {
         case .walking, .stroll, .park, .unknown, .running, .hiking, .cycling: nil
         }
     }
+
+    /// The one colour that changes with the journey: the medallion, keyline
+    /// and whisper all borrow it, so a glance tells walking from running.
+    var accent: Color {
+        switch self {
+        case .walking, .stroll, .unknown: WalkActivityPalette.ochre
+        case .park, .hiking: WalkActivityPalette.moss
+        case .running: WalkActivityPalette.ember
+        case .cycling, .transit, .boat, .flight: WalkActivityPalette.sky
+        case .cafe: WalkActivityPalette.latte
+        case .stop: WalkActivityPalette.mist
+        }
+    }
+
+    /// One quiet line of company — never a status readout.
+    var whisper: LocalizedStringKey {
+        switch self {
+        case .walking: "walk.whisper.walking"
+        case .stroll: "walk.whisper.stroll"
+        case .cafe: "walk.whisper.cafe"
+        case .park: "walk.whisper.park"
+        case .transit: "walk.whisper.transit"
+        case .boat: "walk.whisper.boat"
+        case .flight: "walk.whisper.flight"
+        case .stop: "walk.whisper.stop"
+        case .unknown: "walk.whisper.unknown"
+        case .running: "walk.whisper.running"
+        case .hiking: "walk.whisper.hiking"
+        case .cycling: "walk.whisper.cycling"
+        }
+    }
 }
 
 struct WalkActivityPresentation {
@@ -63,6 +99,20 @@ struct WalkActivityPresentation {
     var stop: FootprintWalkStopPresentation? { isStale ? nil : progress?.stop }
     var symbol: String? { isStale ? "location.slash" : stop?.isCafe == true ? "cup.and.saucer.fill" : stage?.statusSymbol }
     var neighborhood: String? { isStale ? nil : progress?.neighborhoodName }
+    var tint: Color {
+        guard !isStale else { return WalkActivityPalette.cream.opacity(0.72) }
+        return stage?.accent ?? WalkActivityPalette.ochre
+    }
+    var whisper: LocalizedStringKey {
+        guard !isStale else { return "walk.whisper.stale" }
+        return stage?.whisper ?? "walk.whisper.unknown"
+    }
+    /// Stable identity for crossfades when the stage or stop changes.
+    var identity: String {
+        if isStale { return "stale" }
+        if let stop { return "stop:" + stop.name }
+        return stage?.rawValue ?? "none"
+    }
 
     var timer: (start: Date, label: LocalizedStringKey)? {
         guard let progress else { return nil }
@@ -81,13 +131,17 @@ struct WalkIslandMark: View {
 
     var body: some View {
         ZStack {
+            Circle()
+                .fill(walk.tint.opacity(0.18))
+            Circle()
+                .strokeBorder(walk.tint.opacity(0.46), lineWidth: max(1, size * 0.045))
             Group {
                 if let symbol = walk.symbol {
                     Image(systemName: symbol)
-                        .font(.system(size: size * 0.72, weight: .semibold))
-                        .foregroundStyle(walk.isStale ? WalkActivityPalette.cream : WalkActivityPalette.ochre)
+                        .font(.system(size: size * 0.5, weight: .semibold))
+                        .foregroundStyle(walk.tint)
                 } else {
-                    WalkCompanionMark(size: size)
+                    WalkCompanionMark(size: size * 0.82)
                 }
             }
             .id(walk.symbol)
@@ -96,6 +150,28 @@ struct WalkIslandMark: View {
         .frame(width: size, height: size)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: walk.symbol)
         .accessibilityRepresentation { Text(walk.title) }
+    }
+}
+
+/// One gentle line of company under the title — the island's human voice.
+struct WalkActivityWhisper: View {
+    let walk: WalkActivityPresentation
+    var size: CGFloat = 12
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 7) {
+            Capsule()
+                .fill(walk.tint)
+                .frame(width: 14, height: 2.5)
+                .accessibilityHidden(true)
+            Text(walk.whisper)
+                .font(.islandDisplay(size, .medium))
+                .foregroundStyle(WalkActivityPalette.cream.opacity(0.88))
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -109,23 +185,15 @@ struct WalkActivityTitle: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             ZStack(alignment: .leading) {
-                HStack(spacing: 5) {
-                    if let symbol = walk.symbol {
-                        Image(systemName: symbol)
-                            .font(.system(size: size * 0.68, weight: .semibold))
-                            .foregroundStyle(WalkActivityPalette.ochre)
-                            .accessibilityHidden(true)
-                    }
-                    Group {
-                        if showsStop, let stop = walk.stop { Text(verbatim: stop.name) }
-                        else { Text(walk.title) }
-                    }
-                        .font(.islandDisplay(size))
-                        .foregroundStyle(WalkActivityPalette.cream)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.78)
+                Group {
+                    if showsStop, let stop = walk.stop { Text(verbatim: stop.name) }
+                    else { Text(walk.title) }
                 }
-                .id(walk.symbol)
+                .font(.islandDisplay(size))
+                .foregroundStyle(WalkActivityPalette.cream)
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
+                .id(walk.identity)
                 .transition(reduceMotion ? .identity : .opacity)
             }
             if showsStop, walk.stop?.isConfirmed == false {
@@ -142,7 +210,7 @@ struct WalkActivityTitle: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: walk.symbol)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: walk.identity)
         .accessibilityElement(children: .combine)
     }
 }
@@ -158,13 +226,13 @@ struct WalkActivityMetrics: View {
             VStack(alignment: .trailing, spacing: 2) {
                 let elapsed = Text(timerInterval: timer.start...Date.distantFuture, countsDown: false)
                 elapsed
-                    .font(.islandMono(compact ? 13 : 18, .semibold))
+                    .font(.islandMono(compact ? 13 : 17, .semibold))
                     .monospacedDigit()
                     .foregroundStyle(WalkActivityPalette.cream)
                     .multilineTextAlignment(.trailing)
                     .lineLimit(1)
                     .minimumScaleFactor(0.72)
-                    .frame(maxWidth: compact ? 50 : 82, alignment: .trailing)
+                    .frame(maxWidth: compact ? 50 : 60, alignment: .trailing)
                     .accessibilityLabel(Text(timer.label))
                     .accessibilityValue(elapsed)
                 if !compact {
@@ -172,35 +240,51 @@ struct WalkActivityMetrics: View {
                         .font(.islandDisplay(10, .medium))
                         .foregroundStyle(WalkActivityPalette.cream.opacity(0.82))
                         .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                         .accessibilityHidden(true)
                     if let distance = walk.progress?.distanceMeters {
-                        Text(Measurement(value: distance, unit: UnitLength.meters),
-                             format: .measurement(width: .abbreviated, usage: .road,
-                                                  numberFormatStyle: .number.precision(.fractionLength(0...2))))
-                            .font(.islandMono(11))
-                            .foregroundStyle(WalkActivityPalette.ochre)
+                        Text(Self.distanceText(distance))
+                            .font(.islandMono(10.5))
+                            .foregroundStyle(walk.tint)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                             .contentTransition(reduceMotion ? .identity : .numericText())
                     }
                 }
             }
         }
     }
+
+    /// A narrow distance keeps the trailing region readable: whole metres/feet
+    /// below a kilometre, one decimal above it.
+    private static func distanceText(_ meters: Double) -> String {
+        let measurement = Measurement(value: meters, unit: UnitLength.meters)
+        if meters >= 1000 {
+            return measurement.formatted(.measurement(
+                width: .abbreviated, usage: .road,
+                numberFormatStyle: .number.precision(.fractionLength(1))))
+        }
+        return measurement.formatted(.measurement(
+            width: .abbreviated, usage: .road,
+            numberFormatStyle: .number.precision(.fractionLength(0))))
+    }
 }
 
 /// A small trail ornament for the lock screen. The measurement above carries the recorded distance.
 struct WalkTrailMotif: View {
+    var tint: Color = WalkActivityPalette.ochre
+
     var body: some View {
         HStack(spacing: 4) {
             Circle()
-                .fill(WalkActivityPalette.ochre)
+                .fill(tint)
                 .frame(width: 5, height: 5)
                 .offset(y: 3)
             WalkTrailLine()
-                .stroke(WalkActivityPalette.ochre.opacity(0.84),
+                .stroke(tint.opacity(0.84),
                         style: StrokeStyle(lineWidth: 1.45, lineCap: .round, dash: [4, 3.5]))
             Circle()
-                .strokeBorder(WalkActivityPalette.ochre, lineWidth: 1.25)
+                .strokeBorder(tint, lineWidth: 1.25)
                 .frame(width: 6, height: 6)
                 .offset(y: -2)
         }

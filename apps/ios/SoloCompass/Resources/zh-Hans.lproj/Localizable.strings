@@ -3455,6 +3455,11 @@
 "footprints.background" = "已开启后台记录";
 "footprints.backgroundContinuous" = "后台持续记录";
 "footprints.backgroundContinuousDetail" = "App 退到后台后继续记录位置，用于识别步行、跑步、徒步和停留。需要「始终允许」定位，会更耗电，可随时关闭。";
+"footprints.islandDemo" = "灵动岛演示";
+"footprints.islandDemoDetail" = "依次演示步行、公园、咖啡馆、跑步、徒步、骑行，每种约 4.5 秒。只更新灵动岛，不改动你的足迹记录；开始后按主屏幕键看灵动岛。";
+"footprints.islandDemoStart" = "开始灵动岛演示";
+"footprints.islandDemoStop" = "停止演示";
+"footprints.islandDemoNow" = "正在演示：";
 "footprints.foreground" = "使用 App 时记录";
 "footprints.awaiting" = "等待定位授权";
 "footprints.always" = "允许后台定位";
