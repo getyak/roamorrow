@@ -26,7 +26,7 @@ struct CompanionWorkspaceTurn: Codable, Identifiable, Equatable, Sendable {
     static func snapshot(
         _ entries: [CompanionHomeEntry], placeForID: (String) -> CompanionWorkspacePlace?
     ) -> [Self] {
-        let delivered = entries.filter { $0.status == .delivered }
+        let delivered = entries.filter { $0.status == .delivered && $0.importedFromAccount != true }
         let answers = Dictionary(delivered.compactMap { entry -> (UUID, CompanionHomeEntry)? in
             guard entry.role == .companion, entry.containsPrivateFootprints != true,
                   let parent = entry.replyToID else { return nil }

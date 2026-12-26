@@ -33,6 +33,12 @@ type Delivery struct {
 	ClaimToken  string
 	Attempt     int
 	ExpiresAt   time.Time
+	// ConversationID carries the conversation a companion check message
+	// belongs to, so a tap can continue that exact thread.
+	ConversationID string
+	// CheckID names the task that produced the message, so a tap can open
+	// exactly that task for rescheduling.
+	CheckID string
 }
 
 func (s Store) PutDevice(ctx context.Context, owner, id, token, environment string, enabled bool, now time.Time) error {
@@ -61,6 +67,17 @@ func (s Store) PutDevice(ctx context.Context, owner, id, token, environment stri
 			return err
 		}
 		return tx.Commit()
+	}
+	// A device belongs to one account at a time. Signing out tries to revoke
+	// the previous account's registration and that request can fail; a device
+	// that now signs in as another account must stop receiving the previous
+	// account's briefs. The token-keyed cleanup below cannot see that when the
+	// APNs token rotated in between, so the device id decides.
+	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 2725))", id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM harness.daily_brief_devices WHERE id=$1 AND owner_id<>$2", id, owner); err != nil {
+		return err
 	}
 	// Same physical token can move to a new account. Race concurrent
 	// registrations under a distinct token lock and keep only one binding.

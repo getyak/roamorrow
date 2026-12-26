@@ -46,6 +46,9 @@ struct CompanionHomeEntry: Identifiable, Codable, Equatable, Sendable {
     var id: UUID = UUID()
     var role: Role
     var text: String
+    var importedFromAccount: Bool? = nil
+    /// Older conversations are visible to the owner, but do not grant a new Agent access.
+    var accountOrigin: UUID? = nil
     var agentLoop: String? = nil
     var createdAt: Date = Date()
     var status: Status = .queued

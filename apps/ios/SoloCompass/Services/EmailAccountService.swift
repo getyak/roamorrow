@@ -356,7 +356,9 @@ final class EmailAccountService {
         identityGeneration &+= 1
         codeSentTo = nil
         _ = saveIdentity(nil)
-        if self === Self.shared { await CompanionChecks.signOut() }
+        // Invalidate local work before the first suspension. Only the
+        // departing token may authorize cleanup against the departing server.
+        if self === Self.shared { await CompanionChecks.signOut(token: token, origin: departing?.url) }
         if self === Self.shared, let token, let signedOutUser {
             await PushTokenService.shared.disableChecksForSignOut(accessToken: token, userID: signedOutUser, origin: departing?.url)
             await PushTokenService.shared.disableDailyBriefForSignOut(accessToken: token, userID: signedOutUser, origin: departing?.url)

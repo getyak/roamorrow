@@ -117,6 +117,31 @@ final class DailyBriefClient {
         }
     }
 
+    /// Whether an alert can reach this account, and why not when it cannot.
+    func checkDelivery() async throws -> CheckDeliveryState {
+        let data = try await request(["companion-checks", "delivery"], method: "GET", body: nil, timeout: 15)
+        do { return try CompanionCheckFeed.decode(data) }
+        catch { throw Failure.invalid }
+    }
+
+    /// Register the pinned island's own ActivityKit push token, so the server
+    /// can move or end it after the app stops running.
+    func putCheckActivity(activityID: String, checkID: String, token: String, environment: String) async throws {
+        let body = try JSONEncoder().encode(["activityId": activityID, "checkId": checkID, "token": token, "environment": environment])
+        _ = try await request(["companion-checks", "activity"], method: "PUT", body: body, timeout: 15)
+    }
+
+    /// Drop a binding this app ended itself, so the server stops pushing to it.
+    func dropCheckActivity(activityID: String, departingToken: String? = nil) async throws {
+        let body = try JSONEncoder().encode(["activityId": activityID])
+        let path = ["companion-checks", "activity", "unregister"]
+        if let departingToken {
+            _ = try await perform(path, method: "POST", body: body, timeout: 8, token: departingToken)
+        } else {
+            _ = try await request(path, method: "POST", body: body, timeout: 15)
+        }
+    }
+
     func reactToCheck(_ id: UUID, feedback: CheckFeedback) async throws {
         _ = try await request(["companion-checks", "feedback", id.uuidString.lowercased()], method: "PUT",
                               body: JSONEncoder().encode(feedback), timeout: 12)
