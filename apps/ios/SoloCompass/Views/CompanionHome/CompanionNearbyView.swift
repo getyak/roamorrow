@@ -462,6 +462,27 @@ private struct CompanionNearbyMap: View {
                 footprintsButton
                 searchButton
             }
+            if !showsSearch && !keyboardVisible && (footprintRecorder.scopeNeedsSetup || footprintRecorder.isSyncing ||
+                footprintRecorder.syncFailed || footprintRecorder.hasStarted) {
+                Button {
+                    openFootprintsOnMap()
+                    if footprintRecorder.scopeNeedsSetup && !desktop { footprintLayer.showsJournal = true }
+                } label: {
+                    HStack(spacing: 6) {
+                        if footprintRecorder.isSyncing { ProgressView().controlSize(.small) }
+                        else { Image(systemName: "shoeprints.fill") }
+                        Text(FootprintText.text(footprintRecorder.isSyncing ? "restoring" :
+                            footprintRecorder.syncFailed ? "retryRestore" :
+                            footprintRecorder.scopeNeedsSetup && !desktop ? "deviceSetup" : "viewHistory"))
+                        if footprintRecorder.isSyncing { Text(footprintRecorder.receivedThisSync.formatted()) }
+                        Image(systemName: "chevron.right").font(.caption)
+                    }
+                    .font(.subheadline.weight(.medium)).padding(.horizontal, 14)
+                    .frame(minHeight: 44).companionGlass(in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("companion.map.history")
+            }
             if showsSearch {
                 HStack(spacing: 0) {
                     TextField(companionText("companion.map.searchPlaceholder", "地点、咖啡馆、书店…"), text: $searchQuery)
@@ -839,6 +860,7 @@ private struct CompanionNearbyMap: View {
 
     private func openFootprintsOnMap() {
         guard !footprintLayer.isActive else { return }
+        if !footprintRecorder.isSyncing { footprintRecorder.syncNow() }
         pendingLocationCenter = nil
         searchTask?.cancel()
         revealMapChrome()

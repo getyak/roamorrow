@@ -60,7 +60,7 @@ func companionTestPostgres(t *testing.T) *sql.DB {
 func companionSchemaReady(t *testing.T, db *sql.DB) bool {
 	t.Helper()
 	var ready bool
-	if err := db.QueryRow("SELECT to_regclass('harness.companion_check_devices') IS NOT NULL").Scan(&ready); err != nil {
+	if err := db.QueryRow("SELECT to_regclass('harness.companion_owner_sync') IS NOT NULL").Scan(&ready); err != nil {
 		t.Fatal(err)
 	}
 	return ready
@@ -121,6 +121,10 @@ func TestPostgresCompanionAccountDeletionRemovesTheCompanionRows(t *testing.T) {
                 VALUES ($1,'55555555-5555-4555-8555-555555555555','66666666-6666-4666-8666-666666666666',1,$2)`, []any{id, []byte("sealed")}},
 			{`INSERT INTO harness.companion_events (owner_id,id,type,content_enc,dedupe_key,created_at)
 				VALUES ($1,'55555555-5555-4555-8555-555555555555','stay',$3,'dedupe-1',$2)`, []any{id, now, []byte("sealed")}},
+			{`INSERT INTO harness.companion_check_results (owner_id,check_id,id,revision,occurred_at,outcome)
+				VALUES ($1,'55555555-5555-4555-8555-555555555555','77777777-7777-4777-8777-777777777777',1,$2,'notify')`, []any{id, now}},
+			{`INSERT INTO harness.companion_check_activities (owner_id,activity_id,check_id,token_hash,token_enc,environment,updated_at)
+				VALUES ($1,'88888888-8888-4888-8888-888888888888','55555555-5555-4555-8555-555555555555',$3,$3,'development',$2)`, []any{id, now, []byte(id)}},
 		}
 		for _, statement := range statements {
 			if _, err := db.ExecContext(ctx, statement.query, statement.args...); err != nil {
@@ -149,6 +153,22 @@ func TestPostgresCompanionAccountDeletionRemovesTheCompanionRows(t *testing.T) {
 		if kept == 0 {
 			t.Fatalf("the deletion removed the rows of another account in %s", table)
 		}
+	}
+	// The result rows are deliberately not listed: the task they belong to
+	// declares the only foreign key in this schema, so deleting the task
+	// removes them. Prove that instead of assuming it.
+	var results, otherResults int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM harness.companion_check_results WHERE owner_id=$1`, owner).Scan(&results); err != nil {
+		t.Fatalf("count results: %v", err)
+	}
+	if results != 0 {
+		t.Fatalf("the deletion left %d result rows behind", results)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM harness.companion_check_results WHERE owner_id=$1`, other).Scan(&otherResults); err != nil {
+		t.Fatalf("count other results: %v", err)
+	}
+	if otherResults == 0 {
+		t.Fatal("the deletion removed the result rows of another account")
 	}
 }
 
@@ -454,5 +474,57 @@ func TestPostgresCompanionPrunesExpiredRunWithoutAnotherOwnerRequest(t *testing.
   WHERE owner_id=$1 AND conversation_id=$2 AND id=$3)`,
 		key.owner, key.conversation, key.id).Scan(&stored); err != nil || stored {
 		t.Fatalf("expired run is still stored: exists=%t err=%v", stored, err)
+	}
+}
+
+func TestPostgresCompanionAccountTimeline(t *testing.T) {
+	db := companionTestPostgres(t)
+	s := &companionRunStore{postgres: NewPostgresStore(db), cipher: newCompanionTestCipher(t)}
+	owner, other := "continuity-test-a", "continuity-test-b"
+	for _, o := range []string{owner, other} {
+		companionClearOwner(t, db, o)
+		defer companionClearOwner(t, db, o)
+	}
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	ids := make([]string, 6)
+	for i := range ids {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			id, err := s.home(ctx, owner)
+			if err != nil {
+				t.Error(err)
+			}
+			ids[i] = id
+		}()
+	}
+	wg.Wait()
+	for _, id := range ids {
+		if id == "" || id != ids[0] {
+			t.Fatal("divergent home")
+		}
+	}
+	for i := 0; i < 35; i++ {
+		id := fmt.Sprintf("cc330000-0000-4000-8000-%012d", i)
+		conv := ids[0]
+		if i%2 == 0 {
+			conv = "cb330000-0000-4000-8000-0000000000ce"
+		}
+		if err := s.appendMessage(ctx, owner, conv, id, "user", "example", nil, companionTestNow); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, err := s.timeline(ctx, owner, 0)
+	if err != nil || !a.More || len(a.Messages) != 32 {
+		t.Fatal(err, len(a.Messages))
+	}
+	b, err := s.timeline(ctx, owner, a.Cursor)
+	if err != nil || b.More || len(b.Messages) != 3 || b.Home != ids[0] {
+		t.Fatal(err, len(b.Messages))
+	}
+	c, err := s.timeline(ctx, other, 0)
+	if err != nil || len(c.Messages) != 0 || c.Home == ids[0] {
+		t.Fatal("owner isolation", err)
 	}
 }

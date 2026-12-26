@@ -193,6 +193,12 @@ extension LiveActivityServiceTests {
         }
         XCTAssertEqual(service.current?.content.state.checkDate, second)
         XCTAssertEqual(service.current?.content.staleDate, second)
+        var ended: String?
+        let replacement = UUID().uuidString
+        await service.syncCheck(id: replacement, date: second, reminder: true) { ended = $0 }
+        XCTAssertEqual(ended, activity.id)
+        XCTAssertNotEqual(service.current?.id, activity.id)
+        XCTAssertEqual(service.current?.content.state.contextID, "check-" + replacement)
         await service.syncCheck(id: nil, date: nil, reminder: false)
         XCTAssertNil(service.current)
         await service.syncCheck(id: identifier, date: .distantPast, reminder: false)

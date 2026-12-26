@@ -77,6 +77,7 @@ public final class WebSearchService {
         public let status: Status
         public let results: [WebSearchResult]
         public let errorCategory: ErrorCategory?
+        /// A source image and its provider-supplied caption.
         public struct ImageResult: Decodable, Equatable, Sendable { let url: String; let description: String }
         var images: [ImageResult] = []
         public var available: Bool { status != .unavailable }

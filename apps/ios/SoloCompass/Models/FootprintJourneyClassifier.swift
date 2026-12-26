@@ -50,6 +50,16 @@ struct FootprintJourneyClassifier {
         case stationary, walking, running, cycling, automotive
 
         var indicatesMovement: Bool { self != .stationary }
+
+        var shadowName: String {
+            switch self {
+            case .stationary: "stationary"
+            case .walking: "walking"
+            case .running: "running"
+            case .cycling: "cycling"
+            case .automotive: "automotive"
+            }
+        }
     }
 
     /// Context supplied for the current fix by the recorder's known place coverage.
@@ -79,6 +89,9 @@ struct FootprintJourneyClassifier {
             case .transit: minimum = (3, 20, 20)
             case .boat: minimum = (3, 60, 60)
             case .flight: minimum = (3, 45, 0)
+            case .running: minimum = (2, 15, 20)
+            case .hiking: minimum = (2, 20, 12)
+            case .cycling: minimum = (2, 20, 30)
             }
             guard count >= minimum.count,
                   sample.at.timeIntervalSince(first.at) >= minimum.seconds else { return false }
@@ -141,6 +154,7 @@ struct FootprintJourneyClassifier {
     private var state: State?
     private var lastSample: Sample?
     private var stationaryAnchor: Sample?
+    private var climbAnchor: Sample?
     private var evidence: Evidence?
     private var requiresReconfirmation: Bool
     /// Whether the latest fix supports publishing or extending the returned stage.
@@ -170,6 +184,7 @@ struct FootprintJourneyClassifier {
         } else {
             // Suspension and loss of GPS do not count as time at a place or in transit.
             stationaryAnchor = nil
+            climbAnchor = nil
             evidence = nil
             if previous != nil, state?.stage != .unknown {
                 requiresReconfirmation = true
@@ -183,27 +198,75 @@ struct FootprintJourneyClassifier {
     private mutating func classify(_ interval: Interval) -> FootprintWalkActivityStage? {
         if interval.supportsFlight {
             stationaryAnchor = nil
+            climbAnchor = nil
             return .flight
         }
         if interval.supportsBoat {
             stationaryAnchor = nil
+            climbAnchor = nil
             return .boat
         }
         let sample = interval.current
-        if let stage = stationaryStage(for: sample) { return stage }
-        guard let speed = interval.groundSpeed, speed >= 0.35 else { return nil }
+        if let stage = stationaryStage(for: sample) {
+            climbAnchor = nil
+            return stage
+        }
+        guard let speed = interval.groundSpeed, speed >= 0.35 else {
+            climbAnchor = nil
+            return nil
+        }
         if sample.motion == .automotive || sample.motion == .cycling {
+            climbAnchor = nil
+            if sample.motion == .cycling {
+                if speed > 9 { return .transit }
+                return speed >= 1.5 ? .cycling : nil
+            }
             return speed >= 2 ? .transit : nil
         }
         let fastestFootSpeed = sample.motion == .running ? 6.0 : 4.0
-        if speed >= fastestFootSpeed { return .transit }
-        guard sample.motion != .stationary else { return nil }
+        if speed >= fastestFootSpeed {
+            climbAnchor = nil
+            return .transit
+        }
+        guard sample.motion != .stationary else {
+            climbAnchor = nil
+            return nil
+        }
+        if speed <= 2.4, confirmsClimb(interval) { return .hiking }
+        if sample.motion == .running, speed >= 1.6 { return .running }
         if sample.place == .park && interval.previous.place == .park &&
             sample.accuracy <= 25 && interval.previous.accuracy <= 25 {
             return .park
         }
         let strollCeiling = state?.stage == .stroll ? 1.05 : 0.85
         return speed <= strollCeiling ? .stroll : .walking
+    }
+
+    /// Hiking needs a sustained, accurately measured ascent at foot pace. The
+    /// anchor is the lowest recent walking fix; descending below it starts a
+    /// fresh baseline so stairs or a lift cannot keep extending a climb.
+    private mutating func confirmsClimb(_ interval: Interval) -> Bool {
+        let current = interval.current
+        guard interval.seconds <= 120,
+              interval.previous.accurateAltitude != nil,
+              let previousVertical = interval.previous.verticalAccuracy, previousVertical <= 25,
+              let vertical = current.verticalAccuracy, vertical <= 25,
+              let currentAltitude = current.accurateAltitude else {
+            climbAnchor = nil
+            return false
+        }
+        guard let anchor = climbAnchor, let anchorAltitude = anchor.accurateAltitude,
+              current.at.timeIntervalSince(anchor.at) <= 900 else {
+            climbAnchor = current
+            return false
+        }
+        if currentAltitude < anchorAltitude - 6 {
+            climbAnchor = current
+            return false
+        }
+        let gain = currentAltitude - anchorAltitude
+        let seconds = current.at.timeIntervalSince(anchor.at)
+        return seconds >= 120 && gain >= 15 && gain / (seconds / 60) >= 2
     }
 
     private mutating func stationaryStage(for sample: Sample) -> FootprintWalkActivityStage? {
@@ -243,5 +306,44 @@ struct FootprintJourneyClassifier {
         self.evidence = nil
         requiresReconfirmation = false
         lastObservationSupportsState = true
+    }
+}
+
+/// One confirmed stage transition recorded for offline evaluation. It stores no
+/// coordinates, place names or street addresses, only the classification inputs
+/// needed to replay threshold changes against a traveler's own walk history.
+struct FootprintStateShadowEntry: Codable, Equatable, Sendable {
+    let at: Date
+    let stage: FootprintWalkActivityStage
+    let motion: String?
+    let speedMetersPerSecond: Double?
+    let horizontalAccuracyMeters: Double?
+}
+
+/// Bounded, device-local shadow log. It never drives UI or leaves the device.
+struct FootprintStateShadowLog: Codable, Equatable, Sendable {
+    static let capacity = 300
+    private(set) var entries: [FootprintStateShadowEntry]
+
+    init(entries: [FootprintStateShadowEntry] = []) {
+        self.entries = Array(entries.suffix(Self.capacity))
+    }
+
+    mutating func record(_ entry: FootprintStateShadowEntry) {
+        entries.append(entry)
+        if entries.count > Self.capacity {
+            entries.removeFirst(entries.count - Self.capacity)
+        }
+    }
+
+    static func decode(_ data: Data?) -> FootprintStateShadowLog {
+        guard let data, let log = try? JSONDecoder().decode(FootprintStateShadowLog.self, from: data) else {
+            return FootprintStateShadowLog()
+        }
+        return log
+    }
+
+    func encoded() -> Data? {
+        try? JSONEncoder().encode(self)
     }
 }
