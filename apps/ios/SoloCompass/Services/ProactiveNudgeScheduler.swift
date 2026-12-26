@@ -83,6 +83,7 @@ public final class ProactiveNudgeScheduler {
         UserDefaults.standard.set(value, forKey: toggle.rawValue)
     }
 
+    /// Binds journey reminder consent to the signed-in account or revokes it.
     public func setCompanionEventsEnabled(_ value: Bool) {
         let owner = value ? EmailAccountService.shared.identity?.userID : nil
         guard owner != companionEventOwner else { return }

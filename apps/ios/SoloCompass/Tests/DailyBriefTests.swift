@@ -274,7 +274,7 @@ extension DailyBriefTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("chat.json")
         let store = CompanionHomeStore(url: url)
-        let message = CompanionCheckMessage(id: UUID(), at: Date(), text: "Time to walk back", notify: false)
+        let message = CompanionCheckMessage(id: UUID(), at: Date(), text: "Time to walk back", notify: false, checkId: nil, delivery: nil)
         store.composerDraft = "unfinished"
         XCTAssertTrue(store.acceptScheduledMessage(message))
         XCTAssertTrue(store.acceptScheduledMessage(message))
@@ -285,7 +285,7 @@ extension DailyBriefTests {
         let recovered = CompanionHomeStore(url: url)
         XCTAssertEqual(recovered.entries.last?.id, message.id)
         XCTAssertEqual(recovered.entries.last?.text, message.text)
-        XCTAssertFalse(recovered.acceptScheduledMessage(.init(id: message.id, at: Date(), text: "Conflict", notify: true)))
+        XCTAssertFalse(recovered.acceptScheduledMessage(.init(id: message.id, at: Date(), text: "Conflict", notify: true, checkId: nil, delivery: nil)))
     }
 
     func testCompanionChecksUseScopedTransportAndServerTime() async throws {
@@ -312,14 +312,30 @@ extension DailyBriefTests {
         } catch DailyBriefClient.Failure.conflict {}
     }
 
-    func testScheduledCheckURLAndNotificationOpenOnlySchedulePanel() {
+    func testMutedCheckCarriesWhenTheMuteEnds() throws {
+        let rule = CompanionCheckRule(conversation: UUID().uuidString.lowercased(), goal: "Bag")
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: CompanionCheckFeed.encode(rule)) as? [String: Any])
+        fields["mutedUntil"] = "2026-12-21T23:59:59+08:00"
+        let feed: CompanionCheckFeed = try CompanionCheckFeed.decode(JSONSerialization.data(withJSONObject: ["items": [fields], "messages": []]))
+        let until = try XCTUnwrap(feed.items.first?.mutedUntil)
+        XCTAssertEqual(ISO8601DateFormatter().string(from: until), "2026-12-21T15:59:59Z")
+    }
+
+    func testCheckAlertOpensTheTaskThatProducedIt() {
         let service = NotificationService.shared
         _ = service.takeDeepLink(whenReady: true)
         XCTAssertTrue(service.handleURL(URL(string: "solocompass://companion/checks")!))
         XCTAssertNil(service.takeDeepLink(whenReady: false))
         XCTAssertEqual(service.takeDeepLink(whenReady: true), .companionChecks)
+        // An older payload without a task id still opens the list.
         service.handleRemotePayload(["type": "companion_check"])
         XCTAssertEqual(service.takeDeepLink(whenReady: true), .companionChecks)
+        // A payload that names the task opens exactly that task, so the
+        // traveler can change its time or drop it.
+        let message = "6a0d0f1c-6f3e-4a3a-9f0e-2b7d5c1a9e44"
+        let check = "3f1c9a52-6c1d-4a2f-9a63-0f4b6f2f7c11"
+        service.handleRemotePayload(["type": "companion_check", "messageId": message, "checkId": check])
+        XCTAssertEqual(service.takeDeepLink(whenReady: true), .companionCheck(checkId: check, messageId: message))
         XCTAssertFalse(service.handleURL(URL(string: "solocompass://companion/checks/delete")!))
     }
 
@@ -361,6 +377,13 @@ extension DailyBriefTests {
         XCTAssertFalse(try submit(item(), japan, delay: -1))
         XCTAssertFalse(try submit(item(regions: false), japan))
         XCTAssertFalse(try submit(item(enabled: false), japan))
+    }
+
+    func testClosingChecksAndCompletingATaskHaveDistinctLabels() {
+        for key in ["close", "done"] {
+            XCTAssertFalse(checkText(key).hasPrefix("companion.check."))
+        }
+        XCTAssertNotEqual(checkText("close"), checkText("done"))
     }
 
     func testCheckActionRequiresMatchingMessageAndType() throws {

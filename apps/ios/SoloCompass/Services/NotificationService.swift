@@ -27,6 +27,9 @@ public final class NotificationService {
         /// `solocompass://route/<id>`.
         case routePreview(routeId: String)
         case companionChecks
+        /// Open the exact task that produced an alert, so the traveler can
+        /// change its time or drop it. `messageId` identifies the alert.
+        case companionCheck(checkId: String, messageId: String?)
         case activeCompanionRoute
         case activeFootprintJourney(sessionID: UUID)
         case dailyBrief(reportID: UUID)
@@ -127,7 +130,14 @@ public final class NotificationService {
     /// Routes a remote-notification payload to the matching deep link.
     public func handleRemotePayload(_ userInfo: [AnyHashable: Any]) {
         switch userInfo["type"] as? String {
-        case "companion_check": pendingDeepLink = .companionChecks
+        case "companion_check":
+            // A payload that names the task opens that task. An older payload
+            // without it still opens the list.
+            if let checkId = userInfo["checkId"] as? String, !checkId.isEmpty {
+                pendingDeepLink = .companionCheck(checkId: checkId, messageId: userInfo["messageId"] as? String)
+            } else {
+                pendingDeepLink = .companionChecks
+            }
         case "friend_request":
             let requestId = userInfo["requestId"] as? String
             pendingDeepLink = .friendRequestInbox(requestId: requestId)
@@ -423,10 +433,18 @@ public final class NotificationService {
         }
     }
 
+    /// A fixed reminder the traveler set: one OS request per rule, kept under
+    /// its own prefix so reconciling the reminder list can never touch the
+    /// banner of a check message.
+    nonisolated static let checkReminderPrefix = "companion-check-"
+    /// The banner for a message a check just wrote. It lives for a second, so
+    /// it must never be mistaken for a reminder that is waiting for its time.
+    nonisolated static let checkMessagePrefix = "companion-message-"
+
     /// Shared scheduling tail — removes any prior request with the same id, then
     /// adds a short-delay one-shot trigger. Errors are non-critical (the in-app
     /// surface is primary).
-    func showCheck(id: String, due: Date?) async -> Bool {
+    func showCheck(id: String, due: Date?, checkId: String? = nil, conversation: String? = nil) async -> Bool {
         await checkAuthorizationStatus()
         guard isAuthorized else { return false }
         let content = UNMutableNotificationContent()
@@ -434,11 +452,17 @@ public final class NotificationService {
         content.body = checkText(due == nil ? "message" : "due")
         content.sound = .default
         content.userInfo = ["type": "companion_check"]
-        if due == nil {
+        if let due {
+            content.userInfo["checkId"] = id
+            content.userInfo["due"] = due.timeIntervalSince1970
+            if let conversation { content.userInfo["conversationId"] = conversation }
+        } else {
             content.categoryIdentifier = SCNotificationCategory.companionCheck
             content.userInfo["messageId"] = id
+            if let checkId, !checkId.isEmpty { content.userInfo["checkId"] = checkId }
         }
-        return await deliver(content, id: "companion-check-" + id, after: due?.timeIntervalSinceNow ?? 1)
+        let identifier = (due == nil ? Self.checkMessagePrefix : Self.checkReminderPrefix) + id
+        return await deliver(content, id: identifier, after: due?.timeIntervalSinceNow ?? 1)
     }
 
     @discardableResult

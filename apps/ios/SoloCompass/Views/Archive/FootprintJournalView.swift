@@ -837,6 +837,19 @@ struct FootprintJournalView: View {
         ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    if recorder.scopeNeedsSetup && recorder.hasStarted && !ProcessInfo.processInfo.isMac {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(t("deviceSetup")).font(.headline)
+                            Text(t("deviceSetupDetail")).font(.subheadline).foregroundStyle(.secondary)
+                            Toggle(t("favorites"), isOn: $favorites)
+                            HStack {
+                                Button(t("enable")) { recorder.enable(favorites: favorites) }
+                                    .buttonStyle(.borderedProminent)
+                                Button(t("later")) { recorder.deferSetup() }.frame(minHeight: 44)
+                            }
+                        }
+                        .accessibilityIdentifier("footprints.deviceSetup")
+                    }
                     if recorder.hasStarted || FootprintRoutePreviewFixture.isEnabled {
                         journal(scroll: scroll)
                     } else if ProcessInfo.processInfo.isMac {
@@ -1821,7 +1834,7 @@ extension FootprintRecorder {
     var recordingStatus: String {
         guard isEnabled else { return FootprintText.text("paused") }
         return switch authorization {
-        case .authorizedAlways: FootprintText.text("background")
+        case .authorizedAlways: FootprintText.text(backgroundContinuousEnabled ? "background" : "foreground")
         case .authorizedWhenInUse: FootprintText.text("foreground")
         case .denied, .restricted: FootprintText.text("locationOff")
         default: FootprintText.text("awaiting")
@@ -2046,6 +2059,9 @@ struct FootprintSettingsView: View {
     @State private var showingPhotoSources = false
     @State private var removingPrivatePlace: FootprintPrivatePlace?
     @State private var privatePlaceRemovalFailed = false
+#if DEBUG && !targetEnvironment(macCatalyst)
+    @State private var islandDemo = IslandDemoDriver.shared
+#endif
 
     init(showsDone: Bool = false) {
         self.showsDone = showsDone
@@ -2090,8 +2106,18 @@ struct FootprintSettingsView: View {
             .accessibilityIdentifier("footprints.localHistory")
             Section(t("recording")) {
                 Label(recorder.recordingStatus, systemImage: recorder.isEnabled ? "location.fill" : "pause.circle")
+                if !ProcessInfo.processInfo.isMac {
+                    Toggle(isOn: Binding(get: { recorder.backgroundContinuousEnabled },
+                                        set: { recorder.setBackgroundContinuous($0) })) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(t("backgroundContinuous"))
+                            Text(t("backgroundContinuousDetail")).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityIdentifier("footprints.backgroundContinuous")
+                }
                 if recorder.isEnabled {
-                    if recorder.authorization == .authorizedWhenInUse {
+                    if recorder.authorization == .authorizedWhenInUse, recorder.backgroundContinuousEnabled {
                         Button(t("always")) { recorder.requestAlways() }
                     }
                     if recorder.authorization == .denied || recorder.authorization == .restricted || recorder.authorization == .authorizedWhenInUse {
@@ -2106,6 +2132,20 @@ struct FootprintSettingsView: View {
                     .accessibilityIdentifier("footprints.resume")
                 }
             }
+#if DEBUG && !targetEnvironment(macCatalyst)
+            Section(t("islandDemo")) {
+                Text(t("islandDemoDetail")).font(.footnote).foregroundStyle(.secondary)
+                if let stage = islandDemo.currentStage {
+                    Text(t("islandDemoNow") + " " + t("activity." + stage.rawValue))
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Button(islandDemo.isRunning ? t("islandDemoStop") : t("islandDemoStart")) {
+                    islandDemo.toggle()
+                }
+                .disabled(!LiveActivityService.shared.isEnabled)
+                .accessibilityIdentifier("footprints.islandDemo")
+            }
+#endif
             if let journal = recorder.journalIdentity, !recorder.savedPrivatePlaces.isEmpty {
                 Section(t("recognition.privatePlaces")) {
                     ForEach(recorder.savedPrivatePlaces) { role in

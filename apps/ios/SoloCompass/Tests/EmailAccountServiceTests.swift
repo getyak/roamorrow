@@ -71,6 +71,19 @@ final class EmailAccountServiceTests: XCTestCase {
         XCTAssertFalse(account.isWorking)
     }
 
+    func testCheckIslandUnregisterUsesOnlyDepartingOriginAndToken() async throws {
+        let origin = try XCTUnwrap(URL(string: "https://departing.example.test"))
+        let client = DailyBriefClient(account: service(firstParty: true), baseURL: origin,
+                                      fixed: true, transport: testTransport())
+        AccountTestURLProtocol.reset([(204, Data())])
+        try await client.dropCheckActivity(activityID: UUID().uuidString, departingToken: "synthetic-departing")
+        XCTAssertEqual(AccountTestURLProtocol.requests.count, 1)
+        let request = try XCTUnwrap(AccountTestURLProtocol.requests.first)
+        XCTAssertEqual(request.url?.host, origin.host)
+        XCTAssertEqual(request.url?.path, "/v1/harness/companion-checks/activity/unregister")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer synthetic-departing")
+    }
+
     func testFirstPartySignOutKeepsLegacyBearerLocal() async {
         let box = SessionBox()
         box.identity = .init(userID: userID, email: "traveler@example.test")
@@ -79,7 +92,14 @@ final class EmailAccountServiceTests: XCTestCase {
         let account = service(box, firstParty: true)
         AccountTestURLProtocol.reset([])
 
-        XCTAssertTrue(account.needsFirstPartyReauthentication)
+        // A legacy bearer cannot restore a first-party identity, even if
+        // its local expiration is still in the future.
+        XCTAssertNil(account.identity)
+        do {
+            _ = try await account.accessToken()
+            XCTFail("A legacy bearer must never authorize first-party requests")
+        } catch EmailAccountService.Failure.reauthenticationRequired {
+        } catch { XCTFail("Unexpected legacy credential error: \(error)") }
         await account.signOut()
 
         XCTAssertNil(account.identity)

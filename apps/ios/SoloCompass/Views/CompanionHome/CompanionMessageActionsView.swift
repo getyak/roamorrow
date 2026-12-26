@@ -1,6 +1,27 @@
 import SwiftUI
 import UIKit
 
+#if targetEnvironment(macCatalyst)
+// Catalyst displays only the image of a palette action. Render each color glyph once.
+@MainActor
+private enum CompanionReactionIcons {
+    private static let images = Dictionary(uniqueKeysWithValues: CompanionReaction.quick.map { ($0, render($0)) })
+
+    static func image(for emoji: String) -> UIImage {
+        images[emoji] ?? render(emoji)
+    }
+
+    private static func render(_ emoji: String) -> UIImage {
+        let glyph = NSAttributedString(string: emoji, attributes: [.font: UIFont.systemFont(ofSize: 18)])
+        let size = glyph.size()
+        let canvas = CGSize(width: 24, height: 24)
+        return UIGraphicsImageRenderer(size: canvas).image { _ in
+            glyph.draw(at: CGPoint(x: (canvas.width - size.width) / 2, y: (canvas.height - size.height) / 2))
+        }.withRenderingMode(.alwaysOriginal)
+    }
+}
+#endif
+
 /// The UUID identifies the persisted response; the index identifies one visible bubble.
 /// Keep the native menu and its preview on this surface, never on the response stack.
 @MainActor
@@ -136,7 +157,16 @@ struct CompanionMessageActionsView<Content: View>: View {
                 ControlGroup {
                     ForEach(CompanionReaction.quick, id: \.self) { emoji in
                         Button { onReaction(emoji) } label: {
+                            #if targetEnvironment(macCatalyst)
+                            Label {
+                                Text(emoji)
+                            } icon: {
+                                Image(uiImage: CompanionReactionIcons.image(for: emoji))
+                                    .renderingMode(.original)
+                            }
+                            #else
                             Text(emoji).font(.title2).frame(minWidth: 44, minHeight: 44)
+                            #endif
                         }
                         .accessibilityLabel(reactionLabel(emoji, selected: reactions.contains(emoji)))
                         .accessibilityIdentifier("companion.reaction.quick.\(identity).\(emoji)")

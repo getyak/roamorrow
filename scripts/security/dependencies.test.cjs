@@ -21,6 +21,7 @@ const floors = {
   glob: "14.0.2",
   minimatch: "11.0.10",
   "cross-spawn": "7.1.1",
+  "postcss-selector-parser": "7.1.8",
   terser: "5.51.3",
 };
 function versionParts(version) {
