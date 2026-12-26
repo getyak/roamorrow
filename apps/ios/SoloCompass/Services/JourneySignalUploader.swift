@@ -81,7 +81,7 @@ final class JourneySignalUploader {
     private func record(_ segment: FootprintJourneyClassifier.State, until end: Date) {
         let kind: CompanionJourneySignal.Kind
         switch segment.stage {
-        case .walking, .stroll: kind = .walking
+        case .walking, .stroll, .running, .hiking: kind = .walking
         case .cafe, .park, .stop: kind = .staying
         default: return
         }

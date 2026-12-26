@@ -9,6 +9,7 @@ swiftc -target "$(uname -m)-apple-macosx14.0" -swift-version 5 -strict-concurren
  "$ROOT/apps/ios/SoloCompass/Models/TravelResearch.swift" "$ROOT/apps/ios/SoloCompass/Models/TripImportMarkdown.swift" \
  "$ROOT/apps/ios/SoloCompass/Models/CalendarCoordination.swift" \
  "$ROOT/apps/ios/SoloCompass/Services/KeychainStore.swift" \
+ "$ROOT/apps/ios/SoloCompass/Services/PrivateConnection.swift" \
  "$ROOT/apps/ios/SoloCompass/Services/TravelResearch/"*.swift \
  "$ROOT/scripts/evals/link-to-trip/native/Boundaries.swift" \
  "$ROOT/scripts/evals/link-to-trip/service-host.swift" -o "$OUT/service-host"

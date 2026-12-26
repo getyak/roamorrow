@@ -131,7 +131,7 @@ final class CompanionTravelSignals {
         }
         guard allowed() else { return }
         if let last, event.observed <= last.observed { return }
-        let data = try await client.checkRequest([], query: [.init(name: "conversation", value: scope.conversation)])
+        let data = try await client.checkRequest([], query: [.init(name: "conversation", value: scope.conversation), .init(name: "scope", value: "account")])
         let feed: CompanionCheckFeed = try CompanionCheckFeed.decode(data)
         guard allowed() else { return }
         let rules = feed.items.filter { scope.ids.contains($0.id) && $0.rule.enabled &&

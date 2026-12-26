@@ -352,3 +352,27 @@ struct CompanionRunStatusWatch {
         return unknownAnswers <= tolerance
     }
 }
+
+/// Read-only account history. No device actions, permissions or tool receipts
+/// are reconstructed from a message.
+struct CompanionAccountPage: Decodable, Sendable {
+    struct Message: Decodable, Sendable {
+        let id: UUID
+        let role: String
+        let text: String
+        let createdAt: Date
+        let conversation: UUID
+        let replyTo: UUID?
+
+        enum CodingKeys: String, CodingKey {
+            case id, role, text, conversation, replyTo
+            case createdAt = "created_at"
+        }
+    }
+
+    let home: UUID
+    let cursor: Int64
+    let more: Bool
+    let messages: [Message]
+    let active: Int
+}

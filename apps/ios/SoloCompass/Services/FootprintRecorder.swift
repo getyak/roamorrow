@@ -1345,6 +1345,9 @@ struct FootprintCloudStatus: Decodable {
 final class FootprintRecorder: NSObject {
     static let shared = FootprintRecorder()
     private(set) var isEnabled = false
+    /// Whether the traveler lets Footprints keep sensing location after the app
+    /// leaves the foreground. Off means only an explicit journey keeps running.
+    private(set) var backgroundContinuousEnabled = true
     private(set) var hasStarted = false
     private(set) var favoritesEnabled = false
     private(set) var photoAlbumID: String?
@@ -1570,6 +1573,7 @@ final class FootprintRecorder: NSObject {
             cancelSync()
             boundGeneration = account.identityGeneration
             loadCloudPreference()
+            loadBackgroundContinuousPreference()
             needsLogin = false
             confirmedCloudRoundTrip = false
             syncFailed = false
@@ -1616,7 +1620,7 @@ final class FootprintRecorder: NSObject {
         openDiskIfNeeded()
         reconcileLocation()
         if authorization == .notDetermined { manager.requestWhenInUseAuthorization() }
-        else if authorization == .authorizedWhenInUse { manager.requestAlwaysAuthorization() }
+        else if authorization == .authorizedWhenInUse, backgroundContinuousEnabled { manager.requestAlwaysAuthorization() }
         scanFavorites()
         sync()
     }
@@ -1631,6 +1635,25 @@ final class FootprintRecorder: NSObject {
     }
 
     // Reading the account journal does not grant permission to upload local recordings.
+    private func loadBackgroundContinuousPreference() {
+        let defaults = UserDefaults.standard
+        backgroundContinuousEnabled = (defaults.object(forKey: pref + ".background-continuous") as? Bool) ?? true
+    }
+
+    /// The traveler chooses whether Footprints keeps tracking in the background.
+    /// Turning it on asks for Always access; turning it off keeps any explicit
+    /// journey recording alive but stops ambient background sensing.
+    func setBackgroundContinuous(_ enabled: Bool) {
+        guard accountID == boundOwner, !scope.isEmpty else { return }
+        UserDefaults.standard.set(enabled, forKey: pref + ".background-continuous")
+        backgroundContinuousEnabled = enabled
+        if enabled, isEnabled {
+            if authorization == .notDetermined { manager.requestWhenInUseAuthorization() }
+            else if authorization == .authorizedWhenInUse { manager.requestAlwaysAuthorization() }
+        }
+        reconcileLocation()
+    }
+
     private func loadCloudPreference() {
         let defaults = UserDefaults.standard
         let preference = defaults.object(forKey: pref + ".cloud") as? Bool
@@ -1774,6 +1797,12 @@ final class FootprintRecorder: NSObject {
             && (authorization == .authorizedWhenInUse || authorization == .authorizedAlways)
     }
 
+    /// Live Core Location authorization, read straight from the manager. The
+    /// cached `authorization` and the active walk only change once the delegate
+    /// callback lands, so nothing may leave the device on that ordering alone
+    /// when a permission is withdrawn mid-journey.
+    var locationAuthorizationNow: CLAuthorizationStatus { manager.authorizationStatus }
+
     var canShareTravelEvidence: Bool {
         self === Self.shared && isAccountReady && isEnabled && isRunning &&
             (manager.authorizationStatus == .authorizedAlways ||
@@ -1800,7 +1829,9 @@ final class FootprintRecorder: NSObject {
 
     /// Only requested for a check with explicit nearby access. No coordinates or user entries leave the device.
     func checkSuggestions() -> [String] {
-        guard isEnabled, isAccountReady, let walk = walkSession, let point = walkPoint,
+        let status = manager.authorizationStatus
+        guard status == .authorizedAlways || status == .authorizedWhenInUse,
+              isEnabled, isAccountReady, let walk = walkSession, let point = walkPoint,
               point.timestamp == walk.lastObservedAt, abs(point.timestamp.timeIntervalSinceNow) <= 120,
               let stopMemory else { return [] }
         let position = FootprintEntry(kind: .point, at: FootprintEntry.timestamp(point.timestamp),
@@ -1936,6 +1967,19 @@ final class FootprintRecorder: NSObject {
         }
     }
 
+    /// Writes confirmed stage transitions to the bounded local shadow log. No
+    /// coordinates or place names are kept, and nothing is uploaded from here.
+    private func recordStateShadow(stage: FootprintWalkActivityStage,
+                                   motion: FootprintJourneyClassifier.Motion?,
+                                   speed: Double?, accuracy: Double, at date: Date) {
+        let key = pref + ".state-shadow"
+        let defaults = UserDefaults.standard
+        var log = FootprintStateShadowLog.decode(defaults.data(forKey: key))
+        log.record(FootprintStateShadowEntry(at: date, stage: stage, motion: motion?.shadowName,
+                                             speedMetersPerSecond: speed, horizontalAccuracyMeters: accuracy))
+        if let data = log.encoded() { defaults.set(data, forKey: key) }
+    }
+
     private func journeyPlace(near point: CLLocation) -> FootprintJourneyClassifier.Place? {
         let accuracy = point.horizontalAccuracy
         let position = FootprintEntry(kind: .point, at: FootprintEntry.timestamp(point.timestamp),
@@ -1993,11 +2037,17 @@ final class FootprintRecorder: NSObject {
         else { return }
         let previousState = walk.activity
         let previousObservation = walk.lastObservedAt
+        if state.stage != previousState?.stage {
+            recordStateShadow(stage: state.stage, motion: motion, speed: speed,
+                              accuracy: point.horizontalAccuracy, at: point.timestamp)
+        }
         if let last = walkPoint {
             let elapsed = point.timestamp.timeIntervalSince(last.timestamp)
             let distance = point.distance(from: last)
-            if (10...90).contains(elapsed), (0.55...2.8).contains(distance / elapsed),
-               state.stage == .walking || state.stage == .stroll || state.stage == .park {
+            let paceCeiling = state.stage == .running ? 5.0 : 2.8
+            if (10...90).contains(elapsed), (0.55...paceCeiling).contains(distance / elapsed),
+               state.stage == .walking || state.stage == .stroll || state.stage == .park
+                || state.stage == .running || state.stage == .hiking {
                 walk.distance += distance
             }
         }
@@ -2270,6 +2320,7 @@ final class FootprintRecorder: NSObject {
             favoritesEnabled = (defaults.object(forKey: pref + ".favorites") as? Bool) ?? !hasStarted
             photoAlbumID = defaults.string(forKey: pref + ".photoAlbum")
             loadCloudPreference()
+            loadBackgroundContinuousPreference()
             scopeNeedsSetup = !isEnabled && !defaults.bool(forKey: pref + ".setup")
             lastSync = defaults.object(forKey: pref + ".sync") as? Date
             lastUpload = defaults.object(forKey: pref + ".upload") as? Date
@@ -2336,7 +2387,7 @@ final class FootprintRecorder: NSObject {
         // Reuse the existing location subscription; short fixes are accepted only
         // during an explicit journey, including stationary evidence.
         manager.distanceFilter = activeWalk ? kCLDistanceFilterNone : 18
-        let background = isEnabled && authorization == .authorizedAlways
+        let background = isEnabled && backgroundContinuousEnabled && authorization == .authorizedAlways
         let allowsBackground = background || activeWalk
         if manager.allowsBackgroundLocationUpdates != allowsBackground {
             manager.allowsBackgroundLocationUpdates = allowsBackground
