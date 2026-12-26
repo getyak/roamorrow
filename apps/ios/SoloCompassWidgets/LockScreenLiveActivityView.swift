@@ -46,7 +46,7 @@ struct LockScreenLiveActivityView: View {
         case .recording:
             IslandIconTile(systemName: "mic.fill", fill: IP.recTile, tint: IP.rec, size: 38)
         case .route:
-            IslandIconTile(systemName: "location.north.circle.fill", size: 38)
+            IslandIconTile(systemName: "point.topleft.down.to.point.bottomright.curvepath", size: 38)
         case .countdown:
             IslandIconTile(systemName: "person.2.fill", size: 38)
         case .compile:
@@ -199,10 +199,13 @@ private struct WalkLockScreenActivity: View {
     let walk: WalkActivityPresentation
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 10) {
-                WalkCompanionMark(size: 44)
-                WalkActivityTitle(walk: walk, size: 18)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 11) {
+                WalkIslandMark(walk: walk, size: 44)
+                VStack(alignment: .leading, spacing: 4) {
+                    WalkActivityTitle(walk: walk, size: 18)
+                    WalkActivityWhisper(walk: walk, size: 12)
+                }
                 if walk.timer != nil {
                     Rectangle()
                         .fill(WalkActivityPalette.cream.opacity(0.24))
@@ -211,7 +214,7 @@ private struct WalkLockScreenActivity: View {
                     WalkActivityMetrics(walk: walk)
                 }
             }
-            WalkTrailMotif()
+            WalkTrailMotif(tint: walk.tint)
                 .padding(.leading, 7)
         }
         .padding(.horizontal, 16)

@@ -372,6 +372,7 @@
 		65E82F999A0B710F015E3F6E /* FootprintEntryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93989A596F693BE9402086A6 /* FootprintEntryTests.swift */; };
 		667A0A940D3129453121188E /* PrivateServerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 645B8B09F9FB95F28338FBEF /* PrivateServerView.swift */; };
 		66C352786CB25AA13017F933 /* CreateRouteEntryTappableGuardTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45BB36326BBDD7860ECD722B /* CreateRouteEntryTappableGuardTest.swift */; };
+		676A3C09CAE39E41B75D380A /* IslandDemoDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEBE6E05734AC4E80B0AA416 /* IslandDemoDriver.swift */; };
 		67C4561E0DE5788307483646 /* CompanionHomeDataManagementTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8145E1DCCB3E65B5F76E12DE /* CompanionHomeDataManagementTests.swift */; };
 		67D784ECDFE24AE5384975D2 /* Friendship.swift in Sources */ = {isa = PBXBuildFile; fileRef = 531D01560A12EAE904126D15 /* Friendship.swift */; };
 		680774109C2AD675E26ADA18 /* CreateRouteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0782F4AA0496B97DDAAA380 /* CreateRouteView.swift */; };
@@ -1579,6 +1580,7 @@
 		BD75E1B842101CE7A70EB51F /* FootprintPlaceCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FootprintPlaceCard.swift; sourceTree = "<group>"; };
 		BDF7D92CC8712EE88E1AC0A4 /* MapKitPOICancellationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapKitPOICancellationTests.swift; sourceTree = "<group>"; };
 		BE044EB043B89CD798F4ED83 /* RouteRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteRecord.swift; sourceTree = "<group>"; };
+		BEBE6E05734AC4E80B0AA416 /* IslandDemoDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandDemoDriver.swift; sourceTree = "<group>"; };
 		BEDD4F6238B484BB7C20904B /* SkeletonView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkeletonView.swift; sourceTree = "<group>"; };
 		BF2F9022747E9BDF631355D3 /* CompanionPostActionServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionPostActionServiceTests.swift; sourceTree = "<group>"; };
 		BFDA004BAD9E3BD426F8DB83 /* TravelResearchLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelResearchLibrary.swift; sourceTree = "<group>"; };
@@ -2601,6 +2603,7 @@
 				F336099C48E0B04CD7612E4C /* Haptics.swift */,
 				8277318E6238F2F885ED2334 /* HapticService.swift */,
 				A2385BA37D345462C9E216F0 /* InteractionTracker.swift */,
+				BEBE6E05734AC4E80B0AA416 /* IslandDemoDriver.swift */,
 				7525AB4B0845726476A7F594 /* JourneySignalUploader.swift */,
 				6556C23BF1B228BF686C5500 /* KeychainStore.swift */,
 				87002BB6D344B384A3FDFBFD /* LanguageService.swift */,
@@ -3336,12 +3339,12 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				54773438FB1E1E9F2C8DF91C /* SoloCompass */,
-				718021C20FBE1F1F9A85A7D4 /* SoloCompassWidgets */,
-				D49FFD818AF5AD3EDE92522D /* SoloCompassTests */,
-				63C6EDCF0E07A1D6139A2A0F /* CompanionRegressionTests */,
 				D2F17E2E1AE5A875F22CF2F8 /* AccountRegressionTests */,
 				2A1C41144BA5EE784961EF75 /* CompanionAcceptanceUITests */,
+				63C6EDCF0E07A1D6139A2A0F /* CompanionRegressionTests */,
+				54773438FB1E1E9F2C8DF91C /* SoloCompass */,
+				D49FFD818AF5AD3EDE92522D /* SoloCompassTests */,
+				718021C20FBE1F1F9A85A7D4 /* SoloCompassWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -4085,6 +4088,7 @@
 				CC1BEB044519BEC15980AB2E /* InsightCardView.swift in Sources */,
 				B6368347E300C55080DCD910 /* InteractionTracker.swift in Sources */,
 				80C4122C30C52DC2BEF38206 /* InviteFriendsSheet.swift in Sources */,
+				676A3C09CAE39E41B75D380A /* IslandDemoDriver.swift in Sources */,
 				3E24606FB907D7BB18E3C496 /* Itinerary.swift in Sources */,
 				720A5746BD3DF3F7EAA1FB4F /* ItineraryCreationDraft.swift in Sources */,
 				F0FD99DD7DB5801EC7D696B7 /* ItineraryCreationFlow.swift in Sources */,

@@ -41,7 +41,7 @@ struct SoloCompassLiveActivity: Widget {
             } minimal: {
                 MinimalGlyph(kind: kind, state: state, walk: walk)
             }
-            .keylineTint(kind == .footprintWalk ? WalkActivityPalette.ochre
+            .keylineTint(kind == .footprintWalk ? walk.tint
                 : kind == .route && state.isCompanionWalk ? IP.routeMint : IP.sunGold)
             .widgetURL(returnURL(for: state))
         }
@@ -68,7 +68,7 @@ struct SoloCompassLiveActivity: Widget {
         isStale: Bool
     ) -> DynamicIslandExpandedContent<some View> {
         DynamicIslandExpandedRegion(.leading) {
-            ExpandedLeading(kind: kind, state: state)
+            ExpandedLeading(kind: kind, state: state, walk: walk)
         }
         DynamicIslandExpandedRegion(.trailing) {
             ExpandedTrailing(kind: kind, state: state, walk: walk)
@@ -77,7 +77,7 @@ struct SoloCompassLiveActivity: Widget {
             ExpandedCenter(kind: kind, state: state, walk: walk)
         }
         DynamicIslandExpandedRegion(.bottom) {
-            ExpandedBottom(kind: kind, state: state, activityID: activityID, isStale: isStale)
+            ExpandedBottom(kind: kind, state: state, walk: walk, activityID: activityID, isStale: isStale)
         }
     }
 }
@@ -87,16 +87,17 @@ struct SoloCompassLiveActivity: Widget {
 private struct ExpandedLeading: View {
     let kind: SoloCompassActivityAttributes.Kind
     let state: SoloCompassActivityState
+    let walk: WalkActivityPresentation
     var body: some View {
         switch kind {
         case .footprintWalk:
-            WalkCompanionMark(size: 36)
+            WalkIslandMark(walk: walk, size: 38)
         case .route:
             if state.isCompanionWalk {
                 RouteWalkingMascot(stop: state.mascotPose, size: 38, showsTile: true)
                     .accessibilityHidden(true)
             } else {
-                IslandIconTile(systemName: "location.north.circle.fill")
+                IslandIconTile(systemName: "point.topleft.down.to.point.bottomright.curvepath")
             }
         case .countdown:      IslandIconTile(systemName: "person.2.fill")
         case .recording:      IslandIconTile(systemName: "mic.fill", fill: IP.recTile, tint: IP.rec)
@@ -206,12 +207,14 @@ private struct ExpandedCenter: View {
 private struct ExpandedBottom: View {
     let kind: SoloCompassActivityAttributes.Kind
     let state: SoloCompassActivityState
+    let walk: WalkActivityPresentation
     let activityID: String
     let isStale: Bool
     var body: some View {
         switch kind {
         case .footprintWalk:
-            EmptyView()
+            WalkActivityWhisper(walk: walk, size: 12.5)
+                .padding(.top, 2)
         case .route:
             if state.isCompanionWalk {
                 CompanionWalkBottom(state: state, activityID: activityID, isStale: isStale)
@@ -299,14 +302,14 @@ private struct CompactLeading: View {
     var body: some View {
         switch kind {
         case .footprintWalk:
-            WalkIslandMark(walk: walk, size: 22)
+            WalkIslandMark(walk: walk, size: 24)
         case .route:
             if state.isCompanionWalk {
                 RouteWalkingMascot(stop: state.mascotPose, size: 19)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text("activity.route.inProgress"))
             } else {
-                Image(systemName: "location.north.circle.fill")
+                Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(IP.sunGold)
             }
@@ -393,14 +396,14 @@ private struct MinimalGlyph: View {
     var body: some View {
         switch kind {
         case .footprintWalk:
-            WalkIslandMark(walk: walk, size: 21)
+            WalkIslandMark(walk: walk, size: 22)
         case .route:
             if state.isCompanionWalk {
                 RouteWalkingMascot(stop: state.mascotPose, size: 15)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text("activity.route.inProgress"))
             } else {
-                Image(systemName: "location.north.circle.fill").foregroundStyle(IP.sunGold)
+                Image(systemName: "point.topleft.down.to.point.bottomright.curvepath").foregroundStyle(IP.sunGold)
             }
         case .countdown:
             Image(systemName: "person.2.fill").foregroundStyle(IP.sunGold)

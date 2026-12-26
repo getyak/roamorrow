@@ -285,24 +285,24 @@ func (s *Server) checkFeed(ctx context.Context, owner, conversation string) (che
 	if err != nil {
 		return f, err
 	}
-	rows, err := s.companionRuns.postgres.db.QueryContext(ctx, `SELECT r.id::text,r.check_id::text,r.outcome,r.occurred_at,m.text_enc,r.push_reason,
+	rows, err := s.companionRuns.postgres.db.QueryContext(ctx, `SELECT c.conversation_id::text,r.id::text,r.check_id::text,r.outcome,r.occurred_at,m.text_enc,r.push_reason,
     r.local_reminder OR r.push_state NOT IN ('','failed') OR c.revision<>r.revision+1 FROM harness.companion_check_results r
  JOIN harness.companion_checks c ON c.owner_id=r.owner_id AND c.id=r.check_id
  JOIN harness.companion_messages m ON m.owner_id=c.owner_id AND m.conversation_id=c.conversation_id AND m.id=r.id
- WHERE r.owner_id=$1 AND c.conversation_id=$2 AND NOT r.seen ORDER BY r.occurred_at LIMIT 50`, owner, conversation)
+ WHERE r.owner_id=$1 AND ($2='' OR c.conversation_id::text=$2) AND NOT r.seen ORDER BY r.occurred_at LIMIT 50`, owner, conversation)
 	if err != nil {
 		return f, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var v checkResult
-		var outcome string
+		var origin, outcome string
 		var localReminder bool
 		var blob []byte
-		if err = rows.Scan(&v.ID, &v.Check, &outcome, &v.At, &blob, &v.Delivery, &localReminder); err != nil {
+		if err = rows.Scan(&origin, &v.ID, &v.Check, &outcome, &v.At, &blob, &v.Delivery, &localReminder); err != nil {
 			return f, err
 		}
-		raw, err := s.crypto.Open(companionMessageAAD(owner, conversation, v.ID, "text"), blob)
+		raw, err := s.crypto.Open(companionMessageAAD(owner, origin, v.ID, "text"), blob)
 		if err != nil {
 			return f, err
 		}
@@ -331,6 +331,11 @@ func (s *Server) registerChecks(r *gin.Engine) {
 			return
 		}
 		user, _ := IdentityFrom(c)
+		// Only the authenticated first-party UI asks for the complete task list.
+		// Agent tools and device observations stay bound to their original conversation.
+		if c.Query("scope") == "account" {
+			id = ""
+		}
 		f, err := s.checkFeed(c.Request.Context(), user.ID, id)
 		if err != nil {
 			dailyBriefError(c, err)

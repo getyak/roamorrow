@@ -1,0 +1,178 @@
+:root {
+  color: #123929;
+  background: #fcf9f4;
+  font:
+    18px/1.45 Georgia,
+    serif;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  max-width: 1180px;
+  margin: auto;
+  padding: 0 5vw;
+}
+header,
+article,
+form#composer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+header {
+  padding: 16px 0;
+  border-bottom: 1px solid;
+}
+strong {
+  font-size: 2rem;
+  font-style: italic;
+  letter-spacing: -0.04em;
+}
+h1,
+h2 {
+  font-size: clamp(2rem, 4vw, 2.65rem);
+  letter-spacing: -0.05em;
+  font-weight: 400;
+  margin: 0 0 24px;
+}
+main {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 28px;
+  margin: 26px 0;
+  height: calc(100dvh - 170px);
+}
+[hidden] {
+  display: none !important;
+}
+section {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+aside {
+  padding-left: 28px;
+  border-left: 1px solid #9ca89e;
+  min-width: 0;
+}
+#messages,
+aside {
+  overflow: auto;
+}
+#messages {
+  flex: 1;
+  padding-right: 8px;
+}
+p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+#messages p {
+  max-width: 88%;
+  width: fit-content;
+  color: #201f19;
+}
+.user p {
+  margin-left: auto;
+  background: #deeed9;
+  padding: 0.65em 0.95em;
+  border-radius: 18px 18px 0 18px;
+}
+small {
+  display: block;
+  margin-top: 6px;
+  color: #646761;
+  font: 14px/1.55 system-ui;
+}
+.user small {
+  text-align: right;
+}
+article,
+#messages div {
+  margin-bottom: 26px;
+}
+article div {
+  min-width: 0;
+}
+button,
+input {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid;
+  border-radius: 16px;
+  padding: 7px 14px;
+  min-height: 44px;
+  min-width: 0;
+}
+button {
+  cursor: pointer;
+}
+button:hover {
+  background: #e1ecde;
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+#logout {
+  border: 0;
+}
+#composer {
+  border: 1px solid;
+  border-radius: 18px;
+  padding: 6px;
+  margin-top: 16px;
+}
+#composer input {
+  flex: 1;
+  border: 0;
+}
+#composer button,
+#login button {
+  background: #123929;
+  color: white;
+  display: grid;
+  place-items: center;
+  min-width: 60px;
+}
+#login {
+  margin: 10vh auto 10px;
+  max-width: 380px;
+}
+#login input,
+#login button {
+  width: 100%;
+  display: block;
+  margin: 4px 0 18px;
+}
+#notice {
+  font: 14px system-ui;
+  margin-top: 10px;
+}
+#notice:empty {
+  display: none;
+}
+@media (max-width: 760px) {
+  main {
+    display: block;
+    height: auto;
+  }
+  section {
+    height: calc(100dvh - 175px);
+    min-height: 350px;
+  }
+  aside {
+    border: 0;
+    border-top: 1px solid #9ca89e;
+    padding: 20px 0;
+    margin-top: 24px;
+  }
+  strong {
+    font-size: 1.6rem;
+  }
+}

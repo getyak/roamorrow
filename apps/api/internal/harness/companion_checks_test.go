@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/getyak/solo-compass/api/internal/dailybrief"
+	"github.com/gin-gonic/gin"
 )
 
 const checkPath = "/v1/harness/companion-checks"
@@ -418,4 +419,48 @@ func TestCompanionCheckLiveWallClock(t *testing.T) {
 		time.Sleep(500 * time.Millisecond)
 	}
 	t.Fatalf("no delivery, state %s", v.Last)
+}
+
+func TestAccountHomeRestoresChecksAndSeenMessages(t *testing.T) {
+	f, r := newCheckFixture(t)
+	r.Reminder = true
+	var saved checkState
+	f.check("PUT", "", r, 200, &saved)
+	const path = "/v1/harness/companion-conversations/sync"
+	page := func() accountTimeline {
+		res := doJSON(t, f.h, "POST", path, dailyBriefFixtureToken, map[string]int{"cursor": 0})
+		var p accountTimeline
+		if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &p) != nil {
+			t.Fatalf("sync status %d", res.Code)
+		}
+		return p
+	}
+	if page().Home != r.Conversation {
+		t.Fatal("lost schedule context")
+	}
+	f.tick(*saved.Next)
+	const other = "?conversation=11111111-1111-4111-8111-111111111112"
+	var scoped, all checkFeed
+	f.check("GET", other, nil, 200, &scoped)
+	f.check("GET", other+"&scope=account", nil, 200, &all)
+	if len(scoped.Items) != 0 || len(all.Items) != 1 || len(all.Messages) != 1 || all.Messages[0].Text != r.Goal {
+		t.Fatal("wrong account or scoped feed")
+	}
+	f.check("POST", "/seen/"+all.Messages[0].ID, nil, 204, nil)
+	timeline := page()
+	if timeline.Home != r.Conversation || len(timeline.Messages) != 1 || timeline.Messages[0].ID != all.Messages[0].ID {
+		t.Fatal("seen suppressed history")
+	}
+}
+
+func TestCompanionWebShell(t *testing.T) {
+	r := gin.New()
+	registerCompanionWeb(r)
+	for _, path := range []string{"/companion", "/companion/app.js", "/companion/app.css"} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != 200 || w.Body.Len() == 0 || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+			t.Fatal(path, w.Code)
+		}
+	}
 }

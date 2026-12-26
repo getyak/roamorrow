@@ -17,10 +17,26 @@
 "walk.activity.flight" = "飞行中";
 "walk.activity.stop" = "停留中";
 "walk.activity.unknown" = "旅程记录中";
+"walk.activity.running" = "跑步中";
+"walk.activity.hiking" = "徒步中";
+"walk.activity.cycling" = "骑行中";
 "walk.activity.stale" = "等待新信号";
 "walk.activity.elapsed" = "旅程用时";
 "walk.activity.stop_elapsed" = "已停留";
 "walk.activity.leg_elapsed" = "本段用时";
+"walk.whisper.walking" = "慢慢走，路会自己展开。";
+"walk.whisper.stroll" = "没什么要去的地方。";
+"walk.whisper.cafe" = "坐一会儿，让杯子陪你。";
+"walk.whisper.park" = "树影正好，再多绕一圈。";
+"walk.whisper.transit" = "看着窗外，城市往后退。";
+"walk.whisper.boat" = "水面很宽，不赶时间。";
+"walk.whisper.flight" = "云在脚下，心放下来。";
+"walk.whisper.stop" = "停一停，也是旅程的一部分。";
+"walk.whisper.unknown" = "正在认识你走过的路。";
+"walk.whisper.running" = "节奏起来了，呼吸别乱。";
+"walk.whisper.hiking" = "坡有点陡，稳住脚步。";
+"walk.whisper.cycling" = "风从耳边过去。";
+"walk.whisper.stale" = "等一下新信号，还在听。";
 
 "walk.activity.confirm_stop" = "轻点确认地点";
 "activity.recording" = "正在录制语音";

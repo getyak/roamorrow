@@ -47,7 +47,11 @@ final class TravelerNoteAcknowledgementTests: XCTestCase {
         XCTAssertNil(reader.authoredNoteForRecall(id: secondNote.id))
         activeOwner = nil
         XCTAssertEqual(try reader.authoredNotesForRecall(limit: 1).map(\.id), [legacy.id])
-        XCTAssertEqual(Set(reader.notes(for: "recall").map(\.id)), Set([legacy.id, firstNote.id, secondNote.id]))
+        XCTAssertEqual(reader.notes(for: "recall").map(\.id), [legacy.id])
+        activeOwner = first
+        XCTAssertEqual(reader.notes(for: "recall").map(\.id), [firstNote.id])
+        activeOwner = second
+        XCTAssertEqual(reader.notes(for: "recall").map(\.id), [secondNote.id])
     }
 
     func testFailedInsertThrowsWithoutDiscardingUnrelatedPendingNote() throws {

@@ -43,6 +43,7 @@ extension SoloCompassActivityAttributes: ActivityAttributes {}
 
 public enum FootprintWalkActivityStage: String, Codable, Hashable, Sendable {
     case walking, cafe, park, transit, stroll, boat, flight, stop, unknown
+    case running, hiking, cycling
 }
 
 /// A public place that can appear on the expanded island. Private places never use this projection.
