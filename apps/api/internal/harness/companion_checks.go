@@ -28,11 +28,18 @@ type checkRule struct {
 	Enabled      bool       `json:"enabled"`
 	Notify       bool       `json:"notify"`
 	Routes       bool       `json:"routes"`
-	Regions      bool       `json:"regions"`
-	Nearby       bool       `json:"nearby"`
-	Calendar     bool       `json:"calendar"`
-	Reminder     bool       `json:"reminder"`
-	Locale       string     `json:"locale"`
+	// Older clients granted access to saved routes only. Never turn that
+	// grant into permission to disclose labels to an external provider.
+	TravelTime bool `json:"travelTime"`
+	Regions    bool `json:"regions"`
+	Nearby     bool `json:"nearby"`
+	Calendar   bool `json:"calendar"`
+	// Web authorizes looking up what public sources say about a place the
+	// traveler named. It is a separate promise from Routes: it sends two
+	// public labels and a fixed topic to a web search provider.
+	Web      bool   `json:"web"`
+	Reminder bool   `json:"reminder"`
+	Locale   string `json:"locale"`
 }
 type checkRegion struct {
 	City    string `json:"city,omitempty"`
@@ -51,20 +58,44 @@ type checkState struct {
 	Granted   time.Time `json:"granted"`
 	Reference time.Time `json:"referenceTime"`
 	Previous  string    `json:"previousMessage,omitempty"`
+	// A model rewrite must not authorize new provider inputs on the next run.
+	ModelGoal bool `json:"modelGoal,omitempty"`
+	// Earlier feedback belongs to a different goal or activation.
+	GoalRevision int64 `json:"goalRevision,omitempty"`
 	checkRule
-	Next                *time.Time        `json:"next,omitempty"`
-	Base                *time.Time        `json:"base,omitempty"`
-	Last                string            `json:"last,omitempty"`
-	LastAt              *time.Time        `json:"lastAt,omitempty"`
+	Next   *time.Time `json:"next,omitempty"`
+	Base   *time.Time `json:"base,omitempty"`
+	Last   string     `json:"last,omitempty"`
+	LastAt *time.Time `json:"lastAt,omitempty"`
+	// Failures counts consecutive runs that could not reach a decision. It
+	// drives the retry spacing and is cleared by the next real decision.
+	Failures int `json:"failures,omitempty"`
+	// Undecidable counts the runs where the model did answer and its answer
+	// could not be used. Unlike Failures it ignores an unreachable model: an
+	// outage says nothing about this check, so it must never be the reason
+	// to stop checking it.
+	Undecidable         int               `json:"undecidable,omitempty"`
 	PreviousObservation *checkObservation `json:"previousObservation,omitempty"`
 	Observation         *checkObservation `json:"observation,omitempty"`
 	Waiting             bool              `json:"waiting,omitempty"`
+	// Resolved marks a discretionary check the agent retired because the
+	// traveler's own words made its goal done or untrue. It is reversible.
+	Resolved   *time.Time `json:"resolved,omitempty"`
+	Resolution string     `json:"resolution,omitempty"`
+	// MutedUntil is the traveler's own "not today". While it holds, a
+	// discretionary check may still write to the conversation but never
+	// raises an alert. A fixed reminder is unaffected.
+	MutedUntil *time.Time `json:"mutedUntil,omitempty"`
 }
 type checkResult struct {
 	ID     string    `json:"id"`
+	Check  string    `json:"checkId"`
 	Text   string    `json:"text"`
 	Notify bool      `json:"notify"`
 	At     time.Time `json:"at"`
+	// Delivery says why an alert did or did not reach a device, so a note
+	// that only landed in the conversation can explain itself.
+	Delivery string `json:"delivery,omitempty"`
 }
 type checkFeed struct {
 	History  []checkHistory `json:"history,omitempty"`
@@ -132,17 +163,37 @@ func (s *Server) saveCheck(ctx context.Context, owner string, r checkRule) (chec
 	if err != nil {
 		return checkState{}, err
 	}
-	item := checkState{Granted: s.now().UTC().Truncate(time.Second), Reference: s.now(), checkRule: r, Next: next, Base: next}
-	item.Revision++
-	blob, err := s.sealCheck(owner, item)
-	if err != nil {
-		return checkState{}, err
-	}
+	now := s.now()
+	item := checkState{Granted: now.UTC().Truncate(time.Second), Reference: now, checkRule: r, Next: next, Base: next}
 	db, err := beginCompanionWrite(ctx, s.companionRuns.postgres, owner)
 	if err != nil {
 		return checkState{}, err
 	}
 	defer db.Rollback()
+	if r.Revision != 0 {
+		// An edit must not make the companion forget. The real state is
+		// read back under the same lock the write takes, so nothing is
+		// ever written on top of what changed in between.
+		var sealed []byte
+		err = db.QueryRowContext(ctx, `SELECT settings_enc FROM harness.companion_checks
+ WHERE owner_id=$1 AND id=$2 AND conversation_id=$3 AND revision=$4 FOR UPDATE`, owner, r.ID, r.Conversation, r.Revision).Scan(&sealed)
+		if errors.Is(err, sql.ErrNoRows) {
+			return checkState{}, dailybrief.ErrConflict
+		}
+		if err != nil {
+			return checkState{}, err
+		}
+		before, err := s.openCheck(owner, r.ID, sealed)
+		if err != nil {
+			return checkState{}, err
+		}
+		carryCheckState(&item, before)
+	}
+	item.Revision++
+	blob, err := s.sealCheck(owner, item)
+	if err != nil {
+		return checkState{}, err
+	}
 	var result sql.Result
 	if r.Revision == 0 {
 		result, err = db.ExecContext(ctx, `INSERT INTO harness.companion_checks(owner_id,id,conversation_id,revision,settings_enc,due)
@@ -158,6 +209,50 @@ func (s *Server) saveCheck(ctx context.Context, owner string, r checkRule) (chec
 		return checkState{}, dailybrief.ErrConflict
 	}
 	return item, db.Commit()
+}
+
+// carryCheckState keeps what an edit must not erase. The traveler owns the
+// rule; everything else is what the companion already learned or was
+// promised: the window its next wake-up reads the conversation from, the
+// reference time its relative waits count from, the last thing it said, how
+// often it failed, and the traveler's own "not today".
+//
+// A journey observation is deliberately not carried. An edited journey check
+// must wake on fresh evidence, and a stale observation would make the next
+// report look like a recheck of a transition that no longer exists, which
+// silently swallows it.
+func carryCheckState(item *checkState, before checkState) {
+	item.GoalRevision = before.GoalRevision
+	if item.Goal != before.Goal || (item.Enabled && !before.Enabled) {
+		item.GoalRevision = before.Revision + 1
+	}
+	item.ModelGoal = before.ModelGoal && item.Goal == before.Goal
+	item.Granted = before.Granted
+	item.Reference = before.Reference
+	item.Previous = before.Previous
+	item.Last = before.Last
+	item.LastAt = before.LastAt
+	item.Failures = before.Failures
+	item.Undecidable = before.Undecidable
+	if item.Reminder {
+		// A fixed reminder is the traveler's own promise and never carries
+		// a "not today": turning a task into one must not inherit a mute
+		// the app would offer to undo and the server would refuse to clear.
+		item.MutedUntil = nil
+	} else {
+		item.MutedUntil = before.MutedUntil
+	}
+	if item.Enabled && !before.Enabled {
+		// The traveler's own reopen: a check they turned back on starts
+		// over instead of inheriting the runs that made it stop.
+		item.Undecidable = 0
+	}
+	if !item.Enabled {
+		// Still retired: keep when and why. Turning the task back on is the
+		// traveler's own reopen and clears it.
+		item.Resolved = before.Resolved
+		item.Resolution = before.Resolution
+	}
 }
 func (s *Server) checks(ctx context.Context, owner, conversation string) ([]checkState, error) {
 	rows, err := s.companionRuns.postgres.db.QueryContext(ctx, `SELECT id::text,settings_enc FROM harness.companion_checks WHERE owner_id=$1 AND ($2='' OR conversation_id::text=$2) ORDER BY due NULLS LAST,id`, owner, conversation)
@@ -190,24 +285,24 @@ func (s *Server) checkFeed(ctx context.Context, owner, conversation string) (che
 	if err != nil {
 		return f, err
 	}
-	rows, err := s.companionRuns.postgres.db.QueryContext(ctx, `SELECT r.id::text,r.outcome,r.occurred_at,m.text_enc,
+	rows, err := s.companionRuns.postgres.db.QueryContext(ctx, `SELECT c.conversation_id::text,r.id::text,r.check_id::text,r.outcome,r.occurred_at,m.text_enc,r.push_reason,
     r.local_reminder OR r.push_state NOT IN ('','failed') OR c.revision<>r.revision+1 FROM harness.companion_check_results r
  JOIN harness.companion_checks c ON c.owner_id=r.owner_id AND c.id=r.check_id
  JOIN harness.companion_messages m ON m.owner_id=c.owner_id AND m.conversation_id=c.conversation_id AND m.id=r.id
- WHERE r.owner_id=$1 AND c.conversation_id=$2 AND NOT r.seen ORDER BY r.occurred_at LIMIT 50`, owner, conversation)
+ WHERE r.owner_id=$1 AND ($2='' OR c.conversation_id::text=$2) AND NOT r.seen ORDER BY r.occurred_at LIMIT 50`, owner, conversation)
 	if err != nil {
 		return f, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var v checkResult
-		var outcome string
+		var origin, outcome string
 		var localReminder bool
 		var blob []byte
-		if err = rows.Scan(&v.ID, &outcome, &v.At, &blob, &localReminder); err != nil {
+		if err = rows.Scan(&origin, &v.ID, &v.Check, &outcome, &v.At, &blob, &v.Delivery, &localReminder); err != nil {
 			return f, err
 		}
-		raw, err := s.crypto.Open(companionMessageAAD(owner, conversation, v.ID, "text"), blob)
+		raw, err := s.crypto.Open(companionMessageAAD(owner, origin, v.ID, "text"), blob)
 		if err != nil {
 			return f, err
 		}
@@ -225,6 +320,9 @@ func (s *Server) registerChecks(r *gin.Engine) {
 		}
 	})
 	g.PUT("/devices/:id", s.checkDevice)
+	g.PUT("/activity", s.putCheckActivity)
+	g.POST("/activity/unregister", s.dropCheckActivity)
+	g.GET("/delivery", s.checkDeliveryStatus)
 	g.PUT("/feedback/:id", s.putCheckFeedback)
 	g.GET("", func(c *gin.Context) {
 		id := strings.ToLower(c.Query("conversation"))
@@ -233,6 +331,11 @@ func (s *Server) registerChecks(r *gin.Engine) {
 			return
 		}
 		user, _ := IdentityFrom(c)
+		// Only the authenticated first-party UI asks for the complete task list.
+		// Agent tools and device observations stay bound to their original conversation.
+		if c.Query("scope") == "account" {
+			id = ""
+		}
 		f, err := s.checkFeed(c.Request.Context(), user.ID, id)
 		if err != nil {
 			dailyBriefError(c, err)
@@ -289,7 +392,12 @@ func (s *Server) registerChecks(r *gin.Engine) {
 	})
 	g.POST("/observe/:id", s.observeCheck)
 	g.POST("/preview", s.previewCheck)
+	g.POST("/unmute", s.unmuteChecks)
 }
+
+// How close two observation-triggered wake-ups may be. Observations inside
+// this window still update the stored state; only the wake-up is deferred.
+const checkObservationDebounce = time.Minute
 
 func (s *Server) observeCheck(c *gin.Context) {
 	var body struct {
@@ -384,20 +492,34 @@ func (s *Server) observeCheck(c *gin.Context) {
 			}
 		}
 	}
+	// A stage that flips back and forth is usually a drifting fix, not a new
+	// chapter. Every observation still lands, but a stage change inside the
+	// debounce window keeps the reference time where the transition began —
+	// relative waits must not be moved by jitter — and schedules the wake-up
+	// at the end of the window, so a burst of flips costs one look instead of
+	// one per flip. Fresh evidence for the same transition is not a flip: a
+	// check that is waiting for evidence still wakes the moment it arrives.
+	debounced := !refresh && v.LastAt != nil && now.Sub(*v.LastAt) < checkObservationDebounce
 	if !refresh {
 		v.PreviousObservation = v.Observation
-		v.Reference = body.Observed
+		if !debounced {
+			v.Reference = body.Observed
+		}
 	}
 	v.Revision++
 	v.Observation = &body.checkObservation
-	v.Next = &now
+	due := now
+	if debounced {
+		due = v.LastAt.Add(checkObservationDebounce)
+	}
+	v.Next = &due
 	v.Waiting = false
 	blob, err = s.sealCheck(owner.ID, v)
 	if err != nil {
 		dailyBriefError(c, err)
 		return
 	}
-	res, err := db.ExecContext(ctx, `UPDATE harness.companion_checks SET settings_enc=$1,due=$2,revision=revision+1,lease=NULL,leased_until=NULL WHERE owner_id=$3 AND id=$4 AND revision=$5`, blob, now, owner.ID, id, body.Revision)
+	res, err := db.ExecContext(ctx, `UPDATE harness.companion_checks SET settings_enc=$1,due=$2,revision=revision+1,lease=NULL,leased_until=NULL WHERE owner_id=$3 AND id=$4 AND revision=$5`, blob, due, owner.ID, id, body.Revision)
 	if err != nil {
 		dailyBriefError(c, err)
 		return

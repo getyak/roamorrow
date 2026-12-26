@@ -3,7 +3,7 @@ import Foundation
 import MapKit
 
 enum FootprintActivity: String, Codable, CaseIterable, Sendable {
-    case walking, cafe, park, transit, stop, movement, stroll, boat, flight
+    case walking, cafe, park, transit, stop, movement, stroll, boat, flight, running, hiking, cycling
 
     init(_ stage: FootprintWalkActivityStage) {
         self = Self(rawValue: stage.rawValue) ?? .movement
@@ -22,6 +22,9 @@ enum FootprintActivity: String, Codable, CaseIterable, Sendable {
         case .stroll: "figure.walk"
         case .boat: "ferry.fill"
         case .flight: "airplane"
+        case .running: "figure.run"
+        case .hiking: "figure.hiking"
+        case .cycling: "bicycle"
         }
     }
 

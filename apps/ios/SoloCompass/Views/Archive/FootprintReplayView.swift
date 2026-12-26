@@ -540,6 +540,15 @@ enum FootprintReplayStyle {
         case .flight:
             light = UIColor(red: 0.43, green: 0.32, blue: 0.64, alpha: 1)
             dark = UIColor(red: 0.85, green: 0.73, blue: 1, alpha: 1)
+        case .running:
+            light = UIColor(red: 0.62, green: 0.25, blue: 0.12, alpha: 1)
+            dark = UIColor(red: 1, green: 0.62, blue: 0.42, alpha: 1)
+        case .hiking:
+            light = UIColor(red: 0.18, green: 0.40, blue: 0.30, alpha: 1)
+            dark = UIColor(red: 0.62, green: 0.86, blue: 0.72, alpha: 1)
+        case .cycling:
+            light = UIColor(red: 0.12, green: 0.36, blue: 0.52, alpha: 1)
+            dark = UIColor(red: 0.58, green: 0.84, blue: 0.96, alpha: 1)
         case .stop, .movement:
             return FootprintStyle.accent
         case nil:
@@ -558,6 +567,9 @@ enum FootprintReplayStyle {
         case .transit: Color(red: 0.64, green: 0.78, blue: 1)
         case .boat: Color(red: 0.53, green: 0.87, blue: 0.99)
         case .flight: Color(red: 0.85, green: 0.73, blue: 1)
+        case .running: FootprintPaperMap.clay
+        case .hiking: Color(red: 0.63, green: 0.89, blue: 0.63)
+        case .cycling: Color(red: 0.64, green: 0.78, blue: 1)
         case .stop: FootprintPaperMap.mint
         default: FootprintPaperMap.paper
         }

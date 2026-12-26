@@ -1085,6 +1085,14 @@ var toolGetRecentRoutes = &toolDef{
 			items = append(items, item)
 		}
 		page := map[string]any{"routes": items, "count": len(items), "partial": more}
+		if !e.s.routesEnabledFor(e.ident.ID) {
+			// Nothing here can be checked against the road as it is now. Say so
+			// in the result itself, so a model that is never offered
+			// check_travel_time cannot present a saved duration as how long
+			// the trip takes today.
+			page["durationsVerified"] = false
+			page["note"] = "distance_m and duration_s are the values recorded when each route was saved; no route provider is available for this account, so they say nothing about how long the trip takes now"
+		}
 		if more {
 			page["next_offset"] = input.Offset + len(items)
 		}
