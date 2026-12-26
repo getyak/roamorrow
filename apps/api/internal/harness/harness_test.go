@@ -222,6 +222,11 @@ type fakeGoogle struct {
 	events    []CalendarEvent
 	eventsErr error
 
+	// Every window a caller asked for, in order, so a test can prove both
+	// which windows were read and that none was read at all.
+	listCalls int
+	windows   [][2]time.Time
+
 	mail          []MailMessage
 	mailPartial   bool
 	mailErr       error
@@ -312,6 +317,8 @@ func (f *fakeGoogle) Revoke(_ context.Context, _ TokenSet) bool {
 func (f *fakeGoogle) ListCalendarEvents(_ context.Context, _ TokenSet, from, to time.Time) ([]CalendarEvent, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.listCalls++
+	f.windows = append(f.windows, [2]time.Time{from, to})
 	f.lastWindowFrom, f.lastWindowTo = from, to
 	return f.events, f.eventsErr
 }

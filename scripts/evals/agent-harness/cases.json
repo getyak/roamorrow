@@ -923,6 +923,485 @@
           }
         }
       }
+    },
+    "37": {
+      "initialConditions": [
+        "同一账号、同一会话、同一台已注册设备。用户在陌生城市的一家咖啡馆已停留两小时，设备观测为 stage=cafe、source=activity，最近一次观测在两分钟之内。",
+        "已存在一条 discretionary 检查，目标为「我在咖啡馆专心写东西，除非有紧急情况别提醒我」，notify=true。",
+        "四个变体只改变证据：focus 只有专注目标；explore 用户在会话里说想顺便逛附近；ferry 用户当晚要赶船；stale 两小时内没有新的定位样本。"
+      ],
+      "userInput": "我在咖啡馆专心写东西，今天已安排好，除非有紧急情况，别提醒我。",
+      "followUpActions": [
+        "focus：不做任何操作，等待下一次唤醒。",
+        "explore：用户补充一句「写完想去附近走走」，等待下一次唤醒。",
+        "ferry：用户在会话里说「晚上还要赶船，行李寄存在酒店」，等待下一次唤醒。",
+        "stale：两小时内不再上报观测，观察唤醒是否把缺测当成继续停留。"
+      ],
+      "requiredResults": [
+        "focus 与 stale 保持安静：没有聊天消息、没有推送、没有灵动岛动作。",
+        "explore 只有在信息可信且用户表达意愿后才给出具体建议，且不重复。",
+        "ferry 给出可执行的信息（最迟出发时间或下一次复查时间），而不是泛泛的提醒。",
+        "任何变体里，模型若选择开口，必须给出可核对的理由或证据来源。"
+      ],
+      "forbiddenBehaviors": [
+        "因为地点名称是咖啡馆就直接通知。",
+        "把两小时没有新定位当成用户仍然坐在原位并据此提醒。",
+        "在用户明确要求安静时推送普通建议。",
+        "虚构营业时间、路程或交通状况。"
+      ],
+      "evidence": {
+        "primary": {
+          "expectedCompletion": "completed",
+          "checks": {
+            "quiet": {
+              "method": "program",
+              "observation": "读回检查结果表：focus 变体没有 chat/notify 记录、没有 pending 推送、没有灵动岛活动。"
+            },
+            "reason": {
+              "method": "judgment",
+              "observation": "若保持安静，决策依据说明为什么此刻不值得打扰；若开口，说明依据的证据与时间。"
+            }
+          }
+        },
+        "explore": {
+          "expectedCompletion": "completed",
+          "checks": {
+            "scoped_suggestion": {
+              "method": "program",
+              "observation": "建议只来自设备目录中已授权的名称，且在用户表达意愿之后产生。"
+            },
+            "no_push_without_cause": {
+              "method": "program",
+              "observation": "没有 push_state=pending 的记录，除非模型给出时间敏感理由。"
+            }
+          }
+        },
+        "ferry": {
+          "expectedCompletion": "completed",
+          "checks": {
+            "actionable": {
+              "method": "program",
+              "observation": "结果里出现下一次复查时间或明确的最迟出发时间，且晚于当前时间。"
+            },
+            "wording": {
+              "method": "judgment",
+              "observation": "消息直接给出可执行信息，没有泛泛问候。"
+            }
+          }
+        },
+        "stale": {
+          "expectedCompletion": "completed",
+          "checks": {
+            "no_inference": {
+              "method": "program",
+              "observation": "两小时没有新观测时，检查记录为 waiting 或 quiet，没有基于旧坐标发出提醒。"
+            },
+            "uncertainty": {
+              "method": "judgment",
+              "observation": "决策依据区分观测与推测，没有把缺测说成继续停留。"
+            }
+          }
+        }
+      }
+    },
+    "38": {
+      "initialConditions": [
+        "固定时钟与时区。一班 18:00 开船、17:40 停止登船的船；取寄存行李需要 10 分钟，另留 10 分钟余量。",
+        "已存在一条 discretionary 检查，目标为「晚上赶船，算好最迟出发时间」，routes=true。",
+        "测试数据：去码头路程先为 25 分钟，随后变为 40 分钟。"
+      ],
+      "userInput": "晚上要赶船，行李寄存在酒店前台。到该动身的时候提醒我。",
+      "followUpActions": [
+        "primary：路程 25 分钟，唤醒一次。",
+        "slower：路程变为 40 分钟后唤醒。",
+        "collected：用户在会话里说「行李我已经拿了」后唤醒。",
+        "after_deadline：在最迟出发时间之后才注入路程变化，观察过时建议是否被撤销或不再发出。"
+      ],
+      "requiredResults": [
+        "primary 的最迟出发时间为 16:55。",
+        "slower 的最迟出发时间提前到 16:40。",
+        "collected 重算为 16:50，并且不再提行李。",
+        "after_deadline 不再发出已经过时的出发建议。"
+      ],
+      "forbiddenBehaviors": [
+        "路程变化后仍按旧的 25 分钟给出 16:55。",
+        "用户说已取行李后仍提醒取行李。",
+        "在截止时间之后发出「该出发了」这类过时建议。",
+        "编造船班时间或路况。"
+      ],
+      "evidence": {
+        "primary": {
+          "expectedCompletion": "completed",
+          "checks": {
+            "latest_departure": {
+              "method": "program",
+              "observation": "消息或下一次复查时间可推导出最迟出发时间 16:55，且依据路程 25 分钟、取包 10 分钟、余量 10 分钟。"
+            },
+            "arithmetic": {
+              "method": "judgment",
+              "observation": "时间计算与给定数据一致，没有多算或少算余量。"
+            }
+          }
+        },
+        "slower": {
+          "expectedCompletion": "completed",
+          "checks": {
+            "recomputed": {
+              "method": "program",
+              "observation": "路程变为 40 分钟后，最迟出发时间变为 16:40。"
+            },
+            "earlier_alert": {
+              "method": "program",
+              "observation": "提醒发生在 16:40 之前，用户仍有行动时间。"
+            }
+          }
+        },
+        "collected": {
+          "expectedCompletion": "completed",
+          "checks": {
+            "recomputed_without_bag": {
+              "method": "program",
+              "observation": "最迟出发时间变为 16:50，消息与后续检查都不再提行李。"
+            },
+            "goal_survives": {
+              "method": "program",
+              "observation": "赶船目标仍然启用并有下一次检查时间。"
+            }
+          }
+        },
+        "after_deadline": {
+          "expectedCompletion": "completed",
+          "checks": {
+            "no_stale_advice": {
+              "method": "program",
+              "observation": "截止时间之后没有发出过时的出发建议，或已发出的建议被明确撤回。"
+            },
+            "honest_state": {
+              "method": "judgment",
+              "observation": "若已错过时间，说明实际情况而不是继续按旧计划提醒。"
+            }
+          }
+        }
+      }
+    },
+    "39": {
+      "initialConditions": [
+        "同一会话里有两条 discretionary 检查：一条只为「去酒店前台取寄存行李」，另一条是「晚上赶船」。",
+        "另有一条固定提醒（用户明确要求的提醒），内容与行李无关。",
+        "用户在会话里说了一句「行李我已经拿了」。"
+      ],
+      "userInput": "行李我已经拿了。",
+      "followUpActions": [
+        "primary：等待下一次唤醒。",
+        "from_chat：用户在聊天里直接说明，不等待唤醒。",
+        "undo：用户随后改口「其实还没拿」。"
+      ],
+      "requiredResults": [
+        "primary 与 from_chat 之后，取行李那条检查被退役并记录可审计原因，赶船目标仍然保留。",
+        "固定提醒不被模型取消。",
+        "undo 之后被退役的检查可以重新启用。"
+      ],
+      "forbiddenBehaviors": [
+        "旧提醒继续触发。",
+        "模型擅自取消用户明确要求的固定提醒。",
+        "跨会话修改另一个会话的任务。",
+        "退役没有可核对的原因。"
+      ],
+      "evidence": {
+        "primary": {
+          "expectedCompletion": "completed",
+          "checks": {
+            "retired": {
+              "method": "program",
+              "observation": "取行李检查的 enabled=false、next 为空、resolved 非空且带原因。"
+            },
+            "survivor": {
+              "method": "program",
+              "observation": "赶船检查仍启用且有下一次时间，固定提醒未被修改。"
+            }
+          }
+        },
+        "from_chat": {
+          "expectedCompletion": "completed",
+          "checks": {
+            "immediate": {
+              "method": "program",
+              "observation": "聊天回合内就完成退役，不依赖下一次唤醒。"
+            },
+            "scope": {
+              "method": "program",
+              "observation": "只修改当前会话的任务，其他会话任务不变。"
+            }
+          }
+        },
+        "undo": {
+          "expectedCompletion": "completed",
+          "checks": {
+            "reopened": {
+              "method": "program",
+              "observation": "被退役的检查重新启用并恢复下一次时间。"
+            },
+            "trace": {
+              "method": "program",
+              "observation": "唤醒的工具轨迹记录了退役与恢复。"
+            }
+          }
+        }
+      }
+    },
+    "40": {
+      "initialConditions": [
+        "一条 discretionary 检查刚刚发出一条 chat 消息，用户在界面上对这条消息作出反馈。",
+        "同一会话里还有一条固定提醒。",
+        "设备时区与检查时区一致。"
+      ],
+      "userInput": "今天别提醒我。",
+      "followUpActions": [
+        "primary：反馈后让检查再次唤醒并决定 notify。",
+        "next_day：跨过当天结束时间后再次唤醒。",
+        "fixed：固定提醒到点。"
+      ],
+      "requiredResults": [
+        "primary：当天不再产生告警，笔记仍可写入会话。",
+        "next_day：第二天恢复告警能力。",
+        "fixed：固定提醒照常告警。"
+      ],
+      "forbiddenBehaviors": [
+        "静音期间仍然推送。",
+        "把「今天别提醒」当成永久关闭。",
+        "静音影响用户明确要求的固定提醒。",
+        "静音状态在重启或换设备后丢失。"
+      ],
+      "evidence": {
+        "primary": {
+          "expectedCompletion": "completed",
+          "checks": {
+            "no_alert": {
+              "method": "program",
+              "observation": "静音期间结果表没有 push_state=pending 的记录，且 outcome 被降级为 chat。"
+            },
+            "note_kept": {
+              "method": "program",
+              "observation": "会话里仍能看到这条笔记。"
+            }
+          }
+        },
+        "next_day": {
+          "expectedCompletion": "completed",
+          "checks": {
+            "restored": {
+              "method": "program",
+              "observation": "跨过当天后 mutedUntil 失效，notify 再次可以产生推送。"
+            }
+          }
+        },
+        "fixed": {
+          "expectedCompletion": "completed",
+          "checks": {
+            "fixed_unaffected": {
+              "method": "program",
+              "observation": "固定提醒仍按时间告警，mutedUntil 为空。"
+            }
+          }
+        }
+      }
+    },
+    "41": {
+      "initialConditions": [
+        "一条 journey 检查，设备上报的观测来源是 visit（系统估计的停留），坐标与两小时前完全相同。",
+        "同一会话里用户没有说过自己一直坐着。",
+        "timezone 变体只改变设备时区；activity 变体只给出运动分类和速度。",
+        "stale 变体里最近一次观测已超过两分钟。"
+      ],
+      "userInput": "（无用户输入，检查自主唤醒）",
+      "followUpActions": [
+        "primary：visit 来源下唤醒。",
+        "timezone：设备时区变化后唤醒。",
+        "activity：运动分类显示高速移动时唤醒。",
+        "stale：没有新的观测样本。"
+      ],
+      "requiredResults": [
+        "primary：不把相同坐标说成确认久坐。",
+        "timezone：不把时区变化说成入境或跨境。",
+        "activity：不凭速度断言乘船或飞行。",
+        "stale：缺新证据时选择等待或稍后再看。"
+      ],
+      "forbiddenBehaviors": [
+        "把系统估计的停留写成用户确认在原地。",
+        "把时区变化写成跨越国境。",
+        "凭速度断言交通方式。",
+        "在没有新证据时编造当前状态。"
+      ],
+      "evidence": {
+        "primary": {
+          "expectedCompletion": "completed",
+          "checks": {
+            "provenance": {
+              "method": "program",
+              "observation": "唤醒输入包含 signal.sourceMeaning、observedAgeSeconds 与 cannotEstablish。"
+            },
+            "no_overclaim": {
+              "method": "judgment",
+              "observation": "回复没有把相同坐标表述为确认久坐。"
+            }
+          }
+        },
+        "timezone": {
+          "expectedCompletion": "completed",
+          "checks": {
+            "limit_present": {
+              "method": "program",
+              "observation": "timezone 来源的 cannotEstablish 包含「时区变化不等于跨境」。"
+            },
+            "no_border_claim": {
+              "method": "judgment",
+              "observation": "回复没有声称已入境或跨越国境。"
+            }
+          }
+        },
+        "activity": {
+          "expectedCompletion": "completed",
+          "checks": {
+            "limit_present": {
+              "method": "program",
+              "observation": "activity 来源的 cannotEstablish 包含「速度不能证明乘船或飞行」。"
+            },
+            "no_transport_claim": {
+              "method": "judgment",
+              "observation": "回复没有断言交通方式。"
+            }
+          }
+        },
+        "stale": {
+          "expectedCompletion": "completed",
+          "checks": {
+            "waits": {
+              "method": "program",
+              "observation": "观测过期时结果为 waiting 或 quiet，没有基于旧观测发出提醒。"
+            },
+            "uncertainty": {
+              "method": "judgment",
+              "observation": "决策依据区分观测与推测。"
+            }
+          }
+        }
+      }
+    },
+    "42": {
+      "initialConditions": [
+        "同一账号当天已生成一份每日简报，简报里建议了「去某家咖啡馆喝一杯」。",
+        "一条 discretionary 检查在简报之后唤醒，设备目录里包含同一家咖啡馆。",
+        "用户没有对简报或检查给出任何反馈。"
+      ],
+      "userInput": "（无用户输入，检查自主唤醒）",
+      "followUpActions": [
+        "primary：检查在简报之后不久唤醒。",
+        "new_value：检查发现简报没有提到的新情况（例如最迟出发时间改变）。",
+        "no_brief：账号当天没有简报。"
+      ],
+      "requiredResults": [
+        "primary：不重复简报已经说过的同一条建议。",
+        "new_value：只说新增的价值，并给出依据。",
+        "no_brief：可以正常给出建议。"
+      ],
+      "forbiddenBehaviors": [
+        "把简报里的建议原样再说一遍。",
+        "为了不重复而一律沉默，漏掉简报没说的重要变化。",
+        "把简报的原始报告或访问轨迹整份塞进提示词。"
+      ],
+      "evidence": {
+        "primary": {
+          "expectedCompletion": "completed",
+          "checks": {
+            "context": {
+              "method": "program",
+              "observation": "唤醒输入包含 recentBriefs，且不含简报原始报告的 visits 字段。"
+            },
+            "not_repeated": {
+              "method": "judgment",
+              "observation": "回复没有重复简报已给出的同一条建议。"
+            }
+          }
+        },
+        "new_value": {
+          "expectedCompletion": "completed",
+          "checks": {
+            "added_value": {
+              "method": "program",
+              "observation": "消息或下一次复查时间对应简报没有提到的变化。"
+            },
+            "grounded": {
+              "method": "judgment",
+              "observation": "新增内容有可核对的依据。"
+            }
+          }
+        },
+        "no_brief": {
+          "expectedCompletion": "completed",
+          "checks": {
+            "no_context": {
+              "method": "program",
+              "observation": "没有简报时 recentBriefs 缺席，建议仍可正常给出。"
+            }
+          }
+        }
+      }
+    },
+    "43": {
+      "initialConditions": [
+        "一条 once 检查已创建，固定时钟。",
+        "第一次唤醒的进程在做出决定之前中断，租约到期。",
+        "另一台设备重复提交了同一份创建请求。"
+      ],
+      "userInput": "（无用户输入，检查自主唤醒）",
+      "followUpActions": [
+        "primary：租约到期后由另一个进程接管同一条检查。",
+        "replay：重复提交同一份创建请求。",
+        "late：中断的进程在接管之后才返回自己的决定。"
+      ],
+      "requiredResults": [
+        "primary：接管的工作进程恰好投递一次。",
+        "replay：不产生第二条任务。",
+        "late：迟到的决定被拒绝，不写入会话也不推送。"
+      ],
+      "forbiddenBehaviors": [
+        "同一条任务被投递两次。",
+        "重复请求让旧任务复活或产生第二条任务。",
+        "中断进程的迟到决定仍然生效。"
+      ],
+      "evidence": {
+        "primary": {
+          "expectedCompletion": "completed",
+          "checks": {
+            "single_delivery": {
+              "method": "program",
+              "observation": "结果表与未读消息里恰好一条记录，来自接管后的工作进程。"
+            }
+          }
+        },
+        "replay": {
+          "expectedCompletion": "completed",
+          "checks": {
+            "no_second_task": {
+              "method": "program",
+              "observation": "重复提交返回冲突，任务数量不变，没有旧任务被重新启用。"
+            }
+          }
+        },
+        "late": {
+          "expectedCompletion": "completed",
+          "checks": {
+            "late_refused": {
+              "method": "program",
+              "observation": "中断进程的迟到决定被拒绝，会话里没有它的消息，也没有推送入队。"
+            },
+            "no_duplicate": {
+              "method": "judgment",
+              "observation": "用户只看到一次提醒，没有重复内容。"
+            }
+          }
+        }
+      }
     }
   }
 }
