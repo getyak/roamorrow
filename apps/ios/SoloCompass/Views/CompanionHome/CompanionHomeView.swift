@@ -190,8 +190,12 @@ struct CompanionHomeView: View {
                 }
             case .checks:
                 CompanionChecksPanel(checks: checks, store: store)
+            case .checkCompose:
+                CompanionChecksPanel(checks: checks, store: store, compose: true)
             case .checkDraft(let prompt, let id):
                 CompanionChecksPanel(checks: checks, store: store, prompt: prompt, target: id)
+            case .checkTask(let id):
+                CompanionChecksPanel(checks: checks, store: store, target: id)
             case .dailyBrief(let presentation):
                 DailyBriefPanel(presentation: presentation, destination: dailyBriefDestination) { sourceDraft in
                     if store.composerDraft == sourceDraft { store.composerDraft = "" }
@@ -371,6 +375,15 @@ struct CompanionHomeView: View {
         case .companionChecks:
             selectTab(.now)
             sheet = EmailAccountService.shared.identity == nil ? .signIn : .checks
+        case .companionCheck(let checkId, _):
+            // A tap on a check alert opens exactly that task, so the traveler
+            // can change its time or drop it. The conversation stays one
+            // dismissal away for continuing the thread, and the panel marks
+            // the alert read as it loads.
+            selectTab(.now)
+            guard EmailAccountService.shared.identity != nil else { sheet = .signIn; return }
+            dismissKeyboard(reason: "open-check")
+            sheet = .checkTask(checkId)
         case .activeCompanionRoute:
             guard routeSession.active != nil else {
                 navigationError = companionText("companion.link.noActiveRoute", "当前没有进行中的路线。")
@@ -481,6 +494,25 @@ struct CompanionHomeView: View {
                     .contentShape(Rectangle())
                     .simultaneousGesture(dismissKeyboardOnConversationTap)
             }
+            if checks.restoring || checks.restoreFailed || (store.remoteActive > 0 && !store.isWorking) {
+                HStack(spacing: 10) {
+                    if checks.restoring {
+                        ProgressView().controlSize(.small)
+                        Text(companionText("companion.sync.loading", "正在恢复对话…"))
+                    } else if checks.restoreFailed {
+                        Image(systemName: "icloud.slash")
+                        Text(companionText("companion.sync.failed", "对话尚未同步"))
+                        Button(companionText("companion.sync.retry", "重试")) { Task { await checks.pullHistory(store) } }
+                            .frame(minHeight: 44)
+                    } else {
+                        ProgressView().controlSize(.small)
+                        Text(companionText("companion.sync.active", "Agent 正在处理任务"))
+                    }
+                }
+                .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 16)
+                .frame(minHeight: 36)
+                .accessibilityIdentifier("companion.accountSync")
+            }
             if let returnNotice {
                 HStack {
                     Text(returnNotice).font(.footnote)
@@ -574,6 +606,7 @@ struct CompanionHomeView: View {
                     composerFocused = focused
                     if focused { focusComposer = false }
                 })
+                .disabled(checks.restoring && store.entries.isEmpty)
                 .onChange(of: store.pendingPreview) { _, preview in
                     guard let preview else { return }
                     store.pendingPreview = nil
@@ -755,7 +788,7 @@ struct CompanionHomeView: View {
             sheet = footprintRecorder.isEnabled || desktop ? .footprintJournal : .footprintSetup
         case .checks:
             showingGuide = false
-            sheet = EmailAccountService.shared.identity == nil ? .signIn : .checks
+            sheet = EmailAccountService.shared.identity == nil ? .signIn : .checkCompose
         case .brief(let time):
             guard EmailAccountService.shared.identity != nil else { sheet = .signIn; return }
             let draft = DailyBriefScheduleDraft(localTime: time, destination: dailyBriefDestination)

@@ -5,6 +5,9 @@ struct CompanionChecksPanel: View {
     let store: CompanionHomeStore
     var prompt: String?
     var target: String?
+    /// Opened from the guide's "ask for a timely check-in": start on the
+    /// sentence the traveler would type, not on an empty task list.
+    var compose = false
     @State private var autoDraft = false
     @State private var openedDraft = false
     @Environment(\.dismiss) private var dismiss
@@ -32,8 +35,36 @@ struct CompanionChecksPanel: View {
                         Task { await push.setCheckNotifications(value); busy = false }
                     }))
                     .accessibilityIdentifier("checks.push")
+                    if push.checkDelivery == .leaseExpired || push.checkDelivery == .noDevice {
+                        Button(checkText("remoteRenew")) {
+                            busy = true
+                            Task { await push.renewCheckDelivery(); busy = false }
+                        }
+                        .accessibilityIdentifier("checks.renew")
+                    }
+                    if let attempt = push.serverCheckDelivery?.lastAlert, attempt.reason != "queued" {
+                        Text(checkText("lastAlert") + checkDeliveryReasonText(attempt.reason))
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("checks.lastAlert")
+                    }
                 } footer: { Text(checkText(pushStatus)) }
                 #endif
+                if let until = checks.items.compactMap(\.mutedUntil).filter({ $0 > .now }).max() {
+                    Section {
+                        Button(checkText("unmute")) {
+                            busy = true
+                            error = nil
+                            Task {
+                                defer { busy = false }
+                                do { try await checks.unmute(store) }
+                                catch { self.error = error.localizedDescription; await checks.refresh(store) }
+                            }
+                        }
+                        .accessibilityIdentifier("checks.unmute")
+                    } header: { Text(checkText("mutedToday")) } footer: {
+                        Text(String(format: checkText("mutedUntil"), until.formatted(date: .omitted, time: .shortened)))
+                    }
+                }
                 Section(checkText("tasks")) {
                     if let problem = error ?? checks.failure {
                         Text(problem).foregroundStyle(.red)
@@ -82,21 +113,30 @@ struct CompanionChecksPanel: View {
             }
             .disabled(busy)
             .navigationTitle(checkText("title"))
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(checkText("done")) { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(checkText("close")) { dismiss() } } }
             .refreshable { await checks.refresh(store) }
             .task {
                 await checks.refresh(store)
-                guard let prompt, !prompt.isEmpty, !openedDraft else { return }
-                openedDraft = true
-                autoDraft = true
+                await push.refreshCheckDelivery()
+                guard !openedDraft else { return }
                 if let target {
+                    // An alert tap names one task. A task that no longer exists
+                    // is reported instead of silently opening an empty list.
+                    openedDraft = true
                     guard let rule = checks.items.first(where: { $0.id == target.lowercased() })?.rule else {
                         error = checkText("missing")
                         autoDraft = false
                         return
                     }
                     editing = rule
-                } else { create("custom") }
+                } else if let prompt, !prompt.isEmpty {
+                    openedDraft = true
+                    autoDraft = true
+                    create("custom")
+                } else if compose {
+                    openedDraft = true
+                    create("custom")
+                }
             }
             .sheet(item: $reaction) { message in
                 CheckReactionEditor(message: message, choice: message.feedback?.choice ?? "",
@@ -122,6 +162,9 @@ struct CompanionChecksPanel: View {
         case .unavailable: return push.checkNotificationsEnabled ? "remoteUnavailable" : "revokeFailed"
         case .waitingForDevice: return "remoteWaiting"
         case .off: return "remoteInfo"
+        case .noDevice: return "remoteNoDevice"
+        case .leaseExpired: return "remoteExpired"
+        case .senderUnavailable: return "remoteSenderOff"
         }
     }
 
@@ -177,6 +220,8 @@ private struct CheckEditor: View {
                     if !rule.reminder {
                         Toggle(checkText("calendar"), isOn: $rule.calendar)
                         Toggle(checkText("routes"), isOn: $rule.routes)
+                        Toggle(checkText("travelTime"), isOn: Binding(get: { rule.travelTime == true }, set: { rule.travelTime = $0 ? true : nil }))
+                        Toggle(checkText("web"), isOn: Binding(get: { rule.web == true }, set: { rule.web = $0 ? true : nil }))
                         if rule.mode == "journey" {
                             Toggle(checkText("nearby"), isOn: $rule.nearby)
                             Toggle(checkText("regions"), isOn: Binding(get: { rule.regions == true }, set: { rule.regions = $0 }))
@@ -246,7 +291,7 @@ private struct CheckEditor: View {
                     previewed = true
                 } else {
                     rule.enabled = true
-                    if rule.reminder { rule.calendar = false; rule.routes = false }
+                    if rule.reminder { rule.calendar = false; rule.routes = false; rule.web = nil; rule.travelTime = nil }
                     if rule.mode != "journey" { rule.nearby = false; rule.regions = false }
                     try await checks.save(rule, island: island, store: store)
                     dismiss()
@@ -270,7 +315,7 @@ private struct CheckReactionEditor: View {
             Form {
                 Section { Text(message.text) } header: { Text(message.at.formatted()) }
                 Section {
-                    ForEach(["helpful", "bad_time", "less"], id: \.self) { value in
+                    ForEach(["helpful", "bad_time", "late", "less", "mute_today", "done"], id: \.self) { value in
                         Button { choice = value } label: {
                             HStack {
                                 Text(checkText(value)).foregroundStyle(.primary)

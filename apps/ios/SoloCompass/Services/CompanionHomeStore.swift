@@ -17,6 +17,9 @@ final class CompanionHomeStore: AgentExecutionJournal {
     private(set) var draftAttachments: [CompanionMediaAttachment] = []
     private(set) var draftQuote: CompanionQuotedMessage?
     private(set) var conversationID = UUID().uuidString
+    private(set) var accountCursor: Int64 = 0
+    private var clearedBefore: Date?
+    private(set) var remoteActive = 0
     /// The backend conversation identity. An older local transcript id is not
     /// always a UUID, so the backend keeps its own stable identity per account.
     private let backendConversationID = UUID()
@@ -155,6 +158,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
         var agentSessionID: String? = nil
         // Optional additions keep every existing v1 conversation/media record readable.
         var conversationID: String? = nil
+        var accountCursor: Int64?
+        var clearedBefore: Date?
         var nextTurnResearchReference: TravelResearchReference? = nil
         var nextTurnPlace: CompanionHomePlaceScope? = nil
         var nextTurnArea: CompanionHomeAreaScope? = nil
@@ -252,7 +257,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         production.cancelPendingNearbyFix = { LocationService.shared.cancelChatForegroundFix() }
         production.conversationID = { [weak self] in
             guard let self else { return nil }
-            return UUID(uuidString: self.conversationID) ?? self.backendConversationID
+            return self.backendConversation(for: self.activeID)
         }
         productionAgent = production
         agent = production
@@ -765,7 +770,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
 
     private func cancelParkedTurn(_ id: UUID) {
         guard let run = CompanionRunIdentityStore.shared.existingRunID(for: id) else { return }
-        let conversation = UUID(uuidString: conversationID) ?? backendConversationID
+        let conversation = backendConversation(for: id)
         CompanionRunIdentityStore.shared.finish(messageID: id)
         Task { [weak self] in
             guard self?.isTranscriptAccountCurrent == true else { return }
@@ -1504,7 +1509,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
             let replacementConversationID = UUID().uuidString
             let empty = Snapshot(entries: [], composerDraft: "", people: [], selectedPeopleIDs: [], invites: [],
                                  commitments: [], toolJournals: [:], agentSessionID: clearedSession.id,
-                                 conversationID: replacementConversationID, readingState: CompanionConversationReadingState())
+                                 conversationID: replacementConversationID, accountCursor: accountCursor, clearedBefore: Date(), readingState: CompanionConversationReadingState())
             let data = try JSONEncoder().encode(empty)
             let emptyDraft = try JSONEncoder().encode(DraftSnapshot(conversationID: replacementConversationID,
                 agentSessionID: clearedSession.id, revision: 0, text: "", legacySnapshotSignature: nil))
@@ -1550,6 +1555,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
             draftAttachments = []
             draftQuote = nil
             conversationID = replacementConversationID
+            clearedBefore = empty.clearedBefore
+            remoteActive = 0
             nextTurnResearchReference = nil
             nextTurnPlace = nil
             nextTurnArea = nil
@@ -1591,7 +1598,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
                  selectedPeopleIDs: selectedPeopleIDs, invites: invites,
                  commitments: commitments, toolJournals: toolJournals,
                  draftAttachments: draftAttachments, draftQuote: draftQuote, agentSessionID: agentSession.id,
-                 conversationID: conversationID, nextTurnResearchReference: nextTurnResearchReference, nextTurnPlace: nextTurnPlace,
+                 conversationID: conversationID, accountCursor: accountCursor, clearedBefore: clearedBefore,
+                 nextTurnResearchReference: nextTurnResearchReference, nextTurnPlace: nextTurnPlace,
                  nextTurnArea: nextTurnArea, readingState: readingState, mapSource: mapSource,
                  draftRevision: draftRevision)
     }
@@ -1723,7 +1731,11 @@ final class CompanionHomeStore: AgentExecutionJournal {
             try Task.checkCancellation()
             guard self.ownsAttempt(id, attemptID, session) else { throw CancellationError() }
             // Retry a past input with only the history that preceded it.
-            let context = Array(self.entries.prefix(index + 1))
+            let target = self.backendConversation(for: id)
+            let home = self.backendConversation(for: nil)
+            let context = self.entries.prefix(index + 1).filter { row in
+                (row.accountOrigin ?? home) == target
+            }
             if let production = agent as? CompanionHomeAgent {
                 return try await self.runHostedTurn(context: context, production: production,
                                                     acceptsLocationRequest: nearbyLocationConsent == true)
@@ -1781,7 +1793,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     /// stay the mirror of that conversation.
     private func runHostedTurn(context: [CompanionHomeEntry], production: CompanionHomeAgent,
                                 acceptsLocationRequest: Bool) async throws -> CompanionHomeAgentResult {
-        let conversation = UUID(uuidString: conversationID) ?? backendConversationID
+        let conversation = backendConversation(for: context.last?.id)
         switch try await production.prepareTurn(to: context, acceptsLocationRequest: acceptsLocationRequest) {
         case .local(let result): return result
         case .ready(let request):
@@ -2132,6 +2144,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         let responseIndex = entries.firstIndex { $0.replyToID == id }
         var response = responseIndex.map { entries[$0] }
             ?? .init(role: .companion, text: "", replyToID: id)
+        response.accountOrigin = entries[inputIndex].accountOrigin
         response.agentLoop = entries[inputIndex].agentLoop
         response.researchReference = result.researchReference
         if result.positionReply != nil || positionReply?.preview.turnID == id {
@@ -2216,6 +2229,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
             if let storedID = snapshot.conversationID, !storedID.isEmpty, storedID.count <= 200 {
                 conversationID = storedID
             }
+            accountCursor = snapshot.accountCursor ?? 0
+            clearedBefore = snapshot.clearedBefore
             nextTurnResearchReference = snapshot.nextTurnResearchReference
             nextTurnPlace = snapshot.nextTurnPlace.flatMap { $0.isValid ? $0 : nil }
             nextTurnArea = nextTurnPlace == nil ? snapshot.nextTurnArea.flatMap { $0.isValid ? $0 : nil } : nil
@@ -2249,11 +2264,80 @@ final class CompanionHomeStore: AgentExecutionJournal {
         }
     }
 
+    // A retry or cancellation belongs to the original run even after home adoption.
+    func backendConversation(for id: UUID?) -> UUID {
+        if let id, let origin = entries.first(where: { $0.id == id })?.accountOrigin { return origin }
+        return UUID(uuidString: conversationID) ?? backendConversationID
+    }
+
+    // Commit rows and cursor in one protected snapshot. Preserve local rich
+    // replies, attachments and drafts; remote text never enters the outbox.
+    func applyAccountPage(_ page: CompanionAccountPage, after cursor: Int64, expectedConversation: String) -> Bool {
+        guard canResolveCompanionReminder, !isWorking, pendingAdmissionID == nil, !stagingToolResult, url == originalURL,
+              conversationID == expectedConversation, cursor == accountCursor, page.cursor >= cursor,
+              !page.more || page.cursor > cursor else { return false }
+        let changedHome = UUID(uuidString: conversationID) != page.home
+        remoteActive = page.active
+        if !changedHome && page.cursor == cursor { return true }
+        let previous = entries
+        var merged = entries
+        if changedHome, let origin = UUID(uuidString: expectedConversation) {
+            for index in merged.indices where merged[index].accountOrigin == nil {
+                merged[index].accountOrigin = origin
+            }
+        }
+        var known = Set(entries.map(\.id))
+        var answered = Set(entries.filter { $0.status == .delivered }.compactMap(\.replyToID))
+        // Older servers generated independent reply IDs without a parent link.
+        // Match each historical local reply at most once, within its original scope.
+        var legacy = Dictionary(grouping: entries.filter {
+            $0.role == .companion && $0.importedFromAccount != true && $0.replyToID != nil
+        }, by: \.text)
+        for message in page.messages {
+            guard clearedBefore.map({ message.createdAt > $0 }) ?? true,
+                  known.insert(message.id).inserted else { continue }
+            let role: CompanionHomeEntry.Role
+            switch message.role {
+            case "user": role = .user
+            case "assistant": role = .companion
+            default: return false
+            }
+            if let parent = message.replyTo {
+                guard answered.insert(parent).inserted else { continue }
+                if let index = merged.firstIndex(where: { $0.id == parent && $0.status == .failed }) {
+                    merged[index].status = .delivered
+                }
+            } else if role == .companion, let replies = legacy[message.text],
+                      let index = replies.firstIndex(where: {
+                          message.conversation == ($0.accountOrigin ?? UUID(uuidString: expectedConversation)) &&
+                          abs($0.createdAt.timeIntervalSince(message.createdAt)) < 120
+                      }) {
+                legacy[message.text]?.remove(at: index)
+                continue
+            }
+            merged.append(.init(id: message.id, role: role, text: message.text, importedFromAccount: true, accountOrigin: message.conversation,
+                                createdAt: message.createdAt, status: .delivered, replyToID: message.replyTo))
+        }
+        conversationID = page.home.uuidString
+        accountCursor = page.cursor
+        if changedHome || merged.count != previous.count {
+            entries = merged.sorted { $0.createdAt < $1.createdAt }
+        }
+        guard persist() else {
+            conversationID = expectedConversation
+            accountCursor = cursor
+            entries = previous
+            return false
+        }
+        return true
+    }
+
     @discardableResult
-    func acceptScheduledMessage(_ message: CompanionCheckMessage) -> Bool {
+    func acceptScheduledMessage(_ message: CompanionCheckMessage, origin: UUID? = nil) -> Bool {
         guard canResolveCompanionReminder, !isWorking else { return false }
+        if let clearedBefore, message.at <= clearedBefore { return true }
         if let old = entries.first(where: { $0.id == message.id }) { return old.role == .companion && old.text == message.text }
-        entries.append(.init(id: message.id, role: .companion, text: message.text, createdAt: message.at, status: .delivered))
+        entries.append(.init(id: message.id, role: .companion, text: message.text, accountOrigin: origin, createdAt: message.at, status: .delivered))
         guard persist() else { entries.removeLast(); return false }
         return true
     }

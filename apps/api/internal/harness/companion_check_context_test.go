@@ -33,7 +33,7 @@ func TestCompanionCheckPush(t *testing.T) {
 					t.Error(e)
 				}
 				raw, _ := json.Marshal(data)
-				if strings.Contains(string(raw), "private") || !strings.Contains(string(raw), "sc.check") || len(data) != 3 || data["messageId"] != req.Header.Get("apns-id") || data["type"] != "companion_check" || req.URL.Path != "/3/device/"+token || req.Header.Get("apns-push-type") != "alert" {
+				if strings.Contains(string(raw), "private") || !strings.Contains(string(raw), "sc.check") || len(data) != 5 || data["messageId"] != req.Header.Get("apns-id") || data["conversationId"] != r.Conversation || data["checkId"] != r.ID || data["type"] != "companion_check" || req.URL.Path != "/3/device/"+token || req.Header.Get("apns-push-type") != "alert" {
 					t.Error("unexpected payload")
 				}
 				if scenario == "retry" && calls == 1 {

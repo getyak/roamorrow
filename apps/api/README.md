@@ -153,3 +153,25 @@ A grant expires after 24 hours and permits up to 60 tasks. Repeated message IDs
 reuse the same task while the grant is active. Grants and results live in the
 local process, so a restart requires a new grant. The separate executable
 does not change the deployed Roamorrow API.
+
+### Account conversation recovery
+
+With first-party authentication the service hosts a browser client at
+`/companion`. Serve it over HTTPS on the API origin. Tokens live only in the
+open page. The browser supports text chat and pausing or resuming existing
+checks. Device tools and permission prompts remain in the native clients.
+
+Apply harness migration 0032 before updating clients. Authenticated
+`POST /v1/harness/companion-conversations/sync` takes `{"cursor":0}` on first
+login. It returns the stable home conversation, a page of account messages,
+a cursor, a more flag and an active run count. Store the cursor atomically
+with the rows and only reuse it for that owner and server. Use the original
+conversation on edits to existing tasks. The authenticated checks feed
+supports `scope=account` alongside the conversation parameter. Model tools
+keep the narrower conversation scope.
+
+Only previously stored account messages can be restored. No local attachments,
+private journal replies, permissions or unsubmitted drafts are uploaded by this
+read path. Clearing the local device snapshot does not delete server history.
+The separate optional workspace copies and memory sync retain their consent
+and deletion settings.

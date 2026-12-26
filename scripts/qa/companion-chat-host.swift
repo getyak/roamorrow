@@ -403,10 +403,14 @@ import Observation
             let dinnerPlan = AgentToolBatch(calls: [dinnerCall])
             require(restored.savePlan(dinnerPlan, for: turn) && restored.saveStarted(callID: dinnerCall.id, for: turn),
                     "previous nearby query has a durable started checkpoint")
-            let change = "改成找适合办公的咖啡馆，预算不变"
-            await restored.send(text: change)
-            require(nearbyAgent.calls == 1 && restored.nearbyRequest(for: originalID)?.amendments == [change],
-                    "requirement update is durable without starting the location-dependent search")
+            restored.chooseNearbyManualArea(turnID: originalID)
+            let reopened = CompanionHomeStore(url: nearbyURL)
+            require(nearbyAgent.calls == 1 && reopened.nearbyRequest(for: originalID)?.state == .manual,
+                    "manual selection is durable without starting a location-dependent search")
+            nearbyAgent.response = .init(text: "", nearbyRequestState: .manual)
+            await restored.submitNearbyManualArea("静安区", turnID: originalID)
+            require(nearbyAgent.calls == 2 && restored.nearbyRequest(for: originalID)?.manualArea == "静安区",
+                    "an unresolved manual area remains editable on the original turn")
             let cafeCall = AgentToolCheckpoint(id: "cafe-search", name: "search_places",
                 argumentsJSON: #"{"query":"cafes"}"#)
             require(restored.savePlan(.init(calls: [cafeCall]), for: turn), "revised query can checkpoint without an old result")
@@ -414,8 +418,8 @@ import Observation
             late.resultJSON = #"{"ok":true}"#
             require(!restored.saveResult(late, for: turn), "late results cannot restore the previous search")
             nearbyAgent.response = .init(text: "Search centered on Jing'an Temple", placeIDs: ["cafe"])
-            await restored.send(text: "就在静安寺附近找")
-            require(nearbyAgent.calls == 2 && nearbyAgent.lastInput?.nearbyRequest?.manualArea == "静安寺",
+            await restored.submitNearbyManualArea("静安寺", turnID: originalID)
+            require(nearbyAgent.calls == 3 && nearbyAgent.lastInput?.nearbyRequest?.manualArea == "静安寺",
                     "a typed landmark restarts the existing turn with the requested public area")
             require(restored.entries.count == 2 && restored.entries.last?.replyToID == originalID
                     && restored.entries.last?.mapPlaceIDs == ["cafe"] && restored.nearbyRequest(for: originalID)?.state == .completed,
@@ -748,6 +752,50 @@ import Observation
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("companion-chat-host-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
+        let accountURL = root.appendingPathComponent("account.json")
+        var signedIn = true
+        let source = CompanionHomeStore(url: accountURL, isCurrentAccount: { signedIn })
+        let home = UUID(), input = UUID(), reply = UUID(), first = source.conversationID
+        source.composerDraft = "local draft"
+        let page = CompanionAccountPage(home: home, cursor: 2, more: false, messages: [
+            .init(id: input, role: "user", text: "Trip?", createdAt: .distantPast, conversation: home, replyTo: nil),
+            .init(id: reply, role: "assistant", text: "Tomorrow", createdAt: .distantPast, conversation: home, replyTo: input)
+        ], active: 0)
+        do {
+            let url = root.appendingPathComponent("parked.json")
+            let parked = CompanionHomeEntry(role: .user, text: "Interrupted", status: .failed)
+            try JSONEncoder().encode(Fixture(entries: [parked])).write(to: url)
+            let old = CompanionHomeStore(url: url)
+            let original = old.conversationID
+            let run = UUID()
+            CompanionRunIdentityStore.shared.pending[parked.id] = run
+            defer { CompanionRunIdentityStore.shared.pending.removeValue(forKey: parked.id) }
+            require(old.applyAccountPage(page, after: 0, expectedConversation: original),
+                    "parked run does not block recovery")
+            let restored = CompanionHomeStore(url: url)
+            require(restored.entries.count == 3 && restored.backendConversation(for: nil) == home &&
+                    restored.backendConversation(for: parked.id) == UUID(uuidString: original) &&
+                    CompanionRunIdentityStore.shared.existingRunID(for: parked.id) == run,
+                    "keep original run and conversation across restart")
+        }
+        require(source.applyAccountPage(page, after: 0, expectedConversation: first), "recover account timeline")
+        require(!source.applyAccountPage(page, after: 0, expectedConversation: first), "reject stale page")
+        let reopened = CompanionHomeStore(url: accountURL)
+        require(reopened.conversationID == home.uuidString && reopened.accountCursor == 2 &&
+                reopened.entries.map(\.id) == [input, reply] && reopened.composerDraft == "local draft",
+                "home, delivery cursor and local draft survive restart")
+        let next = CompanionAccountPage(home: home, cursor: 3, more: false, messages: [
+            .init(id: UUID(), role: "assistant", text: "Tomorrow", createdAt: .now, conversation: home, replyTo: input)
+        ], active: 1)
+        require(reopened.applyAccountPage(next, after: 2, expectedConversation: home.uuidString) &&
+                reopened.entries.count == 2 && reopened.remoteActive == 1, "no duplicate answer on replay")
+        signedIn = false
+        require(!source.applyAccountPage(next, after: 2, expectedConversation: home.uuidString), "reject late account response")
+        require(reopened.clearLocalData(), "clear local timeline")
+        let cleared = CompanionHomeStore(url: accountURL)
+        let replay = CompanionAccountPage(home: home, cursor: 6, more: false, messages: page.messages, active: 0)
+        require(cleared.applyAccountPage(replay, after: 3, expectedConversation: cleared.conversationID) &&
+                cleared.entries.isEmpty, "do not restore locally cleared rows")
         let url = root.appendingPathComponent("v1.json")
         let entries = (0..<5_000).map { index in
             CompanionHomeEntry(role: index.isMultiple(of: 2) ? .user : .companion,
