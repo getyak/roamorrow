@@ -151,7 +151,9 @@ final class TripPlanTests: XCTestCase {
         XCTAssertEqual(revised.plan.handbook, proposal.plan.handbook)
         XCTAssertEqual(revised.summary, proposal.summary)
         XCTAssertNil(proposal.renamedForReview(" \n "))
-        XCTAssertNotNil(proposal.renamedForReview(String(repeating: "字", count: 160)))
+        let padded = String(repeating: "字", count: 160) + "  "
+        XCTAssertEqual(TripProposal.reviewTitle(padded).count, 160)
+        XCTAssertNotNil(proposal.renamedForReview(padded))
         XCTAssertNil(proposal.renamedForReview(String(repeating: "字", count: 161)))
         proposal.tripId = "existing"
         XCTAssertNil(proposal.renamedForReview("Another name"))
@@ -178,7 +180,8 @@ final class TripPlanTests: XCTestCase {
         let malformed = try XCTUnwrap(TripAgentPlanner.parseSelections(raw, allowed: [0..<1], scenario: .nearby))
         XCTAssertNil(malformed.title)
         XCTAssertEqual(malformed.days, [[0]])
-        for title in ["", " ( ) ", "https://example.org", "Road\nTrip", "At 7 PM", "Ab\u{202e}cd", String(repeating: "x", count: 49)] {
+        for title in ["预订已确认", "已 预 订", "营业中", "Reservation Confirmed", "Tickets BOOKED", "Open today",
+                      "", " ( ) ", "https://example.org", "Road\nTrip", "At 7 PM", "Ab\u{202e}cd", String(repeating: "x", count: 49)] {
             let data = try JSONSerialization.data(withJSONObject: ["title": title, "days": [[0]]])
             let selection = try XCTUnwrap(TripAgentPlanner.parseSelections(String(decoding: data, as: UTF8.self),
                                                                           allowed: [0..<1], scenario: .nearby))

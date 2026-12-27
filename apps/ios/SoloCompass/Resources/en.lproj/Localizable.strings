@@ -3608,7 +3608,7 @@
 "trip.agent.preview" = "Review your draft";
 "trip.agent.draftTitle" = "%1$@ · %2$@";
 "trip.agent.catalogDraft" = "Drafted from the Roamorrow catalog on this device. Times are suggestions. Check hours and travel between stops.";
-"trip.agent.groundedDraft" = "Roamorrow Agent chose from our experience catalog. Times are suggestions. Check hours and travel between stops.";
+"trip.agent.groundedDraft" = "Roamorrow Agent helped choose stops. Your device fills gaps and suggests times. Check hours and travel between stops.";
 "trip.agent.noExperiences" = "No matching catalog experiences in %@. Try another city or trip style.";
 "trip.agent.noTimes" = "No catalog experiences fit this time window. Try a different date or trip style.";
 "trip.agent.noTimeZone" = "Couldn’t find the local time zone. Try again online or choose another city.";

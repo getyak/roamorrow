@@ -193,11 +193,15 @@ struct TripProposal: Codable, Equatable, Sendable {
     var summary: String
     var plan: TripPlan
 
+    static func reviewTitle(_ name: String) -> String {
+        name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
     // Only a new planner draft can be renamed here. Existing trip changes and
     // chat approvals must be applied exactly as the traveler reviewed them.
     func renamedForReview(_ name: String) -> Self? {
         guard tripId == nil, baseVersion == nil else { return nil }
-        let title = name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let title = Self.reviewTitle(name)
         guard !title.isEmpty, title.count <= TripPlan.titleLimit else { return nil }
         var proposal = self
         proposal.plan.title = title

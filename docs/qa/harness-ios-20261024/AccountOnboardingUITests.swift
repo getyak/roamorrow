@@ -196,7 +196,7 @@ final class AccountOnboardingUITests: XCTestCase {
         capture("guest-me")
     }
 
-    func testTripPlannerOpensFromAStyleOrTheCreateMenuWithoutSaving() {
+    private func openTripPlanner() {
         app.buttons["account.guest"].tap()
         let menu = app.buttons["atlas.menu"]
         XCTAssertTrue(menu.waitForExistence(timeout: 20))
@@ -227,6 +227,13 @@ final class AccountOnboardingUITests: XCTestCase {
         XCTAssertEqual(scenario.value as? String, empty ? "在城里过个周末" : "在附近逛几个小时")
         XCTAssertTrue(app.buttons["trip.agent.length"].firstMatch.exists)
         XCTAssertTrue(app.buttons["trip.agent.interest"].firstMatch.exists)
+    }
+
+    func testTripPlannerOpensFromAStyleOrTheCreateMenuWithoutSaving() {
+        openTripPlanner()
+        let scenario = app.buttons["trip.agent.scenario"].firstMatch
+        let generate = app.buttons["trip.agent.generate"]
+        let create = app.buttons["trip.create"]
         capture("trip-planner")
         scenario.tap()
         let indoor = app.buttons["找个地方待一下午"].firstMatch
@@ -239,6 +246,44 @@ final class AccountOnboardingUITests: XCTestCase {
         close.tap()
         XCTAssertTrue(generate.waitForNonExistence(timeout: 8))
         XCTAssertTrue(create.isHittable)
+    }
+
+    func testCatalogDraftCanBeRenamedAndDismissedBeforeSaving() {
+        openTripPlanner()
+        let scenario = app.buttons["trip.agent.scenario"].firstMatch
+        if scenario.value as? String != "在城里过个周末" {
+            scenario.tap()
+            let weekend = app.buttons["在城里过个周末"].firstMatch
+            XCTAssertTrue(weekend.waitForExistence(timeout: 5))
+            weekend.tap()
+        }
+        let city = app.buttons["trip.agent.city"].firstMatch
+        XCTAssertTrue(city.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        city.tap()
+        let destination = app.buttons["清迈"].firstMatch
+        XCTAssertTrue(destination.waitForExistence(timeout: 8))
+        destination.tap()
+        let generate = app.buttons["trip.agent.generate"]
+        XCTAssertTrue(generate.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        generate.tap()
+        let name = app.descendants(matching: .any)["trip.review.name"].firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 40))
+        let save = app.buttons["trip.confirm"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 8))
+        XCTAssertTrue(save.isEnabled)
+        XCTAssertTrue(app.staticTexts["trip.review.summary"].exists)
+        capture("catalog-draft")
+        name.tap()
+        name.typeText(" Walk")
+        XCTAssertTrue((name.value as? String)?.contains("Walk") == true)
+        XCTAssertTrue(save.isEnabled)
+        capture("catalog-rename")
+        app.navigationBars.buttons["返回"].firstMatch.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(generate.isHittable)
+        app.navigationBars.buttons["关闭"].firstMatch.tap()
+        XCTAssertTrue(generate.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["trip.create"].isHittable)
     }
 
     func test04PasswordIsSecureAndFootprintUploadsRequireOptIn() {

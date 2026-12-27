@@ -124,6 +124,18 @@ enum TripAgentPlanner {
             guard (2...48).contains(title.count), title.utf8.count <= 192,
                   title.rangeOfCharacter(from: .letters) != nil,
                   title.rangeOfCharacter(from: allowed.inverted) == nil else { return nil }
+            // An invented title must never double as a booking or opening-status notice.
+            let folded = title.folding(options: [.widthInsensitive, .diacriticInsensitive, .caseInsensitive],
+                                       locale: Locale(identifier: "en_US_POSIX"))
+            let words = folded.split(whereSeparator: { !$0.isLetter })
+            let statusTerms: Set<Substring> = [
+                "booked", "booking", "reserved", "reservation", "confirmed", "confirmation",
+                "guaranteed", "paid", "open", "opened", "closed", "cancelled", "canceled", "admission"
+            ]
+            let joined = words.joined()
+            guard statusTerms.isDisjoint(with: words),
+                  !["预订", "预定", "订位", "预约", "确认", "保证", "已付", "营业", "开放", "闭馆", "关门", "售罄", "免票"]
+                    .contains(where: { joined.contains($0) }) else { return nil }
             return title
         }
 
@@ -257,7 +269,7 @@ enum TripAgentPlanner {
         try plan.validate()
         var summary = !usedAgent
             ? tripText("agent.catalogDraft", "Drafted from the Roamorrow catalog on this device. Times are suggestions. Check hours and travel between stops.")
-            : tripText("agent.groundedDraft", "Roamorrow Agent chose from our experience catalog. Times are suggestions. Check hours and travel between stops.")
+            : tripText("agent.groundedDraft", "Roamorrow Agent helped choose stops. Your device fills gaps and suggests times. Check hours and travel between stops.")
         if stays.count > 1 {
             summary += " " + tripText("agent.transferDraft", "Time before 3 PM on arrival day is left open for travel between cities.")
         }

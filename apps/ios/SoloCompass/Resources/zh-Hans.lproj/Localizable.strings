@@ -3619,7 +3619,7 @@
 "trip.agent.preview" = "预览行程草稿";
 "trip.agent.draftTitle" = "%1$@ · %2$@";
 "trip.agent.catalogDraft" = "这份草稿由本机根据 Roamorrow 体验库生成。时间是建议，出发前可以再核对营业时间和路程。";
-"trip.agent.groundedDraft" = "Roamorrow Agent 从体验库里挑选了这些去处。时间是建议，出发前可以再核对营业时间和路程。";
+"trip.agent.groundedDraft" = "Roamorrow Agent 参与选点，本机补充去处并建议时间。出发前请核对营业时间和路程。";
 "trip.agent.noExperiences" = "%@的体验库里暂时没有合适的去处。可以换个城市或行程风格。";
 "trip.agent.noTimes" = "体验库里暂时没有适合这段时间的去处。可以换个日期或行程风格。";
 "trip.agent.noTimeZone" = "暂时查不到当地时区。可以联网重试，或选另一座城市。";

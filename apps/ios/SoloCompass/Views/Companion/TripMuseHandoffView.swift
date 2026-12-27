@@ -254,8 +254,9 @@ struct TripProposalReview: View {
                 .foregroundStyle(CompanionHomeStyle.accent)
                 .accessibilityLabel(editingName ? tripText("done", "Done") : tripText("review.rename", "Edit trip name"))
             }
-            if editableName.wrappedValue.count > TripPlan.titleLimit {
-                Text("\(editableName.wrappedValue.count) / \(TripPlan.titleLimit)")
+            let count = TripProposal.reviewTitle(editableName.wrappedValue).count
+            if count > TripPlan.titleLimit {
+                Text("\(count) / \(TripPlan.titleLimit)")
                     .font(.footnote.monospacedDigit())
                     .foregroundStyle(CompanionHomeStyle.secondaryInk)
             }
