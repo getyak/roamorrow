@@ -129,7 +129,7 @@ struct AtlasHome: View {
         VStack(spacing: 8) {
             HStack(alignment: .bottom) {
                 Text(verbatim: "© OpenStreetMap contributors · OpenFreeMap · © OpenMapTiles")
-                    .font(.caption2).padding(4).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+                    .font(.caption2).lineLimit(1).minimumScaleFactor(0.8).padding(4).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
                 Spacer()
                 Button {
                     recenter += 1
@@ -190,9 +190,9 @@ struct AtlasHome: View {
             }
             .background(CompanionHomeStyle.paper, in: .rect(topLeadingRadius: 26, topTrailingRadius: 26))
             .background(alignment: .bottom) {
-                CompanionHomeStyle.paper.frame(height: 20).ignoresSafeArea(edges: .bottom)
+                CompanionHomeStyle.paper.frame(height: 90).offset(y: 89)
             }
-            .simultaneousGesture(
+            .highPriorityGesture(
                 DragGesture(minimumDistance: 24).onEnded { gesture in
                     let value = gesture.translation
                     if abs(value.width) > abs(value.height) {

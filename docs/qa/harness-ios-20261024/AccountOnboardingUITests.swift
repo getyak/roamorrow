@@ -52,9 +52,12 @@ final class AccountOnboardingUITests: XCTestCase {
         day.swipeRight()
         XCTAssertTrue(app.buttons["atlas.today"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["footprints.setup.enable"].waitForNonExistence(timeout: 4))
+        XCTAssertTrue(day.isHittable)
+        XCTAssertFalse(app.buttons["footprints.returnToToday"].exists)
         capture("yesterday")
         day.tap()
         XCTAssertTrue(app.buttons["footprints.returnToToday"].waitForExistence(timeout: 8))
+        capture("yesterday-journal")
     }
 
     func test02GuestCanStartWithoutGoogleOrEmail() {
@@ -85,14 +88,13 @@ final class AccountOnboardingUITests: XCTestCase {
         capture("guest-companion-started")
     }
 
-    func test03ExistingAccountPasswordIsSecureAndOptional() {
-        let credentialMode = app.buttons["account.credentialMode"]
-        credentialMode.tap()
+    func test04PasswordIsSecureAndFootprintUploadsRequireOptIn() {
         XCTAssertTrue(app.secureTextFields["account.password"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.textFields["account.password"].exists)
         XCTAssertTrue(app.buttons["account.guest"].exists)
+        let sync = app.switches["account.footprints.sync"].firstMatch
+        XCTAssertTrue(sync.waitForExistence(timeout: 5))
+        XCTAssertEqual(sync.value as? String, "0")
         capture("existing-account-password-entry")
-        credentialMode.tap()
-        XCTAssertFalse(app.secureTextFields["account.password"].exists)
-        XCTAssertTrue(app.textFields["account.email"].exists)
     }
 }
