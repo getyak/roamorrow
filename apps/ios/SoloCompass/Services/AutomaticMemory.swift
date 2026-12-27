@@ -113,15 +113,17 @@ struct PassiveSampling {
             fix.timestamp > (latest ?? .distantPast)
         else { return }
         latest = fix.timestamp
+        let moving = Self.reliableMovement(fix)
+        let filter: Double = moving && fix.speed >= 7 ? 26 : moving && fix.horizontalAccuracy <= 10 ? 13 : 18
         guard let anchor else {
+            movingFilter = filter
             self.anchor = fix
             return
         }
-        let moving = Self.reliableMovement(fix)
         let displacement = fix.distance(from: anchor)
         if moving || displacement > max(32, fix.horizontalAccuracy + anchor.horizontalAccuracy) {
             resting = false
-            movingFilter = moving && fix.speed >= 7 ? 26 : moving && fix.horizontalAccuracy <= 10 ? 13 : 18
+            movingFilter = filter
             self.anchor = fix
         } else if fix.timestamp.timeIntervalSince(anchor.timestamp) >= 150 {
             resting = true
