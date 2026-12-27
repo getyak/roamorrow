@@ -70,6 +70,8 @@ jobs:
           printf 'DEEPSEEK_API_KEY=\n' > .env
           printf 'DEEPSEEK_BASE_URL=https://api.deepseek.com/v1\n' >> .env
           printf 'DEEPSEEK_MODEL=deepseek-flash\n' >> .env
+          # Exercise the sign-in form without contacting a live account service.
+          printf 'SOLO_HARNESS_BASE_URL=https://account-ui.invalid\n' >> .env
           printf 'SENTRY_DSN=\n' >> .env
           printf 'AMAP_API_KEY=%s\n' "${AMAP_API_KEY}" >> .env
           printf 'DEVELOPMENT_TEAM=%s\n' "$DEVELOPMENT_TEAM" >> .env

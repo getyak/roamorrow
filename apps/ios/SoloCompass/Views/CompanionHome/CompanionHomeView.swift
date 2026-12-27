@@ -20,7 +20,7 @@ struct CompanionHomeView: View {
     @Binding private var surface: CompanionPrimaryTab
     @State private var illustrated = true
     private var showsAtlas: Bool { illustrated && surface == .nearby && !desktop }
-    @State private var visitedTabs: Set<CompanionPrimaryTab> = [.now]
+    @State private var visitedTabs: Set<CompanionPrimaryTab> = []
     @State private var sheet: CompanionHomePresentation?
     @State private var sheetIsPresented = false
     @State private var memoryPreview: (id: UUID, change: AgentMemoryChange)?
@@ -449,13 +449,15 @@ struct CompanionHomeView: View {
                     .opacity(layout.showsMap && !showsAtlas ? 1 : 0)
                     .allowsHitTesting(layout.showsMap && !showsAtlas)
                     .accessibilityHidden(!layout.showsMap || showsAtlas)
-                conversationSurface(showsInlineMap: layout.isSplit)
-                    .frame(width: layout.conversationWidth, height: viewport.size.height)
-                    .desktopPane(desktop)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .opacity(surface == .now ? 1 : 0)
-                    .allowsHitTesting(surface == .now)
-                    .accessibilityHidden(surface != .now)
+                if desktop || surface == .now || visitedTabs.contains(.now) {
+                    conversationSurface(showsInlineMap: layout.isSplit)
+                        .frame(width: layout.conversationWidth, height: viewport.size.height)
+                        .desktopPane(desktop)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .opacity(surface == .now ? 1 : 0)
+                        .allowsHitTesting(surface == .now)
+                        .accessibilityHidden(surface != .now)
+                }
                 if showsAtlas {
                     AtlasHome(active: navigationReady && sheet == nil,
                         standard: { illustrated = false }, trips: { selectTab(.itinerary) },
