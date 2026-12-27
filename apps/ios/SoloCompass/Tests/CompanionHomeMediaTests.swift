@@ -11,6 +11,8 @@ final class CompanionHomeMediaTests: XCTestCase {
     func testSuggestionSendsOnlyPromptAndKeepsIdenticalDraft() async throws {
         let store = CompanionHomeStore(url: location())
         let attachment = file()
+        let research = TravelResearchReference(taskID: UUID(), scopeRef: "staged-scope")
+        XCTAssertTrue(store.setNextTurnResearch(research))
         store.composerDraft = "Plan tomorrow"
         XCTAssertTrue(store.stageAttachment(attachment))
         await store.sendSuggestion("Plan tomorrow")
@@ -19,8 +21,25 @@ final class CompanionHomeMediaTests: XCTestCase {
         XCTAssertEqual(entry.text, "Plan tomorrow")
         XCTAssertNil(entry.attachments)
         XCTAssertNil(entry.usesCurrentLocation)
+        XCTAssertNil(entry.researchReference)
+        XCTAssertTrue(entry.canSendAsLocalAgentText)
+        XCTAssertEqual(store.nextTurnResearchReference, research)
         XCTAssertEqual(store.composerDraft, "Plan tomorrow")
         XCTAssertEqual(store.draftAttachments, [attachment])
+    }
+
+    func testLocalTextAgentRejectsResearchMediaAndOversizedTextOnTheActualTurn() {
+        var message = CompanionHomeEntry(role: .user, text: "Plan tomorrow")
+        message.researchReference = TravelResearchReference(taskID: UUID(), scopeRef: "test")
+        XCTAssertFalse(message.canSendAsLocalAgentText)
+        message.researchReference = nil
+        message.attachments = [file()]
+        XCTAssertFalse(message.canSendAsLocalAgentText)
+        message.attachments = nil
+        message.text = String(repeating: "旅", count: 10_000)
+        XCTAssertTrue(message.canSendAsLocalAgentText)
+        message.text += "行"
+        XCTAssertFalse(message.canSendAsLocalAgentText)
     }
 
     func testLegacyEntryAndSnapshotDecodeWithNoMedia() async throws {

@@ -206,8 +206,10 @@ final class AccountOnboardingUITests: XCTestCase {
         trips.tap()
         let create = app.buttons["trip.create"]
         XCTAssertTrue(create.waitForExistence(timeout: 10))
-        let weekend = app.buttons["trip.scenario.weekend"].firstMatch
-        if weekend.waitForExistence(timeout: 3) {
+        let empty = app.buttons["trip.manual.empty"].firstMatch.waitForExistence(timeout: 3)
+        if empty {
+            let weekend = app.buttons["trip.scenario.weekend"].firstMatch
+            XCTAssertTrue(weekend.waitForExistence(timeout: 5))
             XCTAssertTrue(weekend.isHittable)
             weekend.tap()
         } else {
@@ -222,6 +224,7 @@ final class AccountOnboardingUITests: XCTestCase {
         let scenario = app.buttons["trip.agent.scenario"].firstMatch
         XCTAssertTrue(scenario.waitForExistence(timeout: 5))
         XCTAssertTrue(scenario.isHittable)
+        XCTAssertEqual(scenario.value as? String, empty ? "在城里过个周末" : "在附近逛几个小时")
         XCTAssertTrue(app.buttons["trip.agent.length"].firstMatch.exists)
         XCTAssertTrue(app.buttons["trip.agent.interest"].firstMatch.exists)
         capture("trip-planner")

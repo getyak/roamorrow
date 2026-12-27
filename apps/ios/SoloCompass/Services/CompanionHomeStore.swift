@@ -843,13 +843,6 @@ final class CompanionHomeStore: AgentExecutionJournal {
         LanguageService.shared.noteUserMessage(text)
         #if targetEnvironment(macCatalyst)
         let loop = original?.agentLoop ?? (original == nil ? selectedLocalAgent?.rawValue : nil)
-        if loop != nil {
-            guard attachments.isEmpty, nextTurnResearchReference == nil, text.utf8.count <= 30_000 else {
-                errorMessage = NSLocalizedString("acp.chat.text_only",
-                    value: "Send a text-only message with this Agent, or choose Roamorrow for attachments and research context.", comment: "")
-                return
-            }
-        }
         #else
         let loop: String? = nil
         #endif
@@ -865,6 +858,13 @@ final class CompanionHomeStore: AgentExecutionJournal {
             attachments: attachments.isEmpty ? nil : attachments, quotedMessage: quote,
             memoryEpoch: memory.context(for: agentSession).epoch
         )
+        #if targetEnvironment(macCatalyst)
+        if loop != nil, !entry.canSendAsLocalAgentText {
+            errorMessage = NSLocalizedString("acp.chat.text_only",
+                value: "Send a text-only message with this Agent, or choose Roamorrow for attachments and research context.", comment: "")
+            return
+        }
+        #endif
         // New text may arrive before the full history finishes encoding. Keep
         // that draft independent from the accepted original across a restart.
         guard saveOutbox(entry, consumedDraftRevision: consumesDraft ? draftRevision &+ 1 : nil) else { return }

@@ -78,6 +78,12 @@ struct CompanionHomeEntry: Identifiable, Codable, Equatable, Sendable {
     var bubbleReactions: [CompanionBubbleReaction]? = nil
     var attachments: [CompanionMediaAttachment]? = nil
     var quotedMessage: CompanionQuotedMessage? = nil
+
+    // Inspect the outgoing turn. A separate draft can still hold private research.
+    var canSendAsLocalAgentText: Bool {
+        (attachments?.isEmpty ?? true) && researchReference == nil && text.utf8.count <= 30_000
+    }
+
     /// Stable parent association allows a retry to replace its response, not append duplicates.
     var replyToID: UUID?
     /// Captured when this user input is accepted; retries never reacquire forgotten memory authority.
