@@ -93,6 +93,15 @@ public final class MapViewModel {
     /// many new pins it dropped. `nil` until a search runs. Lets the empty-state
     /// button turn into "Found N places" feedback instead of silently reloading.
     public var lastWebSearchResult: POISearchOutcome?
+
+    /// An unsubmitted edit is private to the field. Only attach a completed
+    /// query while its result set still owns the visible map.
+    func companionAreaQuery(matching text: String) -> String? {
+        guard messageResultIDs != nil, let outcome = lastWebSearchResult,
+              outcome.matches(text), outcome.query.count <= 500 else { return nil }
+        return outcome.query
+    }
+
     @ObservationIgnored var searchPOIsOverride: ((String, CLLocationCoordinate2D) async throws -> [OverpassService.POI])?
     /// Cities already hydrated from the backend this session, so a repeated
     /// `selectCity` (e.g. GPS re-follow) fires at most one network read per city.

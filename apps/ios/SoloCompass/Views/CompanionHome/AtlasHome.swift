@@ -170,6 +170,9 @@ struct AtlasHome: View {
                     .background(.regularMaterial, in: Circle())
             }.accessibilityLabel(t("atlas.search")).accessibilityIdentifier("atlas.search")
             Menu {
+                if failed == selected {
+                    Button(t("atlas.memories"), systemImage: "book") { destination = .journal }
+                }
                 Button(t("atlas.standard"), systemImage: "map", action: standard)
                 Button(
                     NSLocalizedString("companion.tab.itinerary", comment: ""), systemImage: "calendar", action: trips

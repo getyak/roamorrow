@@ -1128,7 +1128,7 @@ private struct CompanionNearbyMap: View {
             cityCode: origin.source == "selected_city" ? (model.selectedCity ?? "map_area") : "map_area")
         let region = currentRegion ?? model.cameraPosition.region
         onAskArea(CompanionHomeAreaScope(area: area,
-            query: searchQuery.isEmpty ? nil : searchQuery, category: model.selectedCategory?.rawValue,
+            query: model.companionAreaQuery(matching: searchQuery), category: model.selectedCategory?.rawValue,
             experienceIDs: Array(model.visibleExperiences.prefix(100)).map(\.id),
             latitudeDelta: region?.span.latitudeDelta, longitudeDelta: region?.span.longitudeDelta))
     }
