@@ -4696,6 +4696,7 @@
 "footprints.atlas.online" = "Illustrate my neighborhood";
 "footprints.atlas.detail" = "OpenFreeMap receives map tile requests for the area in view. Your route and photos stay off the tile service. Map tiles are cached on this device. Turn off to clear them and show only your outline.";
 "footprints.atlas.offline" = "Local outline · Map settings";
+"footprints.atlas.partial" = "Map partially loaded · Retry";
 "footprints.atlas.retry" = "Map unavailable · Retry";
 "footprints.atlas.example" = "Kyoto · Sample map";
 "footprints.atlas.home" = "Back to illustrated map";

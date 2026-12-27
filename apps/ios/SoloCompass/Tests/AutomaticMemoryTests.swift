@@ -226,6 +226,59 @@ final class AtlasNavigationTests: XCTestCase {
         XCTAssertNil(cleared)
     }
 
+    private actor FetchCounts {
+        var attempts: [AtlasTiles.Tile: Int] = [:]
+        func record(_ tile: AtlasTiles.Tile) -> Int {
+            attempts[tile, default: 0] += 1
+            return attempts[tile, default: 0]
+        }
+    }
+
+    func testSlowTileRecoversWithoutRefetchingOtherStreets() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sample = try Data(contentsOf: XCTUnwrap(Bundle.main.url(forResource: "KamoRiver", withExtension: "mvt")))
+        let center = MKMapPoint(x: MKMapSize.world.width / 2, y: MKMapSize.world.height / 2)
+        let view = FootprintPostcardViewport(center: center, span: 3_000)
+        let request = AtlasRequest(view: view, size: CGSize(width: 400, height: 800), online: true, retry: 0)
+        let tiles = FootprintPostcardTiles.covering(view, aspect: 2)
+        let slow = try XCTUnwrap(tiles.first)
+        let counts = FetchCounts()
+        let loader = AtlasTiles(scope: "test", store: AtlasTileStore(root: root), index: { "test" }) { tile, _ in
+            let attempt = await counts.record(tile)
+            if tile == slow, attempt == 1 { throw URLError(.timedOut) }
+            return sample
+        }
+        let result = try await loader.load(request)
+        XCTAssertFalse(result.isEmpty)
+        let attempts = await counts.attempts
+        XCTAssertGreaterThan(tiles.count, 1)
+        for tile in tiles { XCTAssertEqual(attempts[tile], tile == slow ? 2 : 1) }
+    }
+
+    func testTileRetryStopsOnPersistentFailureOfflineOrRevokedAccess() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let tile = AtlasTiles.Tile(zoom: 14, x: 52, y: 412)
+        let view = FootprintPostcardViewport(center: MKMapPoint(x: tile.rect.midX, y: tile.rect.midY), span: 3_000)
+        let request = AtlasRequest(view: view, size: CGSize(width: 400, height: 800), online: true, retry: 0)
+        for code in [URLError.timedOut, .notConnectedToInternet, .badServerResponse, .networkConnectionLost] {
+            let counts = FetchCounts()
+            let store = AtlasTileStore(root: root)
+            let loader = AtlasTiles(scope: "test", store: store, index: { "test" }) { key, _ in
+                _ = await counts.record(key)
+                if code == .networkConnectionLost { await store.clear(scope: "test") }
+                throw URLError(code)
+            }
+            do {
+                _ = try await loader.load(request)
+                XCTFail("Missing tile should remain retryable")
+            } catch is URLError { }
+            let attempts = await counts.attempts
+            XCTAssertEqual(attempts[tile], code == .timedOut ? 2 : 1)
+        }
+    }
+
     func testWarmLaunchWorksOfflineAndLocalModeCannotReuseNetworkTiles() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

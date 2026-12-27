@@ -4707,6 +4707,7 @@
 "footprints.atlas.online" = "绘制真实街区";
 "footprints.atlas.detail" = "绘制底图时会向 OpenFreeMap 请求可见区域的地图瓦片，不会向它发送轨迹或照片。瓦片会缓存在本机。关闭后清除缓存，仅绘制足迹。";
 "footprints.atlas.offline" = "本地足迹 · 底图设置";
+"footprints.atlas.partial" = "部分街区未加载 · 重试";
 "footprints.atlas.retry" = "底图暂不可用 · 重试";
 "footprints.atlas.example" = "京都 · 示例地图";
 "footprints.atlas.home" = "返回绘本地图";

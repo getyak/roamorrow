@@ -320,7 +320,7 @@ struct AtlasMap: View {
                 )
                 .overlay(alignment: .top) {
                     if page != nil && (unavailable || example || !online || loading) {
-                        badge.padding(.top, top)
+                        badge(partial: painting?.request == request).padding(.top, top)
                     }
                 }
                 .task(id: active && page != nil ? request : nil) {
@@ -400,10 +400,10 @@ struct AtlasMap: View {
         }
     }
 
-    @ViewBuilder private var badge: some View {
+    @ViewBuilder private func badge(partial: Bool) -> some View {
         Group {
             if unavailable {
-                Button(FootprintText.text("atlas.retry")) { retry += 1 }
+                Button(FootprintText.text(partial ? "atlas.partial" : "atlas.retry")) { retry += 1 }
             } else if example {
                 Text(FootprintText.text("atlas.example"))
                     .accessibilityIdentifier(painting == nil ? "atlas.loading" : "atlas.example")

@@ -98,6 +98,20 @@ actor AtlasTiles {
         while order.count > 12 { cache.removeValue(forKey: order.removeFirst()) }
     }
 
+    // Give a slow tile one more chance without refetching its neighbours. A
+    // dismissed map or revoked scope must never start a delayed request.
+    private func download(_ tile: Tile, template: String, generation: UInt64) async throws -> Data {
+        try Task.checkCancellation()
+        do {
+            return try await fetch(tile, template)
+        } catch let error as URLError where [.timedOut, .networkConnectionLost, .resourceUnavailable].contains(error.code) {
+            try await Task.sleep(for: .milliseconds(350))
+            guard await store.generation(for: scope) == generation else { throw CancellationError() }
+            try Task.checkCancellation()
+            return try await fetch(tile, template)
+        }
+    }
+
     func load(
         _ request: AtlasRequest,
         preview: (@Sendable ([Feature]) async -> Void)? = nil
@@ -131,21 +145,21 @@ actor AtlasTiles {
         try Task.checkCancellation()
         if template == nil { template = try await index() }
         guard let template else { throw URLError(.badURL) }
-        let fetch = self.fetch
         // At most two columns and four rows, with four connections per host.
         try await withThrowingTaskGroup(of: (Tile, Data, [Feature])?.self) { group in
             for tile in Set(missing) {
                 group.addTask {
                     do {
                         try Task.checkCancellation()
-                        let data = try await fetch(tile, template)
+                        let data = try await self.download(tile, template: template, generation: generation)
                         try Task.checkCancellation()
                         return (tile, data, try FootprintPostcardTiles.decode(data, tile: tile))
                     } catch { return nil }
                 }
             }
             var failed = false
-            var previewed = !layers.isEmpty
+            var lastPreview: ContinuousClock.Instant? = layers.isEmpty ? nil : .now
+            var previewCount = layers.isEmpty ? 0 : 1
             for try await part in group {
                 try Task.checkCancellation()
                 guard let (tile, data, features) = part else {
@@ -156,9 +170,13 @@ actor AtlasTiles {
                 remember(features, tile: tile)
                 layers[tile] = features
                 await store.write(data, tile: tile, scope: scope, generation: generation)
-                if !previewed, missing.count > 1, let preview {
-                    previewed = true
+                // Show more streets while waiting for stragglers, with at most
+                // two intermediate paints even on a slow connection.
+                if let preview, layers.count < tiles.count, previewCount < 2,
+                   lastPreview.map({ $0.duration(to: .now) >= .milliseconds(300) }) ?? true {
                     await preview(sortedLayers())
+                    lastPreview = .now
+                    previewCount += 1
                 }
             }
             if failed {
