@@ -317,6 +317,7 @@ final class AccountOnboardingUITests: XCTestCase {
         let search = app.buttons["companion.journey.choosePlace"]
         guard search.waitForExistence(timeout: 3) else {
             // Leave existing local plans alone.
+            XCTAssertTrue(app.descendants(matching: .any)["companion.journey.items"].firstMatch.exists)
             app.buttons["companion.journey.close"].tap()
             XCTAssertTrue(app.buttons["trip.create"].waitForExistence(timeout: 8))
             return
@@ -342,6 +343,7 @@ final class AccountOnboardingUITests: XCTestCase {
             XCTAssertTrue(app.descendants(matching: .any)["companion.composer"].firstMatch.waitForExistence(timeout: 12))
         } else {
             // An existing local list stays untouched on a shared simulator.
+            XCTAssertTrue(app.descendants(matching: .any)["companion.journey.items"].firstMatch.exists)
             close.tap()
             XCTAssertTrue(app.buttons["trip.create"].waitForExistence(timeout: 8))
         }

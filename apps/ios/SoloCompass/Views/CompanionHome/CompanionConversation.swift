@@ -79,7 +79,7 @@ struct CompanionConversation: View {
                                         replyContext: projection.replyContexts[entry.id], isActive: isActive,
                                         desktop: desktop,
                                         replyNotice: inlineNoticeID == entry.id && notice?.requiresSignIn != true ? notice?.message : nil,
-                                        showsRetry: notice?.replyID != entry.id || notice?.allowsRetry != false,
+                                        showsRetry: notice?.permitsRetry(for: entry.id) != false,
                                         retryBusy: retryBusy,
                                         onRetry: { Task { await store.retry(id: entry.id) } },
                                         onSources: { onSources(entry) },

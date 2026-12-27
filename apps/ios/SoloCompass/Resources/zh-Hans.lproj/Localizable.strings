@@ -2827,6 +2827,7 @@
 "companion.people.localOnly" = "仅本机记名 · 未联系";
 "companion.people.open" = "选择这次的同行人";
 "companion.journey.emptyTitle" = "下一件想做的事";
+"companion.journey.file" = "文件";
 "companion.journey.write" = "跟旅伴聊聊";
 "companion.journey.choosePlace" = "搜个见面地点";
 "companion.journey.separator" = "：";

@@ -58,6 +58,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
         var replyID: UUID? = nil
         var requiresSignIn = false
         var allowsRetry = true
+
+        func permitsRetry(for id: UUID) -> Bool { allowsRetry || replyID != id }
     }
     #if targetEnvironment(macCatalyst)
     var selectedLocalAgent: LocalACPAgent?

@@ -2816,6 +2816,7 @@
 "companion.people.localOnly" = "On this device · Not contacted";
 "companion.people.open" = "Choose who is coming this time";
 "companion.journey.emptyTitle" = "What’s next?";
+"companion.journey.file" = "File";
 "companion.journey.write" = "Talk to your companion";
 "companion.journey.choosePlace" = "Find a meeting place";
 "companion.journey.separator" = ": ";

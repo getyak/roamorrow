@@ -282,6 +282,7 @@ struct CompanionHomeView: View {
         }
         .onChange(of: store.agentSession.id) { _, _ in
             journeyDestination = nil
+            mapSearchRequested = false
             tripQuestion = nil
             guideProgress = nil
             showingGuide = false
@@ -922,7 +923,7 @@ struct CompanionHomeView: View {
     }
 
     private func selectTab(_ value: CompanionPrimaryTab) {
-        if value == .nearby { illustrated = false }
+        if value == .nearby { illustrated = false } else { mapSearchRequested = false }
         if value != .now { store.cancelVoiceTranscription(); messageTranscriber.cancel() }
         guard value != surface else { return }
         navigationRevision &+= 1
@@ -1143,6 +1144,21 @@ struct CompanionJourneyItems {
         self.invites = invites
     }
 
+    static func attachmentSummary(_ entry: CompanionHomeEntry) -> String? {
+        guard let attachments = entry.attachments, !attachments.isEmpty else { return nil }
+        let kinds: [(CompanionMediaAttachment.Kind, String)] = [
+            (.image, companionText("companion.media.photos", "Photos")),
+            (.audio, companionText("companion.media.voice", "Voice message")),
+            (.file, companionText("companion.journey.file", "文件")),
+            (.place, companionText("companion.media.place", "地点"))
+        ]
+        let parts = kinds.compactMap { kind, title -> String? in
+            let count = attachments.filter { $0.kind == kind }.count
+            return count == 0 ? nil : "\(title) × \(count)"
+        }
+        return (parts + [entry.createdAt.formatted(date: .abbreviated, time: .standard)]).joined(separator: " · ")
+    }
+
     static func draft(for title: String, existing: String) -> String {
         let topic = title + companionText("companion.journey.separator", "：")
         if existing == topic || existing.hasSuffix("\n\n" + topic) { return existing }
@@ -1165,7 +1181,7 @@ struct CompanionJourneySheet: View {
                                           invites: store.invites, focused: focusedReminderID)
         NavigationStack {
             Group {
-                if items.isEmpty, store.errorMessage == nil {
+                if items.isEmpty {
                     emptyPage
                 } else {
                     collection(items)
@@ -1208,6 +1224,10 @@ struct CompanionJourneySheet: View {
                     shortcut(companionText("companion.journey.choosePlace", "搜个见面地点"), symbol: "map",
                              identifier: "companion.journey.choosePlace", destination: .nearby)
                 }
+                if let notice = store.notice, notice.replyID == nil {
+                    Text(notice.message).companionMetadata().foregroundStyle(CompanionHomeStyle.secondaryInk)
+                        .multilineTextAlignment(.center)
+                }
             }
             .frame(maxWidth: 400)
             .padding(.horizontal, 28)
@@ -1236,8 +1256,8 @@ struct CompanionJourneySheet: View {
 
     private func collection(_ items: CompanionJourneyItems) -> some View {
         List {
-            if let error = store.errorMessage {
-                Section { Text(error).companionMetadata().foregroundStyle(CompanionHomeStyle.issue) }
+            if let notice = store.notice, notice.replyID == nil || items.pending.contains(where: { $0.id == notice.replyID }) {
+                Section { Text(notice.message).companionMetadata().foregroundStyle(CompanionHomeStyle.issue) }
             }
             if !items.active.isEmpty {
                 Section {
@@ -1254,20 +1274,8 @@ struct CompanionJourneySheet: View {
             if !items.pending.isEmpty {
                 Section(companionText("companion.journey.pending", "待继续的对话")) {
                     ForEach(items.pending) { entry in
-                        VStack(alignment: .leading, spacing: 8) {
-                            if !entry.text.isEmpty { Text(entry.text).font(.body) }
-                            if entry.status == .working {
-                                ProgressView().controlSize(.small)
-                            } else {
-                                Button(companionText("companion.retry", "继续处理这件事")) {
-                                    open(.now)
-                                    Task { await store.retry(id: entry.id) }
-                                }
-                                .frame(minHeight: 44)
-                                .buttonStyle(.borderless)
-                                .disabled(store.isWorking)
-                            }
-                        }.padding(.vertical, 6).listRowBackground(CompanionHomeStyle.incoming)
+                        pendingRow(entry)
+                            .listRowBackground(CompanionHomeStyle.incoming)
                     }
                 }
             }
@@ -1291,6 +1299,39 @@ struct CompanionJourneySheet: View {
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
+        .accessibilityIdentifier("companion.journey.items")
+    }
+
+    private func pendingRow(_ entry: CompanionHomeEntry) -> some View {
+        let media = CompanionJourneyItems.attachmentSummary(entry)
+        let canRetry = store.notice?.permitsRetry(for: entry.id) != false
+        let context = [entry.text.isEmpty ? nil : String(entry.text.prefix(100)), media]
+            .compactMap { $0 }.joined(separator: " · ")
+        return VStack(alignment: .leading, spacing: 8) {
+            if !entry.text.isEmpty { Text(entry.text).font(.body).lineLimit(4) }
+            if let media {
+                Text(media).companionMetadata().foregroundStyle(CompanionHomeStyle.secondaryInk)
+            }
+            if entry.status == .working {
+                ProgressView().controlSize(.small)
+            } else {
+                Button(canRetry ? companionText("companion.retry", "继续处理这件事")
+                                 : companionText("companion.journey.write", "跟旅伴聊聊")) {
+                    guard store.isTranscriptAccountCurrent else { return }
+                    open(.now)
+                    if canRetry {
+                        Task {
+                            guard store.notice?.permitsRetry(for: entry.id) != false else { return }
+                            await store.retry(id: entry.id)
+                        }
+                    }
+                }
+                .frame(minHeight: 44)
+                .buttonStyle(.borderless)
+                .disabled(canRetry && store.isWorking)
+                .accessibilityValue(context)
+            }
+        }.padding(.vertical, 6)
     }
 
     private func taskRow(_ item: CompanionHomeCommitment) -> some View {

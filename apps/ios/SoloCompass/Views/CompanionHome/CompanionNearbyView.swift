@@ -185,12 +185,11 @@ private struct CompanionNearbyMap: View {
             .onChange(of: footprintsRevealToken, initial: true) { _, request in
                 if request != 0 { openFootprintsOnMap() }
             }
-            .onChange(of: searchRequested, initial: true) { _, requested in
-                guard requested else { return }
+            .onChange(of: searchRequested && isActive && sheet == nil, initial: true) { _, ready in
+                // Leaving the itinerary sheet can set the request before the map
+                // is visible. Consume it only when we can also focus the field.
+                guard ready else { return }
                 searchRequested = false
-                guard isActive, sheet == nil else { return }
-                // A request from the atlas should open the field, even if the
-                // last standard map visit ended on the footprint layer.
                 footprintLayer.isActive = false
                 pendingLocationCenter = nil
                 controlsVisible = true

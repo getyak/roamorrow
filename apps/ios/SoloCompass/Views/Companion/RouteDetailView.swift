@@ -15,13 +15,21 @@ struct RouteStopDiagram {
         guard valid.count >= 2, valid.count == locations.count,
               let east = valid.map(\.longitude).max(), let west = valid.map(\.longitude).min(),
               east - west < 180 else { return nil }
-        let length = zip(valid, valid.dropFirst()).reduce(0.0) { total, pair in
-            total + CLLocation(latitude: pair.0.latitude, longitude: pair.0.longitude)
-                .distance(from: CLLocation(latitude: pair.1.latitude, longitude: pair.1.longitude))
-        }
+        let length = Self.knownMinimum(locations)
         guard length.isFinite, length > 0 else { return nil }
         minimumDistance = length
         coordinates = valid
+    }
+
+    /// Even without a drawing, the known consecutive legs put a lower
+    /// bound on distance. Do not bridge a stop whose location is unknown.
+    static func knownMinimum(_ locations: [CLLocationCoordinate2D?]) -> Double {
+        zip(locations, locations.dropFirst()).reduce(0.0) { total, pair in
+            guard let a = pair.0, let b = pair.1,
+                  CLLocationCoordinate2DIsValid(a), CLLocationCoordinate2DIsValid(b) else { return total }
+            return total + CLLocation(latitude: a.latitude, longitude: a.longitude)
+                .distance(from: CLLocation(latitude: b.latitude, longitude: b.longitude))
+        }
     }
 
     /// A supplied estimate shorter than the straight-line legs is misleading.
@@ -139,16 +147,12 @@ public struct RouteDetailView: View {
         return counts.max(by: { $0.value < $1.value })?.key ?? .hidden
     }
 
-    private var stopDiagram: RouteStopDiagram? {
-        RouteStopDiagram(liveRoute.experienceIds.map { service.getExperience(id: $0)?.coordinate })
-    }
-
-    private func summaryLine(_ diagram: RouteStopDiagram?) -> String {
+    private func summaryLine(minimumDistance: Double) -> String {
         var items: [String] = []
         if liveRoute.estimatedDuration > 0 {
             items.append(String(format: companionMapText("companion.invite.durationOnly", "%d 分钟"), liveRoute.estimatedDuration))
         }
-        if let label = RouteStopDiagram.distanceLabel(meters: liveRoute.distanceMeters, minimum: diagram?.minimumDistance) {
+        if let label = RouteStopDiagram.distanceLabel(meters: liveRoute.distanceMeters, minimum: minimumDistance) {
             items.append(label)
         }
         items.append(liveRoute.pace.localizedLabel)
@@ -233,7 +237,9 @@ public struct RouteDetailView: View {
     // MARK: - Hero
 
     private var heroBlock: some View {
-        let diagram = stopDiagram
+        let points = liveRoute.experienceIds.map { service.getExperience(id: $0)?.coordinate }
+        let diagram = RouteStopDiagram(points)
+        let minimumDistance = diagram?.minimumDistance ?? RouteStopDiagram.knownMinimum(points)
         let region = liveRoute.region.trimmingCharacters(in: .whitespacesAndNewlines)
         let summary = liveRoute.summary.trimmingCharacters(in: .whitespacesAndNewlines)
         return VStack(alignment: .leading, spacing: 12) {
@@ -265,7 +271,7 @@ public struct RouteDetailView: View {
                     .font(.body).lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text(summaryLine(diagram))
+            Text(summaryLine(minimumDistance: minimumDistance))
                 .font(.subheadline.monospacedDigit())
                 .foregroundStyle(CompanionHomeStyle.secondaryInk)
                 .fixedSize(horizontal: false, vertical: true)
