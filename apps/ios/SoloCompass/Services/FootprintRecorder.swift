@@ -1294,15 +1294,15 @@ final class FootprintDisk {
 }
 
 enum FootprintSyncIndicator {
-    case syncing, synced, waitingForNetwork, retrying, paused, needsLogin, partial
+    case syncing, synced, readOnly, waitingForNetwork, retrying, paused, needsLogin, partial
 }
 
-struct FootprintJournalIdentity: Equatable, Sendable {
+struct FootprintJournalIdentity: Hashable, Sendable {
     let scope: String
     let generation: UInt64
 }
 
-struct FootprintJournalSnapshot: Equatable {
+struct FootprintJournalSnapshot: Hashable {
     let journal: FootprintJournalIdentity
     let accessRevision: UInt64
 }
@@ -1369,6 +1369,7 @@ final class FootprintRecorder: NSObject {
     private(set) var atlasOnline = false
     func setAtlasOnline(_ enabled: Bool) {
         guard journalSnapshot != nil else { return }
+        if !enabled { clearAtlasCache() }
         atlasOnline = enabled
         UserDefaults.standard.set(enabled, forKey: pref + ".atlas-online")
     }
@@ -1469,7 +1470,8 @@ final class FootprintRecorder: NSObject {
         if isSyncing || (!preparedJournal && guestImport != nil) { return .syncing }
         if storageFailed || (cloudEnabled && (hasUnclaimedHistory || hasRejectedUploads)) { return .partial }
         if syncFailed { return confirmedCloudRoundTrip ? .partial : .retrying }
-        return confirmedCloudRoundTrip ? .synced : .syncing
+        guard confirmedCloudRoundTrip else { return .syncing }
+        return cloudEnabled ? .synced : .readOnly
     }
     var endpoint: URL? {
         Secrets.resolvedHarnessBaseURL().flatMap { TravelerHarnessClient.validatedOrigin($0.absoluteString) }?
@@ -1562,6 +1564,7 @@ final class FootprintRecorder: NSObject {
         let key = owner.map(Self.scopeKey) ?? Self.guestScope
         let scopeChanged = key != scope
         if scopeChanged {
+            clearAtlasCache()
             stop()
             cancelSync()
             cancelPhotoScan()
@@ -1775,6 +1778,7 @@ final class FootprintRecorder: NSObject {
         }
         guard journalIdentity == journal else { throw CancellationError() }
         guard removed > 0 else { return }
+        clearAtlasCache()
         if kind == .point {
             segment = UUID()
             lastPoint = nil
@@ -2184,7 +2188,13 @@ final class FootprintRecorder: NSObject {
         if !hasAccount && hasUnownedPendingFootprints { hasUnownedPendingFootprints = try disk.hasEntries() }
     }
 
+    private func clearAtlasCache() {
+        guard !scope.isEmpty else { return }
+        Task { [scope] in await AtlasTileStore.shared.clear(scope: scope) }
+    }
+
     private func routesDidClear() {
+        clearAtlasCache()
         endWalk()
         companionVisitAccessRevision &+= 1
         reviewAccessRevision &+= 1
@@ -2199,6 +2209,7 @@ final class FootprintRecorder: NSObject {
         }
         let removed = try disk.clearDownloadedCopies()
         if removed > 0 {
+            clearAtlasCache()
             companionVisitAccessRevision &+= 1
             reviewAccessRevision &+= 1
             nextCloudRead = Date().addingTimeInterval(60)
@@ -2241,6 +2252,21 @@ final class FootprintRecorder: NSObject {
             }
             return FootprintHistory(entries: entries, cities: cities, calendar: calendar)
         } ?? FootprintHistory()
+    }
+
+    func atlasChanges(since revision: Int?) -> FootprintHistoryChanges.Delta? {
+        revision.flatMap { historyChanges.changes(since: $0, through: self.revision) }
+    }
+
+    func atlasDay(on date: Date, calendar: Calendar) async throws -> AtlasDay {
+        guard let day = calendar.dateInterval(of: .day, for: date) else { throw CocoaError(.fileReadUnknown) }
+        let range = FootprintEntry.timestamp(day.start)..<FootprintEntry.timestamp(day.end)
+        guard let page = try await readHistory({ url in
+            let entries = try FootprintDisk.history(at: url, includePhotos: true, range: range)
+            try Task.checkCancellation()
+            return AtlasDay(FootprintMapDay(entries: entries))
+        }) else { throw CancellationError() }
+        return page
     }
 
     func latestMemory(before boundary: Date) async throws -> Date? {

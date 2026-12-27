@@ -262,13 +262,18 @@ struct FootprintHistoryChanges {
     struct Delta: Sendable {
         var ids = Set<UUID>()
         var timestamps = Set<Int64>()
+        var visits: [Range<Int64>] = []
     }
 
     private var batches: [(revision: Int, delta: Delta)] = []
     private var size = 0
 
     mutating func record(_ entries: [FootprintEntry], revision: Int) {
-        append(Delta(ids: Set(entries.map(\.id)), timestamps: Set(entries.map(\.at))), revision: revision)
+        let visits = entries.compactMap { entry -> Range<Int64>? in
+            guard entry.kind == .visit, let end = entry.end, end > entry.at else { return nil }
+            return entry.at..<end
+        }
+        append(Delta(ids: Set(entries.map(\.id)), timestamps: Set(entries.map(\.at)), visits: visits), revision: revision)
     }
 
     mutating func recordEvidence(from start: Date, through end: Date, revision: Int) {
@@ -279,7 +284,7 @@ struct FootprintHistoryChanges {
     }
 
     private mutating func append(_ delta: Delta, revision: Int) {
-        let cost = delta.ids.count + delta.timestamps.count + 1
+        let cost = delta.ids.count + delta.timestamps.count + delta.visits.count + 1
         // Retain bounded invalidation metadata, never coordinates or images.
         if size + cost > 8192 || batches.last?.revision != revision - 1 {
             batches.removeAll()
@@ -297,6 +302,7 @@ struct FootprintHistoryChanges {
         for batch in batches where batch.revision > revision {
             result.ids.formUnion(batch.delta.ids)
             result.timestamps.formUnion(batch.delta.timestamps)
+            result.visits.append(contentsOf: batch.delta.visits)
         }
         return result
     }

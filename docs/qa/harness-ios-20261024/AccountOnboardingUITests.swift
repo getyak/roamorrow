@@ -60,6 +60,25 @@ final class AccountOnboardingUITests: XCTestCase {
         capture("yesterday-journal")
     }
 
+    func test04SwitchDatesWithoutOpeningJournalOrLosingAtlas() {
+        app.buttons["account.guest"].tap()
+        let day = app.buttons["atlas.day"]
+        let previous = app.buttons["atlas.previous"]
+        let today = app.buttons["atlas.today"]
+        XCTAssertTrue(app.staticTexts["atlas.example"].waitForExistence(timeout: 20))
+        XCTAssertTrue(day.isHittable)
+        let initial = day.label
+        for _ in 0..<3 { previous.tap() }
+        XCTAssertTrue(today.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(initial, day.label)
+        XCTAssertFalse(app.buttons["footprints.recordSettings"].exists)
+        today.tap()
+        XCTAssertTrue(today.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["atlas.example"].waitForExistence(timeout: 5))
+        XCTAssertTrue(day.isHittable)
+        XCTAssertFalse(app.buttons["atlas.next"].isEnabled)
+    }
+
     func test02GuestCanStartWithoutGoogleOrEmail() {
         app.buttons["account.guest"].tap()
         let atlas = app.buttons["atlas.search"]

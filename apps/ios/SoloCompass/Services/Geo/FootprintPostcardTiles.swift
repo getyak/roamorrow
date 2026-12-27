@@ -37,12 +37,18 @@ enum FootprintPostcardTiles {
         return features.sorted { $0.layer.rawValue < $1.layer.rawValue }
     }
 
+    private static let atlasSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpMaximumConnectionsPerHost = 4
+        configuration.urlCache = nil
+        configuration.httpCookieStorage = nil
+        return URLSession(configuration: configuration)
+    }()
+
     static func atlasURL() async throws -> String {
         struct Index: Decodable { let tiles: [String] }
         guard let origin else { throw URLError(.badURL) }
-        let session = URLSession(configuration: .ephemeral)
-        defer { session.finishTasksAndInvalidate() }
-        let bytes = try await data(origin, session: session)
+        let bytes = try await data(origin, session: atlasSession)
         guard let template = try JSONDecoder().decode(Index.self, from: bytes).tiles.first else {
             throw URLError(.badServerResponse)
         }
@@ -50,16 +56,17 @@ enum FootprintPostcardTiles {
     }
 
     static func atlasTile(_ tile: Tile, template: String) async throws -> [FootprintPostcardMapFeature] {
+        try decode(try await atlasData(tile, template: template), tile: tile)
+    }
+
+    static func atlasData(_ tile: Tile, template: String) async throws -> Data {
         let address = template.replacingOccurrences(of: "{z}", with: String(tile.zoom))
             .replacingOccurrences(of: "{x}", with: String(tile.x))
             .replacingOccurrences(of: "{y}", with: String(tile.y))
         guard let url = URL(string: address), url.scheme == "https", url.host == host else {
             throw URLError(.badURL)
         }
-        let session = URLSession(configuration: .ephemeral)
-        defer { session.finishTasksAndInvalidate() }
-        let bytes = try await data(url, session: session)
-        return try decode(bytes, tile: tile)
+        return try await data(url, session: atlasSession)
     }
 
     private static func data(_ url: URL, session: URLSession) async throws -> Data {

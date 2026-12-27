@@ -1885,6 +1885,7 @@ extension FootprintSyncIndicator {
         switch self {
         case .syncing: "arrow.triangle.2.circlepath"
         case .synced: "checkmark.icloud"
+        case .readOnly: "icloud.and.arrow.down"
         case .waitingForNetwork, .paused: "icloud.slash"
         case .retrying, .needsLogin, .partial: "exclamationmark.icloud"
         }
@@ -1894,6 +1895,7 @@ extension FootprintSyncIndicator {
         switch self {
         case .syncing: "syncing"
         case .synced: "syncComplete"
+        case .readOnly: "syncReadOnly"
         case .waitingForNetwork: "syncOffline"
         case .retrying: "syncRetrying"
         case .paused: "syncPaused"
@@ -2020,7 +2022,6 @@ private struct FootprintSyncDetail: View {
 
     private func detailKey(for status: FootprintSyncIndicator) -> String {
         if service.automaticallyReadsCloud {
-            if status == .synced { return "syncReadOnlyDetail" }
             if status == .syncing { return "syncReadingDetail" }
         }
         return status.labelKey + "Detail"
@@ -2096,7 +2097,8 @@ struct FootprintSettingsView: View {
                     LabeledContent(t("cloudTrackPoints"), value: localStatus.trackPoints.formatted())
                     LabeledContent(t("cloudVisits"), value: localStatus.visits.formatted())
                     if recorder.hasAccount {
-                        LabeledContent(t("pendingUpload"), value: (localStatus.pending - localStatus.rejected).formatted())
+                        LabeledContent(t(recorder.cloudEnabled ? "pendingUpload" : "atlas.localOnly"),
+                                       value: (localStatus.pending - localStatus.rejected).formatted())
                         if localStatus.rejected > 0 {
                             LabeledContent(t("uploadsNeedAttention"), value: localStatus.rejected.formatted())
                             Text(t("uploadsNeedAttentionDetail")).font(.footnote).foregroundStyle(.secondary)

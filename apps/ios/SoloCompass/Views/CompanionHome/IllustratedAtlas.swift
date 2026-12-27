@@ -1,44 +1,6 @@
 import MapKit
 import SwiftUI
 
-/// A real OpenFreeMap tile, stripped of tags and non-rendered layers. The
-/// example is never inserted into the traveler's journal or used as a GPS fix.
-actor AtlasTiles {
-    typealias Tile = FootprintPostcardTiles.Tile
-    static let kyoto = Tile(zoom: 14, x: 14371, y: 6489)
-    private var cache: [Tile: [FootprintPostcardMapFeature]] = [:]
-    private var template: String?
-
-    func load(_ request: AtlasRequest) async throws -> [FootprintPostcardMapFeature] {
-        let tiles = FootprintPostcardTiles.covering(request.view, aspect: request.size.height / request.size.width)
-        var result: [FootprintPostcardMapFeature] = []
-        for tile in tiles {
-            try Task.checkCancellation()
-            if let stored = cache[tile] {
-                result += stored
-                continue
-            }
-            let features: [FootprintPostcardMapFeature]
-            if tile == Self.kyoto, let url = Bundle.main.url(forResource: "KamoRiver", withExtension: "mvt") {
-                features = try FootprintPostcardTiles.decode(Data(contentsOf: url), tile: tile)
-            } else {
-                guard request.online else { continue }
-                if template == nil { template = try await FootprintPostcardTiles.atlasURL() }
-                guard let template else { throw URLError(.badURL) }
-                do { features = try await FootprintPostcardTiles.atlasTile(tile, template: template) } catch {
-                    self.template = nil
-                    throw error
-                }
-            }
-            try Task.checkCancellation()
-            if cache.count >= 8 { cache.removeAll() }
-            cache[tile] = features
-            result += features
-        }
-        return result.sorted { $0.layer.rawValue < $1.layer.rawValue }
-    }
-}
-
 struct AtlasRequest: Equatable, Sendable {
     typealias Viewport = FootprintPostcardViewport
     let view: Viewport
@@ -262,46 +224,63 @@ extension FootprintMapDay {
 }
 
 struct AtlasMap: View {
-    let day: FootprintMapDay
+    let page: AtlasDay?
+    let date: Date
+    let scope: String
+    let top: CGFloat
+    let bottom: CGFloat
     let online: Bool
     let recenter: Int
     let active: Bool
     let open: () -> Void
     let permissions: () -> Void
-    @State private var tiles = AtlasTiles()
+    @State private var tiles: AtlasTiles?
+    @State private var recent: [AtlasPainting] = []
+    @State private var loading = false
     @State private var painting: AtlasPainting?
     @State private var focus: FootprintPostcardViewport?
     @State private var camera = TripPaperCamera()
-    @State private var moved = false
+    @State private var manualDate: Date?
     @State private var retry = 0
     @State private var unavailable = false
     @GestureState private var motion = TripMapMotion()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
 
-    private var center: CLLocationCoordinate2D? {
-        day.atlasAnchor?.coordinate
+    private var example: Bool { page != nil && page?.bounds == nil }
+
+    private func fittedView(size: CGSize) -> FootprintPostcardViewport {
+        guard let page else { return painting?.request.view ?? AtlasRequest.sample }
+        let next = page.viewport(size: size, top: top, bottom: bottom)
+        // Keep the settled framing under small GPS changes. Reproject the
+        // track against exactly the same viewport used to render the tiles.
+        guard !example, let current = recent.first?.request, current.size == size,
+              current.view.span >= next.span, current.view.span <= next.span * 1.06,
+              abs(FootprintPostcardViewport.wrapped(next.x - current.view.x)) < next.span * 0.02,
+              abs(next.y - current.view.y) < next.span * 0.02 else { return next }
+        return current.view
     }
-    private var base: FootprintPostcardViewport {
-        guard let center else { return AtlasRequest.sample }
-        let point = MKMapPoint(center)
-        let span = 520 * MKMapPointsPerMeterAtLatitude(center.latitude)
-        guard point.x.isFinite, point.y.isFinite, span.isFinite, span > 0 else { return AtlasRequest.sample }
-        return .init(center: point, span: min(span, MKMapSize.world.width))
+
+    private func visiblePainting(_ request: AtlasRequest) -> AtlasPainting? {
+        if let hit = recent.first(where: { $0.request == request }) { return hit }
+        guard let painting, painting.request.online == online else { return nil }
+        return painting
     }
 
     var body: some View {
         GeometryReader { proxy in
             let size = proxy.size
             if size.width > 0 && size.height > 0 {
-                let origin = focus ?? base
-                let settled = camera.viewport(origin, size: size)
-                let view = camera.applying(motion, size: size).viewport(origin, size: size)
+                let base = fittedView(size: size)
+                let origin = manualDate == date ? focus ?? base : base
+                let transform = manualDate == date ? camera : TripPaperCamera()
+                let settled = transform.viewport(origin, size: size)
+                let view = transform.applying(motion, size: size).viewport(origin, size: size)
                 let request = AtlasRequest(view: settled, size: size, online: online, retry: retry)
                 let live = AtlasRequest(view: view, size: size, online: online, retry: retry)
                 ZStack {
                     Color(red: 0.96, green: 0.92, blue: 0.83)
-                    if let painting, painting.request.online == online {
+                    if let painting = visiblePainting(request), online || example || page == nil {
                         let old = painting.request.view
                         let width = size.width * old.span / view.span
                         let point = view.position(.init(x: old.x, y: old.y), in: size)
@@ -315,7 +294,10 @@ struct AtlasMap: View {
                         .position(point)
                         .allowsHitTesting(false)
                     }
-                    AtlasInk(drawing: day.drawing(in: live.rect), view: view, size: size, open: open)
+                    if let page {
+                        AtlasInk(drawing: manualDate == date && transform.zoom > 1.2
+                                 ? page.map.drawing(in: live.rect) : page.overview, view: view, size: size, open: open)
+                    }
                 }
                 .frame(width: size.width, height: size.height)
                 .clipped()
@@ -324,54 +306,41 @@ struct AtlasMap: View {
                     DragGesture(minimumDistance: 6).simultaneously(with: MagnifyGesture())
                         .updating($motion) { value, state, _ in state = TripMapMotion(value.first, value.second) }
                         .onEnded { value in
-                            let next = camera.applying(TripMapMotion(value.first, value.second), size: size)
+                            guard page != nil else { return }
+                            let next = transform.applying(TripMapMotion(value.first, value.second), size: size)
                             let nextView = next.viewport(origin, size: size)
-                            if !online && center == nil {
+                            if !online && example {
                                 let region = AtlasRequest(view: nextView, size: size, online: false, retry: 0)
                                 guard AtlasTiles.kyoto.rect.contains(region.rect) else { return }
                             }
-                            moved = true
+                            focus = origin
+                            manualDate = date
                             camera = next
                         }
                 )
                 .overlay(alignment: .top) {
-                    if unavailable || center == nil || !online { badge.padding(.top, 130) }
+                    if page != nil && (unavailable || example || !online || loading) {
+                        badge.padding(.top, top)
+                    }
                 }
-                .task(id: active ? request : nil) {
-                    guard active, request != painting?.request else { return }
-                    unavailable = false
-                    do {
-                        if painting != nil { try await Task.sleep(for: .milliseconds(220)) }
-                        guard online || center == nil else {
-                            painting = nil
-                            return
-                        }
-                        let layers = try await tiles.load(request)
-                        try Task.checkCancellation()
-                        let job = Task.detached(priority: .userInitiated) {
-                            try AtlasPainting.paint(request, layers: layers)
-                        }
-                        let output = try await withTaskCancellationHandler {
-                            try await job.value
-                        } onCancel: {
-                            job.cancel()
-                        }
-                        try Task.checkCancellation()
-                        painting = output
-                    } catch { if !Task.isCancelled { unavailable = true } }
+                .task(id: active && page != nil ? request : nil) {
+                    guard active, page != nil else { return }
+                    await render(request)
                 }
             }
         }
-        .onChange(of: center == nil, initial: true) { _, _ in reset() }
-        .onChange(of: base) { _, next in
-            guard !moved, let focus else { return }
-            let offset = hypot(FootprintPostcardViewport.wrapped(next.x - focus.x), next.y - focus.y)
-            if offset > focus.span * 0.25 { reset() }
-        }
+        .onChange(of: date) { _, _ in reset() }
+        .onChange(of: example) { _, _ in reset() }
         .onChange(of: recenter) { _, _ in reset() }
         .onChange(of: online) { _, _ in
-            tiles = AtlasTiles()
+            tiles = nil
+            recent.removeAll()
+            painting = nil
             reset()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            recent.removeAll()
+            tiles = nil
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
             lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -379,20 +348,72 @@ struct AtlasMap: View {
     }
 
     private func reset() {
-        moved = false
+        manualDate = nil
         camera = TripPaperCamera()
-        focus = base
+        focus = nil
+    }
+
+    private func paint(_ request: AtlasRequest, _ layers: [FootprintPostcardMapFeature]) async throws -> AtlasPainting {
+        try Task.checkCancellation()
+        let job = Task.detached(priority: .userInitiated) {
+            try AtlasPainting.paint(request, layers: layers)
+        }
+        let output = try await withTaskCancellationHandler {
+            try await job.value
+        } onCancel: {
+            job.cancel()
+        }
+        try Task.checkCancellation()
+        return output
+    }
+
+    private func render(_ request: AtlasRequest) async {
+        loading = false
+        unavailable = false
+        guard online || example else { painting = nil; return }
+        if let index = recent.firstIndex(where: { $0.request == request }) {
+            let hit = recent.remove(at: index)
+            recent.insert(hit, at: 0)
+            painting = hit
+            return
+        }
+        let loader = tiles ?? AtlasTiles(scope: scope)
+        tiles = loader
+        do {
+            if manualDate == date { try await Task.sleep(for: .milliseconds(120)) }
+            try Task.checkCancellation()
+            loading = true
+            let layers = try await loader.load(request) { partial in
+                if let image = try? await paint(request, partial) {
+                    await MainActor.run { if !Task.isCancelled { painting = image } }
+                }
+            }
+            let image = try await paint(request, layers)
+            painting = image
+            recent = [image] + recent.prefix(2)
+            loading = false
+        } catch {
+            if !Task.isCancelled {
+                unavailable = true
+                loading = false
+            }
+        }
     }
 
     @ViewBuilder private var badge: some View {
         Group {
             if unavailable {
                 Button(FootprintText.text("atlas.retry")) { retry += 1 }
-            } else if center == nil {
+            } else if example {
                 Text(FootprintText.text("atlas.example"))
                     .accessibilityIdentifier(painting == nil ? "atlas.loading" : "atlas.example")
             } else if !online {
                 Button(FootprintText.text("atlas.offline"), action: permissions)
+            } else if loading {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(FootprintText.text("atlas.drawing"))
+                }.accessibilityIdentifier("atlas.drawing")
             }
         }
         .font(.caption.weight(.medium)).padding(.horizontal, 12).padding(.vertical, 8)
@@ -448,12 +469,17 @@ private struct AtlasInk: View {
                     trail.coordinates, viewport: view, in: CGRect(origin: .zero, size: size))
                 c.stroke(
                     path, with: .color(.white.opacity(0.95)),
-                    style: StrokeStyle(lineWidth: 7, lineCap: .round, lineJoin: .round))
+                    style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round))
                 c.stroke(
                     path, with: .color(FootprintPaperMap.ink),
-                    style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+                    style: StrokeStyle(lineWidth: 3.2, lineCap: .round, lineJoin: .round))
             }
-            for coordinate in drawing.isolatedPoints + drawing.stops.compactMap(\.coordinate) {
+            for coordinate in drawing.isolatedPoints {
+                let p = project(coordinate)
+                c.fill(Path(ellipseIn: CGRect(x: p.x - 2, y: p.y - 2, width: 4, height: 4)),
+                       with: .color(FootprintPaperMap.ink.opacity(0.65)))
+            }
+            for coordinate in drawing.stops.compactMap(\.coordinate) {
                 let p = project(coordinate)
                 let circle = Path(ellipseIn: CGRect(x: p.x - 4, y: p.y - 4, width: 8, height: 8))
                 c.stroke(circle, with: .color(.white), lineWidth: 3)
@@ -463,7 +489,7 @@ private struct AtlasInk: View {
                 let p = project(end)
                 let endpoint = Path(ellipseIn: CGRect(x: p.x - 7, y: p.y - 7, width: 14, height: 14))
                 c.stroke(endpoint, with: .color(.white), lineWidth: 5)
-                c.fill(endpoint, with: .color(.blue))
+                c.fill(endpoint, with: .color(Color(red: 0.91, green: 0.36, blue: 0.18)))
             }
         }
         .allowsHitTesting(false)

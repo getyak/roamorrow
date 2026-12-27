@@ -24,6 +24,18 @@ navigation. The account owns its transcript and tool journal.
   onboarding are retired. Me keeps the owner’s saved conversations. The
   previous map and voice-chat screens are compiled only for Debug fixtures.
 
+On iPhone, `AtlasHome` opens the illustrated map. Its view identity follows
+journal access, so changing dates preserves the map and switching accounts
+discards the old view. It reads the selected day from local storage and
+prepares the adjacent days without network requests. The overview fits the
+day’s recorded segments and leaves room for the date controls.
+
+Online streets require explicit consent. `AtlasTiles` requests public vector
+tiles for the visible area only. A protected, bounded cache stores tile bytes
+separately by journal. Disabling online streets clears that journal’s tiles.
+The app composes the route and photos in memory. Location recording, uploading
+and downloading history have separate controls.
+
 The active map view owns its camera and screen composition. The footprint map
 state owns the selected journal, filters and draw data. A filter or account
 reset invalidates in-flight results, including a return to an earlier filter.
