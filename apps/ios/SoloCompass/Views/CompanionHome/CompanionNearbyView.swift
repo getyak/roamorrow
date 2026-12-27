@@ -92,6 +92,10 @@ private struct CompanionNearbyMap: View {
     @State private var workspaceHeaderHeight: CGFloat = 160
     @State private var mapControlsHeight: CGFloat = 44
     @State private var selectedPlaceID: String?
+    // Programmatic focus moves the camera. Keep only the formatted distance
+    // the traveler selected, never a second copy of a device coordinate.
+    @State private var selectedMapDistance: (id: String, label: String?)?
+    @State private var favoriteFailed = false
     @State private var level: CompanionPanelLevel = .collapsed
     @State private var page: PanelPage = .browse
     @State private var controlsVisible = true
@@ -161,6 +165,9 @@ private struct CompanionNearbyMap: View {
                     pendingLocationCenter = nil
                 }
             }
+            .alert(companionText("companion.place.saveFailed", "暂时无法收藏，请重试"), isPresented: $favoriteFailed) {
+                Button(companionText("companion.common.done", "完成"), role: .cancel) {}
+            }
             .onChange(of: model.selectedCity) { _, _ in
                 // GPS may adopt a catalog city. This event does not revoke the map's location session.
                 searchTask?.cancel()
@@ -193,6 +200,9 @@ private struct CompanionNearbyMap: View {
             }
             .onChange(of: messageRevealToken) { _, _ in
                 consumeMessageReveal()
+            }
+            .onChange(of: selectedPlaceID) { _, id in
+                if id != selectedMapDistance?.id { selectedMapDistance = nil }
             }
             .onChange(of: model.selectedExperience?.id) { _, id in
                 selectedPlaceID = id
@@ -400,6 +410,7 @@ private struct CompanionNearbyMap: View {
             // MapKit callback while opening controls is not a new gesture.
             guard changed else { return }
             if nearbyPresentation.isGestureCamera {
+                selectedMapDistance = nil
                 pendingLocationCenter = nil
                 searchTask?.cancel()
                 hideMapChrome()
@@ -1437,7 +1448,7 @@ private struct CompanionNearbyMap: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(model.visibleExperiences) { experience in
                         resultRow(experience)
-                        Divider().padding(.leading, 50).accessibilityHidden(true)
+                        Divider().padding(.leading, typeSize.isAccessibilitySize ? 0 : 46).accessibilityHidden(true)
                     }
                 }
             }
@@ -1501,41 +1512,66 @@ private struct CompanionNearbyMap: View {
 
     private func resultRow(_ experience: Experience) -> some View {
         let distance = CompanionPlacePresentation.distanceAmount(to: experience.coordinate, from: distanceOrigin)
-        return Button { choose(experience) } label: {
-            HStack(spacing: 12) {
-                Image(systemName: experience.category.symbol)
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(CompanionHomeStyle.accent)
-                    .frame(width: 38, height: 38)
-                    .background(CompanionHomeStyle.accent.opacity(0.09), in: Circle())
-                    .accessibilityLabel(experience.category.localizedTitle)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(experience.shortName).font(.body.weight(.semibold))
-                        .foregroundStyle(CompanionHomeStyle.ink)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if typeSize.isAccessibilitySize { resultDistance(distance) }
-                    Text(sourceStatus(experience))
-                        .font(.caption).foregroundStyle(CompanionHomeStyle.secondaryInk)
-                        .fixedSize(horizontal: false, vertical: true)
+        return HStack(spacing: 4) {
+            Button { choose(experience) } label: {
+                HStack(alignment: .center, spacing: 12) {
+                    if !typeSize.isAccessibilitySize {
+                        Image(systemName: experience.category.symbol)
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(CompanionHomeStyle.accent)
+                            .frame(width: 34, height: 38)
+                            .accessibilityHidden(true)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(experience.shortName)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(CompanionHomeStyle.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) {
+                                resultDistance(distance)
+                                sourceLabel(experience)
+                            }.fixedSize()
+                            VStack(alignment: .leading, spacing: 4) {
+                                resultDistance(distance)
+                                sourceLabel(experience)
+                            }
+                        }
+                        .font(.caption)
+                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
-                if !typeSize.isAccessibilitySize { resultDistance(distance) }
-                if preferences.favoritedExperiences.contains(experience.id) {
-                    Image(systemName: "heart.fill")
-                        .font(.system(size: 14)).foregroundStyle(CompanionHomeStyle.reactionHeart)
-                        .accessibilityLabel(companionText("companion.place.favorited", "已收藏"))
-                }
-                Image(systemName: "chevron.forward")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
-                    .accessibilityHidden(true)
+                .padding(.vertical, 11)
+                .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityHint(experience.category.localizedTitle)
+            .accessibilityIdentifier("companion.nearby.place.\(experience.id)")
+            saveButton(experience, inline: true)
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("companion.nearby.place.\(experience.id)")
+    }
+
+    private func sourceLabel(_ experience: Experience) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            if experience.sources.contains(where: { CompanionPlacePresentation.sourceURL($0) != nil }) {
+                Image(systemName: "link")
+                    .accessibilityLabel(companionText("companion.place.sourceAvailable", "附来源链接 · 详情可核对"))
+            }
+            Text(CompanionPlacePresentation.sourceLabel(for: experience))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func selectionDistance(_ experience: Experience) -> String? {
+        if let gps = reliableLocationCoordinate {
+            return CompanionPlacePresentation.distance(to: experience.coordinate, from: gps, usesGPS: true)
+        }
+        if let selectedMapDistance, selectedMapDistance.id == experience.id {
+            return selectedMapDistance.label
+        }
+        return CompanionPlacePresentation.distance(to: experience.coordinate, from: distanceOrigin, usesGPS: false)
     }
 
     private func placePeek(_ experience: Experience) -> some View {
@@ -1545,8 +1581,9 @@ private struct CompanionNearbyMap: View {
                     Text(experience.shortName)
                         .font(.title3.weight(.semibold)).foregroundStyle(CompanionHomeStyle.ink)
                         .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
-                    if let distance = CompanionPlacePresentation.distance(to: experience.coordinate, from: distanceOrigin, usesGPS: hasFreshGPS) {
+                    if let distance = selectionDistance(experience) {
                         Text(distance).font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                            .accessibilityIdentifier("companion.panel.distance")
                     }
                 }
                 Spacer(minLength: 0)
@@ -1583,7 +1620,7 @@ private struct CompanionNearbyMap: View {
     }
 
     private func detailButton(_ experience: Experience) -> some View {
-        Button { sheet = .place(experience, distanceOrigin: distanceOrigin, usesGPS: hasFreshGPS) } label: {
+        Button { sheet = .place(experience, distance: selectionDistance(experience)) } label: {
             Text(companionText("companion.panel.detail", "查看地点")).font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .frame(maxWidth: .infinity, minHeight: 44)
@@ -1592,27 +1629,32 @@ private struct CompanionNearbyMap: View {
         }.buttonStyle(.plain).accessibilityIdentifier("companion.panel.detail")
     }
 
-    private func saveButton(_ experience: Experience) -> some View {
+    private func saveButton(_ experience: Experience, inline: Bool = false) -> some View {
         let saved = preferences.favoritedExperiences.contains(experience.id)
         let title = saved ? companionText("companion.place.unsave", "取消收藏") : companionText("companion.place.favorite", "收藏地点")
         return Button {
             if !saved, model.messageResultIDs?.contains(experience.id) == true,
                experiences.getExperience(id: experience.id) == nil {
                 experiences.appendGenerated([experience])
+                guard experiences.getExperience(id: experience.id) != nil else {
+                    favoriteFailed = true
+                    return
+                }
             }
             preferences.toggleFavorite(experience.id)
+            Haptics.selection()
         } label: {
             Image(systemName: saved ? "heart.fill" : "heart")
                 .font(.system(size: 19, weight: .medium))
                 .foregroundStyle(saved ? CompanionHomeStyle.reactionHeart : CompanionHomeStyle.ink)
                 .frame(width: 44, height: 44)
-                .background(CompanionHomeStyle.accent.opacity(0.09), in: Circle())
-                .contentShape(Circle())
+                .background(CompanionHomeStyle.accent.opacity(inline ? 0 : 0.09), in: Circle())
+                .contentShape(Rectangle())
         }
         .buttonStyle(PressableButtonStyle())
         .help(title)
-        .accessibilityLabel(title)
-        .accessibilityIdentifier("companion.panel.save")
+        .accessibilityLabel(inline ? "\(title) · \(experience.shortName)" : title)
+        .accessibilityIdentifier(inline ? "companion.nearby.save.\(experience.id)" : "companion.panel.save")
         .accessibilityAddTraits(saved ? .isSelected : [])
     }
 
@@ -1693,6 +1735,13 @@ private struct CompanionNearbyMap: View {
         routeSession.acknowledgeReveal()
     }
     private func choose(_ experience: Experience) {
+        if hasFreshGPS {
+            selectedMapDistance = nil
+        } else {
+            selectedMapDistance = (experience.id, CompanionPlacePresentation.beforeFocus(
+                to: experience.coordinate, from: distanceOrigin
+            ))
+        }
         pendingLocationCenter = nil
         searchTask?.cancel()
         model.selectWorkspaceExperience(experience)

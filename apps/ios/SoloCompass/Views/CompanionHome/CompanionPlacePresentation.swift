@@ -57,6 +57,54 @@ enum CompanionPlacePresentation {
     }
   }
 
+  struct Facts {
+    let address: String?
+    let hours: String?
+    let priceLevel: Double?
+    let website: URL?
+
+    var isEmpty: Bool { address == nil && hours == nil && priceLevel == nil && website == nil }
+
+    init(address: String?, hours: String?, priceLevel: Double?, website: String?) {
+      func nonempty(_ text: String?) -> String? {
+        guard let value = text?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+        return value
+      }
+      self.address = nonempty(address)
+      self.hours = nonempty(hours)
+      self.priceLevel = priceLevel.flatMap { (1...4).contains($0) ? $0 : nil }
+      self.website = nonempty(website).flatMap { value in
+        guard let url = URL(string: value), let scheme = url.scheme?.lowercased(),
+          ["https", "http"].contains(scheme), url.host?.isEmpty == false, url.user == nil, url.password == nil
+        else { return nil }
+        return url
+      }
+    }
+  }
+
+  static func sourceLabel(for experience: Experience) -> String {
+    let level = experience.trustBadgeLevel
+    switch level {
+    case .verified(let count):
+      let format = companionMapText("companion.place.sourceCount", "%d 类来源")
+      return String(format: format, count)
+    case .appleMaps, .amap, .osm, .userCreated:
+      return level.label
+    case .curated:
+      guard let source = experience.sources.first else {
+        return companionMapText("companion.place.pendingCheck", "待核实")
+      }
+      if source.type == .user || source.type == .fieldVisit { return level.label }
+      return sourceURL(source)?.host ?? sourceName(source)
+    }
+  }
+
+  static func beforeFocus(to destination: CLLocationCoordinate2D?, from origin: CLLocationCoordinate2D?) -> String? {
+    guard let value = distanceAmount(to: destination, from: origin) else { return nil }
+    let prefix = companionMapText("companion.distance.previousCenter", "距选中前的地图中心约")
+    return "\(prefix) \(value)"
+  }
+
   static func distance(
     to destination: CLLocationCoordinate2D?, from origin: CLLocationCoordinate2D?, usesGPS: Bool
   ) -> String? {

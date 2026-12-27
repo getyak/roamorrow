@@ -2948,6 +2948,9 @@
 "companion.source.amap" = "高德地图";
 "companion.source.thisTurnSearch" = "本轮检索";
 "companion.source.tool" = "工具";
+"companion.distance.previousCenter" = "距原地图中心直线约";
+"companion.place.pendingCheck" = "待核实";
+"companion.place.saveFailed" = "暂时无法收藏，请重试";
 "companion.distance.meters" = "米";
 "companion.distance.km" = "公里";
 "companion.distance.gps" = "距你直线约";
@@ -4702,3 +4705,4 @@
 "footprints.atlas.drawing" = "正在绘制街区…";
 "footprints.syncReadOnly" = "仅下载足迹";
 "footprints.atlas.localOnly" = "仅保存在本机";
+"companion.place.sourceCount" = "%d 类来源";

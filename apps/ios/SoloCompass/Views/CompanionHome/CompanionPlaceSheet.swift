@@ -6,10 +6,10 @@ struct CompanionPlaceSheet: View {
   let experience: Experience
   let store: CompanionHomeStore
   var onInviteSaved: (() -> Void)? = nil
-  var distanceOrigin: CLLocationCoordinate2D? = nil
-  var distanceUsesGPS = false
+  var distance: String?
   @Environment(UserPreferences.self) private var preferences
   @Environment(\.dismiss) private var dismiss
+  @State private var detent: PresentationDetent = .large
   @State private var date = Date().addingTimeInterval(3600)
   @State private var duration = 60
   @State private var note = ""
@@ -44,6 +44,8 @@ struct CompanionPlaceSheet: View {
 
   var body: some View {
     placeContent
+      .presentationDetents([.medium, .large], selection: $detent)
+      .presentationDragIndicator(.visible)
       .onAppear {
         guard !didRestore else { return }
         restoreDraft()
@@ -68,8 +70,9 @@ struct CompanionPlaceSheet: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 16) {
           placeOverview
+          if navigationCoordinate != nil { directions }
           hero
-          directions
+          placeFacts
           DisclosureGroup(isExpanded: $invitationExpanded) {
             VStack(alignment: .leading, spacing: 18) {
               Button {
@@ -158,8 +161,7 @@ struct CompanionPlaceSheet: View {
               .accessibilityIdentifier("companion.place.invite")
           }
           Divider()
-          placeFacts
-          Divider()
+          originalMaterial
           DisclosureGroup(isExpanded: $sourcesExpanded) {
             VStack(alignment: .leading, spacing: 14) {
               Text(
@@ -180,31 +182,16 @@ struct CompanionPlaceSheet: View {
                   } else {
                     Text(CompanionPlacePresentation.sourceName(source))
                   }
-                  Text(companionMapText("companion.place.recordDate", "资料标注日期"))
-                    .companionMetadata().foregroundStyle(CompanionHomeStyle.secondaryInk)
-                  Text(source.verifiedAt, format: .dateTime.year().month().day())
-                    .companionMetadata().foregroundStyle(CompanionHomeStyle.secondaryInk)
+                  LabeledContent(companionMapText("companion.place.recordDate", "资料标注日期")) {
+                    Text(source.verifiedAt, format: .dateTime.year().month().day())
+                  }
+                  .companionMetadata().foregroundStyle(CompanionHomeStyle.secondaryInk)
                 }
               }
-              if CompanionPlacePresentation.isChinese(experience.confidence.reason) {
+              if !experience.confidence.reason.isEmpty,
+                !chinese || CompanionPlacePresentation.isChinese(experience.confidence.reason) {
                 Text(experience.confidence.reason).companionMetadata().foregroundStyle(CompanionHomeStyle.secondaryInk)
               }
-              if chinese && !experience.isUserCreated {
-                DisclosureGroup(isExpanded: $originalExpanded) {
-                  VStack(alignment: .leading, spacing: 10) {
-                    Text(experience.title)
-                    Text(experience.oneLiner)
-                    Text(experience.whyItMatters)
-                    ForEach(experience.howTo) { step in Text(step.text) }
-                    ForEach(Array(experience.realInconveniences.enumerated()), id: \.offset) {
-                      _, item in Text(item.text)
-                    }
-                  }.companionMetadata().padding(.top, 8)
-                } label: {
-                  Text(companionMapText("companion.place.original", "查看资料原文"))
-                }
-              }
-
             }.padding(.top, 12)
           } label: {
             Label(
@@ -269,17 +256,20 @@ struct CompanionPlaceSheet: View {
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityAddTraits(.isHeader)
         .textSelection(.enabled)
-      if let distance = CompanionPlacePresentation.distance(
-        to: experience.coordinate, from: distanceOrigin, usesGPS: distanceUsesGPS)
-      {
+      if let distance {
         Label(distance, systemImage: "location")
           .companionMetadata()
           .foregroundStyle(CompanionHomeStyle.secondaryInk)
       }
-      Text(experience.isUserCreated ? experience.oneLiner : summary)
-        .font(.body).lineSpacing(3)
-        .foregroundStyle(CompanionHomeStyle.ink)
-        .fixedSize(horizontal: false, vertical: true)
+      let text = (experience.isUserCreated ? experience.oneLiner : summary).trimmingCharacters(in: .whitespacesAndNewlines)
+      if !experience.oneLiner.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        !text.isEmpty, text != experience.shortName
+      {
+        Text(text)
+          .font(.body).lineSpacing(3)
+          .foregroundStyle(CompanionHomeStyle.ink)
+          .fixedSize(horizontal: false, vertical: true)
+      }
       Text(companionMapText("companion.place.sourceUnverified", "收录资料 · 出发前请核实"))
         .font(.footnote)
         .foregroundStyle(CompanionHomeStyle.secondaryInk)
@@ -303,37 +293,59 @@ struct CompanionPlaceSheet: View {
     .accessibilityIdentifier("companion.place.directions")
   }
 
-  private var placeFacts: some View {
-    DisclosureGroup {
-      VStack(alignment: .leading, spacing: 14) {
-        if let address = experience.location.addressHint, !address.isEmpty {
-          LabeledContent(
-            companionMapText("companion.place.addressOriginal", "地址（保留原文便于导航）"), value: address)
+  @ViewBuilder private var placeFacts: some View {
+    let location = experience.location
+    let facts = CompanionPlacePresentation.Facts(address: location.addressHint, hours: location.openingHours,
+                                                 priceLevel: location.priceLevel, website: location.website)
+    if !facts.isEmpty {
+      VStack(alignment: .leading, spacing: 12) {
+        if let address = facts.address {
+          LabeledContent(companionMapText("companion.place.addressOriginal", "地址（保留原文便于导航）"), value: address)
             .textSelection(.enabled)
-        } else {
-          Text(companionMapText("companion.place.addressMissing", "详细地址待补充，可先查看地图落点。"))
         }
-        if let hours = experience.location.openingHours, !hours.isEmpty {
+        if let hours = facts.hours {
           LabeledContent(companionMapText("companion.place.hours", "营业时间（资料标注）"), value: hours)
-        } else {
-          Text(companionMapText("companion.place.hoursMissing", "营业时间尚未收录，出发前请确认。"))
         }
-        if let price = experience.location.priceLevel, price >= 1, price <= 4 {
-          LabeledContent(
-            companionMapText("companion.place.price", "价格档位（资料标注）"), value: "\(Int(price))/4")
-        } else {
-          Text(companionMapText("companion.place.priceMissing", "价格尚未收录。"))
+        if let price = facts.priceLevel {
+          LabeledContent(companionMapText("companion.place.price", "价格档位（资料标注）"), value: "\(price.formatted())/4")
         }
-        if let raw = experience.location.website, let url = URL(string: raw),
-          ["https", "http"].contains(url.scheme ?? "")
-        {
+        if let url = facts.website {
           Link(companionMapText("companion.place.website", "查看地点网站"), destination: url)
             .frame(minHeight: 44)
         }
-      }.font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk).padding(.top, 12)
-    } label: {
-      Label(companionMapText("companion.place.facts", "地址与营业资料"), systemImage: "info.circle")
-        .font(.subheadline).frame(minHeight: 44)
+      }
+      .font(.subheadline)
+      .foregroundStyle(CompanionHomeStyle.secondaryInk)
+      .accessibilityElement(children: .contain)
+      .accessibilityIdentifier("companion.place.facts")
+      Divider()
+    }
+  }
+
+  /// Original material is one tap away, including untranslated details.
+  @ViewBuilder private var originalMaterial: some View {
+    let original = [experience.title, experience.oneLiner, experience.whyItMatters]
+      + experience.howTo.map(\.text) + experience.realInconveniences.map(\.text)
+    let displayed = experience.isUserCreated ? experience.oneLiner : summary
+    let lines = original.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty && $0 != experience.shortName && $0 != displayed }
+    if !lines.isEmpty {
+      DisclosureGroup(isExpanded: $originalExpanded) {
+        VStack(alignment: .leading, spacing: 10) {
+          ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+            Text(line).fixedSize(horizontal: false, vertical: true)
+          }
+        }
+        .font(.subheadline)
+        .foregroundStyle(CompanionHomeStyle.ink)
+        .textSelection(.enabled)
+        .padding(.top, 8)
+      } label: {
+        Label(companionMapText("companion.place.original", "查看资料原文"), systemImage: "doc.text")
+          .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
+          .frame(minHeight: 44)
+      }
+      .accessibilityIdentifier("companion.place.original")
     }
   }
 
@@ -363,23 +375,11 @@ struct CompanionPlaceSheet: View {
               .accessibilityHidden(true)
             Text(photoCredit(url)).font(.footnote).foregroundStyle(CompanionHomeStyle.secondaryInk)
           }
-        case .empty:
-          categoryPlaceholder
-            .frame(maxWidth: .infinity).frame(height: 210)
-            .clipShape(RoundedRectangle(cornerRadius: 22))
-            .accessibilityHidden(true)
         default:
-          unavailablePhoto
+          EmptyView()
         }
       }
-    } else {
-      unavailablePhoto
     }
-  }
-
-  private var unavailablePhoto: some View {
-    Label(companionMapText("companion.place.noVerifiedPhoto", "暂无可核实的地点照片"), systemImage: "photo")
-      .font(.footnote).foregroundStyle(CompanionHomeStyle.secondaryInk)
   }
 
   private func isAtmospherePhoto(_ url: URL) -> Bool {
@@ -393,15 +393,6 @@ struct CompanionPlaceSheet: View {
       return companionMapText("companion.place.photoAtmosphere", "氛围参考 · Unsplash")
     }
     return companionMapText("companion.place.photoReference", "资料配图 · 拍摄地点未核实")
-  }
-
-  private var categoryPlaceholder: some View {
-    ZStack {
-      CompanionHomeStyle.accent.opacity(0.08)
-      Image(systemName: experience.category.symbol)
-        .font(.system(size: 44, weight: .ultraLight))
-        .foregroundStyle(CompanionHomeStyle.accent.opacity(0.6))
-    }
   }
 
   private var navigationCoordinate: CLLocationCoordinate2D? {

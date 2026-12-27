@@ -2937,6 +2937,9 @@
 "companion.source.amap" = "Amap";
 "companion.source.thisTurnSearch" = "This turn's search";
 "companion.source.tool" = "Tool";
+"companion.distance.previousCenter" = "Straight-line distance from the original map center";
+"companion.place.pendingCheck" = "Unverified";
+"companion.place.saveFailed" = "Couldn’t save this place. Try again.";
 "companion.distance.meters" = "m";
 "companion.distance.km" = "km";
 "companion.distance.gps" = "Approx. straight-line distance from you";
@@ -4691,3 +4694,4 @@
 "footprints.atlas.drawing" = "Drawing the map…";
 "footprints.syncReadOnly" = "Download only";
 "footprints.atlas.localOnly" = "Saved only on this device";
+"companion.place.sourceCount" = "%d source types";

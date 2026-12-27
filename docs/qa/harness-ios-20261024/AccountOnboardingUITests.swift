@@ -141,6 +141,64 @@ final class AccountOnboardingUITests: XCTestCase {
         XCTAssertTrue(itinerary.waitForExistence(timeout: 5))
     }
 
+    func testGuestCanInspectAMapPlaceAndReturnToTheResults() {
+        app.buttons["account.guest"].tap()
+        let menu = app.buttons["atlas.menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 25))
+        menu.tap()
+        let nearby = app.buttons["companion.surface.nearby"].firstMatch
+        XCTAssertTrue(nearby.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        nearby.tap()
+        let expand = app.buttons["companion.panel.open"].firstMatch
+        if expand.waitForExistence(timeout: 5) {
+            XCTAssertTrue(expand.wait(for: \.isHittable, toEqual: true, timeout: 6))
+            expand.tap()
+        }
+        let result = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "companion.nearby.place.")).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 15))
+        XCTAssertTrue(result.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        let placeID = String(result.identifier.dropFirst("companion.nearby.place.".count))
+        let favorite = app.buttons["companion.nearby.save." + placeID]
+        XCTAssertTrue(favorite.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertGreaterThanOrEqual(favorite.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(favorite.frame.height, 44)
+        capture("nearby-results")
+        if !favorite.isSelected {
+            favorite.tap()
+            let saved = favorite.wait(for: \.isSelected, toEqual: true, timeout: 6)
+            if favorite.isSelected { favorite.tap() }
+            XCTAssertTrue(saved)
+            XCTAssertTrue(favorite.wait(for: \.isSelected, toEqual: false, timeout: 6))
+        }
+        let rowText = result.label
+        result.tap()
+        let open = app.buttons["companion.panel.detail"]
+        XCTAssertTrue(open.waitForExistence(timeout: 8))
+        let distance = app.staticTexts["companion.panel.distance"]
+        XCTAssertTrue(distance.waitForExistence(timeout: 6))
+        let amount = distance.label.split(separator: " ").suffix(2).joined(separator: " ")
+        XCTAssertFalse(amount.isEmpty)
+        XCTAssertTrue(rowText.contains(amount))
+        capture("nearby-peek")
+        open.tap()
+        let close = app.buttons["companion.place.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["companion.place.favorite"].exists)
+        XCTAssertTrue(app.buttons["companion.place.directions"].wait(for: \.isHittable, toEqual: true, timeout: 6))
+        capture("nearby-detail")
+        let original = app.descendants(matching: .any)["companion.place.original"].firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 6))
+        if !original.isHittable { app.swipeUp() }
+        XCTAssertTrue(original.isHittable)
+        original.tap()
+        capture("nearby-original")
+        close.tap()
+        let back = app.buttons["companion.panel.backToList"]
+        XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        back.tap()
+        XCTAssertTrue(result.waitForExistence(timeout: 8))
+    }
+
     func test02GuestCanStartWithoutGoogleOrEmail() {
         app.buttons["account.guest"].tap()
         let atlas = app.buttons["atlas.search"]

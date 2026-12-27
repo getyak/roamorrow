@@ -8,7 +8,7 @@ enum CompanionHomePresentation: Identifiable {
     case reminder(UUID)
     case media(CompanionMediaAttachment)
     case sources(CompanionHomeEntry)
-    case place(Experience, distanceOrigin: CLLocationCoordinate2D?, usesGPS: Bool)
+    case place(Experience, distance: String?)
     case cities(MapViewModel, onSelect: () -> Void)
     case checkDraft(String, String?)
     case checkTask(String)
@@ -36,7 +36,7 @@ enum CompanionHomePresentation: Identifiable {
         case .signIn: return "signIn"
         case .savedChats: return "savedChats"
         case .sources(let entry): return "sources-\(entry.id)"
-        case .place(let place, _, _): return "place-\(place.id)"
+        case .place(let place, _): return "place-\(place.id)"
         case .cities: return "cities"
         case .dailyBrief(let presentation): return "dailyBrief-\(presentation.id)"
         case .routeDetail(let route): return "route-\(route.id.rawValue)"

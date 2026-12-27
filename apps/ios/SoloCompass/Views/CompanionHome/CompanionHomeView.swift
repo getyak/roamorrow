@@ -169,11 +169,9 @@ struct CompanionHomeView: View {
                         return [.init(filename: "roamorrow-companion.json", contents: String(decoding: data, as: UTF8.self))]
                     })
             case .sources(let entry): CompanionSourcesSheet(entry: entry, store: store)
-            case .place(let experience, let origin, let usesGPS):
+            case .place(let experience, let distance):
                 CompanionPlaceSheet(experience: experience, store: store,
-                    onInviteSaved: { selectTab(.now) }, distanceOrigin: origin, distanceUsesGPS: usesGPS)
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
+                    onInviteSaved: { selectTab(.now) }, distance: distance)
             case .cities(let model, let onSelect):
                 CompanionCitySheet(model: model, onSelectCity: onSelect)
             case .routeDetail(let route):
@@ -358,7 +356,7 @@ struct CompanionHomeView: View {
                 return
             }
             dismissKeyboard(reason: "open-link")
-            sheet = .place(experience, distanceOrigin: nil, usesGPS: false)
+            sheet = .place(experience, distance: nil)
         case .routePreview(let id):
             guard let route = RouteStore().get(RouteId(rawValue: id)) else {
                 navigationError = companionText("companion.link.missingRoute", "这条路线当前不在本机资料中。")
@@ -968,7 +966,7 @@ struct CompanionHomeView: View {
 
     private func showPlace(_ id: String) {
         guard let experience = experiences.getExperience(id: id) else { return }
-        sheet = .place(experience, distanceOrigin: nil, usesGPS: false)
+        sheet = .place(experience, distance: nil)
     }
 
     private func showMessageOnMap(_ entry: CompanionHomeEntry, _ selectedID: String?, inline: Bool) {
