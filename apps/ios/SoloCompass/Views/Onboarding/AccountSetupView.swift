@@ -140,19 +140,13 @@ struct AccountSetupView: View {
 
     private var signInForm: some View {
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(accountText("account.signInTitle"))
-                    .font(.system(.largeTitle, design: .serif))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-                Text(signInSubtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
-                    .fixedSize(horizontal: false, vertical: true)
-            }.padding(.top, desktop ? 0 : 16)
+            signInHeader
+                .padding(.top, desktop ? 0 : 12)
 
             if hasSignInServer {
-                if showsSocialSignIn { socialSignIn }
+                if showsSocialSignIn, providers?["apple"] != false || providers?["google"] != false {
+                    socialSignIn
+                }
                 VStack(alignment: .leading, spacing: 12) {
                     emailFields
                     noticeLine
@@ -168,31 +162,68 @@ struct AccountSetupView: View {
                     privateServer = true
                 } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: "server.rack").font(.title3)
+                        Image(systemName: "server.rack").font(.body).accessibilityHidden(true)
                         Text(accountText("private.entry")).font(.subheadline.weight(.medium))
                         Spacer()
-                        Image(systemName: "chevron.right").font(.footnote.bold())
-                    }.padding(.horizontal, 16).frame(minHeight: 50)
-                        .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 14))
+                        Image(systemName: "chevron.right").font(.footnote).accessibilityHidden(true)
+                    }
+                    .foregroundStyle(CompanionHomeStyle.accent)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(working || account.isWorking)
                     .accessibilityIdentifier("account.private")
                 if hasSignInServer { footprintSignInContext }
             }
-            if !isSettings {
-                Button { onComplete() } label: {
-                    HStack {
-                        Text(accountText("account.guest"))
-                        if desktop { Image(systemName: "arrow.right").font(.footnote) }
-                    }
-                }
-                .font(.subheadline)
-                .frame(minHeight: desktop ? 32 : 44)
-                .disabled(working || account.isWorking)
-                .accessibilityIdentifier("account.guest")
-            }
         }
         .padding(.horizontal, 24).padding(.bottom, desktop ? 0 : 28)
         .frame(maxWidth: 480, alignment: .leading).frame(maxWidth: .infinity)
+    }
+
+    private var signInHeader: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    signInHeading.fixedSize()
+                    if !isSettings {
+                        Spacer(minLength: 0)
+                        guestButton.fixedSize()
+                    }
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    signInHeading
+                    if !isSettings { guestButton }
+                }
+            }
+            if !hasSignInServer || reauthenticate {
+                Text(accountText(hasSignInServer ? "account.social.reauthenticate" : "account.noManagedServer"))
+                    .font(.subheadline)
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var signInHeading: some View {
+        Text(accountText("account.signInTitle"))
+            .font(.system(.title, design: .serif, weight: .medium))
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var guestButton: some View {
+        Button { onComplete() } label: {
+            HStack(spacing: 6) {
+                Text(accountText("account.guest"))
+                Image(systemName: "arrow.right").font(.footnote).accessibilityHidden(true)
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(CompanionHomeStyle.accent)
+            .frame(minHeight: desktop ? 32 : 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(working || account.isWorking)
+        .accessibilityIdentifier("account.guest")
     }
 
     private var footprintSignInContext: some View {
@@ -233,11 +264,12 @@ struct AccountSetupView: View {
 
     private var socialSignIn: some View {
         VStack(spacing: 10) {
-            socialSignInButton(.apple) {
-                AppleSignInArtwork().frame(maxWidth: .infinity).frame(height: 44)
+            if providers?["apple"] != false {
+                socialSignInButton(.apple) {
+                    AppleSignInArtwork().frame(maxWidth: .infinity).frame(height: 44)
+                }
             }
-
-            Group {
+            if providers?["google"] != false {
                 socialSignInButton(.google) {
                     HStack(spacing: 12) {
                         Image("GoogleSignInMark").resizable().scaledToFit().frame(width: 18, height: 18)
@@ -251,20 +283,7 @@ struct AccountSetupView: View {
                 }
             }
 
-            if let providers, providers["google"] == false || providers["apple"] == false {
-                Text(accountText("account.social.inactive")).font(.footnote).foregroundStyle(.secondary)
-            }
-            HStack(spacing: 12) {
-                Rectangle().fill(CompanionHomeStyle.secondaryInk.opacity(0.24)).frame(height: 1)
-                Text(accountText("account.social.orEmail")).font(.footnote)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .layoutPriority(1)
-                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
-                Rectangle().fill(CompanionHomeStyle.secondaryInk.opacity(0.24)).frame(height: 1)
-            }
-            .padding(.top, 8)
-            .accessibilityHidden(true)
+            Divider().padding(.top, 6)
         }
     }
 
@@ -293,12 +312,6 @@ struct AccountSetupView: View {
         .opacity(primaryActionUnavailable || providers?[provider.rawValue] == false ? 0.52 : 1)
         .accessibilityLabel(accountText("account.social.\(provider.rawValue)"))
         .accessibilityIdentifier("account.social.\(provider.rawValue)")
-    }
-
-    private var signInSubtitle: String {
-        if !hasSignInServer { return accountText("account.noManagedServer") }
-        if reauthenticate { return accountText("account.social.reauthenticate") }
-        return accountText("account.firstParty.subtitle")
     }
 
     private var pinsFooter: Bool {

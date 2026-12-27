@@ -3154,8 +3154,6 @@
 "account.google.cancelled" = "已取消连接，可以跳过 Google 继续。";
 "account.social.apple" = "使用 Apple 登录";
 "account.social.google" = "使用 Google 登录";
-"account.social.orEmail" = "或使用邮箱";
-"account.firstParty.subtitle" = "使用已有的 Roamorrow 账号登录。";
 "account.noManagedServer" = "此版本未配置 Roamorrow 官方服务器。请安装官方版后使用 Roamorrow 账号登录。";
 "account.social.subtitle" = "选择一种方式登录或创建账号。";
 "account.social.reauthenticate" = "请使用同一个 Roamorrow 账号重新登录。";
@@ -3535,7 +3533,7 @@
 "footprints.review.estimatedDuration" = "约 %@";
 "footprints.visitCount" = "%d 次停留";
 "footprints.photoCount" = "%d 张照片";
-"footprints.emptyPast" = "可以选其他日期查看当天的路线和停留。";
+"footprints.chooseDay" = "选其他日期";
 "footprints.pointsOnly" = "正在记录路线，识别到停留后会显示在这里。";
 "footprints.showFullDay" = "查看全天路线";
 "footprints.showInJournal" = "在日志中查看这条记录";
@@ -4556,7 +4554,6 @@
 "private.badServer" = "请输入服务器名称，可带端口，仅支持 HTTPS。";
 "private.expired" = "配对码已失效。请在 Mac 上点「显示配对码」，重新扫码。";
 "personalSync.behind" = "服务器版本较旧，已暂停同步并保留本机修改。";
-"account.social.inactive" = "灰色的登录方式尚未开通，可使用邮箱或私有服务器。";
 "private.local" = "同一 Wi-Fi · 加密连接";
 "private.wifi" = "通过 Wi-Fi 和 Tailscale 都没能连到 Mac。请保持 Host 开启，并确认网络允许设备互访。";
 "private.tailnet" = "此地址需要 Tailscale。请将两台设备加入同一私网，或在 Mac 上重新获取 Wi-Fi 配对码。";

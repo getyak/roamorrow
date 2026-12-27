@@ -3143,8 +3143,6 @@
 "account.google.cancelled" = "Connection cancelled. You can continue without Google.";
 "account.social.apple" = "Sign in with Apple";
 "account.social.google" = "Sign in with Google";
-"account.social.orEmail" = "or use email";
-"account.firstParty.subtitle" = "Sign in with your existing Roamorrow account.";
 "account.noManagedServer" = "This build has no Roamorrow server configured. Install the official build to sign in with your Roamorrow account.";
 "account.social.subtitle" = "Choose how to sign in or create an account.";
 "account.social.reauthenticate" = "Sign in again with the same Roamorrow account.";
@@ -3524,7 +3522,7 @@
 "footprints.review.estimatedDuration" = "About %@";
 "footprints.visitCount" = "Stops · %d";
 "footprints.photoCount" = "Photos · %d";
-"footprints.emptyPast" = "Choose another day to see the routes and stops recorded then.";
+"footprints.chooseDay" = "Choose another day";
 "footprints.pointsOnly" = "The route is recording. Stops will appear here as they’re detected.";
 "footprints.showFullDay" = "Fit the day’s route";
 "footprints.showInJournal" = "Shows this stop in the journal";
@@ -4545,7 +4543,6 @@
 "private.badServer" = "Enter a server name with an optional port. HTTPS only.";
 "private.expired" = "This code expired or was already used. On your Mac, select Show QR code and scan the new code.";
 "personalSync.behind" = "The server is behind. Sync paused and local edits were kept.";
-"account.social.inactive" = "Dimmed sign-in methods are unavailable. Use email or a private server.";
 "private.local" = "Same Wi-Fi · encrypted connection";
 "private.wifi" = "Your Mac didn’t respond over Wi-Fi or Tailscale. Keep Host open and check that this network allows devices to reach each other.";
 "private.tailnet" = "This address needs Tailscale. Connect both devices to the same private network or scan a new Wi-Fi code on your Mac.";

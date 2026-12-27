@@ -59,7 +59,15 @@ final class AccountOnboardingUITests: XCTestCase {
         capture("yesterday")
         day.tap()
         XCTAssertTrue(app.buttons["footprints.returnToToday"].waitForExistence(timeout: 8))
+        let calendar = app.buttons["footprints.chooseDay"]
+        XCTAssertTrue(calendar.waitForExistence(timeout: 5))
+        XCTAssertTrue(calendar.isHittable)
         capture("yesterday-journal")
+        calendar.tap()
+        let done = app.buttons["footprints.calendarDone"]
+        XCTAssertTrue(done.waitForExistence(timeout: 8))
+        done.tap()
+        XCTAssertTrue(calendar.wait(for: \.isHittable, toEqual: true, timeout: 8))
     }
 
     func test04SwitchDatesWithoutOpeningJournalOrLosingAtlas() {
@@ -183,13 +191,18 @@ final class AccountOnboardingUITests: XCTestCase {
         capture("guest-trips")
         app.buttons["companion.surface.me"].firstMatch.tap()
         XCTAssertTrue(app.buttons["me.settings.toolbar"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["me.footprints"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["me.archive"].exists)
         capture("guest-me")
     }
 
     func test04PasswordIsSecureAndFootprintUploadsRequireOptIn() {
         XCTAssertTrue(app.secureTextFields["account.password"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.textFields["account.password"].exists)
-        XCTAssertTrue(app.buttons["account.guest"].exists)
+        let guest = app.buttons["account.guest"]
+        XCTAssertTrue(guest.isHittable)
+        XCTAssertGreaterThanOrEqual(guest.frame.height, 44)
+        XCTAssertLessThan(guest.frame.maxY, app.textFields["account.email"].frame.minY)
         let sync = app.switches["account.footprints.sync"].firstMatch
         XCTAssertTrue(sync.waitForExistence(timeout: 5))
         XCTAssertEqual(sync.value as? String, "0")
