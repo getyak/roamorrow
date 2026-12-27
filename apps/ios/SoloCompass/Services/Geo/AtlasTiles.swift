@@ -112,6 +112,12 @@ actor AtlasTiles {
         }
     }
 
+    private enum Update: Sendable {
+        case tile(Tile, Data, [Feature])
+        case failed
+        case refresh
+    }
+
     func load(
         _ request: AtlasRequest,
         preview: (@Sendable ([Feature]) async -> Void)? = nil
@@ -146,42 +152,61 @@ actor AtlasTiles {
         if template == nil { template = try await index() }
         guard let template else { throw URLError(.badURL) }
         // At most two columns and four rows, with four connections per host.
-        try await withThrowingTaskGroup(of: (Tile, Data, [Feature])?.self) { group in
-            for tile in Set(missing) {
+        try await withThrowingTaskGroup(of: Update.self) { group in
+            let uniqueTiles = Set(missing)
+            for tile in uniqueTiles {
                 group.addTask {
                     do {
                         try Task.checkCancellation()
                         let data = try await self.download(tile, template: template, generation: generation)
                         try Task.checkCancellation()
-                        return (tile, data, try FootprintPostcardTiles.decode(data, tile: tile))
-                    } catch { return nil }
+                        return .tile(tile, data, try FootprintPostcardTiles.decode(data, tile: tile))
+                    } catch { return .failed }
                 }
             }
+            var remaining = uniqueTiles.count
             var failed = false
-            var lastPreview: ContinuousClock.Instant? = layers.isEmpty ? nil : .now
-            var previewCount = layers.isEmpty ? 0 : 1
+            var painted = layers.count
+            var refreshScheduled = false
             for try await part in group {
                 try Task.checkCancellation()
-                guard let (tile, data, features) = part else {
-                    failed = true
-                    continue
-                }
                 guard await store.generation(for: scope) == generation else { throw CancellationError() }
-                remember(features, tile: tile)
-                layers[tile] = features
-                await store.write(data, tile: tile, scope: scope, generation: generation)
-                // Show more streets while waiting for stragglers, with at most
-                // two intermediate paints even on a slow connection.
-                if let preview, layers.count < tiles.count, previewCount < 2,
-                   lastPreview.map({ $0.duration(to: .now) >= .milliseconds(300) }) ?? true {
+                switch part {
+                case .refresh:
+                    if let preview, painted < layers.count {
+                        await preview(sortedLayers())
+                        painted = layers.count
+                    }
+                    continue
+                case let .tile(tile, data, features):
+                    remember(features, tile: tile)
+                    layers[tile] = features
+                    await store.write(data, tile: tile, scope: scope, generation: generation)
+                case .failed:
+                    failed = true
+                }
+                remaining -= 1
+                if remaining == 0 {
+                    group.cancelAll()
+                    break
+                }
+                guard let preview, painted < layers.count else { continue }
+                if painted == 0 {
                     await preview(sortedLayers())
-                    lastPreview = .now
-                    previewCount += 1
+                    painted = layers.count
+                } else if !refreshScheduled {
+                    // Coalesce fast arrivals. A stalled last tile must not keep
+                    // ready streets hidden until its network timeout.
+                    refreshScheduled = true
+                    group.addTask {
+                        try await Task.sleep(for: .milliseconds(300))
+                        return .refresh
+                    }
                 }
             }
             if failed {
                 self.template = nil
-                if let preview, !layers.isEmpty { await preview(sortedLayers()) }
+                if let preview, painted < layers.count { await preview(sortedLayers()) }
                 throw URLError(.cannotLoadFromNetwork)
             }
         }

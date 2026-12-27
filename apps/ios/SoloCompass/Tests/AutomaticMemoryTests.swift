@@ -256,6 +256,27 @@ final class AtlasNavigationTests: XCTestCase {
         for tile in tiles { XCTAssertEqual(attempts[tile], tile == slow ? 2 : 1) }
     }
 
+    func testReadyStreetsArePaintedBeforeLastTileCompletes() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sample = try Data(contentsOf: XCTUnwrap(Bundle.main.url(forResource: "KamoRiver", withExtension: "mvt")))
+        let center = MKMapPoint(x: MKMapSize.world.width / 2, y: MKMapSize.world.height / 2)
+        let view = FootprintPostcardViewport(center: center, span: 3_000)
+        let request = AtlasRequest(view: view, size: CGSize(width: 400, height: 800), online: true, retry: 0)
+        let tiles = FootprintPostcardTiles.covering(view, aspect: 2)
+        let slow = try XCTUnwrap(tiles.first)
+        let (previews, feed) = AsyncStream<Int>.makeStream()
+        let loader = AtlasTiles(scope: "test", store: AtlasTileStore(root: root), index: { "test" }) { tile, _ in
+            if tile == slow { try await Task.sleep(for: .seconds(1)) }
+            return sample
+        }
+        let result = try await loader.load(request) { layers in feed.yield(layers.count) }
+        feed.finish()
+        var sizes: [Int] = []
+        for await count in previews { sizes.append(count) }
+        XCTAssertEqual(sizes, [result.count / 4, result.count * 3 / 4])
+    }
+
     func testTileRetryStopsOnPersistentFailureOfflineOrRevokedAccess() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
