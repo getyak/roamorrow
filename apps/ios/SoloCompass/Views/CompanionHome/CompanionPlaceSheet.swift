@@ -7,6 +7,8 @@ struct CompanionPlaceSheet: View {
   let store: CompanionHomeStore
   var onInviteSaved: (() -> Void)? = nil
   var distance: String?
+  @Environment(ExperienceService.self) private var experiences
+  @State private var favoriteFailed = false
   @Environment(UserPreferences.self) private var preferences
   @Environment(\.dismiss) private var dismiss
   @State private var detent: PresentationDetent = .large
@@ -52,6 +54,9 @@ struct CompanionPlaceSheet: View {
         didRestore = true
       }
       .interactiveDismissDisabled(hasEdited || saving)
+      .alert(companionMapText("companion.place.saveFailed", "暂时无法收藏，请重试"), isPresented: $favoriteFailed) {
+        Button(companionMapText("companion.common.done", "完成"), role: .cancel) {}
+      }
       .confirmationDialog(
         companionMapText("companion.place.unsavedTitle", "邀约还有未保存的修改"),
         isPresented: $showingCloseOptions, titleVisibility: .visible
@@ -226,7 +231,11 @@ struct CompanionPlaceSheet: View {
         }
         ToolbarItem(placement: .topBarLeading) {
           Button {
-            preferences.toggleFavorite(experience.id)
+            guard experiences.togglePlaceFavorite(experience, in: preferences) else {
+              favoriteFailed = true
+              return
+            }
+            Haptics.selection()
           } label: {
             Image(systemName: preferences.favoritedExperiences.contains(experience.id) ? "heart.fill" : "heart")
               .foregroundStyle(preferences.favoritedExperiences.contains(experience.id)

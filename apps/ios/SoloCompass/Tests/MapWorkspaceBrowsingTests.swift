@@ -303,6 +303,62 @@ final class MapWorkspaceBrowsingTests: XCTestCase {
         XCTAssertEqual(vm.cameraPosition.region?.center.latitude, tokyo.latitude)
     }
 
+    func testMessagePinFavoriteCanReopenFromAnIndependentContext() throws {
+        let suite = "map.favorite.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = UserPreferences(defaults: defaults)
+        let container = SoloCompassModelContainer.makeInMemory()
+        let repo = ExperienceRepository(context: ModelContext(container))
+        let service = ExperienceService(seed: [], repository: repo)
+        let pins = ["osm:way:8", "osm:node:8", "osm:relation:8", "mapkit-8"].map {
+            CompanionMapPlace(id: $0, name: $0, latitude: 18.78, longitude: 98.99, category: "park")
+        }
+        let entry = CompanionHomeEntry(role: .companion, text: "Results", mapPlaces: pins)
+        let results = entry.messageExperiences
+        XCTAssertEqual(results.count, pins.count)
+        for place in results {
+            XCTAssertEqual(CompanionPlacePresentation.sourceLabel(for: place),
+                           place.id.hasPrefix("osm:") ? TrustBadge.Level.osm.label : TrustBadge.Level.appleMaps.label)
+            XCTAssertNil(service.getExperience(id: place.id))
+            XCTAssertTrue(service.togglePlaceFavorite(place, in: preferences))
+        }
+        let reopened = ExperienceRepository(context: ModelContext(container))
+        let vm = MapViewModel(locationService: LocationService(),
+            experienceService: ExperienceService(seed: reopened.allExperiences(), repository: reopened),
+            aiService: AIService(), preferences: preferences)
+        vm.setMapBrowseMode(.saved)
+        vm.setMapFavoriteScope(.allSaved)
+        XCTAssertEqual(Set(vm.visibleExperiences.map(\.id)), Set(pins.map(\.id)))
+        let first = try XCTUnwrap(results.first)
+        XCTAssertTrue(service.togglePlaceFavorite(first, in: preferences))
+        XCTAssertFalse(preferences.favoritedExperiences.contains(first.id))
+        XCTAssertNotNil(reopened.experience(id: first.id))
+    }
+
+    func testFailedPlaceInsertKeepsTheHeartEmptyAndPreservesOtherWork() throws {
+        let suite = "map.favorite.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = UserPreferences(defaults: defaults)
+        let context = ModelContext(SoloCompassModelContainer.makeInMemory())
+        let service = ExperienceService(seed: [], repository: ExperienceRepository(context: context))
+        let place = fixture("osm:way:179")
+        context.insert(ExperienceRecord(from: fixture("pending")))
+        XCTAssertFalse(service.togglePlaceFavorite(place, in: preferences) { writer in
+            XCTAssertFalse(writer === context)
+            throw CocoaError(.fileWriteOutOfSpace)
+        })
+        XCTAssertNil(service.getExperience(id: place.id))
+        XCTAssertNil(service.repo.experience(id: place.id))
+        XCTAssertTrue(preferences.favoritedExperiences.isEmpty)
+        XCTAssertTrue(context.hasChanges)
+        XCTAssertNotNil(service.repo.experience(id: "pending"))
+        XCTAssertFalse(service.togglePlaceFavorite(fixture("exp_user_deleted"), in: preferences))
+        XCTAssertTrue(service.togglePlaceFavorite(place, in: preferences))
+        XCTAssertTrue(preferences.favoritedExperiences.contains(place.id))
+    }
+
     func testMessageResultsRemainAvailableAfterASavedModeVisit() {
         let (vm, preferences) = makeViewModel([fixture("answer"), fixture("saved")])
         preferences.toggleFavorite("saved")

@@ -1633,15 +1633,10 @@ private struct CompanionNearbyMap: View {
         let saved = preferences.favoritedExperiences.contains(experience.id)
         let title = saved ? companionText("companion.place.unsave", "取消收藏") : companionText("companion.place.favorite", "收藏地点")
         return Button {
-            if !saved, model.messageResultIDs?.contains(experience.id) == true,
-               experiences.getExperience(id: experience.id) == nil {
-                experiences.appendGenerated([experience])
-                guard experiences.getExperience(id: experience.id) != nil else {
-                    favoriteFailed = true
-                    return
-                }
+            guard experiences.togglePlaceFavorite(experience, in: preferences) else {
+                favoriteFailed = true
+                return
             }
-            preferences.toggleFavorite(experience.id)
             Haptics.selection()
         } label: {
             Image(systemName: saved ? "heart.fill" : "heart")

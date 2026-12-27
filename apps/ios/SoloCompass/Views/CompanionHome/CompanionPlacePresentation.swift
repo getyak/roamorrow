@@ -94,6 +94,15 @@ enum CompanionPlacePresentation {
       guard let source = experience.sources.first else {
         return companionMapText("companion.place.pendingCheck", "待核实")
       }
+      // Chat pins retain provider-qualified OSM identities instead of exp_osm_ IDs.
+      if source.type == .user, let url = sourceURL(source),
+         ["www.openstreetmap.org", "openstreetmap.org"].contains(url.host?.lowercased() ?? ""),
+         let coordinate = experience.coordinate {
+        let pin = CompanionMapPlace(id: experience.id, name: experience.shortName,
+          latitude: coordinate.latitude, longitude: coordinate.longitude, category: nil)
+        if let provider = pin.provider, provider.type != "mapkit",
+           url.path == "/\(provider.type)/\(provider.number)" { return TrustBadge.Level.osm.label }
+      }
       if source.type == .user || source.type == .fieldVisit { return level.label }
       return sourceURL(source)?.host ?? sourceName(source)
     }
