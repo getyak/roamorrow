@@ -33,6 +33,30 @@ final class AccountOnboardingUITests: XCTestCase {
         XCTAssertTrue(guest.waitForNonExistence(timeout: 10), "One tap should leave onboarding")
     }
 
+    func testFirstLaunchDeclineAndReviewKeepTheMapClosed() {
+        app.terminate()
+        // Override only this launch's argument domain. Never write a consent decision.
+        app.launchArguments = ["-SoloCompass.hasAcceptedTerms", "NO",
+                               "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let decline = app.buttons["暂不"]
+        XCTAssertTrue(decline.waitForExistence(timeout: 25))
+        for _ in 0..<4 where !decline.isHittable { app.swipeUp() }
+        XCTAssertTrue(decline.isHittable)
+        XCTAssertFalse(app.buttons["atlas.search"].exists)
+        XCTAssertFalse(app.buttons["account.guest"].exists)
+        capture("terms-entry")
+        decline.tap()
+        let review = app.buttons["重新查看"]
+        XCTAssertTrue(review.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["atlas.search"].exists)
+        XCTAssertFalse(app.buttons["account.guest"].exists)
+        capture("terms-declined")
+        review.tap()
+        XCTAssertTrue(decline.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["atlas.search"].exists)
+    }
+
     func test01InvalidEmailKeepsTheRealEntryRecoverable() {
         XCTAssertTrue(app.staticTexts["登录 Roamorrow"].exists)
         XCTAssertFalse(app.switches["account.calendar"].exists)

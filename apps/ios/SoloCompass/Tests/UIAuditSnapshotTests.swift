@@ -293,6 +293,14 @@ final class UIAuditSnapshotTests: XCTestCase {
                              size: .init(width: 834, height: 1194)), "onboarding-tablet-large")
     }
 
+    func testFirstLaunchRequiresTermsThenResumesAnInterruptedAccountChoice() {
+        typealias Cover = SoloCompassApp.FirstLaunchCover
+        XCTAssertEqual(Cover.resolve(accepted: false, completed: false), .terms)
+        XCTAssertEqual(Cover.resolve(accepted: false, completed: true), .terms)
+        XCTAssertEqual(Cover.resolve(accepted: true, completed: false), .onboarding)
+        XCTAssertNil(Cover.resolve(accepted: true, completed: true))
+    }
+
     func testLaunchAndOnboardingShareTheSameAdaptivePaper() throws {
         let launch = try XCTUnwrap(Bundle.main.infoDictionary?["UILaunchScreen"] as? [String: Any])
         let name = try XCTUnwrap(launch["UIColorName"] as? String)

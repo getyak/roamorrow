@@ -149,10 +149,15 @@ struct SoloCompassApp: App {
     /// fresh install skip onboarding entirely. A single enum-driven cover
     /// keeps the sequence intact and transitions Terms → Onboarding without
     /// a dismiss/re-present race.
-    private enum FirstLaunchCover: Identifiable {
+    enum FirstLaunchCover: Identifiable {
         case terms
         case onboarding
         var id: Int { self == .terms ? 0 : 1 }
+
+        static func resolve(accepted: Bool, completed: Bool) -> Self? {
+            guard accepted else { return .terms }
+            return completed ? nil : .onboarding
+        }
     }
 
     @State private var dismissingOnboarding = false
@@ -175,8 +180,7 @@ struct SoloCompassApp: App {
             return nil
         }
         #endif
-        guard TermsConsentSheet.hasAccepted else { return .terms }
-        return completed ? nil : .onboarding
+        return FirstLaunchCover.resolve(accepted: TermsConsentSheet.hasAccepted, completed: completed)
     }
 
     var body: some Scene {
@@ -228,7 +232,8 @@ struct SoloCompassApp: App {
                                 // the cover fully dismiss and re-present —
                                 // that race is exactly what hid onboarding on
                                 // fresh installs.
-                                firstLaunchCover = preferences.hasCompletedOnboarding ? nil : .onboarding
+                                firstLaunchCover = FirstLaunchCover.resolve(accepted: TermsConsentSheet.hasAccepted,
+                                    completed: preferences.hasCompletedOnboarding)
                             },
                             onDecline: {
                                 // Per Apple 5.1.1 / PIPL / GDPR: refusal must NOT
