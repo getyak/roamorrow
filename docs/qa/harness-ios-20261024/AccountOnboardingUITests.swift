@@ -13,7 +13,9 @@ final class AccountOnboardingUITests: XCTestCase {
             "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launchEnvironment["FF_CONTINUOUS_COMPANION"] = "1"
         app.launch()
-        XCTAssertTrue(app.textFields["account.email"].waitForExistence(timeout: 25))
+        let email = app.textFields["account.email"]
+        XCTAssertTrue(email.waitForExistence(timeout: 25))
+        XCTAssertTrue(email.wait(for: \.isHittable, toEqual: true, timeout: 10))
     }
 
     override func tearDownWithError() throws { app?.terminate() }
@@ -76,7 +78,59 @@ final class AccountOnboardingUITests: XCTestCase {
         XCTAssertTrue(today.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["atlas.example"].waitForExistence(timeout: 5))
         XCTAssertTrue(day.isHittable)
-        XCTAssertFalse(app.buttons["atlas.next"].isEnabled)
+        XCTAssertFalse(app.buttons["atlas.next"].exists)
+    }
+
+    func testLargeTypeAtlasKeepsTheDayAndCompanionReachable() {
+        app.terminate()
+        app.launchArguments = ["-forceOnboarding", "-SoloCompass.hasAcceptedTerms", "YES",
+            "-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-AppleInterfaceStyle", "Dark",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        let guest = app.buttons["account.guest"]
+        XCTAssertTrue(guest.waitForExistence(timeout: 25))
+        guest.tap()
+        XCTAssertTrue(app.staticTexts["atlas.example"].waitForExistence(timeout: 25))
+        let day = app.buttons["atlas.day"]
+        let chat = app.buttons["companion.surface.now"].firstMatch
+        capture("atlas-large-type")
+        XCTAssertTrue(day.isHittable)
+        XCTAssertTrue(chat.isHittable)
+        app.buttons["atlas.previous"].tap()
+        XCTAssertTrue(app.buttons["atlas.today"].waitForExistence(timeout: 5))
+        capture("atlas-large-type-past")
+        let example = app.staticTexts["atlas.example"]
+        XCTAssertTrue(example.waitForExistence(timeout: 10))
+        XCTAssertLessThanOrEqual(app.buttons["atlas.recording"].frame.maxY, example.frame.minY)
+        XCTAssertLessThan(example.frame.maxY, app.buttons["atlas.today"].frame.minY)
+        XCTAssertLessThanOrEqual(app.buttons["atlas.today"].frame.maxY, day.frame.minY)
+        for button in [day, chat, app.buttons["atlas.next"], app.buttons["atlas.search"]] {
+            XCTAssertTrue(button.isHittable)
+            XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+            XCTAssertTrue(app.frame.insetBy(dx: -1, dy: -1).contains(button.frame))
+        }
+    }
+
+    func testAtlasSearchOpensAnEditableFieldAndReturnsHome() {
+        app.buttons["account.guest"].tap()
+        let atlas = app.buttons["atlas.search"]
+        XCTAssertTrue(app.staticTexts["atlas.example"].waitForExistence(timeout: 25))
+        atlas.tap()
+        let field = app.textFields["companion.map.searchField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.typeText("park")
+        XCTAssertEqual(field.value as? String, "park")
+        capture("map-search")
+        app.buttons["companion.map.search"].tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        let home = app.buttons["atlas.return"]
+        XCTAssertTrue(home.waitForExistence(timeout: 5))
+        home.tap()
+        XCTAssertTrue(atlas.waitForExistence(timeout: 10))
+        app.buttons["atlas.menu"].tap()
+        let itinerary = app.buttons["companion.surface.itinerary"]
+        XCTAssertTrue(itinerary.waitForExistence(timeout: 5))
     }
 
     func test02GuestCanStartWithoutGoogleOrEmail() {
@@ -87,12 +141,20 @@ final class AccountOnboardingUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["companion.composer"].firstMatch.exists)
         XCTAssertTrue(app.staticTexts["atlas.example"].waitForExistence(timeout: 10))
         capture("illustrated-map-home")
-        atlas.tap()
         let chatTab = app.buttons["companion.surface.now"].firstMatch
         XCTAssertTrue(chatTab.waitForExistence(timeout: 10))
         chatTab.tap()
         let start = app.buttons["companion.guide.now"]
-        XCTAssertTrue(start.waitForExistence(timeout: 20))
+        // The primary device can retain an earlier guest conversation.
+        if !start.waitForExistence(timeout: 5) {
+            let more = app.buttons["companion.more"]
+            XCTAssertTrue(more.waitForExistence(timeout: 10))
+            more.tap()
+            let reopen = app.buttons["companion.guide.open"]
+            XCTAssertTrue(reopen.waitForExistence(timeout: 5))
+            reopen.tap()
+        }
+        XCTAssertTrue(start.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["footprints.setup.enable"].exists)
         XCTAssertTrue(app.buttons["companion.guide.trip"].exists)
         XCTAssertTrue(app.buttons["companion.guide.daily"].exists)
@@ -100,11 +162,23 @@ final class AccountOnboardingUITests: XCTestCase {
         start.tap()
         XCTAssertTrue(app.buttons["companion.guide.signIn"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["companion.guide.coffee"].exists)
+        XCTAssertTrue(app.buttons["companion.guide.explore"].exists)
+        capture("guest-walk")
+        app.buttons["companion.guide.back"].tap()
+        app.buttons["companion.guide.trip"].tap()
+        XCTAssertTrue(app.buttons["companion.guide.trips"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.textFields["companion.guide.city"].exists)
         app.buttons["companion.guide.back"].tap()
         app.buttons["companion.guide.daily"].tap()
         XCTAssertTrue(app.buttons["companion.guide.journal"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["dailyBrief.confirm"].exists)
         capture("guest-companion-started")
+        app.buttons["companion.surface.itinerary"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["companion.surface.itinerary"].firstMatch.waitForExistence(timeout: 10))
+        capture("guest-trips")
+        app.buttons["companion.surface.me"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["me.settings.toolbar"].waitForExistence(timeout: 10))
+        capture("guest-me")
     }
 
     func test04PasswordIsSecureAndFootprintUploadsRequireOptIn() {

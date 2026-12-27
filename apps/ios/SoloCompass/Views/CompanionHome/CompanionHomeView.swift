@@ -31,6 +31,7 @@ struct CompanionHomeView: View {
     @State private var cityBriefService = CityBriefService()
     @State private var mapModel: MapViewModel?
     @State private var mapRevealToken = 0
+    @State private var mapSearchRequested = false
     @State private var footprintsRevealToken = 0
     @State private var tripQuestion: TripQuestion?
     @State private var composerID = UUID()
@@ -442,7 +443,7 @@ struct CompanionHomeView: View {
                     placement: showsAtlas ? .hidden : layout.mapPlacement, desktop: desktop,
                     onModelReady: configureTools, onConversation: { selectTab(.now) }, onReturnToSource: returnToSource,
                     onAskPlace: askAboutPlace, onAskArea: askAboutArea, messageRevealToken: mapRevealToken,
-                    footprintsRevealToken: footprintsRevealToken)
+                    footprintsRevealToken: footprintsRevealToken, searchRequested: $mapSearchRequested)
                     .frame(width: layout.mapWidth, height: viewport.size.height)
                     .desktopPane(desktop)
                     .frame(maxWidth: .infinity, alignment: .trailing)
@@ -460,7 +461,9 @@ struct CompanionHomeView: View {
                 }
                 if showsAtlas {
                     AtlasHome(active: navigationReady && sheet == nil,
-                        standard: { illustrated = false }, trips: { selectTab(.itinerary) },
+                        standard: { illustrated = false },
+                        search: { mapSearchRequested = true; illustrated = false },
+                        trips: { selectTab(.itinerary) },
                         account: { selectTab(.me) }, conversation: { selectTab(.now) })
                 }
                 if layout.isSplit {
@@ -801,9 +804,11 @@ struct CompanionHomeView: View {
         case .checks:
             showingGuide = false
             sheet = EmailAccountService.shared.identity == nil ? .signIn : .checkCompose
-        case .brief(let time):
+        case .explore: selectTab(.nearby)
+        case .trips: selectTab(.itinerary)
+        case .brief:
             guard EmailAccountService.shared.identity != nil else { sheet = .signIn; return }
-            let draft = DailyBriefScheduleDraft(localTime: time, destination: dailyBriefDestination)
+            let draft = DailyBriefScheduleDraft(destination: dailyBriefDestination)
             sheet = .dailyBrief(.preview(draft, sourceText: ""))
         case .ask(let prompt, let progress):
             guard canChat else { sheet = .signIn; return }

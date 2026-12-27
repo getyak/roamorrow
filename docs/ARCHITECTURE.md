@@ -28,7 +28,16 @@ On iPhone, `AtlasHome` opens the illustrated map. Its view identity follows
 journal access, so changing dates preserves the map and switching accounts
 discards the old view. It reads the selected day from local storage and
 prepares the adjacent days without network requests. The overview fits the
-day’s recorded segments and leaves room for the date controls.
+day’s recorded segments and leaves room for the date controls. Its date
+card opens the journal and includes a direct Companion button. The magnifier
+opens the existing street map with search focused. The menu still opens the
+street map without activating search. These actions never submit a query.
+
+The welcome illustration is decorative. The travel companion uses the same
+explicit send action as chat for guided requests. An empty destination offers
+a nearby request with the normal location consent flow. Guests can open the
+map and itinerary without signing in. A daily brief still requires review and
+confirmation before scheduling.
 
 Online streets require explicit consent. `AtlasTiles` requests public vector
 tiles for the visible area only. A protected, bounded cache stores tile bytes

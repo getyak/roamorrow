@@ -19,6 +19,7 @@ struct CompanionNearbyView: View {
     var onAskArea: (CompanionHomeAreaScope) -> Void = { _ in }
     var messageRevealToken = 0
     var footprintsRevealToken = 0
+    @Binding var searchRequested: Bool
     @Environment(LocationService.self) private var location
     @Environment(ExperienceService.self) private var experiences
     @Environment(AIService.self) private var ai
@@ -33,7 +34,8 @@ struct CompanionNearbyView: View {
                     location: location, model: model,
                     onModelReady: onModelReady, onConversation: onConversation,
                     onReturnToSource: onReturnToSource, onAskPlace: onAskPlace, onAskArea: onAskArea,
-                    messageRevealToken: messageRevealToken, footprintsRevealToken: footprintsRevealToken)
+                    messageRevealToken: messageRevealToken, footprintsRevealToken: footprintsRevealToken,
+                    searchRequested: $searchRequested)
             } else { Color(.systemGroupedBackground) }
         }
         .task {
@@ -60,6 +62,7 @@ private struct CompanionNearbyMap: View {
     var onAskArea: (CompanionHomeAreaScope) -> Void = { _ in }
     var messageRevealToken = 0
     var footprintsRevealToken = 0
+    @Binding var searchRequested: Bool
     @State private var didReportModel = false
     @State private var hasActivatedMap = false
     @State private var consumedMessageRevealToken = 0
@@ -174,6 +177,19 @@ private struct CompanionNearbyMap: View {
             }
             .onChange(of: footprintsRevealToken, initial: true) { _, request in
                 if request != 0 { openFootprintsOnMap() }
+            }
+            .onChange(of: searchRequested, initial: true) { _, requested in
+                guard requested else { return }
+                searchRequested = false
+                guard isActive, sheet == nil else { return }
+                // A request from the atlas should open the field, even if the
+                // last standard map visit ended on the footprint layer.
+                footprintLayer.isActive = false
+                pendingLocationCenter = nil
+                controlsVisible = true
+                level = .collapsed
+                showsSearch = true
+                searchFocused = true
             }
             .onChange(of: messageRevealToken) { _, _ in
                 consumeMessageReveal()
@@ -294,6 +310,7 @@ private struct CompanionNearbyMap: View {
                     if !isNarrowingConversation || !explicitLocationRequest { pendingLocationCenter = nil }
                     guard previous.isVisible else { return }
                     dismissMapKeyboard(reason: "inactive")
+                    if !desktop { showsSearch = false }
                     footprintLayer.presentedRoutePreview = nil
                     controlsVisible = true
                     if !desktop && sheet?.isMapTask == true { sheet = nil }
