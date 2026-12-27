@@ -28,27 +28,45 @@ enum FootprintPostcardTiles {
     private static let host = "tiles.openfreemap.org"
 
     static func load(for viewport: FootprintPostcardViewport) async throws -> [FootprintPostcardMapFeature] {
-        guard let origin else { return [] }
-        struct TileJSON: Decodable { let tiles: [String] }
-        let session = URLSession(configuration: .ephemeral)
-        defer { session.finishTasksAndInvalidate() }
-        let index = try await data(origin, session: session)
-        guard let template = try JSONDecoder().decode(TileJSON.self, from: index).tiles.first else {
-            throw URLError(.cannotParseResponse)
-        }
+        let template = try await atlasURL()
         var features: [FootprintPostcardMapFeature] = []
         for tile in covering(viewport) {
             try Task.checkCancellation()
-            let address = template.replacingOccurrences(of: "{z}", with: String(tile.zoom))
-                .replacingOccurrences(of: "{x}", with: String(tile.x))
-                .replacingOccurrences(of: "{y}", with: String(tile.y))
-            guard let url = URL(string: address), url.scheme == "https", url.host == host else {
-                throw URLError(.badURL)
-            }
-            let bytes = try await data(url, session: session)
-            features.append(contentsOf: try decode(bytes, tile: tile))
+            features += try await atlasTile(tile, template: template)
         }
         return features.sorted { $0.layer.rawValue < $1.layer.rawValue }
+    }
+
+    private static let atlasSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpMaximumConnectionsPerHost = 4
+        configuration.urlCache = nil
+        configuration.httpCookieStorage = nil
+        return URLSession(configuration: configuration)
+    }()
+
+    static func atlasURL() async throws -> String {
+        struct Index: Decodable { let tiles: [String] }
+        guard let origin else { throw URLError(.badURL) }
+        let bytes = try await data(origin, session: atlasSession)
+        guard let template = try JSONDecoder().decode(Index.self, from: bytes).tiles.first else {
+            throw URLError(.badServerResponse)
+        }
+        return template
+    }
+
+    static func atlasTile(_ tile: Tile, template: String) async throws -> [FootprintPostcardMapFeature] {
+        try decode(try await atlasData(tile, template: template), tile: tile)
+    }
+
+    static func atlasData(_ tile: Tile, template: String) async throws -> Data {
+        let address = template.replacingOccurrences(of: "{z}", with: String(tile.zoom))
+            .replacingOccurrences(of: "{x}", with: String(tile.x))
+            .replacingOccurrences(of: "{y}", with: String(tile.y))
+        guard let url = URL(string: address), url.scheme == "https", url.host == host else {
+            throw URLError(.badURL)
+        }
+        return try await data(url, session: atlasSession)
     }
 
     private static func data(_ url: URL, session: URLSession) async throws -> Data {
@@ -62,7 +80,7 @@ enum FootprintPostcardTiles {
         return data
     }
 
-    struct Tile {
+    struct Tile: Hashable, Sendable {
         let zoom: Int
         let x: Int
         let y: Int
@@ -73,12 +91,12 @@ enum FootprintPostcardTiles {
         }
     }
 
-    private static func covering(_ viewport: FootprintPostcardViewport) -> [Tile] {
+    static func covering(_ viewport: FootprintPostcardViewport, aspect: Double = 0.64) -> [Tile] {
         let world = MKMapSize.world.width
         let zoom = max(0, min(14, Int(floor(log2(world / viewport.span)))))
         let count = 1 << zoom
         let width = world / Double(count)
-        let halfHeight = viewport.span * 0.32
+        let halfHeight = viewport.span * min(3, aspect) / 2
         let left = Int(floor((viewport.x - viewport.span / 2) / width))
         let right = Int(floor((viewport.x + viewport.span / 2) / width))
         let top = max(0, min(count - 1, Int(floor((viewport.y - halfHeight) / width))))

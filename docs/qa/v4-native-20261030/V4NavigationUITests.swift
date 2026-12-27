@@ -39,6 +39,12 @@ final class V4NavigationUITests: XCTestCase {
 
     private func launchHome() {
         app.launch()
+        let atlas = app.buttons["atlas.menu"]
+        XCTAssertTrue(atlas.waitForExistence(timeout: 25))
+        atlas.tap()
+        let chatTab = app.buttons["companion.surface.now"].firstMatch
+        XCTAssertTrue(chatTab.waitForExistence(timeout: 10))
+        chatTab.tap()
         let home = tab("now")
         XCTAssertTrue(home.waitForExistence(timeout: 25))
         let later = app.buttons["footprints.setup.later"].firstMatch

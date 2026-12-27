@@ -119,7 +119,12 @@ struct SoloCompassApp: App {
     // both — which masks why Explore never escapes skeleton mode.
     @State private var aiService = AIService(useSharedCache: true)
     @State private var preferences = UserPreferences()
-    @State private var companionSurface: CompanionPrimaryTab = .now
+    @State private var companionSurface: CompanionPrimaryTab = {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-devDesktopWorkspace") { return .now }
+        #endif
+        return ProcessInfo.processInfo.isMac ? .now : .nearby
+    }()
     @State private var notificationService = NotificationService.shared
     // US-026: Live Activities / Dynamic Island controller. Started/ended from
     // the route, companion-countdown, recording, and AI-compile flows.

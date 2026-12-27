@@ -3434,7 +3434,7 @@
 "footprints.title" = "Footprints";
 "footprints.done" = "Done";
 "footprints.setupTitle" = "Keep a journal of your day";
-"footprints.setupDetail" = "Roamorrow records routes and estimated stops when you enable location access. You can pause anytime.";
+"footprints.setupDetail" = "With Always location access, Roamorrow can collect routes and stops and build memories on this device even when closed. Background tracking uses battery and may have gaps. Pause at any time.";
 "footprints.favorites" = "Add favorite photos";
 "footprints.cloud" = "Sync across devices";
 "footprints.cloudDetail" = "Sync saves location records and the previews, capture times and locations of photos from Favorites to your private Roamorrow account. Photos imported from other albums stay on this device. Agent access requires separate permission.";
@@ -4684,3 +4684,23 @@
 "footprints.restoring" = "Syncing footprints";
 "footprints.retryRestore" = "Retry footprint sync";
 "footprints.viewHistory" = "View past trips";
+
+"footprints.atlas.enable" = "Set up automatic memories";
+"footprints.atlas.menu" = "Travel menu";
+"footprints.atlas.memories" = "My memories";
+"footprints.atlas.route" = "Route recorded";
+"footprints.atlas.points" = "Location samples only";
+"footprints.atlas.center" = "Center on the last recorded position";
+"footprints.atlas.search" = "Explore the street map";
+"footprints.atlas.standard" = "Street map";
+"footprints.atlas.online" = "Illustrate my neighborhood";
+"footprints.atlas.detail" = "OpenFreeMap receives map tile requests for the area in view. Your route and photos stay off the tile service. Map tiles are cached on this device. Turn off to clear them and show only your outline.";
+"footprints.atlas.offline" = "Local outline · Map settings";
+"footprints.atlas.retry" = "Map unavailable · Retry";
+"footprints.atlas.example" = "Kyoto · Sample map";
+"footprints.atlas.home" = "Back to illustrated map";
+
+"footprints.atlas.live" = "Recording";
+"footprints.atlas.drawing" = "Drawing the map…";
+"footprints.syncReadOnly" = "Download only";
+"footprints.atlas.localOnly" = "Saved only on this device";

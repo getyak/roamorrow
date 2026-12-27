@@ -26,6 +26,7 @@ enum CompanionPrimaryTab: String, CaseIterable, Identifiable {
 struct CompanionNavigationBar: View {
     let selection: CompanionPrimaryTab
     let onSelect: (CompanionPrimaryTab) -> Void
+    let home: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -33,6 +34,12 @@ struct CompanionNavigationBar: View {
 
     var body: some View {
         HStack(spacing: 3) {
+            Button(action: home) {
+                Image(systemName: "chevron.backward").frame(width: 44,height: 48)
+                    .foregroundStyle(CompanionHomeStyle.ink)
+            }
+            .accessibilityLabel(FootprintText.text("atlas.home"))
+            .accessibilityIdentifier("atlas.return")
             ForEach(CompanionPrimaryTab.allCases) { tab in
                 tabButton(tab)
             }

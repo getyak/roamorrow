@@ -610,8 +610,8 @@ struct FootprintRecordingWelcome: View {
     @Environment(\.dismiss) private var dismiss
 
     @Environment(NotificationService.self) private var notifications
-    @State private var favorites = true
-    @State private var reminders = true
+    @State private var favorites = false
+    @State private var reminders = false
     @State private var starting = false
 
     var body: some View {
@@ -621,6 +621,7 @@ struct FootprintRecordingWelcome: View {
                     .font(.largeTitle).foregroundStyle(FootprintStyle.accent)
                 Text(FootprintText.text("setupTitle")).font(.largeTitle.bold())
                 Text(FootprintText.text("setupDetail")).foregroundStyle(.secondary)
+                AtlasAccess(recorder: recorder)
                 Toggle(FootprintText.text("favorites"), isOn:$favorites)
                     .accessibilityIdentifier("footprints.setup.favorites")
                 if recorder.isAccountReady && !Secrets.usesLocalOnlyRuntime {
@@ -742,7 +743,7 @@ struct FootprintJournalView: View {
     @State private var coordinateSpace = MapKitCoordinateSpace.shared
     @State private var framedDay = false
     @State private var selectedID: UUID?
-    @State private var favorites = true
+    @State private var favorites = false
     @State private var showingCalendar = false
     @State private var showingSettings = false
     @State private var selectedPhoto: FootprintEntry?
@@ -854,6 +855,9 @@ struct FootprintJournalView: View {
                         journal(scroll: scroll)
                     } else if ProcessInfo.processInfo.isMac {
                         macJournalEmptyState
+                    } else if !isToday {
+                        dayHeader
+                        Text(t("empty")).foregroundStyle(.secondary)
                     } else {
                         setup
                     }
@@ -1881,6 +1885,7 @@ extension FootprintSyncIndicator {
         switch self {
         case .syncing: "arrow.triangle.2.circlepath"
         case .synced: "checkmark.icloud"
+        case .readOnly: "icloud.and.arrow.down"
         case .waitingForNetwork, .paused: "icloud.slash"
         case .retrying, .needsLogin, .partial: "exclamationmark.icloud"
         }
@@ -1890,6 +1895,7 @@ extension FootprintSyncIndicator {
         switch self {
         case .syncing: "syncing"
         case .synced: "syncComplete"
+        case .readOnly: "syncReadOnly"
         case .waitingForNetwork: "syncOffline"
         case .retrying: "syncRetrying"
         case .paused: "syncPaused"
@@ -2016,7 +2022,6 @@ private struct FootprintSyncDetail: View {
 
     private func detailKey(for status: FootprintSyncIndicator) -> String {
         if service.automaticallyReadsCloud {
-            if status == .synced { return "syncReadOnlyDetail" }
             if status == .syncing { return "syncReadingDetail" }
         }
         return status.labelKey + "Detail"
@@ -2092,7 +2097,8 @@ struct FootprintSettingsView: View {
                     LabeledContent(t("cloudTrackPoints"), value: localStatus.trackPoints.formatted())
                     LabeledContent(t("cloudVisits"), value: localStatus.visits.formatted())
                     if recorder.hasAccount {
-                        LabeledContent(t("pendingUpload"), value: (localStatus.pending - localStatus.rejected).formatted())
+                        LabeledContent(t(recorder.cloudEnabled ? "pendingUpload" : "atlas.localOnly"),
+                                       value: (localStatus.pending - localStatus.rejected).formatted())
                         if localStatus.rejected > 0 {
                             LabeledContent(t("uploadsNeedAttention"), value: localStatus.rejected.formatted())
                             Text(t("uploadsNeedAttentionDetail")).font(.footnote).foregroundStyle(.secondary)
@@ -2105,6 +2111,7 @@ struct FootprintSettingsView: View {
             }
             .accessibilityIdentifier("footprints.localHistory")
             Section(t("recording")) {
+                if !ProcessInfo.processInfo.isMac { AtlasAccess(recorder: recorder) }
                 Label(recorder.recordingStatus, systemImage: recorder.isEnabled ? "location.fill" : "pause.circle")
                 if !ProcessInfo.processInfo.isMac {
                     Toggle(isOn: Binding(get: { recorder.backgroundContinuousEnabled },

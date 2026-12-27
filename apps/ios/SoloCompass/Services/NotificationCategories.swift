@@ -72,7 +72,7 @@ public enum SCNotificationCategory {
 
         let reactions = ["helpful", "bad_time", "less"].map { choice in
             UNNotificationAction(identifier: "sc.check." + choice,
-                title: NSLocalizedString("companion.check." + choice, comment: "Reminder feedback"),
+                title: NSLocalizedString("companion.check.\(choice)", comment: "Reminder feedback"),
                 options: [.authenticationRequired])
         }
         let check = UNNotificationCategory(identifier: companionCheck, actions: reactions, intentIdentifiers: [], options: [])

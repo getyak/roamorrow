@@ -3445,7 +3445,7 @@
 "footprints.title" = "足迹";
 "footprints.done" = "完成";
 "footprints.setupTitle" = "把走过的地方记下来";
-"footprints.setupDetail" = "允许定位后，Roamorrow 会记录走过的路线和估计停留。你可以随时暂停。";
+"footprints.setupDetail" = "允许始终定位后，即使没有打开 App，也能在本机自动整理路线和停留，生成每天的回忆。后台定位会消耗电量，记录可能有缺口，可随时暂停。";
 "footprints.favorites" = "添加爱心照片";
 "footprints.cloud" = "跨设备同步";
 "footprints.cloudDetail" = "同步会把足迹记录和爱心照片的缩略图、拍摄时间及位置保存到你的 Roamorrow 私有账号。自选相簿导入的照片只保存在本机。Agent 需要单独授权。";
@@ -4695,3 +4695,23 @@
 "footprints.restoring" = "正在同步足迹";
 "footprints.retryRestore" = "重试足迹同步";
 "footprints.viewHistory" = "查看历史足迹";
+
+"footprints.atlas.enable" = "开启自动回忆";
+"footprints.atlas.menu" = "旅行菜单";
+"footprints.atlas.memories" = "我的回忆";
+"footprints.atlas.route" = "走过的路";
+"footprints.atlas.points" = "只记录到零散位置";
+"footprints.atlas.center" = "回到最后记录的位置";
+"footprints.atlas.search" = "搜索地点与收藏";
+"footprints.atlas.standard" = "标准地图";
+"footprints.atlas.online" = "绘制真实街区";
+"footprints.atlas.detail" = "绘制底图时会向 OpenFreeMap 请求可见区域的地图瓦片，不会向它发送轨迹或照片。瓦片会缓存在本机。关闭后清除缓存，仅绘制足迹。";
+"footprints.atlas.offline" = "本地足迹 · 底图设置";
+"footprints.atlas.retry" = "底图暂不可用 · 重试";
+"footprints.atlas.example" = "京都 · 示例地图";
+"footprints.atlas.home" = "返回绘本地图";
+
+"footprints.atlas.live" = "记录中";
+"footprints.atlas.drawing" = "正在绘制街区…";
+"footprints.syncReadOnly" = "仅下载足迹";
+"footprints.atlas.localOnly" = "仅保存在本机";

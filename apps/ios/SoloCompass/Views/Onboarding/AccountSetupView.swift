@@ -19,7 +19,7 @@ struct AccountSetupView: View {
     @State private var email = ""
     @State private var password = ""
     @State private var providers: [String: Bool]?
-    @State private var enableFootprintSync = true
+    @State private var enableFootprintSync = false
     @State private var syncChoiceChanged = false
     @State private var capabilities: TravelerHarnessClient.Capabilities?
     @State private var chatRunsGeneration: UInt64?

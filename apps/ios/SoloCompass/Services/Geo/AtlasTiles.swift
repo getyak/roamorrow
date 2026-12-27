@@ -1,0 +1,172 @@
+import Foundation
+
+/// Only public vector tiles go to disk. No routes, account identifiers, previews or composite images.
+actor AtlasTileStore {
+    typealias Tile = FootprintPostcardTiles.Tile
+    static let shared = AtlasTileStore()
+    private let root: URL
+    private let budget: Int
+    private let files = FileManager.default
+    private var bytes: Int?
+    private var generations: [String: UInt64] = [:]
+
+    func generation(for scope: String) -> UInt64 { generations[scope] ?? 0 }
+
+    private var records: [URL: (date: Date, size: Int)] = [:]
+
+    init(root: URL = URL.cachesDirectory.appending(path: "Atlas-v1"), budget: Int = 24 * 1024 * 1024) {
+        self.root = root
+        self.budget = budget
+    }
+
+    private func file(_ tile: Tile, scope: String) -> URL {
+        root.appending(path: "\(scope)-\(tile.zoom)-\(tile.x)-\(tile.y).mvt")
+    }
+
+    func read(_ tile: Tile, scope: String) -> Data? {
+        let path = file(tile, scope: scope)
+        guard !Task.isCancelled, let data = try? Data(contentsOf: path), data.count <= 2_000_000 else { return nil }
+        if let record = records[path] { records[path] = (.now, record.size) }
+        return data
+    }
+
+    func write(_ data: Data, tile: Tile, scope: String, generation: UInt64) {
+        guard generation == self.generation(for: scope) else { return }
+        guard !Task.isCancelled, data.count <= min(budget, 2_000_000) else { return }
+        do {
+            try files.createDirectory(at: root, withIntermediateDirectories: true)
+            if bytes == nil {
+                let paths = try files.contentsOfDirectory(
+                    at: root, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey])
+                for url in paths where url.pathExtension == "mvt" {
+                    if let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]) {
+                        records[url] = (values.contentModificationDate ?? .distantPast, values.fileSize ?? 0)
+                    }
+                }
+                bytes = records.values.reduce(0) { $0 + $1.size }
+            }
+            let path = file(tile, scope: scope)
+            try data.write(to: path, options: [.atomic, .completeFileProtection])
+            bytes = (bytes ?? 0) + data.count - (records[path]?.size ?? 0)
+            records[path] = (.now, data.count)
+            while (bytes ?? 0) > budget, let first = records.min(by: { $0.value.date < $1.value.date }) {
+                remove(first.key)
+            }
+        } catch { /* An unavailable cache must never block the map. */  }
+    }
+
+    private func remove(_ url: URL) {
+        try? files.removeItem(at: url)
+        if let old = records.removeValue(forKey: url) { bytes? -= old.size }
+    }
+
+    func clear(scope: String) {
+        generations[scope, default: 0] &+= 1
+        let paths = (try? files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        for path in paths where path.lastPathComponent.hasPrefix(scope + "-") { remove(path) }
+    }
+}
+
+actor AtlasTiles {
+    typealias Tile = FootprintPostcardTiles.Tile
+    typealias Feature = FootprintPostcardMapFeature
+    typealias Fetch = @Sendable (Tile, String) async throws -> Data
+    static let kyoto = Tile(zoom: 14, x: 14371, y: 6489)
+    private let scope: String
+    private let store: AtlasTileStore
+    private let index: @Sendable () async throws -> String
+    private let fetch: Fetch
+    private var cache: [Tile: [Feature]] = [:]
+    private var order: [Tile] = []
+    private var template: String?
+
+    init(
+        scope: String = "", store: AtlasTileStore = .shared,
+        index: @escaping @Sendable () async throws -> String = { try await FootprintPostcardTiles.atlasURL() },
+        fetch: @escaping Fetch = { try await FootprintPostcardTiles.atlasData($0, template: $1) }
+    ) {
+        self.scope = scope
+        self.store = store
+        self.index = index
+        self.fetch = fetch
+    }
+
+    private func remember(_ features: [Feature], tile: Tile) {
+        order.removeAll { $0 == tile }
+        order.append(tile)
+        cache[tile] = features
+        while order.count > 12 { cache.removeValue(forKey: order.removeFirst()) }
+    }
+
+    func load(
+        _ request: AtlasRequest,
+        preview: (@Sendable ([Feature]) async -> Void)? = nil
+    ) async throws -> [Feature] {
+        let generation = await store.generation(for: scope)
+        let tiles = FootprintPostcardTiles.covering(request.view, aspect: request.size.height / request.size.width)
+        var layers: [Tile: [Feature]] = [:]
+        func sortedLayers() -> [Feature] {
+            tiles.flatMap { layers[$0] ?? [] }.sorted { $0.layer.rawValue < $1.layer.rawValue }
+        }
+        var missing: [Tile] = []
+        for tile in tiles {
+            try Task.checkCancellation()
+            if tile == Self.kyoto, let url = Bundle.main.url(forResource: "KamoRiver", withExtension: "mvt") {
+                layers[tile] = try cache[tile] ?? FootprintPostcardTiles.decode(Data(contentsOf: url), tile: tile)
+            } else if request.online, !scope.isEmpty {
+                if let saved = cache[tile] {
+                    layers[tile] = saved
+                } else if let data = await store.read(tile, scope: scope),
+                    let saved = try? FootprintPostcardTiles.decode(data, tile: tile)
+                {
+                    layers[tile] = saved
+                } else {
+                    missing.append(tile)
+                }
+            }
+            if let features = layers[tile] { remember(features, tile: tile) }
+        }
+        guard !missing.isEmpty else { return sortedLayers() }
+        if let preview, !layers.isEmpty { await preview(sortedLayers()) }
+        try Task.checkCancellation()
+        if template == nil { template = try await index() }
+        guard let template else { throw URLError(.badURL) }
+        let fetch = self.fetch
+        // At most two columns and four rows, with four connections per host.
+        try await withThrowingTaskGroup(of: (Tile, Data, [Feature])?.self) { group in
+            for tile in Set(missing) {
+                group.addTask {
+                    do {
+                        try Task.checkCancellation()
+                        let data = try await fetch(tile, template)
+                        try Task.checkCancellation()
+                        return (tile, data, try FootprintPostcardTiles.decode(data, tile: tile))
+                    } catch { return nil }
+                }
+            }
+            var failed = false
+            var previewed = !layers.isEmpty
+            for try await part in group {
+                try Task.checkCancellation()
+                guard let (tile, data, features) = part else {
+                    failed = true
+                    continue
+                }
+                guard await store.generation(for: scope) == generation else { throw CancellationError() }
+                remember(features, tile: tile)
+                layers[tile] = features
+                await store.write(data, tile: tile, scope: scope, generation: generation)
+                if !previewed, missing.count > 1, let preview {
+                    previewed = true
+                    await preview(sortedLayers())
+                }
+            }
+            if failed {
+                self.template = nil
+                if let preview, !layers.isEmpty { await preview(sortedLayers()) }
+                throw URLError(.cannotLoadFromNetwork)
+            }
+        }
+        return sortedLayers()
+    }
+}
