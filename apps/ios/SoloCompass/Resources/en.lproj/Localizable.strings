@@ -3688,6 +3688,7 @@
 "trip.review.titleChanged" = "Trip name";
 "trip.save" = "Save trip";
 "trip.schedule" = "Schedule";
+"trip.workspace.unavailable" = "Can’t open saved trips on this device.";
 "trip.unavailable" = "Trip unavailable";
 "trip.undo" = "Undo";
 "trip.undone" = "Previous plan restored";
