@@ -82,6 +82,8 @@ struct TripGuidePlace: Codable, Equatable, Identifiable, Sendable {
 }
 
 struct TripPlan: Codable, Equatable, Sendable {
+    static let titleLimit = 160
+
     var title: String
     var days: [TripDay]
     var handbook: [TripGuidePlace]
@@ -120,7 +122,7 @@ struct TripPlan: Codable, Equatable, Sendable {
         func present(_ value: String, max: Int = 160) -> Bool {
             !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && value.count <= max
         }
-        guard present(title), (1...31).contains(days.count), handbook.count <= 150 else {
+        guard present(title, max: Self.titleLimit), (1...31).contains(days.count), handbook.count <= 150 else {
             throw TravelResearchError.invalidArguments
         }
 
@@ -190,6 +192,17 @@ struct TripProposal: Codable, Equatable, Sendable {
     var baseVersion: Int?
     var summary: String
     var plan: TripPlan
+
+    // Only a new planner draft can be renamed here. Existing trip changes and
+    // chat approvals must be applied exactly as the traveler reviewed them.
+    func renamedForReview(_ name: String) -> Self? {
+        guard tripId == nil, baseVersion == nil else { return nil }
+        let title = name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !title.isEmpty, title.count <= TripPlan.titleLimit else { return nil }
+        var proposal = self
+        proposal.plan.title = title
+        return proposal
+    }
 }
 
 

@@ -19,6 +19,7 @@ struct TripAgentPlannerView: View {
     @State private var secondDayCount = 1
     @State private var interest: ExperienceCategory?
     @State private var draft: TripProposal?
+    @State private var draftName = ""
     @State private var error: String?
     @State private var generation: Task<Void, Never>?
     @State private var didSave = false
@@ -44,14 +45,16 @@ struct TripAgentPlannerView: View {
         NavigationStack {
             Group {
                 if let draft {
-                    TripProposalReview(proposal: draft, prior: nil, title: tripText("agent.preview", "Review your draft")) {
-                        save(draft)
+                    TripProposalReview(proposal: draft, prior: nil, title: tripText("agent.preview", "Review your draft"),
+                                       editableName: $draftName) {
+                        guard let named = draft.renamedForReview(draftName) else { return }
+                        save(named)
                     }
                 } else {
                     form
                 }
             }
-            .navigationTitle(tripText("agent.name", "Roamorrow Agent"))
+            .navigationTitle(draft == nil ? tripText("agent.name", "Roamorrow Agent") : tripText("agent.preview", "Review your draft"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -268,6 +271,7 @@ struct TripAgentPlannerView: View {
                     request, catalog: catalog.allExperiences, preferences: preferences, aiService: aiService
                 )
                 guard !Task.isCancelled, workspace.scope == TripWorkspace.currentScope else { return }
+                draftName = proposal.plan.title
                 draft = proposal
                 Haptics.selection()
             } catch is CancellationError {

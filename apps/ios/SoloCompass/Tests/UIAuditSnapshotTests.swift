@@ -169,6 +169,23 @@ final class UIAuditSnapshotTests: XCTestCase {
         XCTAssertEqual(idle, plain, "A favorite animation must not suggest a saved state before a tap")
     }
 
+    func testTripProposalReviewPages() throws {
+        let proposal = TripProposal(tripId: nil, baseVersion: nil,
+                                    summary: tripText("agent.catalogDraft", "Drafted from the local catalog."),
+                                    plan: TripExamples.preview.plan)
+        let page = NavigationStack {
+            TripProposalReview(proposal: proposal, prior: nil, title: tripText("agent.preview", "Review your draft"),
+                               editableName: .constant(proposal.plan.title)) {}
+                .navigationTitle(tripText("agent.preview", "Review your draft"))
+                .navigationBarTitleDisplayMode(.inline)
+        }
+        try write(renderPage(page), "trip-review")
+        try write(renderPage(page.dynamicTypeSize(.xxLarge), size: CGSize(width: 375, height: 667),
+                             appearance: .dark), "trip-review-compact")
+        try write(renderPage(page.dynamicTypeSize(.accessibility2), size: CGSize(width: 375, height: 667)),
+                  "trip-review-large")
+    }
+
     // MARK: - 2. SettingsView
 
     func testSettingsPage() throws {

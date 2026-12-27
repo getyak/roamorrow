@@ -143,6 +143,61 @@ final class TripPlanTests: XCTestCase {
         XCTAssertNil(TripPace.summary(trips: nil, durations: [60], now: Date()).typicalMinutes)
     }
 
+    func testNewPlannerDraftCanBeRenamedWithoutChangingTheRoute() throws {
+        var proposal = TripProposal(tripId: nil, baseVersion: nil, summary: "Preview", plan: TripExamples.preview.plan)
+        let revised = try XCTUnwrap(proposal.renamedForReview("  Morning \n light   "))
+        XCTAssertEqual(revised.plan.title, "Morning light")
+        XCTAssertEqual(revised.plan.days, proposal.plan.days)
+        XCTAssertEqual(revised.plan.handbook, proposal.plan.handbook)
+        XCTAssertEqual(revised.summary, proposal.summary)
+        XCTAssertNil(proposal.renamedForReview(" \n "))
+        XCTAssertNotNil(proposal.renamedForReview(String(repeating: "字", count: 160)))
+        XCTAssertNil(proposal.renamedForReview(String(repeating: "字", count: 161)))
+        proposal.tripId = "existing"
+        XCTAssertNil(proposal.renamedForReview("Another name"))
+    }
+
+    func testPlannerNamesOnlySurviveWhenTheChosenStopsFitTheirDates() throws {
+        let input = #"{"days":[[0],[1]],"title":"  茶香与河风  "}"#
+        let chosen = try XCTUnwrap(TripAgentPlanner.parseSelections(input, allowed: [0..<1, 1..<3], scenario: .weekend))
+        let days = Array(TripExamples.preview.plan.days.prefix(2))
+        let ids = try days.map { try XCTUnwrap($0.stops.first?.id) }
+        let all = chosen.contribution(to: days, catalogIDs: ids)
+        XCTAssertTrue(all.applied)
+        XCTAssertEqual(all.title, "茶香与河风")
+        let partial = chosen.contribution(to: days, catalogIDs: [ids[0], "unavailable"])
+        XCTAssertTrue(partial.applied)
+        XCTAssertNil(partial.title)
+        let wrongDays = chosen.contribution(to: days, catalogIDs: Array(ids.reversed()))
+        XCTAssertFalse(wrongDays.applied)
+        XCTAssertNil(wrongDays.title)
+    }
+
+    func testPlannerOptionalNameCannotInvalidateAValidOrderOrSupplyAnExternalLink() throws {
+        let raw = #"{"days":[[0]],"title":false}"#
+        let malformed = try XCTUnwrap(TripAgentPlanner.parseSelections(raw, allowed: [0..<1], scenario: .nearby))
+        XCTAssertNil(malformed.title)
+        XCTAssertEqual(malformed.days, [[0]])
+        for title in ["", " ( ) ", "https://example.org", "Road\nTrip", "At 7 PM", "Ab\u{202e}cd", String(repeating: "x", count: 49)] {
+            let data = try JSONSerialization.data(withJSONObject: ["title": title, "days": [[0]]])
+            let selection = try XCTUnwrap(TripAgentPlanner.parseSelections(String(decoding: data, as: UTF8.self),
+                                                                          allowed: [0..<1], scenario: .nearby))
+            XCTAssertNil(selection.title)
+            XCTAssertEqual(selection.days, [[0]])
+        }
+        let legacy = try XCTUnwrap(TripAgentPlanner.parseSelections(#"{"days":[[0]]}"#, allowed: [0..<1], scenario: .nearby))
+        XCTAssertNil(legacy.title)
+        XCTAssertEqual(legacy.days, [[0]])
+    }
+
+    func testPlannerRejectsInvalidOrdersEvenWithAName() throws {
+        for refs in [[[1], [0]], [[0, 0], [1]], [[0]], [[0], [4]], [[0], [1, 2, 3]], [[], []], [[-1], [1]]] {
+            let data = try JSONSerialization.data(withJSONObject: ["title": "Soft light", "days": refs])
+            XCTAssertNil(TripAgentPlanner.parseSelections(String(decoding: data, as: UTF8.self),
+                                                          allowed: [0..<1, 1..<4], scenario: .nearby))
+        }
+    }
+
     func testExamplesAndRainPreview() throws {
         let examples = TripExamples.records
         XCTAssertEqual(examples.map { $0.plan.cityRoute.count }, [3, 2, 2])

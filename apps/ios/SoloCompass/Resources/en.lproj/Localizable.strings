@@ -3685,6 +3685,7 @@
 "trip.review" = "Review changes";
 "trip.review.freeDay" = "Free day";
 "trip.review.preserved" = "Locked plans stay in place";
+"trip.review.rename" = "Edit trip name";
 "trip.review.titleChanged" = "Trip name";
 "trip.save" = "Save trip";
 "trip.schedule" = "Schedule";

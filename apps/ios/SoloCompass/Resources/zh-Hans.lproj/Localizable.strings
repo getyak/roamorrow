@@ -3696,6 +3696,7 @@
 "trip.review" = "查看改动";
 "trip.review.freeDay" = "自由安排";
 "trip.review.preserved" = "已锁定的安排照旧";
+"trip.review.rename" = "修改行程名称";
 "trip.review.titleChanged" = "行程名称";
 "trip.save" = "保存行程";
 "trip.schedule" = "日程";
