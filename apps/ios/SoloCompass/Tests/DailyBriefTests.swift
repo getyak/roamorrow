@@ -4,13 +4,28 @@ import UserNotifications
 
 @MainActor
 final class DailyBriefTests: XCTestCase {
-    func testWalkIdeaBelongsToTheReportDayAndResolvesOffline() {
-        let week = (13...19).map { DailyWalkIdea.key(localDate: "2026-12-\($0)") }
-        XCTAssertEqual(week, (1...7).map { "walkIdea\($0)" })
-        XCTAssertEqual(week.first, DailyWalkIdea.key(localDate: "2026-12-20"))
-        for key in week {
-            XCTAssertNotEqual(dailyBriefText(key), "dailyBrief." + key)
+    func testWalkRequestShowsOnlyChosenDestinationAndNeverInfersFromVisits() throws {
+        func report(_ destination: String) throws -> DailyBriefReport {
+            let data = Data("""
+            {"id":"24644f13-5471-4c79-9746-cd579f7eb257","localDate":"2026-11-29","timeZone":"Asia/Shanghai",
+             "destination":"\(destination)","createdAt":"2026-11-29T01:00:00Z","content":{
+               "yesterday":{"date":"2026-11-28","coverage":"partial","visits":[{"city":"Private visit"}]},
+               "suggestions":[{"text":"City","kind":"explore_destination"},{"text":"Stop","kind":"cafe_option"},
+                 {"text":"  "},{"text":"A new idea","source":"Synthetic"}]}}
+            """.utf8)
+            return try JSONDecoder().decode(DailyBriefReport.self, from: data)
         }
+        let city = try report("  100% Bay  ")
+        XCTAssertEqual(city.walkRequest, String(format: dailyBriefText("walkAtDestination"), "100% Bay"))
+        XCTAssertTrue(city.walkRequest.contains("100% Bay"))
+        XCTAssertFalse(city.walkRequest.contains("Private visit"))
+        XCTAssertEqual(city.additionalSuggestions.map(\.text), ["A new idea"])
+        XCTAssertEqual(city.additionalSuggestions.first?.source, "Synthetic")
+        let unspecified = try report("   ")
+        XCTAssertEqual(unspecified.walkRequest, dailyBriefText("walkAnywhere"))
+        XCTAssertNotEqual(unspecified.walkRequest, "dailyBrief.walkAnywhere")
+        XCTAssertFalse(unspecified.walkRequest.contains("Private visit"))
+        XCTAssertTrue(unspecified.content.cafes.isEmpty)
     }
 
     func testAgentBriefPreviewValidatesArgumentsAndDefaultsToNoSharing() throws {

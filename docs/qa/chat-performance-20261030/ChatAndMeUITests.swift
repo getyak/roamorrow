@@ -182,6 +182,7 @@ final class ChatAndMeUITests: XCTestCase {
         tab("me").tap()
         XCTAssertTrue(element("me.profile.edit").waitForExistence(timeout: 8))
         XCTAssertTrue(element("me.archive").exists)
+        XCTAssertFalse(element("me.travel.counts").exists)
         capture("me-light-empty")
         let explore = app.buttons["me.explore"].firstMatch
         for _ in 0..<4 where !explore.isHittable { app.swipeUp() }

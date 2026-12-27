@@ -37,7 +37,10 @@ The welcome illustration is decorative. The travel companion uses the same
 explicit send action as chat for guided requests. An empty destination offers
 a nearby request with the normal location consent flow. Guests can open the
 map and itinerary without signing in. A daily brief still requires review and
-confirmation before scheduling.
+confirmation before scheduling. Opening a saved brief does not submit a
+message. Its optional walk question sends the displayed request on tap,
+using only the destination if one was selected. The report keeps source
+links and coverage notes separate from chat.
 
 Online streets require explicit consent. `AtlasTiles` requests public vector
 tiles for the visible area only. A protected, bounded cache stores tile bytes

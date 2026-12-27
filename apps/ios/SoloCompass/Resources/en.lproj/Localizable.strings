@@ -2868,13 +2868,6 @@
 "guide.planningWalk" = "Putting together your two-hour walk…";
 "guide.planningCafe" = "Looking for a café for one…";
 "guide.planningFood" = "Planning a breakfast stop and a walk…";
-"dailyBrief.walkIdea1" = "Find a window reflecting the sky. Shift your angle until the sky meets the street.";
-"dailyBrief.walkIdea2" = "At the next corner, pause and listen. Which sound is closest? Which is farthest away?";
-"dailyBrief.walkIdea3" = "Find a door you like. Photograph one tiny detail and let a friend guess what it is.";
-"dailyBrief.walkIdea4" = "Look for the most worn spot outside an old shop. Imagine who passes there every day.";
-"dailyBrief.walkIdea5" = "Walk a familiar street for five minutes. Look up at the second floor for a sign you’ve missed.";
-"dailyBrief.walkIdea6" = "Find a tree shadow. Photograph it falling across two different textures.";
-"dailyBrief.walkIdea7" = "Sit at a street corner and give the street a name only you know.";
 "guide.startTitle" = "Where to today?";
 "guide.explore" = "Explore the map";
 "guide.challenge" = "Give me a ten-minute photo walk challenge.";
@@ -3852,8 +3845,6 @@
 "dailyBrief.schedule" = "Daily schedule";
 "dailyBrief.schedules" = "Tasks";
 "dailyBrief.history" = "Brief history";
-"dailyBrief.noSchedules" = "No daily tasks yet.";
-"dailyBrief.noReports" = "No briefs yet.";
 "dailyBrief.noDestination" = "No destination selected";
 "dailyBrief.paused" = "Paused";
 "dailyBrief.hour" = "Hour";
@@ -3875,6 +3866,10 @@
 "dailyBrief.saved" = "Task saved";
 "dailyBrief.nextRun" = "Next run";
 "dailyBrief.yesterday" = "Yesterday";
+"dailyBrief.walkAtDestination" = "Give me a playful observation challenge for a walk in %@.";
+"dailyBrief.walkAnywhere" = "Give me an observation challenge I can try on any walk.";
+"dailyBrief.sendWalkRequest" = "Send this question to my companion";
+"dailyBrief.checkHours" = "Check opening hours before you go.";
 "dailyBrief.today" = "Ideas for today";
 "dailyBrief.cafes" = "Cafés";
 "dailyBrief.noSuggestions" = "No suggestions are available for this brief.";
@@ -3885,8 +3880,6 @@
 "dailyBrief.coveragePartial" = "Synced records cover part of the day.";
 "dailyBrief.coverageNotRequested" = "This brief was generated without Footprints.";
 "dailyBrief.coverageUnknown" = "Yesterday’s synced Footprints are unavailable or coverage is unknown.";
-"dailyBrief.suggestionExplore" = "Use %@ as the starting area for today’s plan.";
-"dailyBrief.suggestionCafe" = "Consider a coffee stop at %@. Check its hours before you go.";
 "dailyBrief.unavailable" = "Daily Brief is currently unavailable. Try again later.";
 "dailyBrief.signIn" = "Sign in with a verified email to use Travel Brief.";
 "dailyBrief.signInAction" = "Sign in";

@@ -203,7 +203,8 @@ struct CompanionHomeView: View {
             case .checkTask(let id):
                 CompanionChecksPanel(checks: checks, store: store, target: id)
             case .dailyBrief(let presentation):
-                DailyBriefPanel(presentation: presentation, destination: dailyBriefDestination) { sourceDraft in
+                DailyBriefPanel(presentation: presentation, destination: dailyBriefDestination,
+                                canAsk: canAskFromBrief, onAsk: askFromBrief) { sourceDraft in
                     if store.composerDraft == sourceDraft { store.composerDraft = "" }
                 }
             }
@@ -867,6 +868,22 @@ struct CompanionHomeView: View {
         }
         .help(companionText("companion.more", "更多"))
         .accessibilityLabel(companionText("companion.more", "更多")).accessibilityIdentifier("companion.more")
+    }
+
+    private var canAskFromBrief: Bool {
+        navigationReady && scenePhase == .active && canChat && !store.isWorking && store.isTranscriptAccountCurrent
+    }
+
+    private func askFromBrief(_ prompt: String, generation: UInt64) {
+        let account = EmailAccountService.shared
+        guard case .dailyBrief = sheet, canAskFromBrief, account.identityGeneration == generation else { return }
+        sheet = nil
+        showingGuide = false
+        selectTab(.now)
+        Task {
+            guard canAskFromBrief, account.identityGeneration == generation, sheet == nil, surface == .now else { return }
+            await store.sendSuggestion(prompt)
+        }
     }
 
     private var dailyBriefDestination: String {

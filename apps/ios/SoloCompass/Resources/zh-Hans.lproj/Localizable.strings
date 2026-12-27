@@ -2879,13 +2879,6 @@
 "guide.planningWalk" = "正在安排两小时的散步路线…";
 "guide.planningCafe" = "正在找适合独处的咖啡馆…";
 "guide.planningFood" = "正在找早餐和饭后散步的去处…";
-"dailyBrief.walkIdea1" = "找一块能映出天空的玻璃。换个角度，让天空落在街道上。";
-"dailyBrief.walkIdea2" = "走到下一个街角，听一听。你能分出最近和最远的两种声音吗？";
-"dailyBrief.walkIdea3" = "找一扇你喜欢的门。只拍一个细节，让朋友猜猜它是什么。";
-"dailyBrief.walkIdea4" = "挑一家老店，看看门口哪一处磨得最亮。想想每天谁会经过。";
-"dailyBrief.walkIdea5" = "沿着一条熟悉的街走五分钟，只看二楼。有没有以前错过的招牌？";
-"dailyBrief.walkIdea6" = "找一段树影，拍下它在两种不同材质上的样子。";
-"dailyBrief.walkIdea7" = "找一个能坐下的街角，给眼前这条街起个只有你知道的名字。";
 "guide.startTitle" = "今天想怎么走？";
 "guide.explore" = "打开地图";
 "guide.challenge" = "给我一个十分钟的散步摄影挑战。";
@@ -3863,8 +3856,6 @@
 "dailyBrief.schedule" = "每日安排";
 "dailyBrief.schedules" = "任务";
 "dailyBrief.history" = "晨报历史";
-"dailyBrief.noSchedules" = "暂无每日任务。";
-"dailyBrief.noReports" = "暂无晨报。";
 "dailyBrief.noDestination" = "未选择推荐城市";
 "dailyBrief.paused" = "已暂停";
 "dailyBrief.hour" = "小时";
@@ -3886,6 +3877,10 @@
 "dailyBrief.saved" = "任务已保存";
 "dailyBrief.nextRun" = "下次生成";
 "dailyBrief.yesterday" = "昨天";
+"dailyBrief.walkAtDestination" = "在%@散步时，能玩个什么观察小游戏？";
+"dailyBrief.walkAnywhere" = "给我想个散步时随处能玩的观察小游戏。";
+"dailyBrief.sendWalkRequest" = "将这个问题发给旅伴";
+"dailyBrief.checkHours" = "出发前请核对营业时间。";
 "dailyBrief.today" = "今日建议";
 "dailyBrief.cafes" = "咖啡馆";
 "dailyBrief.noSuggestions" = "本次晨报暂无可用建议。";
@@ -3896,8 +3891,6 @@
 "dailyBrief.coveragePartial" = "已同步足迹只覆盖了部分时段。";
 "dailyBrief.coverageNotRequested" = "本次晨报未使用足迹。";
 "dailyBrief.coverageUnknown" = "昨天的已同步足迹不可用，或覆盖情况未知。";
-"dailyBrief.suggestionExplore" = "从 %@ 开始安排今天的行程。";
-"dailyBrief.suggestionCafe" = "可以在 %@ 喝杯咖啡。出发前请核对营业时间。";
 "dailyBrief.unavailable" = "旅行晨报暂不可用，请稍后重试。";
 "dailyBrief.signIn" = "请验证邮箱并登录后使用旅行晨报。";
 "dailyBrief.signInAction" = "登录";

@@ -103,6 +103,31 @@ final class UIAuditSnapshotTests: XCTestCase {
             ?? ExperienceService.hardcodedSeed.first!
     }
 
+    func testDailyBriefShowsItsSourcesWithoutSendingOnOpen() throws {
+        let data = Data(#"""
+        {"id":"24644f13-5471-4c79-9746-cd579f7eb257","localDate":"2026-11-29","timeZone":"Asia/Shanghai",
+         "destination":"杭州","createdAt":"2026-11-29T01:00:00Z","content":{
+           "yesterday":{"date":"2026-11-28","coverage":"partial","visits":[{"city":"杭州","district":"西湖区"}]},
+           "cafes":[{"id":"sample","name":"示例咖啡店","mapsURL":"https://maps.apple.com/","source":"Sample source"}]}}
+        """#.utf8)
+        let report = try JSONDecoder().decode(DailyBriefReport.self, from: data)
+        let page = NavigationStack {
+            List {
+                DailyBriefReportSections(report: report, canAsk: true) { _ in
+                    XCTFail("Opening a report must never send a message")
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(CompanionHomeStyle.paper)
+            .navigationTitle(dailyBriefText("title"))
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .tint(CompanionHomeStyle.accent)
+        try write(renderPage(page), "daily-brief")
+        try write(renderPage(page.dynamicTypeSize(.xxLarge), size: CGSize(width: 375, height: 667),
+                             appearance: .dark), "daily-brief-compact")
+    }
+
     // MARK: - 1. ExperienceDetailView (most important)
 
     func testExperienceDetailPage() throws {
