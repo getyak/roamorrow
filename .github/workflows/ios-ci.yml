@@ -151,6 +151,8 @@ jobs:
         run: |
           set -euo pipefail
           cd apps/ios
+          # ActivityKit needs the simulator host's linked entitlements for
+          # token-backed reminders. Ad hoc signing uses no release credentials.
           xcodebuild test \
             -project SoloCompass.xcodeproj \
             -scheme SoloCompass \
@@ -161,9 +163,11 @@ jobs:
             -default-test-execution-time-allowance 120 \
             -maximum-test-execution-time-allowance 300 \
             -configuration Debug \
-            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_IDENTITY=- \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee test.log
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" 2>&1 | tee test.log
 
           echo "✅ TESTS PASSED"
 
