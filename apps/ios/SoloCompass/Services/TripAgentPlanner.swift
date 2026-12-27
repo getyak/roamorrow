@@ -107,7 +107,7 @@ enum TripAgentPlanner {
                               locale: Locale(identifier: "en_US_POSIX")).filter(\.isLetter)
             }
             let original = words(text), candidate = words(title)
-            return original.contains(candidate) || (original.count >= 8 && candidate.contains(original))
+            return !original.isEmpty && (original.contains(candidate) || candidate.contains(original))
         }
     }
 
@@ -316,7 +316,11 @@ enum TripAgentPlanner {
         }
 
         let planned = makeDays(tripDays, scenario: request.scenario, choices: choices, order: nil, now: now)
-        guard planned.contains(where: { !$0.stops.isEmpty }) else { throw Failure.noAvailableTimes }
+        // A later start can move a short nearby outing outside the default
+        // three-hour window. Check the final fit after evaluating the idea.
+        guard idea.text != nil || planned.contains(where: { !$0.stops.isEmpty }) else {
+            throw Failure.noAvailableTimes
+        }
         let selections: Selections?
         do {
             selections = try await suggestedOrder(for: request, idea: idea.text, choices: choices, days: tripDays,
@@ -346,6 +350,7 @@ enum TripAgentPlanner {
                 if let title = contribution.title, !idea.repeatsInput(title) { name = title }
             }
         }
+        guard days.contains(where: { !$0.stops.isEmpty }) else { throw Failure.noAvailableTimes }
         let title = String(format: tripText("agent.draftTitle", "%1$@ · %2$@"), route, name)
         let plan = TripPlan(title: String(title.prefix(TripPlan.titleLimit)), days: days, handbook: handbook)
         try plan.validate()

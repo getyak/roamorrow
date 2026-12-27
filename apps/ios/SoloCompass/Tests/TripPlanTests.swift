@@ -216,6 +216,29 @@ final class TripPlanTests: XCTestCase {
         XCTAssertFalse(result.plan.title.contains("BOOKS AFTER THREE"))
     }
 
+    func testLaterIdeaCanMoveANearbyOutingBeyondTheEmptyDefaultWindow() async throws {
+        let city = TripPlannerDestination(id: "cmi", name: "Chiang Mai", center: nil)
+        let request = TripAgentPlanner.Request(destination: city, scenario: .nearby,
+            start: Date(timeIntervalSince1970: 1_900_000_000), dayCount: 1, interest: nil, coarseOrigin: nil,
+            idea: "傍晚去散步")
+        let suite = "test.trip-evening-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = UserPreferences(defaults: defaults)
+        let sunset = try XCTUnwrap(ExperienceService.hardcodedSeed.first { $0.id == "exp_cmi_suan_dok_sunset" })
+        let result = try await TripAgentPlanner.generate(request, catalog: [sunset], preferences: preferences,
+            scope: TripWorkspace.currentScope, now: Date(timeIntervalSince1970: 1_800_000_000)) { _, _ in
+            #"{"days":[[0]],"startHours":[17],"title":"一起傍晚去散步"}"#
+        }
+        XCTAssertEqual(result.plan.days.first?.stops.first?.time, "17:00")
+        XCTAssertFalse(result.plan.title.contains(request.idea))
+        do {
+            _ = try await TripAgentPlanner.generate(request, catalog: [sunset], preferences: preferences,
+                scope: TripWorkspace.currentScope, now: Date(timeIntervalSince1970: 1_800_000_000)) { _, _ in nil }
+            XCTFail("An empty day cannot be presented as a successful draft")
+        } catch TripAgentPlanner.Failure.noAvailableTimes {}
+    }
+
     func testInvalidHoursDoNotShiftLaterDaysOrAllowOtherTools() throws {
         for hours in [[-1, 4], [7, 24], [], [8], [9, 10, 11]] {
             let data = try JSONSerialization.data(withJSONObject: ["days": [[0], [1]], "startHours": hours])
