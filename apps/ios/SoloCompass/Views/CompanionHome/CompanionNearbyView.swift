@@ -484,7 +484,8 @@ private struct CompanionNearbyMap: View {
                 } else {
                     MapWorkspaceControls(viewModel: model, context: cityButton,
                         sourceLabel: store.mapSource == nil ? nil : companionText("companion.map.sourceKept", "原对话与草稿已保留"),
-                        onReturnToConversation: store.mapSource == nil ? nil : onReturnToSource)
+                        onReturnToConversation: store.mapSource == nil ? nil : onReturnToSource,
+                        onShowResults: showResultsList)
                 }
                 Spacer(minLength: 0)
                 footprintsButton

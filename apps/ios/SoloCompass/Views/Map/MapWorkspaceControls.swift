@@ -10,6 +10,7 @@ struct MapWorkspaceControls<Context: View>: View {
     var onReturnToConversation: (() -> Void)? = nil
     var onAskSelected: ((Experience) -> Void)? = nil
     var onOpenSavedList: (() -> Void)? = nil
+    var onShowResults: (() -> Void)? = nil
 
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -108,6 +109,9 @@ struct MapWorkspaceControls<Context: View>: View {
                               symbol: mode == .saved ? "heart" : "map", compact: compact, showsResults: showsResults) {
             viewModel.setMapBrowseMode(mode)
             if showsResults { viewModel.searchThisArea() }
+            // Open the selected collection even when a walking route is still
+            // active. Restoring an existing selection on a mode switch wins.
+            if selected || viewModel.selectedExperience == nil { onShowResults?() }
         }
     }
 

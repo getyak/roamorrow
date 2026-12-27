@@ -149,11 +149,13 @@ final class AccountOnboardingUITests: XCTestCase {
         let nearby = app.buttons["atlas.standard"].firstMatch
         XCTAssertTrue(nearby.wait(for: \.isHittable, toEqual: true, timeout: 10))
         nearby.tap()
-        let expand = app.buttons["companion.panel.open"].firstMatch
-        if expand.waitForExistence(timeout: 5) {
-            XCTAssertTrue(expand.wait(for: \.isHittable, toEqual: true, timeout: 6))
-            expand.tap()
-        }
+        XCTAssertTrue(menu.waitForNonExistence(timeout: 8))
+        // The simulator may have a walking route. Leave it intact and
+        // explicitly ask for the nearby collection from the map header.
+        let collection = app.buttons["map.workspace.mode.nearby"].firstMatch
+        XCTAssertTrue(collection.waitForExistence(timeout: 10))
+        XCTAssertTrue(collection.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        collection.tap()
         let result = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "companion.nearby.place.")).firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 15))
         XCTAssertTrue(result.wait(for: \.isHittable, toEqual: true, timeout: 6))
