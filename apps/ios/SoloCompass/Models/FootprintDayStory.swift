@@ -66,7 +66,13 @@ struct FootprintDayStory: Sendable {
     }
 
     var moments: [Moment] = []
+    struct Section: Sendable {
+        let offset: Int
+        let activity: FootprintActivity
+    }
+
     var modes: [FootprintActivity] = []
+    var sections: [Int: [Section]] = [:]
     var gaps: [Gap] = []
     var markers: [Moment] = []
     var isolated: [CLLocationCoordinate2D] = []
@@ -97,7 +103,8 @@ struct FootprintDayStory: Sendable {
     }
 
     init(day: FootprintMapDay, interval: DateInterval, corrections: [String: FootprintActivity],
-         allowGaps: Bool, venues: [FootprintLocalVenue] = [], memory: FootprintStopMemory? = nil) {
+         allowGaps: Bool, venues: [FootprintLocalVenue] = [], memory: FootprintStopMemory? = nil,
+         privacy: FootprintPostcardPrivacy? = nil) {
         let groups = day.recordedSegments
         var events: [Moment] = []
         var singles: [FootprintEntry] = []
@@ -109,17 +116,21 @@ struct FootprintDayStory: Sendable {
                 singles.append(first)
                 continue
             }
-            let mode = Self.mode(group, corrections: corrections)
-            modes.append(mode.activity)
+            var colors: [Section] = []
+            var offset = 0
             for leg in Self.legs(group, corrections: corrections) {
                 guard let start = leg.first, let end = leg.last else { continue }
-                let estimate = leg.count == group.count ? mode : Self.mode(leg, corrections: corrections)
+                let estimate = Self.mode(leg, corrections: corrections)
+                colors.append(Section(offset: offset, activity: estimate.activity))
+                offset += leg.count - 1
                 let event = Moment(anchor: start.id, kind: .travel(estimate.activity), start: start.date, end: end.date,
                                    location: start.coordinate ?? coordinate, distance: estimate.distance, count: leg.count,
                                    corrected: estimate.corrected, observed: estimate.observed)
                 if event.distance > (longest?.distance ?? 0) { longest = event }
                 events.append(event)
             }
+            if colors.count > 1 { sections[modes.count] = colors }
+            modes.append(colors.first?.activity ?? .movement)
             ends.append(last)
         }
         highlight = longest
@@ -150,7 +161,8 @@ struct FootprintDayStory: Sendable {
             let corrected = corrections[stop.id.uuidString]
             var display = stop
             if !conflict, display.label == nil, display.stopIcon == nil, display.suggestedStopIcon == nil,
-               (stop.displayedMinutes ?? 0) >= 5, memory?.protects(stop) == false {
+               stop.displayedMinutes != nil, memory?.protects(stop) == false, memory?.skipped.contains(stop.id) == false,
+               privacy?.shareableEntries([stop]).isEmpty == false {
                 display.suggestedStopIcon = FootprintLocalVenue.match(stop, in: venues)
             }
             if corrected == .cafe { display.stopIcon = .coffee }
@@ -188,8 +200,8 @@ struct FootprintDayStory: Sendable {
                 events.append(Moment(anchor: first.id, kind: .sample, start: first.date, location: position))
             }
         }
-        stopCount = stops.count
-        markers = Array(stops.suffix(64))
+        stopCount = stops.filter { $0.kind == .visit }.count
+        markers = stops.sorted { $0.start < $1.start }
         moments = (events + stops).sorted { $0.start < $1.start }
     }
 
@@ -226,28 +238,57 @@ struct FootprintDayStory: Sendable {
         return false
     }
 
-    /// An observed change needs two adjacent fixes. Share the boundary fix so
-    /// that switching activities never drops distance or draws an extra edge.
+    /// Respect the exact start and end of a replay edit. Short, unconfirmed
+    /// changes stay in the surrounding leg to avoid splitting a walk at every light.
     static func legs(_ points: [FootprintEntry], corrections: [String: FootprintActivity]) -> [[FootprintEntry]] {
         guard points.count >= 3 else { return [points] }
-        var slices: [[FootprintEntry]] = []
-        var start = 0
+        let trails = FootprintReplay.Trail.activityTrails(points, corrections: corrections)
+        guard trails.count > 1 else { return [points] }
+        var boundaries = Set<Int>()
         var lastMode: FootprintActivity?
-        for index in 0..<(points.count - 1) {
-            let point = points[index]
-            let observation = point.journeyActivity.flatMap { activity in
-                points[index + 1].journeyActivity == activity && !activity.isStop ? activity : nil
+        var index = 0
+        for trail in trails {
+            let end = index + trail.samples.count - 1
+            defer { index = end }
+            if corrections[trail.id.uuidString]?.isStop == false {
+                boundaries.insert(index)
+                boundaries.insert(end)
+                lastMode = nil
+                continue
             }
-            let correction = corrections[point.id.uuidString].flatMap { $0.isStop ? nil : $0 }
-            let change = observation != nil && lastMode != nil && observation != lastMode
-            if index > start, correction != nil || change {
-                slices.append(Array(points[start...index]))
-                start = index
-            }
-            lastMode = observation ?? lastMode
+            guard let activity = trail.activity, !activity.isStop, activity != .movement,
+                  trail.observed || (trail.samples.count >= 4 && trail.end - trail.start >= 30_000) else { continue }
+            if let lastMode, activity != lastMode { boundaries.insert(index) }
+            lastMode = activity
         }
-        slices.append(Array(points[start...]))
-        return slices
+        guard !boundaries.isEmpty else { return [points] }
+        boundaries.insert(0)
+        boundaries.insert(points.count - 1)
+        let ordered = boundaries.sorted()
+        return zip(ordered, ordered.dropFirst()).map { Array(points[$0...$1]) }
+    }
+
+    func strokes(_ trail: FootprintMapDay.Drawing.Trail) -> [(FootprintActivity, [CLLocationCoordinate2D])] {
+        let points = trail.coordinates
+        let mode = modes.indices.contains(trail.id) ? modes[trail.id] : .movement
+        guard let changes = sections[trail.id], points.count > 1 else { return [(mode, points)] }
+        let lower = trail.sourceRange?.lowerBound ?? 0
+        let upper = trail.sourceRange?.upperBound ?? (points.count - 1)
+        var pieces: [(FootprintActivity, [CLLocationCoordinate2D])] = []
+        var start = 0
+        var current = 0
+        for i in 0..<(points.count - 1) {
+            let source = lower + i * (upper - lower) / (points.count - 1)
+            var next = current
+            while next + 1 < changes.count && changes[next + 1].offset <= source { next += 1 }
+            if next != current {
+                if i > start { pieces.append((changes[current].activity, Array(points[start...i]))) }
+                start = i
+                current = next
+            }
+        }
+        pieces.append((changes[current].activity, Array(points[start...])))
+        return pieces
     }
 
     struct Mode {

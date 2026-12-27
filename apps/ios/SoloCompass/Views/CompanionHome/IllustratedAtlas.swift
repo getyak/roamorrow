@@ -507,23 +507,25 @@ private struct AtlasInk: View {
         Canvas { c, _ in
             gaps(in: &c)
             for trail in drawing.trails {
-                let mode = story.modes.indices.contains(trail.id) ? story.modes[trail.id] : .movement
                 let path = FootprintPaperMap.trail(
                     trail.coordinates, viewport: view, in: CGRect(origin: .zero, size: size))
                 c.stroke(
                     path, with: .color(.white.opacity(0.95)),
                     style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round))
-                c.stroke(
-                    path, with: .color(mode.atlasColor),
-                    style: StrokeStyle(lineWidth: 3.2, lineCap: .round, lineJoin: .round))
+                for (mode, points) in story.strokes(trail) {
+                    let line = points.count == trail.coordinates.count ? path :
+                        FootprintPaperMap.trail(points, viewport: view, in: CGRect(origin: .zero, size: size))
+                    c.stroke(line, with: .color(mode.atlasColor),
+                             style: StrokeStyle(lineWidth: 3.2, lineCap: .round, lineJoin: .round))
+                }
             }
-            for coordinate in story.isolated.suffix(192) {
-                let p = project(coordinate)
+            let frame = CGRect(origin: .zero, size: size).insetBy(dx: -5, dy: -5)
+            for p in story.isolated.reversed().lazy.map(project).filter({ frame.contains($0) }).prefix(192) {
                 c.fill(Path(ellipseIn: CGRect(x: p.x - 2, y: p.y - 2, width: 4, height: 4)),
                        with: .color(FootprintPaperMap.ink.opacity(0.65)))
             }
-            for coordinate in story.markers.map(\.location) {
-                let p = project(coordinate)
+            let pins = story.markers.reversed().lazy.map { project($0.location) }
+            for p in pins.filter({ frame.contains($0) }).prefix(96) {
                 let circle = Path(ellipseIn: CGRect(x: p.x - 4, y: p.y - 4, width: 8, height: 8))
                 c.stroke(circle, with: .color(.white), lineWidth: 3)
                 c.fill(circle, with: .color(FootprintPaperMap.ink))

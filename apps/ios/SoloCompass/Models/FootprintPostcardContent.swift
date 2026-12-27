@@ -2,8 +2,8 @@ import CoreLocation
 import MapKit
 
 /// Places deliberately marked in the current device journal.
-struct FootprintPostcardPrivacy: Equatable {
-    struct Place: Equatable {
+struct FootprintPostcardPrivacy: Equatable, Sendable {
+    struct Place: Equatable, Sendable {
         let id: UUID
         let latitude: Double
         let longitude: Double

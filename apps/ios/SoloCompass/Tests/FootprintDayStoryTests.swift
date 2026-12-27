@@ -63,7 +63,8 @@ final class FootprintDayStoryTests: XCTestCase {
 
     func testClustersCannotWalkOrMergeAcrossAnExcursion() {
         let fixes = (0..<4).map { point(100 * $0, Double(20 * $0), route: UUID()) }
-        XCTAssertEqual(story(fixes).stopCount, 2)
+        XCTAssertEqual(story(fixes).markers.count, 2)
+        XCTAssertEqual(story(fixes).stopCount, 0)
         let excursion = [point(0, 0, route: UUID()), point(40, 110), point(65, 135), point(100, 3, route: UUID())]
         XCTAssertEqual(story(excursion).isolated.count, 2)
     }
@@ -115,7 +116,25 @@ final class FootprintDayStoryTests: XCTestCase {
         XCTAssertNil(observe(5, route: segment))
     }
 
-    func testVenueSuggestionsNeedAccurateUnambiguousPublicVisit() {
+    func testGPSModeChangesAndEditsAreLimitedToReplayLeg() throws {
+        let foot = (0...6).map { point(20 * $0, Double($0 * 24)) }
+        let car = (1...6).map { point(120 + 20 * $0, 144 + Double($0 * 240)) }
+        let map = FootprintDayStory.map(foot + car)
+        let timeline = FootprintDayStory(day: map, interval: DateInterval(start: start, duration: 3600),
+                                         corrections: [foot[0].id.uuidString: .cycling], allowGaps: true)
+        XCTAssertEqual(story(foot + car).moments.map(\.kind), [.travel(.walking), .travel(.transit)])
+        XCTAssertEqual(timeline.moments.map(\.kind), [.travel(.cycling), .travel(.transit)])
+        XCTAssertEqual(timeline.moments.map(\.corrected), [true, false])
+        let trail = try XCTUnwrap(AtlasDay(map, story: timeline).overview.trails.first)
+        let parts = timeline.strokes(trail)
+        XCTAssertEqual(parts.map { $0.0 }, [.cycling, .transit])
+        XCTAssertEqual(parts.map { $0.1.count }, [7, 7])
+        let clipped = FootprintMapDay.Drawing.Trail(id: 0, coordinates: Array(trail.coordinates.suffix(3)),
+                                                     isLatest: false, sourceRange: 10...12)
+        XCTAssertEqual(timeline.strokes(clipped).map { $0.0 }, [.transit])
+    }
+
+    func testVenueSuggestionsNeedAccurateUnambiguousPublicVisit() throws {
         let coffee = FootprintLocalVenue(latitude: 35, longitude: 135, icon: .coffee)
         let park = FootprintLocalVenue(latitude: 35.00004, longitude: 135, icon: .outdoors)
         var visit = point(0, 2)
@@ -125,14 +144,21 @@ final class FootprintDayStoryTests: XCTestCase {
         XCTAssertEqual(FootprintLocalVenue.match(visit, in: [park]), .outdoors)
         XCTAssertNil(FootprintLocalVenue.match(visit, in: [coffee, park]))
         XCTAssertNil(FootprintLocalVenue.match(point(0, 0, error: 75), in: [coffee]))
-        func suggestion(_ memory: FootprintStopMemory?) -> FootprintStopIcon? {
+        func suggestion(_ memory: FootprintStopMemory?, privacy: FootprintPostcardPrivacy? = .init(places: []))
+            -> FootprintStopIcon? {
             let events = FootprintDayStory(day: FootprintDayStory.map([visit]),
                                            interval: DateInterval(start: start, duration: 3600),
-                                           corrections: [:], allowGaps: true, venues: [coffee], memory: memory)
+                                           corrections: [:], allowGaps: true, venues: [coffee], memory: memory, privacy: privacy)
             return events.markers.first?.visit?.suggestedStopIcon
         }
         XCTAssertNil(suggestion(nil))
         XCTAssertEqual(suggestion(.init()), .coffee)
+        XCTAssertNil(suggestion(.init(), privacy: nil))
+        let area = try XCTUnwrap(FootprintPostcardPrivacy.Place(id: UUID(), coordinate: XCTUnwrap(visit.coordinate)))
+        XCTAssertNil(suggestion(.init(), privacy: .init(places: [area])))
+        var skipped = FootprintStopMemory()
+        skipped.skip(visit.id)
+        XCTAssertNil(suggestion(skipped))
     }
 
     func testDriftFilterAndLocalActivityEvidenceRespectManualJourney() throws {

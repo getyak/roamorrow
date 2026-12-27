@@ -23,7 +23,7 @@ struct AtlasDay: Sendable {
                 : (0..<pointBudget).map {
                     route[$0 * (route.count - 1) / (pointBudget - 1)]
                 }
-            return .init(id: index, coordinates: points, isLatest: index == map.routes.indices.last)
+            return .init(id: index, coordinates: points, isLatest: index == map.routes.indices.last, sourceRange: 0...(route.count - 1))
         }
         overview = .init(
             trails: trails, isolatedPoints: Array((story?.isolated ?? map.isolatedPoints).suffix(192)),
