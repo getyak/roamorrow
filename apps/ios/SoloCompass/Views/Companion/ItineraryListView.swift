@@ -20,6 +20,7 @@ public struct ItineraryListView: View {
     @State private var pendingSavedTripID: String?
     @State private var openedTripID: String?
     @State private var tripStore: TripWorkspace?
+    @State private var failedScope: TravelScope?
     @State private var sampleFailed = false
     @State private var tripToDelete: TripRecord?
     @State private var tripDeletionFailed = false
@@ -54,10 +55,15 @@ public struct ItineraryListView: View {
                         canPlan: workspace != nil,
                         onPlan: startPlanning,
                         onManual: { showingCreateForm = true },
-                        onImport: { showingImport = true }
+                        onImport: { showingImport = true },
+                        retry: workspaceRetry
                     )
                 } else {
                     List {
+                        if let retry = workspaceRetry {
+                            TripWorkspaceRetry(retry: retry)
+                                .listRowBackground(CompanionHomeStyle.desktopComposerSurface)
+                        }
                         if let workspace {
                             ForEach(workspace.importedTrips) { trip in
                                 NavigationLink {
@@ -205,7 +211,8 @@ public struct ItineraryListView: View {
             }
         }
         .task(id: TripWorkspace.currentScope) {
-            tripStore = try? TripWorkspace.open(scope: TripWorkspace.currentScope)
+            guard !Task.isCancelled else { return }
+            openWorkspace()
             #if DEBUG
             if !Task.isCancelled, workspace?.scope.owner == "device",
                ProcessInfo.processInfo.arguments.contains("-roamorrow-trip-examples") {
@@ -267,6 +274,22 @@ public struct ItineraryListView: View {
         .alert(tripText("examples.error", "Couldn’t load sample trips"), isPresented: $sampleFailed) {
             Button(tripText("done", "Done"), role: .cancel) { }
         }
+    }
+
+    private func openWorkspace() {
+        let scope = TripWorkspace.currentScope
+        do {
+            tripStore = try TripWorkspace.open(scope: scope)
+            failedScope = nil
+        } catch {
+            tripStore = nil
+            failedScope = scope
+        }
+    }
+
+    private var workspaceRetry: (() -> Void)? {
+        guard failedScope == TripWorkspace.currentScope, workspace == nil else { return nil }
+        return openWorkspace
     }
 
     private var workspace: TripWorkspace? {
@@ -584,11 +607,32 @@ private var researchLibraryLabel: some View {
     Label(travelText("travel.library", "研究与草稿"), systemImage: "text.book.closed")
 }
 
+private struct TripWorkspaceRetry: View {
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(tripText("workspace.unavailable", "Can’t open saved trips on this device."), systemImage: "lock")
+                .font(.body)
+                .foregroundStyle(CompanionHomeStyle.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(action: retry) {
+                Text(NSLocalizedString("common.retry", comment: "Try again"))
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(CompanionHomeStyle.accent)
+            .accessibilityIdentifier("trip.workspace.retry")
+        }
+    }
+}
+
 private struct EmptyItineraryView: View {
     let canPlan: Bool
     let onPlan: (TripAgentScenario) -> Void
     let onManual: () -> Void
     let onImport: () -> Void
+    var retry: (() -> Void)? = nil
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -652,6 +696,7 @@ private struct EmptyItineraryView: View {
     }
 
     @ViewBuilder private var planningActions: some View {
+        if let retry { TripWorkspaceRetry(retry: retry) }
         if canPlan {
             VStack(alignment: .leading, spacing: 12) {
                 if !typeSize.isAccessibilitySize, verticalSizeClass != .compact {

@@ -264,6 +264,13 @@ final class AccountOnboardingUITests: XCTestCase {
         trips.tap()
         let create = app.buttons["trip.create"]
         XCTAssertTrue(create.waitForExistence(timeout: 10))
+        let retry = app.buttons["trip.workspace.retry"]
+        if retry.waitForExistence(timeout: 2) {
+            capture("trip-storage-unavailable")
+            XCTAssertTrue(retry.isHittable)
+            retry.tap()
+            XCTAssertTrue(retry.waitForNonExistence(timeout: 6))
+        }
         let empty = app.buttons["trip.manual.empty"].firstMatch.waitForExistence(timeout: 3)
         if empty {
             let weekend = app.buttons["trip.scenario.weekend"].firstMatch
