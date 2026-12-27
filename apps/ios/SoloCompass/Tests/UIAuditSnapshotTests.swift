@@ -155,6 +155,15 @@ final class UIAuditSnapshotTests: XCTestCase {
                   "experience-large")
     }
 
+    func testExperienceCaveatsStayVisibleInDarkAppearance() throws {
+        let page = ExperienceDetailView.caveat(.init(category: .crowds, text: "Timing may vary on busy days."))
+            .padding(20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(CT.pageAdaptive.ignoresSafeArea())
+        try write(renderPage(page.dynamicTypeSize(.xxLarge), size: CGSize(width: 375, height: 245), appearance: .dark),
+                  "experience-warning-dark")
+    }
+
     func testExperienceNamesRetainLocalSpellingsWithoutRepeatingLabels() {
         XCTAssertEqual(ExperienceDetailView.displayNames(romanized: " Paris ", local: "PARIS"), ["Paris"])
         XCTAssertEqual(ExperienceDetailView.displayNames(romanized: "Kyoto", local: "京都"), ["Kyoto", "京都"])

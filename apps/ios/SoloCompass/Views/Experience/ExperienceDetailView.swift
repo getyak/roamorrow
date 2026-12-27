@@ -594,9 +594,9 @@ public struct ExperienceDetailView: View {
         let (labelKey, symbol, fg, bg): (String, String, Color, Color) = {
             switch health {
             case .healthy:
-                return ("trust.verified", "checkmark.seal.fill", CT.successTextAdaptive, CT.successSoft)
+                return ("trust.verified", "checkmark.seal.fill", CT.successTextAdaptive, CT.successSurfaceAdaptive)
             case .questioned, .mayBeGone:
-                return ("trust.questioned", "exclamationmark.circle.fill", CT.warningTextAdaptive, CT.warningSoft)
+                return ("trust.questioned", "exclamationmark.circle.fill", CT.warningTextAdaptive, CT.warningSurfaceAdaptive)
             case .fading:
                 return ("trust.observing", "eye", CT.textMutedAdaptive, CT.cardAdaptive)
             }
@@ -978,7 +978,7 @@ public struct ExperienceDetailView: View {
                     mins
                 )
                 symbol = "clock.badge.exclamationmark"
-                background = CT.warningSoft
+                background = CT.warningSurfaceAdaptive
                 tint = CT.warningTextAdaptive
             } else if let minutesLeft {
                 label = String(
@@ -986,12 +986,12 @@ public struct ExperienceDetailView: View {
                     minutesLeft
                 )
                 symbol = "clock.badge.checkmark"
-                background = CT.successSoft
+                background = CT.successSurfaceAdaptive
                 tint = CT.successTextAdaptive
             } else {
                 label = NSLocalizedString("bestTimes.now.pill", comment: "Good time now pill")
                 symbol = "clock.badge.checkmark"
-                background = CT.successSoft
+                background = CT.successSurfaceAdaptive
                 tint = CT.successTextAdaptive
             }
         } else if let hint {
@@ -1107,7 +1107,7 @@ public struct ExperienceDetailView: View {
         }
     }
 
-    private func inconvenienceCategoryName(_ category: RealInconvenience.Category) -> String {
+    private static func inconvenienceCategoryName(_ category: RealInconvenience.Category) -> String {
         let key = "inconvenience.category.\(category.rawValue)"
         return NSLocalizedString(key, comment: "Inconvenience category display name")
     }
@@ -1119,43 +1119,47 @@ public struct ExperienceDetailView: View {
         sectionContainer(title: NSLocalizedString("section.inconveniences", comment: "")) {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(viewModel.experience.realInconveniences) { item in
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(spacing: 6) {
-                            Image(systemName: item.category.symbol)
-                                .font(.system(size: 12))
-                                .accessibilityHidden(true)
-                            Text(inconvenienceCategoryName(item.category).uppercased())
-                                .ctDisplay(10, .bold)
-                                .tracking(1.2)
-                                .accessibilityHidden(true)
-                        }
-                        .foregroundStyle(CT.warningTextAdaptive)
-                        Text(item.text)
-                            .ctBody(13.5)
-                            .foregroundStyle(CT.textPrimaryAdaptive)
-                            .lineSpacing(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 11)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                            .fill(CT.warningSoft)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                            .strokeBorder(CT.warningText.opacity(0.18), lineWidth: 0.5)
-                    )
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(String(
-                        format: NSLocalizedString("inconvenience.a11y.prefix", comment: "Heads up: <category> — <text>"),
-                        inconvenienceCategoryName(item.category),
-                        item.text
-                    )))
+                    Self.caveat(item)
                 }
             }
         }
+    }
+
+    static func caveat(_ item: RealInconvenience) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Image(systemName: item.category.symbol)
+                    .font(.system(size: 12))
+                    .accessibilityHidden(true)
+                Text(inconvenienceCategoryName(item.category).uppercased())
+                    .ctDisplay(10, .bold)
+                    .tracking(1.2)
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(CT.warningTextAdaptive)
+            Text(item.text)
+                .ctBody(13.5)
+                .foregroundStyle(CT.textPrimaryAdaptive)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                .fill(CT.warningSurfaceAdaptive)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                .strokeBorder(CT.warningText.opacity(0.18), lineWidth: 0.5)
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(String(
+            format: NSLocalizedString("inconvenience.a11y.prefix", comment: "Heads up: <category> — <text>"),
+            inconvenienceCategoryName(item.category),
+            item.text
+        )))
     }
 
     private var soloScoreSection: some View {
@@ -1243,7 +1247,7 @@ public struct ExperienceDetailView: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(Capsule().fill(CT.successSoft))
+            .background(Capsule().fill(CT.successSurfaceAdaptive))
             .accessibilityElement(children: .combine)
             .accessibilityLabel(Text(NSLocalizedString("detail.multiSource.indicator.a11y", comment: "Verified by multiple sources accessibility label")))
         }
