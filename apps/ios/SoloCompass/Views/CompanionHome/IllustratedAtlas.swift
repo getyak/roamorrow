@@ -334,7 +334,9 @@ struct AtlasMap: View {
                             camera = next
                         }
                 )
-                .overlay(alignment: .top) { badge.padding(.top, 130) }
+                .overlay(alignment: .top) {
+                    if unavailable || center == nil || !online { badge.padding(.top, 130) }
+                }
                 .task(id: active ? request : nil) {
                     guard active, request != painting?.request else { return }
                     unavailable = false

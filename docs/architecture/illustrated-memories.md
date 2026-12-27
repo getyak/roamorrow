@@ -17,3 +17,14 @@ iPhone 默认打开绘本地图。左右划底部日期或点箭头换日，上�
 ## 验收
 
 运行 AutomaticMemoryTests、FootprintEntryTests、FootprintPostcardTests、FootprintReplayTests 和 AccountOnboardingUITests。真机单独测全天锁屏、静止、低电量模式、步行转车、隧道断点、系统回收后唤醒，以及撤销权限和主动暂停。对照同路线参考轨迹和电池用量，模拟器不构成真机续航结论。
+
+### 后台写入复验
+
+使用独立的模拟器安装包和未登录的空白日记。为这个安装包授予始终定位，在首页开启自动回忆。先给一个前台定位点，按 Home，确认应用状态为 runningBackground，然后用 XCTest 的 XCUILocation 沿公开示例区域送入一组相隔 25–35 米的模拟坐标。应用退到后台和重新激活之前各记一次时间。仅在测试容器中只读查询本地日记，核对以下两项在后台就已一起增加。
+
+```sql
+SELECT count(*), (SELECT coalesce(sum(points), 0) FROM memory_chapters)
+FROM entries WHERE kind='point' AND deleted=0;
+```
+
+这次短程复验中，应用在后台约 37 秒，14 个模拟位置使两个计数都从 1 增至 15。切回应用后可以看到相应的路线。完成后恢复模拟定位、撤销授权并移除隔离安装包。该用例只验证回调、落盘和显示，不测真实 GPS 偏差、耗电或长期后台存活。
