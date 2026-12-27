@@ -19,6 +19,16 @@ enum CompanionTimeline {
         let rowIDs: [String]
         let eventIDs: Set<String>
         let replyContexts: [UUID: String]
+        let latestUserID: UUID?
+        private let nearbyReplyRows: [UUID: Int]
+
+        func nearbyReply(for turnID: UUID) -> CompanionHomeEntry? {
+            guard let row = nearbyReplyRows[turnID], case .message(let entry) = events[row] else { return nil }
+            return entry
+        }
+
+        func hasNearbyReply(for turnID: UUID) -> Bool { nearbyReplyRows[turnID] != nil }
+
         let timestampIDs: Set<UUID>
         let dayStartIDs: Set<UUID>
         let change: Change
@@ -63,6 +73,15 @@ enum CompanionTimeline {
             order.reserveCapacity(rowIDs.count)
             for (index, id) in rowIDs.enumerated() { order[id] = index }
             rowOrder = order
+            // Store order defines the first matching reply, even if imported dates
+            // sort differently. Keep only row offsets into this frozen timeline.
+            var replies: [UUID: Int] = [:]
+            for index in entries.indices where entries[index].nearbyRouteCard != nil {
+                guard let turnID = entries[index].replyToID, replies[turnID] == nil else { continue }
+                replies[turnID] = order["message:\(entries[index].id)"]
+            }
+            nearbyReplyRows = replies
+            latestUserID = entries.last(where: { $0.role == .user })?.id
             eventIDs = Set(rowIDs)
             replyContexts = CompanionTimeline.replyContexts(in: events)
             let oldIDs = previous?.eventIDs ?? []

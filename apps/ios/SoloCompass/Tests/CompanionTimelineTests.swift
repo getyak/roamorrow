@@ -2,6 +2,29 @@ import XCTest
 @testable import SoloCompass
 
 final class CompanionTimelineTests: XCTestCase {
+    func testRouteReplyIndexMatchesStoredOrderAndBelongsToOneProjection() {
+        let turn = CompanionHomeEntry(role: .user, text: "Go", createdAt: .distantFuture)
+        let another = CompanionHomeEntry(role: .user, text: "Again", createdAt: .distantPast)
+        let plain = CompanionHomeEntry(role: .companion, text: "Text only", replyToID: turn.id)
+        var first = CompanionHomeEntry(role: .companion, text: "First saved reply", createdAt: .distantFuture,
+            nearbyRouteCard: .init(id: turn.id), replyToID: turn.id)
+        let second = CompanionHomeEntry(role: .companion, text: "Earlier date", createdAt: .distantPast,
+            nearbyRouteCard: .init(id: turn.id), replyToID: turn.id)
+        let old = CompanionTimeline.Projection(entries: [turn, plain, first, second, another])
+        XCTAssertEqual(old.latestUserID, another.id)
+        XCTAssertEqual(old.nearbyReply(for: turn.id), first)
+        XCTAssertTrue(old.hasNearbyReply(for: turn.id))
+        XCTAssertNil(old.nearbyReply(for: another.id))
+        first.nearbyRouteCard = nil
+        let updated = CompanionTimeline.Projection(entries: [turn, first, second], previous: old, revision: 1)
+        XCTAssertEqual(updated.nearbyReply(for: turn.id), second)
+        XCTAssertEqual(updated.latestUserID, turn.id)
+        let cleared = CompanionTimeline.Projection(entries: [], previous: updated, revision: 2)
+        XCTAssertFalse(cleared.hasNearbyReply(for: turn.id))
+        XCTAssertNil(cleared.latestUserID)
+        XCTAssertEqual(old.nearbyReply(for: turn.id)?.id, first.id)
+    }
+
     func testFailureDetailsStayOnTheFailedOutgoingTurnOnly() {
         let first = CompanionHomeEntry(role: .user, text: "First", status: .failed)
         let next = CompanionHomeEntry(role: .user, text: "Second", status: .queued)

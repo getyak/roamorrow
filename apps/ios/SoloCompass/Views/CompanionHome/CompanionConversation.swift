@@ -42,7 +42,7 @@ struct CompanionConversation: View {
         let notice = store.notice
         let inlineNoticeID = projection.failedReplyID(for: notice?.replyID)
         let retryBusy = store.isWorking
-        let cardTurnIDs = nearbyCardTurnIDs()
+        let liveCardID = store.liveNearbyCard?.id
         #if targetEnvironment(macCatalyst)
         // Observe the active session outside the lazy transcript's content closures.
         let activeLocalAgent = store.activeLocalAgent
@@ -108,7 +108,7 @@ struct CompanionConversation: View {
                                     #endif
                                     let preview = store.nearbyLocationPreview.flatMap { $0.turnID == entry.id ? $0 : nil }
                                     if entry.role == .user, entry.status != .working, let request = entry.nearbyRequest,
-                                       (!request.state.isPending || store.entries.last(where: { $0.role == .user })?.id == entry.id),
+                                       (!request.state.isPending || projection.latestUserID == entry.id),
                                        request.state != .completed || preview != nil {
                                         CompanionNearbyLocationRequestCard(request: request, preview: preview,
                                             publicArea: store.selectedSearchArea, enabled: isActive && !store.isWorking,
@@ -123,7 +123,7 @@ struct CompanionConversation: View {
                                     }
                                     if entry.role == .user, let card = store.nearbyCard(for: entry.id) {
                                         CompanionNearbyRouteCard(card: card, canChoose: isActive && !store.isWorking,
-                                            canOpenMap: store.nearbyReply(for: entry.id) != nil,
+                                            canOpenMap: projection.hasNearbyReply(for: entry.id),
                                             onChoose: { placeID in
                                                 Task { await store.replanNearbyRoute(turnID: entry.id, placeID: placeID) }
                                             }, onMap: { placeID in
@@ -139,7 +139,7 @@ struct CompanionConversation: View {
                         }
                         // A reply card fades in instead of popping into the transcript.
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.22),
-                                  value: carriesNearbyCard(id, in: projection, cardTurnIDs: cardTurnIDs))
+                                  value: carriesNearbyCard(id, in: projection, liveCardID: liveCardID))
                         .id(id)
                     }
                     #if targetEnvironment(macCatalyst)
@@ -301,22 +301,10 @@ struct CompanionConversation: View {
         Haptics.impact(.light)
     }
 
-    /// Whether the row currently carries a nearby reply card.
     private func carriesNearbyCard(_ id: String, in projection: CompanionTimeline.Projection,
-                                   cardTurnIDs: Set<UUID>) -> Bool {
-        guard let event = projection.event(forID: id),
-              case .message(let entry) = event else { return false }
-        return cardTurnIDs.contains(entry.id)
-    }
-
-    /// The turns that currently carry a nearby reply card.
-    private func nearbyCardTurnIDs() -> Set<UUID> {
-        var ids: Set<UUID> = []
-        if let live = store.liveNearbyCard { ids.insert(live.id) }
-        for entry in store.entries {
-            if entry.nearbyRouteCard != nil, let turn = entry.replyToID { ids.insert(turn) }
-        }
-        return ids
+                                   liveCardID: UUID?) -> Bool {
+        guard case .message(let entry) = projection.event(forID: id), entry.role == .user else { return false }
+        return liveCardID == entry.id || projection.hasNearbyReply(for: entry.id)
     }
 
     private func saveReading(visibleAnchor: String? = nil) {
