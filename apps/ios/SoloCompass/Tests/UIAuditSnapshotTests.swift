@@ -144,6 +144,29 @@ final class UIAuditSnapshotTests: XCTestCase {
             }
         )
         try write(renderPage(page, settle: 0.6), "experience-detail")
+        let compact = withServices(
+            NavigationStack {
+                ExperienceDetailView(viewModel: vm, onAskSolo: { _ in })
+            }
+        )
+        try write(renderPage(compact.dynamicTypeSize(.xxLarge), size: CGSize(width: 375, height: 667),
+                             appearance: .dark), "experience-compact")
+        try write(renderPage(compact.dynamicTypeSize(.accessibility2), size: CGSize(width: 375, height: 667)),
+                  "experience-large")
+    }
+
+    func testExperienceNamesRetainLocalSpellingsWithoutRepeatingLabels() {
+        XCTAssertEqual(ExperienceDetailView.displayNames(romanized: " Paris ", local: "PARIS"), ["Paris"])
+        XCTAssertEqual(ExperienceDetailView.displayNames(romanized: "Kyoto", local: "京都"), ["Kyoto", "京都"])
+        XCTAssertEqual(ExperienceDetailView.displayNames(romanized: nil, local: "京都"), ["京都"])
+        XCTAssertTrue(ExperienceDetailView.displayNames(romanized: "  ", local: nil).isEmpty)
+    }
+
+    func testFavoriteAnimationIsInvisibleAtRest() throws {
+        let tile = Color.white.frame(width: 96, height: 96)
+        let plain = try XCTUnwrap(render(tile)?.pngData())
+        let idle = try XCTUnwrap(render(tile.overlay { HeartBurstView(trigger: 0) })?.pngData())
+        XCTAssertEqual(idle, plain, "A favorite animation must not suggest a saved state before a tap")
     }
 
     // MARK: - 2. SettingsView

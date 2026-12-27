@@ -198,6 +198,10 @@ public enum CT {
     /// dark instead of staying a light-locked white page (audit color-01).
     public static let pageAdaptive        = adaptive(light: 0xFA, 0xF8, 0xF6, dark: 0x17, 0x14, 0x10)
 
+    /// Status ink on warm pages and translucent status fills.
+    static let successTextAdaptive = adaptive(light: 0x1A, 0x6B, 0x43, dark: 0x8D, 0xD8, 0xAB)
+    static let warningTextAdaptive = adaptive(light: 0x88, 0x51, 0x00, dark: 0xF0, 0xC1, 0x78)
+
     /// Builds a light/dark-adaptive `Color` from two RGB triples. Mirrors the
     /// `rgb()` factory below but resolves per `userInterfaceStyle` at render time.
     private static func adaptive(

@@ -107,6 +107,7 @@ public struct ExperienceDetailView: View {
     }
 
     @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(BestNowClock.self) private var bestNowClock
 
     @State private var scrollProxy: ScrollViewProxy? = nil
@@ -125,8 +126,10 @@ public struct ExperienceDetailView: View {
                 // Hero block — title, one-liner, place names, then one quiet
                 // context line (category · provenance · trust status). Badges
                 // sit AFTER the content they describe, never above the title.
-                heroSection
-                metaBaselineRow
+                VStack(alignment: .leading, spacing: 14) {
+                    heroSection
+                    metaBaselineRow
+                }
                 if !viewModel.experience.highlights.isEmpty {
                     highlightsSection
                 }
@@ -174,7 +177,7 @@ public struct ExperienceDetailView: View {
         }
         .coordinateSpace(name: "detailScroll")
         .scrollContentBackground(.hidden)
-        .background(CT.bgWarm.ignoresSafeArea())
+        .background(CT.pageAdaptive.ignoresSafeArea())
         .onAppear {
             scrollProxy = proxy
             InteractionTracker.shared.finishLatency(
@@ -386,14 +389,14 @@ public struct ExperienceDetailView: View {
             HStack(spacing: 4) {
                 Image(systemName: "checkmark.circle.fill").font(.system(size: 13))
             }
-            .foregroundStyle(CT.accent)
+            .foregroundStyle(CT.actionTintAdaptive)
             Text(text)
                 .ctBody(12.5, .medium)
-                .foregroundStyle(CT.fgPrimary)
+                .foregroundStyle(CT.textPrimaryAdaptive)
         }
         .padding(.horizontal, 14).padding(.vertical, 9)
-        .background(Capsule().fill(CT.surfaceWhite).shadow(color: .black.opacity(0.12), radius: 8, y: 3))
-        .overlay(Capsule().strokeBorder(CT.accentBorder, lineWidth: 0.5))
+        .background(Capsule().fill(CT.cardAdaptive).shadow(color: .black.opacity(0.12), radius: 8, y: 3))
+        .overlay(Capsule().strokeBorder(CT.borderAdaptive, lineWidth: 0.5))
     }
 
     // MARK: - Hero
@@ -447,7 +450,7 @@ public struct ExperienceDetailView: View {
             LinearGradient(
                 colors: [
                     viewModel.experience.category.color.opacity(0.18),
-                    CT.bgWarm
+                    CT.pageAdaptive
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
@@ -490,8 +493,8 @@ public struct ExperienceDetailView: View {
     private var heroSection: some View {
         VStack(alignment: .leading, spacing: 11) {
             Text(viewModel.experience.title)
-                .ctDisplay(27, .bold)
-                .foregroundStyle(CT.fgPrimary)
+                .font(.system(.title, design: .serif, weight: .semibold))
+                .foregroundStyle(CT.textPrimaryAdaptive)
                 .lineLimit(nil)
                 // Natural wrapping at every Dynamic Type size — the title is
                 // never shrunk or truncated to fake a fit.
@@ -508,66 +511,70 @@ public struct ExperienceDetailView: View {
                 // VoiceOver: avoid double-announcing when the nav bar title mirrors this
                 .accessibilityHidden(!heroTitleVisible)
 
-            Text(viewModel.experience.oneLiner)
-                .ctBody(15)
-                .foregroundStyle(CT.fgMuted)
-                .fixedSize(horizontal: false, vertical: true)
+            let subtitle = viewModel.experience.oneLiner.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !subtitle.isEmpty, subtitle != viewModel.experience.title {
+                Text(subtitle)
+                    .ctBody(15)
+                    .foregroundStyle(CT.textMutedAdaptive)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             placeNames
             heroContext
         }
     }
 
-    /// Place names — romanized (mono) then local, whichever the data carries.
-    @ViewBuilder
-    private var placeNames: some View {
-        let romanized = viewModel.experience.location.placeNameRomanized ?? ""
-        let local = viewModel.experience.location.placeNameLocal ?? ""
-        if !romanized.isEmpty {
-            Text(romanized)
-                .ctMono(12.5)
-                .foregroundStyle(CT.fgMuted)
-        }
-        if !local.isEmpty {
-            Text(local)
-                .ctBody(13)
-                .foregroundStyle(CT.fgMuted)
+    @ViewBuilder private var placeNames: some View {
+        let location = viewModel.experience.location
+        let names = Self.displayNames(romanized: location.placeNameRomanized, local: location.placeNameLocal)
+        if !names.isEmpty {
+            Text(names.joined(separator: "  ·  "))
+                .font(.subheadline)
+                .foregroundStyle(CT.textMutedAdaptive)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    /// One quiet context block below the content: category disc + name with the
-    /// confidence status chip, then provenance (TrustBadge — curated / amap /
-    /// osm / user / verified) inline, not as a separate outlined pill owning
-    /// its own row. The device-note count appears only when there ARE notes —
-    /// a "0 notes" line is noise — and stays quiet next to the provenance it
-    /// belongs to.
-    private var heroContext: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 7) {
-                Image(systemName: viewModel.experience.category.symbol)
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 18, height: 18)
-                    .background(Circle().fill(viewModel.experience.category.color))
-                Text(viewModel.experience.category.localizedTitle.uppercased())
-                    .ctDisplay(11.5, .bold)
-                    .tracking(1.4)
-                    .foregroundStyle(CT.fgMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                trustChip
-            }
-            .fixedSize(horizontal: false, vertical: true)
+    static func displayNames(romanized: String?, local: String?) -> [String] {
+        var names: [String] = []
+        for name in [romanized, local].compactMap({ $0?.trimmingCharacters(in: .whitespacesAndNewlines) })
+            where !name.isEmpty && !names.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) {
+            names.append(name)
+        }
+        return names
+    }
 
-            HStack(spacing: 8) {
-                TrustBadge(level: viewModel.experience.trustBadgeLevel, size: .compact)
-                if notes.count > 0 {
-                    Text(levelSignalText)
-                        .ctMono(10.5)
-                        .foregroundStyle(CT.fgMuted)
-                        .fixedSize(horizontal: false, vertical: true)
+    private var heroContext: some View {
+        let category = viewModel.experience.category
+        let source = viewModel.experience.trustBadgeLevel.label
+        let details = HStack(spacing: 6) {
+            Image(systemName: category.symbol)
+                .foregroundStyle(CT.actionTintAdaptive)
+                .accessibilityHidden(true)
+            Text(category.localizedTitle)
+            Text("·").accessibilityHidden(true)
+            Text(source)
+                .accessibilityLabel(Text(String(format: NSLocalizedString("trustBadge.a11y", comment: ""), source)))
+        }
+        .font(.footnote.weight(.medium))
+        .foregroundStyle(CT.textMutedAdaptive)
+
+        return VStack(alignment: .leading, spacing: 8) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    details.fixedSize()
+                    Spacer(minLength: 0)
+                    trustChip.fixedSize()
                 }
-                Spacer(minLength: 0)
+                VStack(alignment: .leading, spacing: 8) {
+                    details.fixedSize(horizontal: false, vertical: true)
+                    trustChip
+                }
+            }
+            if !notes.isEmpty {
+                Text(levelSignalText)
+                    .font(.footnote)
+                    .foregroundStyle(CT.textMutedAdaptive)
             }
         }
     }
@@ -587,30 +594,31 @@ public struct ExperienceDetailView: View {
         let (labelKey, symbol, fg, bg): (String, String, Color, Color) = {
             switch health {
             case .healthy:
-                return ("trust.verified", "checkmark.seal.fill", CT.successText, CT.successSoft)
+                return ("trust.verified", "checkmark.seal.fill", CT.successTextAdaptive, CT.successSoft)
             case .questioned, .mayBeGone:
-                return ("trust.questioned", "exclamationmark.circle.fill", CT.warningTextStrong, CT.warningSoft)
+                return ("trust.questioned", "exclamationmark.circle.fill", CT.warningTextAdaptive, CT.warningSoft)
             case .fading:
-                return ("trust.observing", "eye", CT.fgMuted, CT.surfaceSunken)
+                return ("trust.observing", "eye", CT.textMutedAdaptive, CT.cardAdaptive)
             }
         }()
         HStack(spacing: 4) {
             Image(systemName: symbol)
                 .font(.system(size: 9))
             Text(NSLocalizedString(labelKey, comment: "Trust state label"))
-                .ctMono(10)
+                .font(.caption.weight(.semibold))
             if signals > 0 {
                 Text("· \(signals)")
-                    .ctMono(10)
+                    .font(.caption.monospacedDigit())
             }
         }
         .foregroundStyle(fg)
         .padding(.horizontal, 8)
         .padding(.vertical, 2.5)
         .background(Capsule().fill(bg))
-        .fixedSize()
+        .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(NSLocalizedString(labelKey, comment: "Trust state label")))
+        .accessibilityValue(signals > 0 ? Text(signals, format: .number) : Text(""))
     }
 
     // MARK: - Quiet meta baseline
@@ -656,7 +664,7 @@ public struct ExperienceDetailView: View {
                     ? String(format: NSLocalizedString("experience.soloScore.short", comment: "Compact Solo Score value"), viewModel.displaySoloScore.overall)
                     : NSLocalizedString("soloScore.unassessed", comment: "No solo assessment available"))
             }
-            .foregroundStyle(CT.successText)
+            .foregroundStyle(CT.successTextAdaptive)
             .fontWeight(.semibold)
             if isNow {
                 metaSeparator
@@ -664,16 +672,16 @@ public struct ExperienceDetailView: View {
                     Image(systemName: "sparkles").font(.system(size: 10))
                     Text(NSLocalizedString("meta.bestNow", comment: "Good now meta item"))
                 }
-                .foregroundStyle(CT.sunGoldDeep)
+                .foregroundStyle(CT.warningTextAdaptive)
                 .fontWeight(.semibold)
             }
             Spacer(minLength: 0)
         }
         .ctMono(12)
-        .foregroundStyle(CT.fgMuted)
+        .foregroundStyle(CT.textMutedAdaptive)
         .padding(.bottom, 16)
         .overlay(alignment: .bottom) {
-            Rectangle().fill(CT.borderSubtle).frame(height: 0.5)
+            Rectangle().fill(CT.borderAdaptive).frame(height: 0.5)
         }
         .accessibilityElement(children: .combine)
     }
@@ -684,7 +692,7 @@ public struct ExperienceDetailView: View {
 
     private var metaSeparator: some View {
         Rectangle()
-            .fill(CT.borderDefault)
+            .fill(CT.borderAdaptive)
             .frame(width: 1, height: 11)
             .padding(.horizontal, 11)
     }
@@ -812,7 +820,7 @@ public struct ExperienceDetailView: View {
                 } else {
                     Text(content)
                         .ctBody(14.5)
-                        .foregroundStyle(CT.fgPrimary)
+                        .foregroundStyle(CT.textPrimaryAdaptive)
                         .lineSpacing(3)
                         .fixedSize(horizontal: false, vertical: true)
                         .id("whyItMatters-content")
@@ -822,11 +830,11 @@ public struct ExperienceDetailView: View {
                             ForEach(tags, id: \.self) { tag in
                                 Text(tag)
                                     .ctBody(12)
-                                    .foregroundStyle(CT.accent)
+                                    .foregroundStyle(CT.actionTintAdaptive)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 4)
-                                    .background(Capsule().fill(CT.accentSoft))
-                                    .overlay(Capsule().strokeBorder(CT.accentBorder, lineWidth: 1))
+                                    .background(Capsule().fill(CT.actionTintAdaptive.opacity(0.10)))
+                                    .overlay(Capsule().strokeBorder(CT.borderAdaptive, lineWidth: 1))
                             }
                         }
                         .padding(.top, 2)
@@ -844,17 +852,17 @@ public struct ExperienceDetailView: View {
             sectionContainer(title: NSLocalizedString("ai.explanation.title", comment: "AI Insight section title")) {
                 if isLoading {
                     HStack(spacing: 8) {
-                        ProgressView().tint(CT.accent)
+                        ProgressView().tint(CT.actionTintAdaptive)
                         Text(NSLocalizedString("ai.explanation.loading", comment: "AI insight loading indicator"))
                             .ctBody(14)
-                            .foregroundStyle(CT.fgMuted)
+                            .foregroundStyle(CT.textMutedAdaptive)
                     }
                     .id("aiInsight-skeleton")
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
                 } else if let explanation = viewModel.aiExplanation {
                     Text(explanation)
                         .ctBody(14.5)
-                        .foregroundStyle(CT.fgPrimary)
+                        .foregroundStyle(CT.textPrimaryAdaptive)
                         .lineSpacing(3)
                         .fixedSize(horizontal: false, vertical: true)
                         .id("aiInsight-content")
@@ -879,19 +887,19 @@ public struct ExperienceDetailView: View {
                 HStack(spacing: 12) {
                     Image(systemName: "mappin.and.ellipse")
                         .font(.system(size: 16))
-                        .foregroundStyle(CT.accent)
+                        .foregroundStyle(CT.actionTintAdaptive)
                         .frame(width: 36, height: 36)
-                        .background(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(CT.accentSoft))
+                        .background(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(CT.actionTintAdaptive.opacity(0.10)))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(name)
                             .ctBody(13, .medium)
-                            .foregroundStyle(CT.fgPrimary)
+                            .foregroundStyle(CT.textPrimaryAdaptive)
                             // Natural wrapping — a long local/romanized name is
                             // never truncated to fake a fit.
                             .fixedSize(horizontal: false, vertical: true)
                         Text(String(format: "%.4f, %.4f", coord.latitude, coord.longitude))
                             .ctMono(10.5)
-                            .foregroundStyle(CT.fgMuted)
+                            .foregroundStyle(CT.textMutedAdaptive)
                     }
                     Spacer(minLength: 0)
                     Button {
@@ -908,10 +916,10 @@ public struct ExperienceDetailView: View {
                             Text(NSLocalizedString("location.navigate", comment: "Navigate"))
                                 .ctBody(12.5, .semibold)
                         }
-                        .foregroundStyle(.white)
+                        .foregroundStyle(CT.pageAdaptive)
                         .padding(.horizontal, 13)
                         .padding(.vertical, 8)
-                        .background(Capsule().fill(CT.accent))
+                        .background(Capsule().fill(CT.actionTintAdaptive))
                         .frame(minWidth: HitTargetMetrics.minimum, minHeight: HitTargetMetrics.minimum)
                         .contentShape(Rectangle())
                     }
@@ -919,8 +927,8 @@ public struct ExperienceDetailView: View {
                     .accessibilityLabel(Text(NSLocalizedString("action.directions", comment: "")))
                 }
                 .padding(12)
-                .background(RoundedRectangle(cornerRadius: Radius.md, style: .continuous).fill(CT.surfaceWhite))
-                .overlay(RoundedRectangle(cornerRadius: Radius.md, style: .continuous).strokeBorder(CT.borderSubtle, lineWidth: 0.5))
+                .background(RoundedRectangle(cornerRadius: Radius.md, style: .continuous).fill(CT.cardAdaptive))
+                .overlay(RoundedRectangle(cornerRadius: Radius.md, style: .continuous).strokeBorder(CT.borderAdaptive, lineWidth: 0.5))
             }
         }
     }
@@ -936,10 +944,10 @@ public struct ExperienceDetailView: View {
                     HStack(spacing: 9) {
                         Image(systemName: "clock")
                             .font(.system(size: 13))
-                            .foregroundStyle(CT.fgMuted)
+                            .foregroundStyle(CT.textMutedAdaptive)
                         Text(hours)
                             .ctMono(12.5)
-                            .foregroundStyle(CT.fgMuted)
+                            .foregroundStyle(CT.textMutedAdaptive)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                     }
@@ -971,7 +979,7 @@ public struct ExperienceDetailView: View {
                 )
                 symbol = "clock.badge.exclamationmark"
                 background = CT.warningSoft
-                tint = CT.warningTextStrong
+                tint = CT.warningTextAdaptive
             } else if let minutesLeft {
                 label = String(
                     format: NSLocalizedString("bestTimes.now.pill.left", comment: "Good now with minutes left pill"),
@@ -979,12 +987,12 @@ public struct ExperienceDetailView: View {
                 )
                 symbol = "clock.badge.checkmark"
                 background = CT.successSoft
-                tint = CT.successText
+                tint = CT.successTextAdaptive
             } else {
                 label = NSLocalizedString("bestTimes.now.pill", comment: "Good time now pill")
                 symbol = "clock.badge.checkmark"
                 background = CT.successSoft
-                tint = CT.successText
+                tint = CT.successTextAdaptive
             }
         } else if let hint {
             label = String(format: NSLocalizedString("bestTimes.next.pill", comment: "Better at time pill"), hint)
@@ -1063,7 +1071,7 @@ public struct ExperienceDetailView: View {
                         let range = viewModel.experience.durationMinutes
                         Text(String(format: NSLocalizedString("section.duration", comment: ""), range.min, range.max))
                             .ctMono(11)
-                            .foregroundStyle(CT.fgMuted)
+                            .foregroundStyle(CT.textMutedAdaptive)
                         Spacer()
                         bestTimeStatusPill
                     }
@@ -1078,17 +1086,17 @@ public struct ExperienceDetailView: View {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(viewModel.experience.howTo.enumerated()), id: \.element.id) { index, step in
                     if index > 0 {
-                        Rectangle().fill(CT.borderSubtle).frame(height: 0.5)
+                        Rectangle().fill(CT.borderAdaptive).frame(height: 0.5)
                     }
                     HStack(alignment: .top, spacing: 12) {
                         Text("\(step.order)")
                             .ctMono(11.5, .semibold)
-                            .foregroundStyle(CT.accent)
+                            .foregroundStyle(CT.actionTintAdaptive)
                             .frame(width: 24, height: 24)
-                            .background(Circle().fill(CT.accentSoft))
+                            .background(Circle().fill(CT.actionTintAdaptive.opacity(0.10)))
                         Text(step.text)
                             .ctBody(14)
-                            .foregroundStyle(CT.fgPrimary)
+                            .foregroundStyle(CT.textPrimaryAdaptive)
                             .lineSpacing(2)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1121,10 +1129,10 @@ public struct ExperienceDetailView: View {
                                 .tracking(1.2)
                                 .accessibilityHidden(true)
                         }
-                        .foregroundStyle(CT.warningTextStrong)
+                        .foregroundStyle(CT.warningTextAdaptive)
                         Text(item.text)
                             .ctBody(13.5)
-                            .foregroundStyle(CT.fgPrimary)
+                            .foregroundStyle(CT.textPrimaryAdaptive)
                             .lineSpacing(2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -1188,12 +1196,12 @@ public struct ExperienceDetailView: View {
                 Text(NSLocalizedString(titleKey, comment: "").uppercased())
                     .ctDisplay(11, .bold)
                     .tracking(1.6)
-                    .foregroundStyle(CT.fgMuted)
+                    .foregroundStyle(CT.textMutedAdaptive)
                 Spacer()
                 if score.overall > 0 {
                 Text(String(format: "%.1f", score.overall))
                     .ctDisplay(34, .bold)
-                    .foregroundStyle(isEstimate ? CT.accent.opacity(0.55) : CT.accent)
+                    .foregroundStyle(isEstimate ? CT.textMutedAdaptive : CT.actionTintAdaptive)
                     .monospacedDigit()
                     .accessibilityLabel(Text(String(
                         format: NSLocalizedString("solo.a11y", comment: "Solo Score %@ of 10"),
@@ -1228,7 +1236,7 @@ public struct ExperienceDetailView: View {
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.seal.fill")
                     .font(.caption2)
-                    .foregroundStyle(CT.verifiedGreen)
+                    .foregroundStyle(CT.successTextAdaptive)
                 Text(NSLocalizedString("detail.multiSource.indicator", comment: "Verified by multiple sources indicator"))
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
@@ -1326,18 +1334,18 @@ public struct ExperienceDetailView: View {
         HStack(spacing: 10) {
             Image(systemName: iconName)
                 .font(.subheadline)
-                .foregroundStyle(CT.fgMuted)
+                .foregroundStyle(CT.textMutedAdaptive)
                 .frame(width: 22)
                 .accessibilityHidden(true)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
                     Text(label).font(.subheadline.weight(.medium))
                     Spacer(minLength: 0)
-                    Text(date, style: .date).font(.caption).foregroundStyle(CT.fgMuted)
+                    Text(date, style: .date).font(.caption).foregroundStyle(CT.textMutedAdaptive)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(label).font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
-                    Text(date, style: .date).font(.caption).foregroundStyle(CT.fgMuted)
+                    Text(date, style: .date).font(.caption).foregroundStyle(CT.textMutedAdaptive)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -1347,7 +1355,7 @@ public struct ExperienceDetailView: View {
                     .accessibilityHidden(true)
             }
         }
-        .foregroundStyle(isLink ? CT.actionTintAdaptive : CT.fgPrimary)
+        .foregroundStyle(isLink ? CT.actionTintAdaptive : CT.textPrimaryAdaptive)
         .padding(.vertical, 5)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
@@ -1401,7 +1409,7 @@ public struct ExperienceDetailView: View {
                 }
                 Text(exp.title)
                     .font(.caption.bold())
-                    .foregroundStyle(CT.fgPrimary)
+                    .foregroundStyle(CT.textPrimaryAdaptive)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1410,7 +1418,7 @@ public struct ExperienceDetailView: View {
             .frame(width: 180, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                    .fill(CT.surfaceSunken)
+                    .fill(CT.cardAdaptive)
             )
         }
 
@@ -1478,7 +1486,7 @@ public struct ExperienceDetailView: View {
             } label: {
                 Text(NSLocalizedString("itinerary.toast.viewAction", comment: "View itinerary button in success toast"))
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(CT.accent)
+                    .foregroundStyle(CT.actionTintAdaptive)
             }
         }
         .padding(.horizontal, 16)
@@ -1488,11 +1496,7 @@ public struct ExperienceDetailView: View {
 
     // MARK: - Action bar
 
-    /// A circular secondary dock action — warm-white disc, hairline border,
-    /// filled glyph + quiet tint halo when toggled on. The unselected state
-    /// uses the readable secondary-action tint (never disabled-looking gray);
-    /// selection stays visible through the filled glyph, the halo, the label
-    /// change (Save/Saved) and the `.isSelected` trait.
+    /// The resting image and selected trait reflect the persisted state independently of motion.
     private func dockIconButton(
         systemName: String,
         isOn: Bool = false,
@@ -1505,7 +1509,7 @@ public struct ExperienceDetailView: View {
                 Image(systemName: systemName)
                     .font(.system(size: 18, weight: .regular))
                 if let visibleLabel {
-                    Text(visibleLabel).font(.caption2).lineLimit(2)
+                    Text(visibleLabel).font(.caption).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 }
             }
             .foregroundStyle(CT.actionTintAdaptive)
@@ -1523,8 +1527,7 @@ public struct ExperienceDetailView: View {
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 
-    private var actionBar: some View {
-        ZStack(alignment: .center) {
+    private var secondaryActions: some View {
         HStack(spacing: 9) {
             // Favorite
             dockIconButton(
@@ -1582,7 +1585,14 @@ public struct ExperienceDetailView: View {
                     Haptics.impact(.light)
                 }
             }
+        }
+    }
 
+    private var actionBar: some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 9))
+        return ZStack(alignment: .center) {
+        layout {
+            secondaryActions
             Button {
                 Haptics.impact(.light)
                 isShowingAddToItinerary = true
@@ -1590,21 +1600,16 @@ public struct ExperienceDetailView: View {
                 Label(NSLocalizedString("action.addToItinerary", comment: "Add to itinerary"), systemImage: "calendar.badge.plus")
                     .font(.subheadline.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(CT.pageAdaptive)
                     .frame(maxWidth: .infinity, minHeight: 48)
                     .padding(.horizontal, 8)
-                    .background(CT.accent, in: RoundedRectangle(cornerRadius: 16))
+                    .background(CT.actionTintAdaptive, in: RoundedRectangle(cornerRadius: 16))
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("experience.addToItinerary")
         }
         .padding(.horizontal, 16)
         .padding(.top, 11)
-        // Bottom padding raised 12 → 26 pt so the Mark-done pill no longer
-        // visually crashes into the home-indicator area on iPhone 17. The
-        // background ZStack below already ignoresSafeArea(.bottom), so the
-        // bar's blur extends to the screen edge; this extra inner padding is
-        // what gives the row breathing room above the indicator strip.
         .padding(.bottom, 10)
         .background(
             // Opaque warm bar: reserves its own space via safeAreaInset (no manual
@@ -1614,7 +1619,7 @@ public struct ExperienceDetailView: View {
                 CT.cardAdaptive.opacity(0.97)
                     .background(.regularMaterial)
                     .ignoresSafeArea(edges: .bottom)
-                Rectangle().fill(CT.borderSubtle).frame(height: 0.5)
+                Rectangle().fill(CT.borderAdaptive).frame(height: 0.5)
             }
         )
         .confirmationDialog(
@@ -1650,7 +1655,7 @@ public struct ExperienceDetailView: View {
             Text(title.uppercased())
                 .ctDisplay(11, .bold)
                 .tracking(1.6)
-                .foregroundStyle(CT.fgMuted)
+                .foregroundStyle(CT.textMutedAdaptive)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
             content()
@@ -1692,7 +1697,7 @@ private struct CompassDirectionView: View {
                 // Arrow pointing toward the experience
                 Image(systemName: "location.north.fill")
                     .font(.system(size: 28, weight: .semibold))
-                    .foregroundStyle(CT.accent)
+                    .foregroundStyle(CT.actionTintAdaptive)
                     .rotationEffect(.degrees(relBearing))
                     .animation(
                         reduceMotion ? nil : .easeInOut(duration: 0.25),
