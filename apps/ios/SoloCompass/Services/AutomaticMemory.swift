@@ -48,6 +48,17 @@ struct AutomaticMemory: Equatable, Sendable {
         DELETE FROM memory_chapters WHERE period=OLD.at/900000 AND points+visits+photos=0;
         """
 
+    static func latest(_ db: OpaquePointer, before boundary: Date) throws -> Date? {
+        var statement: OpaquePointer?
+        let sql = "SELECT max(period) FROM memory_chapters WHERE period < ?"
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { throw CocoaError(.fileReadUnknown) }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int64(statement, 1, FootprintEntry.timestamp(boundary) / 900000)
+        guard sqlite3_step(statement) == SQLITE_ROW else { throw CocoaError(.fileReadUnknown) }
+        guard sqlite3_column_type(statement, 0) != SQLITE_NULL else { return nil }
+        return Date(timeIntervalSince1970: Double(sqlite3_column_int64(statement, 0)) * 900)
+    }
+
     static func read(_ db: OpaquePointer, day: DateInterval) throws -> Self {
         var statement: OpaquePointer?
         let sql = """
@@ -59,8 +70,9 @@ struct AutomaticMemory: Equatable, Sendable {
         sqlite3_bind_int64(statement, 1, FootprintEntry.timestamp(day.start) / 900000)
         sqlite3_bind_int64(statement, 2, FootprintEntry.timestamp(day.end) / 900000)
         guard sqlite3_step(statement) == SQLITE_ROW else { throw CocoaError(.fileReadUnknown) }
-        return Self(points: Int(sqlite3_column_int64(statement, 0)), visits: Int(sqlite3_column_int64(statement, 1)),
-                    photos: Int(sqlite3_column_int64(statement, 2)))
+        return Self(
+            points: Int(sqlite3_column_int64(statement, 0)), visits: Int(sqlite3_column_int64(statement, 1)),
+            photos: Int(sqlite3_column_int64(statement, 2)))
     }
 }
 
@@ -71,11 +83,29 @@ struct PassiveSampling {
     private var anchor: CLLocation?
     private var latest: Date?
 
+    static func permits(foreground: Bool, journey: Bool, background: Bool, permission: CLAuthorizationStatus) -> Bool {
+        if foreground || journey { return permission == .authorizedAlways || permission == .authorizedWhenInUse }
+        return background && permission == .authorizedAlways
+    }
+
     mutating func observe(_ fix: CLLocation) {
-        guard (0...100).contains(fix.horizontalAccuracy), CLLocationCoordinate2DIsValid(fix.coordinate),
-              fix.timestamp > (latest ?? .distantPast) else { return }
+        // A cell change may be the only signal after iOS pauses GPS. It can
+        // wake fine sampling without itself becoming a point on the route.
+        if resting, let anchor, fix.timestamp > (latest ?? .distantPast),
+            CLLocationCoordinate2DIsValid(fix.coordinate), fix.horizontalAccuracy > 55,
+            fix.distance(from: anchor) > fix.horizontalAccuracy + anchor.horizontalAccuracy + 32
+        {
+            self = PassiveSampling()
+            return
+        }
+        guard (0...55).contains(fix.horizontalAccuracy), CLLocationCoordinate2DIsValid(fix.coordinate),
+            fix.timestamp > (latest ?? .distantPast)
+        else { return }
         latest = fix.timestamp
-        guard let anchor else { self.anchor = fix; return }
+        guard let anchor else {
+            self.anchor = fix
+            return
+        }
         let moving = (fix.speed >= 1 && fix.speedAccuracy >= 0 && fix.speedAccuracy < fix.speed)
         let displacement = fix.distance(from: anchor)
         if moving || displacement > max(32, fix.horizontalAccuracy + anchor.horizontalAccuracy) {

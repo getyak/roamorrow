@@ -903,6 +903,10 @@ final class FootprintDisk {
         }
     }
 
+    nonisolated static func latestMemory(at url: URL, before boundary: Date) throws -> Date? {
+        try reading(at: url) { try AutomaticMemory.latest($0, before: boundary) }
+    }
+
     nonisolated static func memory(at url: URL, day: DateInterval) throws -> AutomaticMemory {
         try reading(at: url) { try AutomaticMemory.read($0, day: day) }
     }
@@ -1633,9 +1637,6 @@ final class FootprintRecorder: NSObject {
     func enable(favorites: Bool) {
         guard accountID == boundOwner, !scope.isEmpty else { return }
         deferSetup()
-        if !hasStarted && !cloudEnabled && UserDefaults.standard.object(forKey: pref + ".cloud") == nil {
-            UserDefaults.standard.set(false, forKey: pref + ".cloud")
-        }
         if !isEnabled { UserDefaults.standard.removeObject(forKey: backgroundTrackSinceKey) }
         isEnabled = true
         hasStarted = true
@@ -1672,6 +1673,9 @@ final class FootprintRecorder: NSObject {
     func setBackgroundContinuous(_ enabled: Bool) {
         guard accountID == boundOwner, !scope.isEmpty else { return }
         UserDefaults.standard.set(enabled, forKey: pref + ".background-continuous")
+        if !enabled || !backgroundContinuousEnabled {
+            UserDefaults.standard.removeObject(forKey: backgroundTrackSinceKey)
+        }
         backgroundContinuousEnabled = enabled
         if enabled, isEnabled {
             if authorization == .notDetermined { manager.requestWhenInUseAuthorization() }
@@ -1682,10 +1686,8 @@ final class FootprintRecorder: NSObject {
 
     private func loadCloudPreference() {
         let defaults = UserDefaults.standard
-        // Keep existing journals and explicit account choices. New passive journals
-        // do not enable uploading just because the traveler signed in.
-        let preference = (defaults.object(forKey: pref + ".cloud") as? Bool)
-            ?? (defaults.bool(forKey: pref + ".started") ? nil : false)
+        // Starting a walk or importing history is never permission to upload.
+        let preference = defaults.object(forKey: pref + ".cloud") as? Bool
         let readPreference = defaults.object(forKey: pref + ".cloudRead") as? Bool
         let mode = Self.journalSyncMode(
             connected: hasAccount && !Secrets.usesLocalOnlyRuntime, isMac: ProcessInfo.processInfo.isMac,
@@ -1697,7 +1699,7 @@ final class FootprintRecorder: NSObject {
 
     nonisolated static func journalSyncMode(connected: Bool, isMac: Bool, sync: Bool?, read: Bool?) -> (sync: Bool, readOnly: Bool) {
         guard connected else { return (false, false) }
-        let upload = sync ?? (!isMac && read != false)
+        let upload = sync == true
         return (upload, !upload && (read ?? true))
     }
 
@@ -2241,6 +2243,10 @@ final class FootprintRecorder: NSObject {
         } ?? FootprintHistory()
     }
 
+    func latestMemory(before boundary: Date) async throws -> Date? {
+        try await readHistory { try FootprintDisk.latestMemory(at: $0, before: boundary) } ?? nil
+    }
+
     func memory(on date: Date) async throws -> AutomaticMemory {
         guard let interval = Calendar.current.dateInterval(of: .day, for: date) else { return .init() }
         return try await readHistory { try FootprintDisk.memory(at: $0, day: interval) } ?? .init()
@@ -2335,7 +2341,7 @@ final class FootprintRecorder: NSObject {
                     }
                     photoIdentityScope = Self.guestScope
                     let guestPref = "footprints.v1." + Self.guestScope
-                    for suffix in [".setup", ".started", ".enabled", ".favorites", ".photoAlbum"] {
+                    for suffix in [".setup", ".started", ".enabled", ".favorites", ".photoAlbum", ".background-continuous"] {
                         if defaults.object(forKey: pref + suffix) == nil,
                            let value = defaults.object(forKey: guestPref + suffix) {
                             defaults.set(value, forKey: pref + suffix)
@@ -2422,8 +2428,9 @@ final class FootprintRecorder: NSObject {
             finishWalk()
         }
         let activeWalk = walkSession != nil
-        guard isEnabled || activeWalk, disk != nil, authorization == .authorizedAlways ||
-                ((foreground || activeWalk) && authorization == .authorizedWhenInUse)
+        guard isEnabled || activeWalk, disk != nil,
+              PassiveSampling.permits(foreground: foreground, journey: activeWalk,
+                                      background: backgroundContinuousEnabled, permission: authorization)
         else { stop(); return }
         if activeWalk, journeyMotion == nil { beginJourneyMotion(requestPermission: false) }
         manager.pausesLocationUpdatesAutomatically = !activeWalk
@@ -2517,23 +2524,22 @@ final class FootprintRecorder: NSObject {
         let permission = manager.authorizationStatus
         guard captureScope.id == captureID, isEnabled || walkSession != nil, isRunning, let disk,
               account.identity?.userID == boundOwner,
-              permission == .authorizedAlways ||
-                ((foreground || walkSession != nil) && permission == .authorizedWhenInUse) else { return }
+              PassiveSampling.permits(foreground: foreground, journey: walkSession != nil,
+                                      background: backgroundContinuousEnabled, permission: permission) else { return }
         let now = Date()
         let before = revision
         var precedingIsolated: FootprintEntry?
         for point in samples.sorted(by: { $0.timestamp < $1.timestamp }) {
-            if point.timestamp >= trackSince && point.timestamp <= now {
+            if point.timestamp >= trackSince, point.timestamp <= now,
+               captureScope.accepts(captureID, at: point.timestamp) {
                 resumeStandardUpdatesIfPaused(at: point.timestamp)
-            }
-            guard captureScope.acceptsTrack(captureID, sample: point, since: trackSince, now: now) else { continue }
-            if walkSession == nil {
-                if !foreground && point.timestamp <= now && now.timeIntervalSince(point.timestamp) < 120 {
+                if !foreground && walkSession == nil && now.timeIntervalSince(point.timestamp) < 120 {
                     passive.observe(point)
                     tuneLocation()
                 }
-                guard PassiveSampling.useful(point, after: lastPoint, now: now) else { continue }
             }
+            guard captureScope.acceptsTrack(captureID, sample: point, since: trackSince, now: now),
+                  walkSession != nil || PassiveSampling.useful(point, after: lastPoint, now: now) else { continue }
             var entry = FootprintEntry(kind: .point, at: FootprintEntry.timestamp(point.timestamp),
                                        latitude: point.coordinate.latitude, longitude: point.coordinate.longitude,
                                        accuracy: point.horizontalAccuracy, segment: segment)
@@ -2904,7 +2910,8 @@ final class FootprintRecorder: NSObject {
     }
 
     private func record(visit: FootprintVisitObservation, from captureID: UUID) {
-        guard captureScope.id == captureID, isEnabled, isRunning, account.identity?.userID == boundOwner,
+        guard captureScope.id == captureID, isEnabled, isRunning, monitoringBackground, backgroundContinuousEnabled,
+              account.identity?.userID == boundOwner,
               manager.authorizationStatus == .authorizedAlways, CLLocationCoordinate2DIsValid(visit.coordinate) else { return }
         if visit.departureDate >= trackSince && visit.departureDate <= Date() {
             passive = PassiveSampling()
@@ -3496,7 +3503,7 @@ extension FootprintRecorder {
     // A fresh Mac reads the journal without uploading new recordings. Its
     // explicit place edits can still sync unless the owner paused sync.
     var canUploadPersonalPlaces: Bool {
-        cloudEnabled || (automaticallyReadsCloud && UserDefaults.standard.object(forKey: pref + ".cloud") == nil)
+        cloudEnabled || (ProcessInfo.processInfo.isMac && automaticallyReadsCloud && UserDefaults.standard.object(forKey: pref + ".cloud") == nil)
     }
 
     func personalPlaces() throws -> PersonalRecords {

@@ -9,7 +9,8 @@ final class FootprintEntryTests: XCTestCase {
     func testJournalDefaultsAndSavedChoices() {
         let cases: [(Bool, Bool, Bool?, Bool?, Bool, Bool)] = [
             // Account, Mac, stored sync and read choices, expected sync and read-only.
-            (true, false, nil, nil, true, false),
+            (true, false, nil, nil, false, true),
+            (true, false, true, nil, true, false),
             (true, true, nil, nil, false, true),
             (false, false, true, true, false, false),
             (true, false, false, false, false, false),
