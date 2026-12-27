@@ -3700,6 +3700,7 @@
 "trip.review.titleChanged" = "行程名称";
 "trip.save" = "保存行程";
 "trip.schedule" = "日程";
+"trip.workspace.unavailable" = "暂时无法打开本机保存的行程。";
 "trip.unavailable" = "行程暂不可用";
 "trip.undo" = "撤销";
 "trip.undone" = "已恢复上一版";
