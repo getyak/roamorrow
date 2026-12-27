@@ -1,6 +1,7 @@
 import CoreLocation
 import MapKit
 import SwiftData
+import SwiftUI
 import XCTest
 @testable import SoloCompass
 
@@ -301,6 +302,22 @@ final class MapWorkspaceBrowsingTests: XCTestCase {
         vm.cameraPosition = .region(.init(center: tokyo, span: .init(latitudeDelta: 0.03, longitudeDelta: 0.02)))
         vm.setMapBrowseMode(.saved)
         XCTAssertEqual(vm.cameraPosition.region?.center.latitude, tokyo.latitude)
+    }
+
+    func testSamePlaceInBothModesStillPresentsTheRestoredSelectionOverAWalk() {
+        let place = fixture("same")
+        let (vm, preferences) = makeViewModel([place])
+        preferences.toggleFavorite(place.id)
+        vm.selectWorkspaceExperience(place)
+        vm.setMapBrowseMode(.saved)
+        vm.selectWorkspaceExperience(place)
+        XCTAssertEqual(vm.selectedExperience?.id, place.id)
+        var presented: [String?] = []
+        let controls = MapWorkspaceControls(viewModel: vm, context: EmptyView(), onBrowse: { presented.append($0) })
+        controls.browse(.nearby)
+        controls.browse(.saved)
+        controls.browse(.saved)
+        XCTAssertEqual(presented, [place.id, place.id, nil])
     }
 
     func testMessagePinFavoriteCanReopenFromAnIndependentContext() throws {
