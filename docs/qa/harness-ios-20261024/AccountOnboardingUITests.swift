@@ -296,6 +296,57 @@ final class AccountOnboardingUITests: XCTestCase {
         XCTAssertTrue(app.buttons["trip.agent.interest"].firstMatch.exists)
     }
 
+    private func openPlans() {
+        app.buttons["account.guest"].tap()
+        let menu = app.buttons["atlas.menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 25))
+        menu.tap()
+        let trips = app.buttons["companion.surface.itinerary"].firstMatch
+        XCTAssertTrue(trips.waitForExistence(timeout: 10))
+        trips.tap()
+        let open = app.buttons["companion.journey.open"].firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 10))
+        XCTAssertTrue(open.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        open.tap()
+        let close = app.buttons["companion.journey.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 8))
+    }
+
+    func testEmptyPlansCanSearchForAMeetingPointInOneTap() {
+        openPlans()
+        let search = app.buttons["companion.journey.choosePlace"]
+        guard search.waitForExistence(timeout: 3) else {
+            // Leave existing local plans alone.
+            app.buttons["companion.journey.close"].tap()
+            XCTAssertTrue(app.buttons["trip.create"].waitForExistence(timeout: 8))
+            return
+        }
+        search.tap()
+        let field = app.textFields["companion.map.searchField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.typeText("park")
+        XCTAssertEqual(field.value as? String, "park")
+        capture("plans-search")
+    }
+
+    func testPlansAndInvitationsAreReachableWithoutStartingATrip() {
+        openPlans()
+        let close = app.buttons["companion.journey.close"]
+        let write = app.buttons["companion.journey.write"]
+        if write.waitForExistence(timeout: 3) {
+            XCTAssertTrue(write.isHittable)
+            XCTAssertTrue(app.buttons["companion.journey.choosePlace"].isHittable)
+            capture("plans-empty")
+            write.tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 8))
+            XCTAssertTrue(app.descendants(matching: .any)["companion.composer"].firstMatch.waitForExistence(timeout: 12))
+        } else {
+            // An existing local list stays untouched on a shared simulator.
+            close.tap()
+            XCTAssertTrue(app.buttons["trip.create"].waitForExistence(timeout: 8))
+        }
+    }
+
     func testTripPlannerOpensFromAStyleOrTheCreateMenuWithoutSaving() {
         openTripPlanner()
         let scenario = app.buttons["trip.agent.scenario"].firstMatch

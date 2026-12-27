@@ -23,6 +23,7 @@ struct CompanionHomeView: View {
     @State private var visitedTabs: Set<CompanionPrimaryTab> = []
     @State private var sheet: CompanionHomePresentation?
     @State private var sheetIsPresented = false
+    @State private var journeyDestination: CompanionPrimaryTab?
     @State private var memoryPreview: (id: UUID, change: AgentMemoryChange)?
     @State private var showingGuide = false
     @State private var guideProgress: (id: UUID, text: String)?
@@ -133,6 +134,17 @@ struct CompanionHomeView: View {
             let shouldRecord = recordAfterDismiss
             recordAfterDismiss = false
             sheetIsPresented = false
+            if let target = journeyDestination {
+                journeyDestination = nil
+                if sheet == nil, store.isTranscriptAccountCurrent {
+                    selectTab(target)
+                    if target == .nearby { mapSearchRequested = true }
+                    if target == .now && tripQuestion == nil {
+                        showingGuide = false
+                        focusComposer = true
+                    }
+                }
+            }
             if shouldRecord && store.canStartRecording { Task { await mediaAudio.startRecording() } }
         }) { destination in
             switch destination {
@@ -144,10 +156,10 @@ struct CompanionHomeView: View {
                 CompanionAttachmentPicker(store: store, onRecord: { recordAfterDismiss = true })
             case .media(let attachment): CompanionMediaPreview(attachment: attachment)
             case .people: CompanionPeopleSheet(store: store)
-            case .journey: CompanionJourneySheet(store: store)
+            case .journey: journeySheet()
             case .footprintJournal: FootprintJournalView()
             case .footprintSetup: FootprintRecordingWelcome(recorder: footprintRecorder)
-            case .reminder(let id): CompanionJourneySheet(store: store, focusedReminderID: id)
+            case .reminder(let id): journeySheet(focusedReminderID: id)
             case .calendarCoordination(let presentation):
                 CalendarCoordinationSheet(presentation) {
                     guard case .draft(let sourceText, _) = presentation, store.composerDraft == sourceText else { return }
@@ -269,6 +281,7 @@ struct CompanionHomeView: View {
             if mediaAudio.isRecording, let recording = mediaAudio.finishRecording(), store.isTranscriptAccountCurrent { _ = store.stageAttachment(recording) }
         }
         .onChange(of: store.agentSession.id) { _, _ in
+            journeyDestination = nil
             tripQuestion = nil
             guideProgress = nil
             showingGuide = false
@@ -403,6 +416,14 @@ struct CompanionHomeView: View {
         }
     }
 
+    private func journeySheet(focusedReminderID: UUID? = nil) -> some View {
+        CompanionJourneySheet(store: store, focusedReminderID: focusedReminderID,
+                              canCompose: tripQuestion == nil, navigate: { target in
+            guard store.isTranscriptAccountCurrent else { return }
+            journeyDestination = target
+        })
+    }
+
     private func openJourneyIfCurrent() {
         guard navigationReady, scenePhase == .active, store.isTranscriptAccountCurrent,
               footprintRecorder.journalSnapshot != nil,
@@ -471,12 +492,7 @@ struct CompanionHomeView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if surface == .itinerary || visitedTabs.contains(.itinerary) {
-                    ItineraryListView(sourceCityCode: mapModel?.selectedCity)
-                        .toolbar {
-                            ToolbarItem(placement: .topBarLeading) {
-                                Button(companionText("companion.journey.open", "行程与约定")) { sheet = .journey }
-                            }
-                        }
+                    ItineraryListView(sourceCityCode: mapModel?.selectedCity, onJourney: { sheet = .journey })
                         .desktopPane(desktop)
                         .opacity(surface == .itinerary ? 1 : 0)
                         .allowsHitTesting(surface == .itinerary)
@@ -1107,103 +1123,217 @@ struct CompanionHomeView: View {
     }
 }
 
-@MainActor
-private struct CompanionJourneySheet: View {
-    let store: CompanionHomeStore
-    var focusedReminderID: UUID? = nil
-    @Environment(\.dismiss) private var dismiss
+struct CompanionJourneyItems {
+    let active: [CompanionHomeCommitment]
+    let finished: [CompanionHomeCommitment]
+    let pending: [CompanionHomeEntry]
+    let invites: [CompanionHomeInvite]
+    var isEmpty: Bool { active.isEmpty && finished.isEmpty && pending.isEmpty && invites.isEmpty }
 
-    private var orderedCommitments: [CompanionHomeCommitment] {
-        let active = store.activeCommitments
-        guard let focused = active.first(where: { $0.id == focusedReminderID }) else { return active }
-        return [focused] + active.filter { $0.id != focused.id }
+    init(commitments: [CompanionHomeCommitment], entries: [CompanionHomeEntry],
+         invites: [CompanionHomeInvite], focused: UUID? = nil) {
+        var open = commitments.filter { $0.status == .active }
+        if let index = open.firstIndex(where: { $0.id == focused }) {
+            let due = open.remove(at: index)
+            open.insert(due, at: 0)
+        }
+        active = open
+        finished = commitments.filter { $0.status == .done }
+        pending = entries.filter { $0.role == .user && $0.status != .delivered }
+        self.invites = invites
     }
 
+    static func draft(for title: String, existing: String) -> String {
+        let topic = title + companionText("companion.journey.separator", "：")
+        if existing == topic || existing.hasSuffix("\n\n" + topic) { return existing }
+        return existing.isEmpty ? topic : existing + "\n\n" + topic
+    }
+}
+
+@MainActor
+struct CompanionJourneySheet: View {
+    let store: CompanionHomeStore
+    var focusedReminderID: UUID? = nil
+    var canCompose = true
+    var navigate: (CompanionPrimaryTab) -> Void = { _ in }
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var heightClass
+
     var body: some View {
+        let items = CompanionJourneyItems(commitments: store.commitments, entries: store.entries,
+                                          invites: store.invites, focused: focusedReminderID)
         NavigationStack {
-            List {
-                Section {
-                    if store.activeCommitments.isEmpty {
-                        Text(companionText("companion.commitments.empty", "还没有记下待办。对话会先问清楚，再把需要做的事留在这里。"))
-                            .foregroundStyle(CompanionHomeStyle.secondaryInk)
-                    }
-                    ForEach(orderedCommitments) { commitment in
-                        HStack(alignment: .top, spacing: 12) {
-                            Button {
-                                _ = store.completeCommitment(id: commitment.id)
-                            } label: {
-                                Image(systemName: "circle").frame(width: 44, height: 44)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(companionText("companion.commitments.complete", "标记完成") + "：" + commitment.title)
-                            .accessibilityIdentifier("companion.commitment.complete.\(commitment.id)")
-                            VStack(alignment: .leading, spacing: 8) {
-                                if commitment.id == focusedReminderID {
-                                    Label(companionText("companion.reminder.due", "待办提醒"), systemImage: "bell")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(CompanionHomeStyle.accent)
-                                }
-                                Text(commitment.title).font(.body)
-                                if !commitment.note.isEmpty {
-                                    Text(commitment.note).font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
-                                }
-                                if let due = commitment.dueAt {
-                                    Text(due, format: .dateTime.month().day().hour().minute())
-                                        .companionMetadata().foregroundStyle(CompanionHomeStyle.secondaryInk)
-                                }
-                                Button(companionText("companion.commitments.discuss", "接着说这件事")) {
-                                    store.composerDraft += (store.composerDraft.isEmpty ? "" : "\n\n") + commitment.title + "："
-                                    dismiss()
-                                }.font(.subheadline).frame(minHeight: 44)
-                                    .accessibilityIdentifier("companion.commitment.discuss.\(commitment.id)")
-                            }.padding(.vertical, 8)
-                        }
-                    }
-                } header: {
-                    Text(companionText("companion.commitments.active", "这几天的待办"))
-                } footer: {
-                    Text(companionText("companion.commitments.boundary", "这里记录要做的事；本机记录不会自动联系商家，也不代表正在后台监控。"))
-                }
-                Section(companionText("companion.journey.pending", "还在惦记的事")) {
-                    let pending = store.entries.filter { $0.role == .user && $0.status != .delivered }
-                    if pending.isEmpty {
-                        Text(companionText("companion.journey.noPending", "暂时没有等待处理的对话。"))
-                            .foregroundStyle(CompanionHomeStyle.secondaryInk)
-                    }
-                    ForEach(pending) { entry in
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(entry.text).font(.system(.body, design: .serif))
-                            Button(companionText("companion.retry", "继续处理这件事")) {
-                                dismiss()
-                                Task { await store.retry(id: entry.id) }
-                            }.disabled(store.isWorking)
-                        }.padding(.vertical, 6)
-                    }
-                }
-                Section(companionText("companion.journey.invites", "这次的约定")) {
-                    if store.invites.isEmpty {
-                        Text(companionText("companion.journey.noInvites", "在附近选一个地方，记下想一起去的人。"))
-                            .foregroundStyle(CompanionHomeStyle.secondaryInk)
-                    }
-                    ForEach(store.invites) { CompanionInviteCard(invite: $0).listRowBackground(Color.clear) }
-                }
-                if !store.commitments.filter({ $0.status == .done }).isEmpty {
-                    Section(companionText("companion.commitments.finished", "已经完成")) {
-                        ForEach(store.commitments.filter { $0.status == .done }) { commitment in
-                            Label(commitment.title, systemImage: "checkmark.circle")
-                                .foregroundStyle(CompanionHomeStyle.secondaryInk)
-                        }
-                    }
-                }
-                if let error = store.errorMessage {
-                    Section { Text(error).companionMetadata().foregroundStyle(.red) }
+            Group {
+                if items.isEmpty, store.errorMessage == nil {
+                    emptyPage
+                } else {
+                    collection(items)
                 }
             }
+            .background(CompanionHomeStyle.paper)
             .navigationTitle(companionText("companion.journey.open", "行程与约定"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) {
                 Button(companionText("companion.common.done", "完成")) { dismiss() }
+                    .accessibilityIdentifier("companion.journey.close")
             } }
+        }
+        .tint(CompanionHomeStyle.accent)
+    }
+
+    private func open(_ target: CompanionPrimaryTab) {
+        navigate(target)
+        dismiss()
+    }
+
+    private var emptyPage: some View {
+        ScrollView {
+            VStack(spacing: 24) {
+                if !typeSize.isAccessibilitySize, heightClass != .compact {
+                    Image("JourneyLetter").resizable().scaledToFit()
+                        .frame(maxWidth: 210).accessibilityHidden(true)
+                }
+                Text(companionText("companion.journey.emptyTitle", "下一件想做的事"))
+                    .font(.system(.title2, design: .serif).weight(.semibold))
+                    .foregroundStyle(CompanionHomeStyle.ink)
+                    .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
+                VStack(spacing: 3) {
+                    if canCompose {
+                        shortcut(companionText("companion.journey.write", "跟旅伴聊聊"), symbol: "bubble.left",
+                                 identifier: "companion.journey.write", destination: .now)
+                        Divider().padding(.leading, 42)
+                    }
+                    shortcut(companionText("companion.journey.choosePlace", "搜个见面地点"), symbol: "map",
+                             identifier: "companion.journey.choosePlace", destination: .nearby)
+                }
+            }
+            .frame(maxWidth: 400)
+            .padding(.horizontal, 28)
+            .padding(.vertical, 24)
+            .frame(maxWidth: .infinity)
+        }
+        .centerShortScrollContent()
+    }
+
+    private func shortcut(_ title: String, symbol: String, identifier: String, destination: CompanionPrimaryTab) -> some View {
+        Button { open(destination) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: symbol).frame(width: 30).accessibilityHidden(true)
+                Text(title).font(.body.weight(.medium)).foregroundStyle(CompanionHomeStyle.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.forward").font(.footnote).accessibilityHidden(true)
+            }
+            .foregroundStyle(CompanionHomeStyle.accent)
+            .frame(minHeight: 54)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
+    }
+
+    private func collection(_ items: CompanionJourneyItems) -> some View {
+        List {
+            if let error = store.errorMessage {
+                Section { Text(error).companionMetadata().foregroundStyle(CompanionHomeStyle.issue) }
+            }
+            if !items.active.isEmpty {
+                Section {
+                    ForEach(items.active) { commitment in
+                        taskRow(commitment).listRowBackground(CompanionHomeStyle.incoming)
+                    }
+                } header: {
+                    Text(companionText("companion.commitments.active", "这几天的待办"))
+                } footer: {
+                    Text(companionText("companion.commitments.boundary", "待办保存在本机，不会自动联系商家或开启后台监控。"))
+                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                }
+            }
+            if !items.pending.isEmpty {
+                Section(companionText("companion.journey.pending", "待继续的对话")) {
+                    ForEach(items.pending) { entry in
+                        VStack(alignment: .leading, spacing: 8) {
+                            if !entry.text.isEmpty { Text(entry.text).font(.body) }
+                            if entry.status == .working {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Button(companionText("companion.retry", "继续处理这件事")) {
+                                    open(.now)
+                                    Task { await store.retry(id: entry.id) }
+                                }
+                                .frame(minHeight: 44)
+                                .buttonStyle(.borderless)
+                                .disabled(store.isWorking)
+                            }
+                        }.padding(.vertical, 6).listRowBackground(CompanionHomeStyle.incoming)
+                    }
+                }
+            }
+            if !items.invites.isEmpty {
+                Section(companionText("companion.journey.invites", "这次的约定")) {
+                    ForEach(items.invites) {
+                        CompanionInviteCard(invite: $0).listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                    }
+                }
+            }
+            if !items.finished.isEmpty {
+                Section(companionText("companion.commitments.finished", "已经完成")) {
+                    ForEach(items.finished) { commitment in
+                        Label(commitment.title, systemImage: "checkmark.circle")
+                            .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                            .listRowBackground(Color.clear)
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+    }
+
+    private func taskRow(_ item: CompanionHomeCommitment) -> some View {
+        HStack(alignment: .top, spacing: 4) {
+            Button {
+                guard store.isTranscriptAccountCurrent else { return }
+                if store.completeCommitment(id: item.id) { Haptics.selection() }
+            } label: {
+                Image(systemName: "circle").font(.title3)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(CompanionHomeStyle.accent)
+            .accessibilityLabel(companionText("companion.commitments.complete", "标记完成") + " · " + item.title)
+            .accessibilityIdentifier("companion.commitment.complete.\(item.id)")
+            VStack(alignment: .leading, spacing: 7) {
+                if item.id == focusedReminderID {
+                    Label(companionText("companion.reminder.due", "待办提醒"), systemImage: "bell")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(CompanionHomeStyle.accent)
+                }
+                Text(item.title).font(.headline).foregroundStyle(CompanionHomeStyle.ink)
+                if !item.note.isEmpty, item.note != item.title {
+                    Text(item.note).font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                }
+                if let due = item.dueAt {
+                    Text(due, format: .dateTime.month().day().hour().minute())
+                        .companionMetadata().foregroundStyle(CompanionHomeStyle.secondaryInk)
+                }
+                if canCompose {
+                    Button {
+                        guard store.isTranscriptAccountCurrent else { return }
+                        store.composerDraft = CompanionJourneyItems.draft(for: item.title, existing: store.composerDraft)
+                        open(.now)
+                    } label: {
+                        Text(companionText("companion.commitments.discuss", "接着说这件事"))
+                            .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("companion.commitment.discuss.\(item.id)")
+                }
+            }
+            .padding(.vertical, 10)
         }
     }
 }

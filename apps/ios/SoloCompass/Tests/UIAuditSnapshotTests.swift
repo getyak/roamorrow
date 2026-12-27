@@ -435,6 +435,79 @@ final class UIAuditSnapshotTests: XCTestCase {
         let filled = StayDatesSheet(preferences: preferences, onDismiss: {})
         try write(renderPage(filled), "personal-countdown-form-filled")
     }
+    func testJourneySectionsIgnoreCancelledItemsAndPreserveUnsentText() {
+        let a = CompanionHomeCommitment(title: "First")
+        let b = CompanionHomeCommitment(title: "Second")
+        let closed = CompanionHomeCommitment(title: "Old", status: .cancelled)
+        let done = CompanionHomeCommitment(title: "Done", status: .done)
+        let delivered = CompanionHomeEntry(role: .user, text: "Delivered", status: .delivered)
+        let pending = CompanionHomeEntry(role: .user, text: "Retry", status: .failed)
+        let error = CompanionHomeEntry(role: .companion, text: "Reply", status: .failed)
+        XCTAssertTrue(CompanionJourneyItems(commitments: [closed], entries: [delivered, error], invites: []).isEmpty)
+        let result = CompanionJourneyItems(commitments: [a, closed, b, done], entries: [delivered, pending, error],
+                                            invites: [], focused: b.id)
+        XCTAssertFalse(result.isEmpty)
+        XCTAssertEqual(result.active, [b, a])
+        XCTAssertEqual(result.finished, [done])
+        XCTAssertEqual(result.pending.map(\.id), [pending.id])
+        let draft = CompanionJourneyItems.draft(for: a.title, existing: "Unsent")
+        XCTAssertTrue(draft.hasPrefix("Unsent\n\nFirst"))
+        XCTAssertEqual(CompanionJourneyItems.draft(for: a.title, existing: draft), draft)
+    }
+
+    func testRouteDiagramNeverDrawsMissingStopsOrOverstatesPrecision() throws {
+        XCTAssertEqual(RouteDetailView.displayTags([" Nature ", "nature", " ", "Local art", "LOCAL ART"]),
+                       [ExperienceCategory.nature.localizedTitle, "Local art"])
+        let stops = Array(ExperienceService.hardcodedSeed.prefix(3))
+        XCTAssertEqual(stops.count, 3)
+        let points = stops.map(\.coordinate)
+        let diagram = try XCTUnwrap(RouteStopDiagram(points))
+        XCTAssertEqual(diagram.coordinates.count, 3)
+        XCTAssertGreaterThan(diagram.minimumDistance, 0)
+        XCTAssertNil(RouteStopDiagram([]))
+        XCTAssertNil(RouteStopDiagram([points[0], nil, points[2]]))
+        XCTAssertNil(RouteStopDiagram([points[0], points[0]]))
+        XCTAssertNil(RouteStopDiagram([points[0], .init(latitude: 92, longitude: 0)]))
+        XCTAssertNil(RouteStopDiagram([.init(latitude: 1, longitude: -179), .init(latitude: 1, longitude: 179)]))
+        XCTAssertNil(RouteStopDiagram.distanceLabel(meters: 0, minimum: nil))
+        XCTAssertNil(RouteStopDiagram.distanceLabel(meters: 1400, minimum: 4900))
+        XCTAssertNotNil(RouteStopDiagram.distanceLabel(meters: 5040, minimum: 4900))
+        XCTAssertEqual(StopsList.distanceLabel(index: 2, stops: [stops[0], nil, stops[2]]), "")
+        let label = StopsList.distanceLabel(index: 1, stops: stops)
+        XCTAssertFalse(label.isEmpty)
+        let speech = StopsList.rowAccessibilityLabel(index: 1, experience: stops[1], distanceText: label)
+        XCTAssertTrue(speech.contains(stops[1].title))
+        XCTAssertTrue(speech.contains(stops[1].shortName))
+        XCTAssertTrue(speech.hasSuffix(label))
+    }
+
+    func testJourneyOnlyReadsLocalCommitmentsAndInvites() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = CompanionHomeStore(url: directory.appendingPathComponent("v1.json"))
+        let page = CompanionJourneySheet(store: store, navigate: { _ in XCTFail("No navigation on open") })
+        try write(renderPage(page, size: .init(width: 375, height: 667)), "journey-empty")
+        try write(renderPage(page, size: .init(width: 375, height: 667), appearance: .dark), "journey-empty-dark")
+        try write(renderPage(page.environment(\.dynamicTypeSize, .accessibility3),
+                             size: .init(width: 375, height: 667)), "journey-empty-large")
+        let request = try CompanionHomeFollowUpRequest(argumentsJSON: #"""
+        {"action":"create","title":"确认前往美术馆的末班电车","note":"从书店出发","dueAt":"2027-05-09T09:00:00Z"}
+        """#)
+        let result = store.manageFollowUp(request, originEntryID: UUID())
+        let item = try XCTUnwrap(result.commitment)
+        let invite = CompanionHomeInvite(placeID: "example", placeName: "河畔书店", date: try XCTUnwrap(item.dueAt),
+            createdAt: item.updatedAt, durationMinutes: 45, people: [], note: "看看新书")
+        let saved = await store.saveInvite(invite)
+        XCTAssertTrue(saved)
+        let focus = CompanionJourneySheet(store: store, focusedReminderID: item.id)
+        try write(renderPage(focus, appearance: .dark), "journey-active")
+        try write(renderPage(focus.environment(\.dynamicTypeSize, .accessibility3)), "journey-large")
+        XCTAssertEqual(store.activeCommitments.map(\.id), [item.id])
+        XCTAssertEqual(store.invites.first?.status, .draft)
+        XCTAssertTrue(store.entries.isEmpty)
+        XCTAssertTrue(store.composerDraft.isEmpty)
+    }
+
     func testRouteDetailDock() throws {
         let stops = Array(ExperienceService.hardcodedSeed.prefix(3))
         let route = Route(id: RouteId(rawValue: "audit-route-detail"),
@@ -444,6 +517,7 @@ final class UIAuditSnapshotTests: XCTestCase {
                           pace: .relaxed, tags: ["nature"], source: .aiGenerated)
         let page = withServices(NavigationStack { RouteDetailView(route: route) })
         try write(renderPage(page), "route-detail-dock")
+        try write(renderPage(page, size: .init(width: 375, height: 667), appearance: .dark), "route-detail-dark")
         try write(renderPage(page.environment(\.dynamicTypeSize, .accessibility3)), "route-detail-dock-large")
     }
 

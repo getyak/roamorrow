@@ -1621,6 +1621,9 @@
 
 /* US-024 — RouteDetailView */
 "route.detail.save" = "Save to my itinerary";
+"route.detail.leg" = "About %@ straight-line from the previous stop";
+"route.detail.stopMissing" = "Details for this stop are unavailable";
+"route.detail.suggested" = "Suggested by your companion";
 "route.detail.favorite" = "Add to favorites";
 "route.detail.bestNow.yes" = "Best right now";
 "route.detail.bestNow.no" = "Not now";
@@ -2812,6 +2815,10 @@
 "companion.people.friend" = "Confirmed friend · Not invited yet";
 "companion.people.localOnly" = "On this device · Not contacted";
 "companion.people.open" = "Choose who is coming this time";
+"companion.journey.emptyTitle" = "What’s next?";
+"companion.journey.write" = "Talk to your companion";
+"companion.journey.choosePlace" = "Find a meeting place";
+"companion.journey.separator" = ": ";
 "companion.journey.open" = "Plans and invitations";
 "companion.settings.open" = "Preferences and settings";
 "companion.more" = "More";

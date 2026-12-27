@@ -8,6 +8,7 @@ public struct ItineraryListView: View {
 
     private let store: ItineraryStore
     private var onClose: (() -> Void)? = nil
+    private var onJourney: (() -> Void)?
     private var sourceCityCode: String? = nil
 
     @State private var itineraries: [Itinerary] = []
@@ -36,6 +37,11 @@ public struct ItineraryListView: View {
         self.store = ItineraryStore()
         self.sourceCityCode = sourceCityCode
         self.onClose = onClose
+    }
+
+    init(sourceCityCode: String?, onJourney: @escaping () -> Void) {
+        self.init(sourceCityCode: sourceCityCode)
+        self.onJourney = onJourney
     }
 
     /// Testable/preview init accepting an injected store.
@@ -142,6 +148,14 @@ public struct ItineraryListView: View {
                 if let onClose {
                     ToolbarItem(placement: .cancellationAction) {
                         Button(NSLocalizedString("common.done", comment: "Done"), action: onClose)
+                    }
+                }
+                if onClose == nil, let onJourney {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(action: onJourney) {
+                            Label(companionText("companion.journey.open", "行程与约定"), systemImage: "checklist")
+                        }
+                        .accessibilityIdentifier("companion.journey.open")
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {

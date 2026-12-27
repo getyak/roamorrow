@@ -1384,6 +1384,9 @@
 "route.card.tag" = "路线 · %1$d 站 · %2$@";
 "route.card.now" = "此刻";
 "route.detail.save" = "保存到我的行程";
+"route.detail.leg" = "距上一站直线约 %@";
+"route.detail.stopMissing" = "这一站的资料暂不可用";
+"route.detail.suggested" = "旅伴建议";
 "route.detail.favorite" = "加入收藏";
 "route.detail.bestNow.yes" = "此刻最佳";
 "route.detail.bestNow.no" = "非此刻";
@@ -2823,6 +2826,10 @@
 "companion.people.friend" = "已确认好友 · 本次尚未邀约";
 "companion.people.localOnly" = "仅本机记名 · 未联系";
 "companion.people.open" = "选择这次的同行人";
+"companion.journey.emptyTitle" = "下一件想做的事";
+"companion.journey.write" = "跟旅伴聊聊";
+"companion.journey.choosePlace" = "搜个见面地点";
+"companion.journey.separator" = "：";
 "companion.journey.open" = "行程与约定";
 "companion.settings.open" = "偏好与设置";
 "companion.more" = "更多";
@@ -2913,7 +2920,7 @@
 "companion.commitments.empty" = "还没有记下待办。对话会先问清楚，再把需要做的事留在这里。";
 "companion.commitments.complete" = "标记完成";
 "companion.commitments.discuss" = "接着说这件事";
-"companion.commitments.boundary" = "这里记录要做的事；本机记录不会自动联系商家，也不代表正在后台监控。";
+"companion.commitments.boundary" = "待办保存在本机，不会自动联系商家或开启后台监控。";
 "companion.commitments.finished" = "已经完成";
 
 "companion.place.photoAtmosphere" = "氛围参考 · Unsplash";
