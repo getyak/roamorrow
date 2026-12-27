@@ -89,14 +89,32 @@ struct AtlasPainting: Sendable {
             c.setFillColor(color(rgb, opacity))
             c.fillEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
         }
+        // Detail is baked into the bitmap. Bound the cost even for dense city tiles.
+        var treesLeft = 580
+        let leaves = [
+            [0x34594c, 0x5c924f, 0x91b745, 0xd1da61],
+            [0x435337, 0x7c9c43, 0xb9c849, 0xf6df65],
+            [0x305a49, 0x44886a, 0x7fb557, 0xc4d974],
+            [0x8f472d, 0xcc5332, 0xee8439, 0xffca57],
+        ]
         func tree(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat, _ n: Int) {
-            let warm = n % 9 == 0
-            disk(x + 1, y + 2, r, 0x3e5431, 0.32)
-            disk(x, y, r, warm ? 0xb45129 : 0x50815b)
-            disk(x - r * 0.28, y - r * 0.48, r * 0.84, warm ? 0xec9744 : 0x8eaf55)
-            disk(x - r * 0.5, y - r * 0.8, r * 0.48, warm ? 0xffd366 : 0xc4d56a)
+            guard treesLeft > 0, frame.insetBy(dx: -8, dy: -8).contains(CGPoint(x: x, y: y)) else { return }
+            treesLeft -= 1
+            let palette = leaves[n % 11 == 0 ? 3 : n % 3]
+            disk(x + 2, y + 3, r, 0x34412f, 0.32)
+            disk(x, y, r, palette[0])
+            for k in 0..<9 {
+                let angle = Double(k) * 2.4 + Double(n % 7)
+                let dx = cos(angle) * r * 0.68
+                let dy = sin(angle) * r * 0.76
+                let tone = dx + dy > 0 ? 1 : 2
+                disk(x + dx, y + dy - 1, r * 0.49, palette[tone])
+                disk(x + dx - 1, y + dy - 2, r * 0.25, palette[tone + 1])
+            }
+            disk(x - 1, y - 2, r * 0.55, palette[2])
+            disk(x - 2, y - 3, r * 0.29, palette[3])
         }
-        c.setFillColor(color(0xf6e9ca))
+        c.setFillColor(color(0xe8d8b6))
         c.fill(frame)
         c.setLineCap(.round)
         c.setLineJoin(.round)
@@ -114,7 +132,7 @@ struct AtlasPainting: Sendable {
             c.clip(to: tile)
             let path = CGMutablePath()
             var outlines: [CGRect] = []
-            var banks: [CGPoint] = []
+            var banks: [[CGPoint]] = []
             for ring in layer.paths {
                 var bounds = CGRect.null
                 var points: [CGPoint] = []
@@ -126,7 +144,7 @@ struct AtlasPainting: Sendable {
                 guard frame.insetBy(dx: -10, dy: -10).intersects(bounds) else { continue }
                 path.addLines(between: points)
                 if layer.layer != .roads { path.closeSubpath() }
-                if layer.layer == .water { banks += points }
+                if layer.layer == .water { banks.append(points) }
                 if layer.layer == .building { outlines.append(bounds) }
             }
             guard !path.isEmpty else { continue }
@@ -148,20 +166,21 @@ struct AtlasPainting: Sendable {
                     stroke(0xb2c678, detail ? 13 : 3)
                     stroke(0xe2d0a2, detail ? 5 : 1)
                 }
-                fill(water ? 0x72c5c6 : 0xb2c873)
+                fill(water ? 0x43b4bc : 0xb2c873)
                 let box = path.boundingBox.intersection(frame)
                 guard !box.isEmpty else { continue }
                 c.saveGState()
                 c.addPath(path)
                 c.clip(using: .evenOdd)
-                stroke(water ? 0x258d98 : 0x739947, 13, 0.55)
+                stroke(water ? 0x177886 : 0x739947, 13, 0.55)
                 stroke(water ? 0x267e89 : 0x658544, 4, 0.65)
                 let count = min(2600, Int(box.width * box.height / (water ? 75 : 130)))
                 for i in 0..<count {
                     let x = box.minX + box.width * (Double(i) * 0.75487766).truncatingRemainder(dividingBy: 1)
                     let y = box.minY + box.height * (Double(i) * 0.56984029).truncatingRemainder(dividingBy: 1)
                     if water {
-                        c.setFillColor(color(0xfffcd7, i % 4 == 0 ? 0.59 : 0.31))
+                        disk(x, y, CGFloat(4 + i % 9), i % 3 == 0 ? 0x127887 : 0xd8ffe7, 0.12)
+                        c.setFillColor(color(0xfffcd7, i % 4 == 0 ? 0.72 : 0.35))
                         c.fillEllipse(in: CGRect(x: x, y: y, width: CGFloat(i % 7 + 2), height: 1))
                         if i % 5 == 0, lights.count < 140, path.contains(CGPoint(x: x, y: y), using: .evenOdd) {
                             lights.append(CGPoint(x: x, y: y))
@@ -172,8 +191,24 @@ struct AtlasPainting: Sendable {
                 }
                 c.restoreGState()
                 if detail {
-                    for (i, p) in banks.enumerated() where i % 3 == 0 && frame.contains(p) {
-                        tree(p.x - 4, p.y - 4, CGFloat(3 + i % 5), i)
+                    for bank in banks where treesLeft > 0 {
+                        for (a, b) in zip(bank, bank.dropFirst()) {
+                            let dx = b.x - a.x
+                            let dy = b.y - a.y
+                            let length = hypot(dx, dy)
+                            guard length > 6,
+                                CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(dx) + 1, height: abs(dy) + 1)
+                                    .intersects(frame)
+                            else { continue }
+                            let steps = min(200, max(1, Int(length / 12)))
+                            for i in 0..<steps {
+                                let f = (Double(i) + 0.5) / Double(steps)
+                                let n = i + Int(length.rounded()) % 17
+                                let offset = CGFloat(6 + n % 6) / length
+                                // MVT exterior rings wind clockwise in screen coordinates.
+                                tree(a.x + dx * f + dy * offset, a.y + dy * f - dx * offset, CGFloat(4 + n % 5), n)
+                            }
+                        }
                     }
                 }
             case .roads:
@@ -182,7 +217,7 @@ struct AtlasPainting: Sendable {
             case .building:
                 c.saveGState()
                 c.translateBy(x: 1.7, y: 3)
-                fill(0xbda37d)
+                fill(0x99734d)
                 c.restoreGState()
                 fill(0x9aabae)
                 if detail {
@@ -190,16 +225,26 @@ struct AtlasPainting: Sendable {
                     c.addPath(path)
                     c.clip(using: .evenOdd)
                     for (i, r) in outlines.enumerated() where min(r.width, r.height) > 3 {
-                        let roof = [0x687f91, 0x89979d, 0x546f84, 0xc17b4d, 0x74899b][i % 5]
+                        let roof = [0x445f78, 0x697c83, 0x324e68, 0xbb673c, 0x597087][i % 5]
                         c.setFillColor(color(roof))
                         c.fill(r)
                         c.setFillColor(color(0xfff2cf, 0.34))
                         c.fill(CGRect(x: r.minX, y: r.minY, width: r.width, height: r.height / 2))
-                        c.setFillColor(color(0x344e60, 0.38))
+                        c.setFillColor(color(0xfff5d9, 0.23))
+                        let visible = r.intersection(frame)
+                        if !visible.isEmpty {
+                            for x in stride(from: visible.minX, through: visible.maxX, by: 2.6) {
+                                c.fill(CGRect(x: x, y: visible.minY, width: 0.55, height: visible.height))
+                            }
+                        }
+                        c.setFillColor(color(0x344e60, 0.58))
                         c.fill(CGRect(x: r.minX, y: r.midY, width: r.width, height: 0.8))
                     }
                     c.restoreGState()
-                    stroke(0x425e65, 0.55, 0.7)
+                    stroke(0x364452, 0.75, 0.8)
+                    for (i, r) in outlines.enumerated() where i % 3 == 1 && min(r.width, r.height) > 5 {
+                        tree(r.maxX + 2, r.maxY, CGFloat(3 + i % 5), i)
+                    }
                 }
             }
         }
@@ -342,7 +387,8 @@ struct AtlasMap: View {
             if unavailable {
                 Button(FootprintText.text("atlas.retry")) { retry += 1 }
             } else if center == nil {
-                Text(FootprintText.text("atlas.example")).accessibilityIdentifier("atlas.example")
+                Text(FootprintText.text("atlas.example"))
+                    .accessibilityIdentifier(painting == nil ? "atlas.loading" : "atlas.example")
             } else if !online {
                 Button(FootprintText.text("atlas.offline"), action: permissions)
             }

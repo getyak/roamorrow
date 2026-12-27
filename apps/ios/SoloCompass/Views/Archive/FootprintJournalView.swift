@@ -743,7 +743,7 @@ struct FootprintJournalView: View {
     @State private var coordinateSpace = MapKitCoordinateSpace.shared
     @State private var framedDay = false
     @State private var selectedID: UUID?
-    @State private var favorites = true
+    @State private var favorites = false
     @State private var showingCalendar = false
     @State private var showingSettings = false
     @State private var selectedPhoto: FootprintEntry?
@@ -855,6 +855,9 @@ struct FootprintJournalView: View {
                         journal(scroll: scroll)
                     } else if ProcessInfo.processInfo.isMac {
                         macJournalEmptyState
+                    } else if !isToday {
+                        dayHeader
+                        Text(t("empty")).foregroundStyle(.secondary)
                     } else {
                         setup
                     }

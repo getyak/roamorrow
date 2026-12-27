@@ -48,9 +48,13 @@ final class AccountOnboardingUITests: XCTestCase {
         cancel.tap()
         XCTAssertTrue(recording.waitForExistence(timeout: 10))
         let day = app.buttons["atlas.day"]
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
         day.swipeRight()
+        XCTAssertTrue(app.buttons["atlas.today"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["footprints.setup.enable"].waitForNonExistence(timeout: 4))
         capture("yesterday")
+        day.tap()
+        XCTAssertTrue(app.buttons["footprints.returnToToday"].waitForExistence(timeout: 8))
     }
 
     func test02GuestCanStartWithoutGoogleOrEmail() {
@@ -59,6 +63,7 @@ final class AccountOnboardingUITests: XCTestCase {
         XCTAssertTrue(atlas.waitForExistence(timeout: 25))
         XCTAssertTrue(app.buttons["atlas.day"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.descendants(matching: .any)["companion.composer"].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["atlas.example"].waitForExistence(timeout: 10))
         capture("illustrated-map-home")
         atlas.tap()
         let chatTab = app.buttons["companion.surface.now"].firstMatch

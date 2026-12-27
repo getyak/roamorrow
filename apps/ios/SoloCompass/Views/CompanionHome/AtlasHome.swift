@@ -178,7 +178,7 @@ struct AtlasHome: View {
                         Button(t("today")) {
                             followsLatest = false
                             selected = today
-                        }.frame(minHeight: 44)
+                        }.frame(minHeight: 44).accessibilityIdentifier("atlas.today")
                     } else if recorder.isEnabled && recorder.authorization == .authorizedWhenInUse
                         && recorder.backgroundContinuousEnabled
                     {
