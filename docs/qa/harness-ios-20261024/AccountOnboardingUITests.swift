@@ -383,6 +383,15 @@ final class AccountOnboardingUITests: XCTestCase {
         let destination = app.buttons["清迈"].firstMatch
         XCTAssertTrue(destination.waitForExistence(timeout: 8))
         destination.tap()
+        let idea = app.descendants(matching: .any)["trip.agent.idea"].firstMatch
+        XCTAssertTrue(idea.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        idea.tap()
+        idea.typeText("one coffee stop")
+        XCTAssertTrue(app.staticTexts["trip.agent.ideaHint"].waitForExistence(timeout: 6))
+        let done = app.buttons["trip.agent.idea.done"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        capture("planner-idea")
+        // Draft directly above the keyboard without a separate dismissal.
         let generate = app.buttons["trip.agent.generate"]
         XCTAssertTrue(generate.wait(for: \.isHittable, toEqual: true, timeout: 8))
         generate.tap()
@@ -401,6 +410,7 @@ final class AccountOnboardingUITests: XCTestCase {
         app.navigationBars.buttons["返回"].firstMatch.tap()
         XCTAssertTrue(save.waitForNonExistence(timeout: 8))
         XCTAssertTrue(generate.isHittable)
+        XCTAssertTrue((idea.value as? String)?.lowercased().contains("one coffee stop") == true)
         app.navigationBars.buttons["关闭"].firstMatch.tap()
         XCTAssertTrue(generate.waitForNonExistence(timeout: 8))
         XCTAssertTrue(app.buttons["trip.create"].isHittable)

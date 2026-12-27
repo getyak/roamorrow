@@ -3612,7 +3612,11 @@
 "trip.agent.indoor" = "找个地方待一下午";
 "trip.agent.indoor.hint" = "逛博物馆、看展，或坐下来喝杯咖啡";
 "trip.agent.manual" = "手动创建";
-"trip.agent.intro" = "选个城市和日期。Roamorrow 会按体验库里的去处拟一份草稿。";
+"trip.agent.idea" = "这趟想怎么逛？（选填）";
+"trip.agent.ideaHint" = "点生成后会把这段话发给旅伴，供选点、排时间和起名。请勿填写隐私信息。";
+"trip.agent.ideaLimit" = "请精简到 200 字以内，少用复杂符号。";
+"trip.agent.ideaDraft" = "旅伴参与了规划。看看是否合意，出发前请核对营业时间和路程。";
+"trip.agent.ideaFallback" = "这次没能用上你的想法。以下是本机体验库草稿，出发前请核对营业时间和路程。";
 "trip.agent.scenario" = "行程风格";
 "trip.agent.city" = "城市";
 "trip.agent.chooseCity" = "选择城市";

@@ -18,6 +18,10 @@ struct TripAgentPlannerView: View {
     @State private var secondDestinationID = ""
     @State private var secondDayCount = 1
     @State private var interest: ExperienceCategory?
+    @State private var idea = ""
+    @FocusState private var writingIdea: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var input: TripAgentPlanner.Idea { .init(idea) }
     @State private var draft: TripProposal?
     @State private var draftName = ""
     @State private var error: String?
@@ -62,6 +66,7 @@ struct TripAgentPlannerView: View {
                         if draft != nil {
                             draft = nil
                         } else {
+                            generation?.cancel()
                             dismiss()
                         }
                     }
@@ -93,7 +98,12 @@ struct TripAgentPlannerView: View {
             .onChange(of: secondDestinationID) { _, _ in error = nil }
             .onChange(of: secondDayCount) { _, _ in error = nil }
             .onChange(of: interest) { _, _ in error = nil }
-            .onChange(of: TripWorkspace.currentScope) { _, _ in dismiss() }
+            .onChange(of: idea) { _, _ in error = nil }
+            .onChange(of: TripWorkspace.currentScope) { _, _ in
+                generation?.cancel()
+                idea = ""
+                dismiss()
+            }
             .onDisappear { generation?.cancel() }
             .alert(tripText("error.save", "Couldn’t save"), isPresented: Binding(
                 get: { draft != nil && error != nil }, set: { if !$0 { error = nil } }
@@ -154,14 +164,53 @@ struct TripAgentPlannerView: View {
         }
     }
 
+    private var ideaField: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Image(systemName: "pencil.line")
+                    .foregroundStyle(CompanionHomeStyle.accent)
+                    .accessibilityHidden(true)
+                let prompt = tripText("agent.idea", "What sounds good? (optional)")
+                TextField(prompt, text: $idea, prompt: Text(prompt).foregroundColor(CompanionHomeStyle.secondaryInk),
+                          axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .lineLimit(1...4)
+                    .frame(minHeight: 44)
+                    .focused($writingIdea)
+                    .accessibilityIdentifier("trip.agent.idea")
+                if writingIdea {
+                    Button { writingIdea = false } label: {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.title3).frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(tripText("done", "Done"))
+                    .accessibilityIdentifier("trip.agent.idea.done")
+                }
+            }
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(CompanionHomeStyle.accent.opacity(writingIdea ? 0.75 : 0.22)).frame(height: 1)
+            }
+            if input.tooLong {
+                Text(tripText("agent.ideaLimit", "Shorten your idea to 200 characters or fewer."))
+                    .font(.footnote).foregroundStyle(CompanionHomeStyle.issue)
+                    .accessibilityIdentifier("trip.agent.ideaLimit")
+            } else if writingIdea || input.text != nil {
+                Text(tripText("agent.ideaHint", "Drafting sends this idea to your companion for stops, timing and a title. Leave out private details."))
+                    .font(.footnote).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("trip.agent.ideaHint")
+            }
+        }
+        .disabled(generation != nil)
+    }
+
     private var form: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 8) {
                     scenarioMenu
-                    Text(tripText("agent.intro", "Choose a city and dates. Roamorrow will draft a schedule from experiences in its catalog."))
-                        .font(.subheadline)
-                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    ideaField
                 }
 
                 VStack(alignment: .leading, spacing: 0) {
@@ -214,39 +263,56 @@ struct TripAgentPlannerView: View {
                 .background(CompanionHomeStyle.desktopComposerSurface, in: .rect(cornerRadius: 18))
                 .disabled(generation != nil)
 
-                if let error {
-                    Text(error)
-                        .font(.subheadline)
-                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
-                        .accessibilityIdentifier("trip.agent.error")
-                }
-                Button(action: generate) {
-                    Group {
-                        if generation != nil {
-                            HStack(spacing: 8) {
-                                ProgressView().tint(CompanionHomeStyle.paper)
-                                Text(tripText("agent.drafting", "Drafting your trip…"))
-                            }
-                        } else {
-                            Label(tripText("agent.generate", "Draft my trip"), systemImage: "sparkles")
-                        }
-                    }
-                    .font(.headline)
-                    .frame(maxWidth: .infinity, minHeight: 42)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(CompanionHomeStyle.ink)
-                .foregroundStyle(CompanionHomeStyle.paper)
-                .disabled(destination == nil || (addsSecondCity && secondDestination == nil) || generation != nil)
-                .accessibilityIdentifier("trip.agent.generate")
+                if typeSize.isAccessibilitySize { draftAction }
             }
             .frame(maxWidth: 580, alignment: .leading)
             .padding(22)
             .frame(maxWidth: .infinity)
         }
+        .scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !typeSize.isAccessibilitySize {
+                draftAction
+                    .frame(maxWidth: 580)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity)
+                    .background(CompanionHomeStyle.paper)
+            }
+        }
         .foregroundStyle(CompanionHomeStyle.ink)
         .tint(CompanionHomeStyle.accent)
         .background(CompanionHomeStyle.paper.ignoresSafeArea())
+    }
+
+    private var draftAction: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let error {
+                Text(error)
+                    .font(.subheadline)
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    .accessibilityIdentifier("trip.agent.error")
+            }
+            Button(action: generate) {
+                Group {
+                    if generation != nil {
+                        HStack(spacing: 8) {
+                            ProgressView().tint(CompanionHomeStyle.paper)
+                            Text(tripText("agent.drafting", "Drafting your trip…"))
+                        }
+                    } else {
+                        Label(tripText("agent.generate", "Draft my trip"), systemImage: "sparkles")
+                    }
+                }
+                .font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(CompanionHomeStyle.ink)
+            .foregroundStyle(CompanionHomeStyle.paper)
+            .disabled(destination == nil || (addsSecondCity && secondDestination == nil) || input.tooLong || generation != nil)
+            .accessibilityIdentifier("trip.agent.generate")
+        }
     }
 
     private func resetDate() {
@@ -255,20 +321,22 @@ struct TripAgentPlannerView: View {
 
     private func generate() {
         guard generation == nil, let destination, workspace.scope == TripWorkspace.currentScope,
-              !addsSecondCity || secondDestination != nil else { return }
+              !input.tooLong, !addsSecondCity || secondDestination != nil else { return }
+        writingIdea = false
         error = nil
         let secondStay = addsSecondCity ? secondDestination.map {
             TripAgentPlanner.Stay(destination: $0, dayCount: secondDayCount)
         } : nil
         let request = TripAgentPlanner.Request(
             destination: destination, scenario: scenario, start: start, dayCount: dayCount, interest: interest,
-            coarseOrigin: TripAgentPlanner.coarseOrigin(from: .shared), secondStay: secondStay
+            coarseOrigin: TripAgentPlanner.coarseOrigin(from: .shared), secondStay: secondStay, idea: idea
         )
         generation = Task {
             defer { generation = nil }
             do {
                 let proposal = try await TripAgentPlanner.generate(
-                    request, catalog: catalog.allExperiences, preferences: preferences, aiService: aiService
+                    request, catalog: catalog.allExperiences, preferences: preferences, aiService: aiService,
+                    scope: workspace.scope
                 )
                 guard !Task.isCancelled, workspace.scope == TripWorkspace.currentScope else { return }
                 draftName = proposal.plan.title

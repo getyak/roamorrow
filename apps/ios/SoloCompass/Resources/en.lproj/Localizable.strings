@@ -3601,7 +3601,11 @@
 "trip.agent.indoor" = "An indoor afternoon";
 "trip.agent.indoor.hint" = "Museums, galleries and café breaks";
 "trip.agent.manual" = "Create manually";
-"trip.agent.intro" = "Choose a city and dates. Roamorrow will draft a schedule from experiences in its catalog.";
+"trip.agent.idea" = "What sounds good? (optional)";
+"trip.agent.ideaHint" = "Drafting sends this idea to your companion for stops, timing and a title. Leave out private details.";
+"trip.agent.ideaLimit" = "Use at most 200 characters. Complex symbols can take up more space.";
+"trip.agent.ideaDraft" = "Your companion helped plan this draft. Check the stops, hours and travel times.";
+"trip.agent.ideaFallback" = "No usable suggestions for your idea. This draft uses the local catalog alone. Check hours and travel times.";
 "trip.agent.scenario" = "Trip style";
 "trip.agent.city" = "City";
 "trip.agent.chooseCity" = "Choose a city";
