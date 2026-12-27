@@ -50,7 +50,7 @@ final class PhotoAttachmentUITests: XCTestCase {
     func testAuthorizedLibraryShowsRecentsOrEmptyState() throws {
         try configureApp()
         app.launch()
-        let atlas = app.buttons["atlas.search"]
+        let atlas = app.buttons["atlas.menu"]
         XCTAssertTrue(atlas.waitForExistence(timeout: 25))
         atlas.tap()
         let chatTab = app.buttons["companion.surface.now"].firstMatch
@@ -86,7 +86,7 @@ final class PhotoAttachmentUITests: XCTestCase {
     func testDeniedLibraryStillOffersSystemPickerAndOtherActions() throws {
         try configureApp()
         app.launch()
-        let atlas = app.buttons["atlas.search"]
+        let atlas = app.buttons["atlas.menu"]
         XCTAssertTrue(atlas.waitForExistence(timeout: 25))
         atlas.tap()
         let chatTab = app.buttons["companion.surface.now"].firstMatch

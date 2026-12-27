@@ -927,7 +927,8 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
     func testFootprintDayUsesLocalHarnessAndKeepsVisitNamesOutOfTransport() async throws {
         let fixture = EvaluationFixture()
         fixture.installBackend(toolCalls: [.init(name: "present_device_journal", status: "scheduled",
-                                                presentation: ["view": .string("day"), "date": .string("today")])])
+                                                presentation: ["view": .string("day"), "date": .string("today"),
+                                                               "language": .string("zh-Hans")])])
         fixture.agent.sampleCount = { _ in 800 }
         defer { fixture.cleanUp() }
         fixture.agent.savedVisitScope = { EvaluationFixture.footprintLease }

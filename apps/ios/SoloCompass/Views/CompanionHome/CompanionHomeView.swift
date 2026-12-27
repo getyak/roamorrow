@@ -886,7 +886,7 @@ struct CompanionHomeView: View {
     }
 
     private func selectTab(_ value: CompanionPrimaryTab) {
-        illustrated = false
+        if value == .nearby { illustrated = false }
         if value != .now { store.cancelVoiceTranscription(); messageTranscriber.cancel() }
         guard value != surface else { return }
         navigationRevision &+= 1

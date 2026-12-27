@@ -25,7 +25,7 @@ final class ChatAndMeUITests: XCTestCase {
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launchEnvironment["FF_CONTINUOUS_COMPANION"] = "1"
         app.launch()
-        let atlas = app.buttons["atlas.search"]
+        let atlas = app.buttons["atlas.menu"]
         XCTAssertTrue(atlas.waitForExistence(timeout: 25))
         atlas.tap()
         let chatTab = app.buttons["companion.surface.now"].firstMatch
@@ -218,7 +218,7 @@ final class ChatAndMeUITests: XCTestCase {
         XCTAssertFalse(element("footprints.copyEndpoint").exists)
         connectSignIn.tap()
         XCTAssertTrue(app.textFields["account.email"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["account.credentialMode"].exists)
+        XCTAssertTrue(app.secureTextFields["account.password"].waitForExistence(timeout: 5))
     }
 
     func testFootprintSettingsAndAboutAreDiscoverable() {

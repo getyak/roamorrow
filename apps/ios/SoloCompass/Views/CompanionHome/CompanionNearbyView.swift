@@ -219,7 +219,7 @@ private struct CompanionNearbyMap: View {
         let bottomInset: CGFloat = desktop ? 32 : 8
         mapSurface
             .ignoresSafeArea(edges: desktop ? [] : [.top, .bottom])
-            .overlay { GeometryReader { proxy in
+            .overlay { if isActive { GeometryReader { proxy in
                 VStack(spacing: 8) {
                     VStack(spacing: 8) {
                         if footprintLayer.isActive { footprintToolbar } else { workspaceHeader }
@@ -271,7 +271,7 @@ private struct CompanionNearbyMap: View {
                 .opacity(sheet == nil ? 1 : 0)
                 .allowsHitTesting(sheet == nil)
                 .accessibilityHidden(sheet != nil)
-            } }
+            } } }
         } else { Color.clear }
         }
     }
