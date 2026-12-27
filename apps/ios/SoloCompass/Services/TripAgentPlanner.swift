@@ -130,11 +130,13 @@ enum TripAgentPlanner {
             let words = folded.split(whereSeparator: { !$0.isLetter })
             let statusTerms: Set<Substring> = [
                 "booked", "booking", "reserved", "reservation", "confirmed", "confirmation",
-                "guaranteed", "paid", "open", "opened", "closed", "cancelled", "canceled", "admission"
+                "guaranteed", "paid", "open", "opened", "closed", "cancelled", "canceled",
+                "admission", "ticketed", "free", "complimentary", "sold", "redeemed"
             ]
             let joined = words.joined()
             guard statusTerms.isDisjoint(with: words),
-                  !["预订", "预定", "订位", "预约", "确认", "保证", "已付", "营业", "开放", "闭馆", "关门", "售罄", "免票"]
+                  !["预订", "预定", "订位", "预约", "确认", "保证", "已付", "营业", "开放", "闭馆", "关门",
+                    "售罄", "免票", "免费", "入场", "出票", "购票", "退票", "核销", "已取消"]
                     .contains(where: { joined.contains($0) }) else { return nil }
             return title
         }

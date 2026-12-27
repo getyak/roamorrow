@@ -180,7 +180,8 @@ final class TripPlanTests: XCTestCase {
         let malformed = try XCTUnwrap(TripAgentPlanner.parseSelections(raw, allowed: [0..<1], scenario: .nearby))
         XCTAssertNil(malformed.title)
         XCTAssertEqual(malformed.days, [[0]])
-        for title in ["预订已确认", "已 预 订", "营业中", "Reservation Confirmed", "Tickets BOOKED", "Open today",
+        for title in ["预订已确认", "已 预 订", "营业中", "已出票", "免费入场", "Free Entry",
+                      "Reservation Confirmed", "Tickets BOOKED", "Open today",
                       "", " ( ) ", "https://example.org", "Road\nTrip", "At 7 PM", "Ab\u{202e}cd", String(repeating: "x", count: 49)] {
             let data = try JSONSerialization.data(withJSONObject: ["title": title, "days": [[0]]])
             let selection = try XCTUnwrap(TripAgentPlanner.parseSelections(String(decoding: data, as: UTF8.self),
