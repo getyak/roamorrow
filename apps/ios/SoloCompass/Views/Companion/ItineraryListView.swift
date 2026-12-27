@@ -109,13 +109,18 @@ public struct ItineraryListView: View {
                                 .disabled(lastDeleted != nil)
                             }
                         }
-                        NavigationLink { TravelResearchLibrary() } label: { researchLibraryLabel }
-                        NavigationLink { TripDetailView(preview: TripExamples.preview) } label: {
-                            Label(tripText("example.open", "Explore a sample itinerary"), systemImage: "map")
+                        Section {
+                            NavigationLink { TravelResearchLibrary() } label: { researchLibraryLabel }
+                            NavigationLink { TripDetailView(preview: TripExamples.preview) } label: {
+                                Label(tripText("example.open", "Explore a sample itinerary"), systemImage: "map")
+                            }
+                            .accessibilityIdentifier("trip.example.open")
                         }
-                        .accessibilityIdentifier("trip.example.open")
+                        .font(.subheadline)
+                        .foregroundStyle(CompanionHomeStyle.accent)
+                        .listRowBackground(CompanionHomeStyle.desktopComposerSurface)
                     }
-                    .listStyle(.plain)
+                    .listStyle(.insetGrouped)
                     .scrollContentBackground(.hidden)
                     .background(CompanionHomeStyle.paper)
                     .animation(reduceMotion ? nil : .easeInOut, value: itineraries.count)
@@ -146,6 +151,7 @@ public struct ItineraryListView: View {
                             Label(tripText("agent.open", "Plan with Roamorrow"), systemImage: "sparkles")
                         }
                         .disabled(workspace == nil)
+                        .accessibilityIdentifier("trip.agent.open")
                         Button {
                             showingCreateForm = true
                         } label: {
@@ -538,7 +544,7 @@ private struct ItineraryRow: View {
                 Text(itinerary.title)
                     .font(.headline)
                     .foregroundStyle(CompanionHomeStyle.ink)
-                Text("\(cityName) · \(count)")
+                Text(itinerary.experienceIds.isEmpty ? cityName : "\(cityName) · \(count)")
                     .font(.subheadline)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
@@ -585,6 +591,7 @@ private struct EmptyItineraryView: View {
     let onImport: () -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     var body: some View {
         Group {
@@ -615,7 +622,7 @@ private struct EmptyItineraryView: View {
                 .background(CompanionHomeStyle.desktopCanvas.ignoresSafeArea())
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 16) {
                         planningActions
                         sampleRow
                         library
@@ -645,55 +652,38 @@ private struct EmptyItineraryView: View {
     }
 
     @ViewBuilder private var planningActions: some View {
-        Button {
-            onPlan(.nearby)
-        } label: {
-            HStack(spacing: 16) {
-                VStack(alignment: .leading, spacing: 7) {
-                    Label(tripText("agent.open", "Plan with Roamorrow"), systemImage: "sparkles")
-                        .font(.system(.title3, design: .serif, weight: .semibold))
-                    Text(tripText("agent.emptyHint", "Sketch a day out with places from our catalog."))
-                        .font(.subheadline)
-                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+        if canPlan {
+            VStack(alignment: .leading, spacing: 12) {
+                if !typeSize.isAccessibilitySize, verticalSizeClass != .compact {
+                    Image("TripRail")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: 408)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityHidden(true)
                 }
-                Spacer(minLength: 0)
-                Image(systemName: "arrow.forward")
-                    .font(.subheadline.weight(.semibold))
-                    .accessibilityHidden(true)
+                Text(tripText("agent.open", "Plan with Roamorrow"))
+                    .font(.system(.title2, design: .serif, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                VStack(spacing: 0) {
+                    ForEach(TripAgentScenario.allCases) { scenario in
+                        if scenario != TripAgentScenario.allCases.first {
+                            Divider().padding(.leading, 44)
+                        }
+                        Button { onPlan(scenario) } label: { scenarioRow(scenario) }
+                            .buttonStyle(.plain)
+                            .accessibilityHint(scenario.subtitle)
+                            .accessibilityIdentifier("trip.scenario.\(scenario.id)")
+                    }
+                }
             }
-            .padding(16)
-            .frame(maxWidth: .infinity, minHeight: 96, alignment: .leading)
-            .background(CompanionHomeStyle.outgoing, in: .rect(cornerRadius: 19))
-            .contentShape(.rect(cornerRadius: 19))
         }
-        .buttonStyle(.plain)
-        .multilineTextAlignment(.leading)
-        .disabled(!canPlan)
-        .accessibilityIdentifier("trip.agent.open")
 
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 12) { importButton; manualButton }
             VStack(spacing: 8) { importButton; manualButton }
         }
         .buttonStyle(.plain)
-
-        VStack(alignment: .leading, spacing: 8) {
-            Text(tripText("agent.scenarios", "Ideas to start with"))
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
-            VStack(spacing: 0) {
-                ForEach(TripAgentScenario.allCases) { scenario in
-                    if scenario.id != TripAgentScenario.allCases.first?.id {
-                        Divider().padding(.leading, 56)
-                    }
-                    Button { onPlan(scenario) } label: { scenarioRow(scenario) }
-                        .buttonStyle(.plain)
-                        .disabled(!canPlan)
-                        .accessibilityIdentifier("trip.scenario.\(scenario.id)")
-                }
-            }
-            .background(CompanionHomeStyle.composerSurface, in: .rect(cornerRadius: 16))
-        }
     }
 
     private var sampleRow: some View {
@@ -719,10 +709,9 @@ private struct EmptyItineraryView: View {
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).accessibilityHidden(true)
             }
-            .padding(10)
+            .padding(.vertical, 6)
             .frame(minHeight: 63)
-            .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 15))
-            .contentShape(.rect(cornerRadius: 15))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("trip.example.open")
@@ -779,19 +768,17 @@ private struct EmptyItineraryView: View {
                 .frame(minWidth: 34, minHeight: 38)
                 .foregroundStyle(CompanionHomeStyle.accent)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(scenario.title).font(.subheadline.weight(.semibold))
-                Text(scenario.subtitle).font(.caption).foregroundStyle(CompanionHomeStyle.secondaryInk)
-            }
+            Text(scenario.title)
+                .font(.body.weight(.medium))
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             Image(systemName: "chevron.right")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(CompanionHomeStyle.secondaryInk)
                 .accessibilityHidden(true)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 11)
-        .frame(minHeight: 55)
+        .padding(.vertical, 6)
+        .frame(minHeight: 52)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
@@ -808,11 +795,13 @@ private struct EmptyItineraryView: View {
         Button(action: onManual) {
             creationLabel(tripText("agent.manual", "Create manually"), symbol: "square.and.pencil")
         }
+        .accessibilityIdentifier("trip.manual.empty")
     }
 
     private func creationLabel(_ title: String, symbol: String) -> some View {
         Label(title, systemImage: symbol)
             .font(.subheadline.weight(.semibold))
+            .fixedSize(horizontal: false, vertical: true)
             .foregroundStyle(CompanionHomeStyle.accent)
             .padding(.horizontal, 12)
             .padding(.vertical, 9)

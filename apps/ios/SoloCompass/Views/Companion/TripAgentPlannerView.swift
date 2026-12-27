@@ -100,54 +100,89 @@ struct TripAgentPlannerView: View {
         }
     }
 
+    private var scenarioMenu: some View {
+        Menu {
+            Picker(tripText("agent.scenario", "Trip style"), selection: $scenario) {
+                ForEach(TripAgentScenario.allCases) { value in
+                    Label(value.title, systemImage: value.symbol).tag(value)
+                }
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Text(scenario.title)
+                    .font(.system(.title, design: .serif, weight: .semibold))
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Image(systemName: "chevron.down")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(CompanionHomeStyle.accent)
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(tripText("agent.scenario", "Trip style"))
+        .accessibilityValue(scenario.title)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("trip.agent.scenario")
+        .disabled(generation != nil)
+    }
+
+    private func menuRow<Selection: Hashable, Choices: View>(
+        _ title: String, selection: Binding<Selection>, identifier: String, @ViewBuilder choices: () -> Choices
+    ) -> some View {
+        let menu = Picker(title, selection: selection, content: choices)
+            .labelsHidden()
+            .accessibilityLabel(title)
+            .accessibilityIdentifier(identifier)
+            .frame(minHeight: 44)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                Text(title).fixedSize().accessibilityHidden(true)
+                Spacer(minLength: 0)
+                menu.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).accessibilityHidden(true)
+                menu
+            }
+            .padding(.vertical, 6)
+        }
+    }
+
     private var form: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Label(scenario.title, systemImage: scenario.symbol)
-                        .font(.system(.title, design: .serif, weight: .semibold))
-                        .accessibilityAddTraits(.isHeader)
+                    scenarioMenu
                     Text(tripText("agent.intro", "Choose a city and dates. Roamorrow will draft a schedule from experiences in its catalog."))
                         .font(.subheadline)
                         .foregroundStyle(CompanionHomeStyle.secondaryInk)
                 }
 
                 VStack(alignment: .leading, spacing: 0) {
-                    Picker(tripText("agent.scenario", "Trip style"), selection: $scenario) {
-                        ForEach(TripAgentScenario.allCases) { value in Text(value.title).tag(value) }
-                    }
-                    .frame(minHeight: 44)
-                    .accessibilityIdentifier("trip.agent.scenario")
-
-                    Divider()
-                    Picker(tripText("agent.city", "City"), selection: $destinationID) {
+                    menuRow(tripText("agent.city", "City"), selection: $destinationID, identifier: "trip.agent.city") {
                         Text(tripText("agent.chooseCity", "Choose a city")).tag("")
                         ForEach(destinations) { city in Text(city.name).tag(city.id) }
                     }
-                    .frame(minHeight: 44)
-                    .accessibilityIdentifier("trip.agent.city")
                     Divider()
                     DatePicker(tripText("agent.start", "Start date"), selection: $start,
                                in: calendar.startOfDay(for: Date())..., displayedComponents: .date)
                         .frame(minHeight: 44)
                         .accessibilityIdentifier("trip.agent.start")
                     Divider()
-                    Picker(addsSecondCity ? tripText("agent.firstLength", "Days in first city") : tripText("agent.length", "Number of days"),
-                           selection: $dayCount) {
+                    menuRow(addsSecondCity ? tripText("agent.firstLength", "Days in first city") : tripText("agent.length", "Number of days"),
+                            selection: $dayCount, identifier: "trip.agent.length") {
                         ForEach(1...7, id: \.self) { value in Text(value, format: .number).tag(value) }
                     }
-                    .frame(minHeight: 44)
-                    .accessibilityIdentifier("trip.agent.length")
                     Divider()
-                    Picker(tripText("agent.interest", "Focus"), selection: $interest) {
+                    menuRow(tripText("agent.interest", "Focus"), selection: $interest, identifier: "trip.agent.interest") {
                         Text(tripText("agent.anyInterest", "Any")).tag(nil as ExperienceCategory?)
                         ForEach(ExperienceCategory.allCases) { category in
                             Text(category.localizedTitle).tag(Optional(category))
                         }
                     }
-                    .frame(minHeight: 44)
-                    .accessibilityIdentifier("trip.agent.interest")
-
                     Divider()
                     Toggle(tripText("agent.addSecondCity", "Add a second city"), isOn: $addsSecondCity)
                         .frame(minHeight: 44)
@@ -155,27 +190,25 @@ struct TripAgentPlannerView: View {
                         .accessibilityIdentifier("trip.agent.addSecondCity")
                     if addsSecondCity {
                         Divider()
-                        Picker(tripText("agent.secondCity", "Second city"), selection: $secondDestinationID) {
+                        menuRow(tripText("agent.secondCity", "Second city"), selection: $secondDestinationID,
+                                identifier: "trip.agent.secondCity") {
                             Text(tripText("agent.chooseCity", "Choose a city")).tag("")
                             ForEach(destinations.filter { $0.id != destinationID }) { city in
                                 Text(city.name).tag(city.id)
                             }
                         }
-                        .frame(minHeight: 44)
-                        .accessibilityIdentifier("trip.agent.secondCity")
                         Divider()
-                        Picker(tripText("agent.secondLength", "Days in second city"), selection: $secondDayCount) {
+                        menuRow(tripText("agent.secondLength", "Days in second city"), selection: $secondDayCount,
+                                identifier: "trip.agent.secondLength") {
                             ForEach(1...7, id: \.self) { value in Text(value, format: .number).tag(value) }
                         }
-                        .frame(minHeight: 44)
-                        .accessibilityIdentifier("trip.agent.secondLength")
                     }
                 }
                 .pickerStyle(.menu)
                 .environment(\.timeZone, calendar.timeZone)
                 .environment(\.calendar, calendar)
                 .padding(.horizontal, 14)
-                .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 15))
+                .background(CompanionHomeStyle.desktopComposerSurface, in: .rect(cornerRadius: 18))
                 .disabled(generation != nil)
 
                 if let error {

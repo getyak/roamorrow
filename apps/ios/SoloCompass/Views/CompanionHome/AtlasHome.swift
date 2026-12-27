@@ -432,7 +432,10 @@ struct AtlasAccess: View {
         Toggle(isOn: Binding(get: { recorder.atlasOnline }, set: { recorder.setAtlasOnline($0) })) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(FootprintText.text("atlas.online"))
-                Text(FootprintText.text("atlas.detail")).font(.footnote).foregroundStyle(.secondary)
+                Text(FootprintText.text("atlas.detail"))
+                    .font(.footnote)
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

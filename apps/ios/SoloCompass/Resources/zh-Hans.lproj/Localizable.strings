@@ -3594,8 +3594,6 @@
 // Multi-city trips
 "trip.agent.open" = "用 Roamorrow 规划";
 "trip.agent.name" = "Roamorrow Agent";
-"trip.agent.emptyHint" = "从体验库里挑几个去处，排一排接下来的行程。";
-"trip.agent.scenarios" = "可以从这里开始";
 "trip.agent.nearby" = "在附近逛几个小时";
 "trip.agent.nearby.hint" = "不用跑远，就在一个街区走走";
 "trip.agent.weekend" = "在城里过个周末";

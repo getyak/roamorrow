@@ -1262,14 +1262,9 @@ struct FootprintJournalView: View {
 
     private var datePickerButton: some View {
         Button { showingCalendar = true } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
-                dateHeading
-                Image(systemName: "chevron.down")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
-            }
-            .multilineTextAlignment(.leading)
-            .contentShape(Rectangle())
+            dateHeading
+                .multilineTextAlignment(.leading)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(t("day"))
@@ -1301,9 +1296,17 @@ struct FootprintJournalView: View {
             Text(date.formatted(.dateTime.weekday(.wide)))
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.secondary)
-            Text(date.formatted(.dateTime.year().month(.abbreviated).day()))
-                .font(.system(.title, design: .serif, weight: .semibold))
-                .foregroundStyle(CompanionHomeStyle.ink)
+            HStack(spacing: 7) {
+                Text(date.formatted(.dateTime.year().month(.abbreviated).day()))
+                    .font(.system(.title, design: .serif, weight: .semibold))
+                    .foregroundStyle(CompanionHomeStyle.ink)
+                if !fixedDay {
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                        .accessibilityHidden(true)
+                }
+            }
         }
     }
 

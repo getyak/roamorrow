@@ -3583,8 +3583,6 @@
 // Multi-city trips
 "trip.agent.open" = "Plan with Roamorrow";
 "trip.agent.name" = "Roamorrow Agent";
-"trip.agent.emptyHint" = "Sketch a day out with places from our catalog.";
-"trip.agent.scenarios" = "Ideas to start with";
 "trip.agent.nearby" = "A few hours nearby";
 "trip.agent.nearby.hint" = "A short outing in one area";
 "trip.agent.weekend" = "A weekend in town";

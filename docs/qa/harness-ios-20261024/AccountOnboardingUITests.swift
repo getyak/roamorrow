@@ -196,6 +196,48 @@ final class AccountOnboardingUITests: XCTestCase {
         capture("guest-me")
     }
 
+    func testTripPlannerOpensFromAStyleOrTheCreateMenuWithoutSaving() {
+        app.buttons["account.guest"].tap()
+        let menu = app.buttons["atlas.menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 20))
+        menu.tap()
+        let trips = app.buttons["companion.surface.itinerary"].firstMatch
+        XCTAssertTrue(trips.waitForExistence(timeout: 8))
+        trips.tap()
+        let create = app.buttons["trip.create"]
+        XCTAssertTrue(create.waitForExistence(timeout: 10))
+        let weekend = app.buttons["trip.scenario.weekend"].firstMatch
+        if weekend.waitForExistence(timeout: 3) {
+            XCTAssertTrue(weekend.isHittable)
+            weekend.tap()
+        } else {
+            // Retain existing itineraries on shared simulators.
+            create.tap()
+            let plan = app.buttons["用 Roamorrow 规划"].firstMatch
+            XCTAssertTrue(plan.waitForExistence(timeout: 8))
+            plan.tap()
+        }
+        let generate = app.buttons["trip.agent.generate"]
+        XCTAssertTrue(generate.waitForExistence(timeout: 10))
+        let scenario = app.buttons["trip.agent.scenario"].firstMatch
+        XCTAssertTrue(scenario.waitForExistence(timeout: 5))
+        XCTAssertTrue(scenario.isHittable)
+        XCTAssertTrue(app.buttons["trip.agent.length"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["trip.agent.interest"].firstMatch.exists)
+        capture("trip-planner")
+        scenario.tap()
+        let indoor = app.buttons["找个地方待一下午"].firstMatch
+        XCTAssertTrue(indoor.waitForExistence(timeout: 5))
+        indoor.tap()
+        XCTAssertTrue(scenario.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(scenario.value as? String, "找个地方待一下午")
+        let close = app.navigationBars.buttons["关闭"].firstMatch
+        XCTAssertTrue(close.isHittable)
+        close.tap()
+        XCTAssertTrue(generate.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(create.isHittable)
+    }
+
     func test04PasswordIsSecureAndFootprintUploadsRequireOptIn() {
         XCTAssertTrue(app.secureTextFields["account.password"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.textFields["account.password"].exists)
