@@ -50,6 +50,12 @@ final class PhotoAttachmentUITests: XCTestCase {
     func testAuthorizedLibraryShowsRecentsOrEmptyState() throws {
         try configureApp()
         app.launch()
+        let atlas = app.buttons["atlas.search"]
+        XCTAssertTrue(atlas.waitForExistence(timeout: 25))
+        atlas.tap()
+        let chatTab = app.buttons["companion.surface.now"].firstMatch
+        XCTAssertTrue(chatTab.waitForExistence(timeout: 10))
+        chatTab.tap()
         let composer = app.descendants(matching: .any)["companion.composer"].firstMatch
         XCTAssertTrue(composer.waitForExistence(timeout: 20))
         let draft = composer.value as? String
@@ -80,6 +86,12 @@ final class PhotoAttachmentUITests: XCTestCase {
     func testDeniedLibraryStillOffersSystemPickerAndOtherActions() throws {
         try configureApp()
         app.launch()
+        let atlas = app.buttons["atlas.search"]
+        XCTAssertTrue(atlas.waitForExistence(timeout: 25))
+        atlas.tap()
+        let chatTab = app.buttons["companion.surface.now"].firstMatch
+        XCTAssertTrue(chatTab.waitForExistence(timeout: 10))
+        chatTab.tap()
         XCTAssertTrue(app.buttons["companion.media.add"].waitForExistence(timeout: 20))
         app.buttons["companion.media.add"].tap()
         answerPhotosPermission(allow: false)

@@ -37,8 +37,33 @@ final class AccountOnboardingUITests: XCTestCase {
         capture("email-invalid-recoverable")
     }
 
+    func test03GuestCanSeeAndDismissRecordingConsent() {
+        app.buttons["account.guest"].tap()
+        let recording = app.buttons["atlas.recording"]
+        XCTAssertTrue(recording.waitForExistence(timeout: 20))
+        recording.tap()
+        let cancel = app.buttons["footprints.setup.later"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        capture("automatic-memory-setup")
+        cancel.tap()
+        XCTAssertTrue(recording.waitForExistence(timeout: 10))
+        let day = app.buttons["atlas.day"]
+        day.swipeRight()
+        XCTAssertTrue(app.buttons["footprints.setup.enable"].waitForNonExistence(timeout: 4))
+        capture("yesterday")
+    }
+
     func test02GuestCanStartWithoutGoogleOrEmail() {
         app.buttons["account.guest"].tap()
+        let atlas = app.buttons["atlas.search"]
+        XCTAssertTrue(atlas.waitForExistence(timeout: 25))
+        XCTAssertTrue(app.buttons["atlas.day"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.descendants(matching: .any)["companion.composer"].firstMatch.exists)
+        capture("illustrated-map-home")
+        atlas.tap()
+        let chatTab = app.buttons["companion.surface.now"].firstMatch
+        XCTAssertTrue(chatTab.waitForExistence(timeout: 10))
+        chatTab.tap()
         let start = app.buttons["companion.guide.now"]
         XCTAssertTrue(start.waitForExistence(timeout: 20))
         XCTAssertFalse(app.buttons["footprints.setup.enable"].exists)

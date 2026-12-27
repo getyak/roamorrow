@@ -341,6 +341,14 @@ final class FootprintDisk {
         }
         db = handle
         url = path
+        if try metadata("chapter_schema") == nil {
+            try transaction {
+                guard try metadata("chapter_schema") == nil else { return }
+                try exec(AutomaticMemory.schema)
+                try exec(AutomaticMemory.bootstrap)
+                try setMetadata("chapter_schema", value: "1")
+            }
+        }
     }
 
     // The handle owns no references to actor-isolated Swift values.
@@ -664,6 +672,7 @@ final class FootprintDisk {
             }
             try exec("""
                 DROP TRIGGER IF EXISTS journey_cleanup_after_delete;
+                \(AutomaticMemory.reset)
                 ALTER TABLE entries RENAME TO guest_archive;
                 UPDATE postcard_private_stops SET sealed=1;
                 UPDATE activity_corrections SET sealed=1;
@@ -672,6 +681,7 @@ final class FootprintDisk {
                 DROP INDEX entries_kind;
                 DROP INDEX entries_upload_order;
                 \(Self.entriesSchema)
+                \(AutomaticMemory.schema)
                 """)
             isOwner = true
         }
@@ -891,6 +901,10 @@ final class FootprintDisk {
                                          pending: Int(sqlite3_column_int64(statement, 2)),
                                          rejected: Int(sqlite3_column_int64(statement, 3)))
         }
+    }
+
+    nonisolated static func memory(at url: URL, day: DateInterval) throws -> AutomaticMemory {
+        try reading(at: url) { try AutomaticMemory.read($0, day: day) }
     }
 
     nonisolated static func history(at url: URL, includePhotos: Bool,
@@ -1348,6 +1362,12 @@ final class FootprintRecorder: NSObject {
     /// Whether the traveler lets Footprints keep sensing location after the app
     /// leaves the foreground. Off means only an explicit journey keeps running.
     private(set) var backgroundContinuousEnabled = true
+    private(set) var atlasOnline = false
+    func setAtlasOnline(_ enabled: Bool) {
+        guard journalSnapshot != nil else { return }
+        atlasOnline = enabled
+        UserDefaults.standard.set(enabled, forKey: pref + ".atlas-online")
+    }
     private(set) var hasStarted = false
     private(set) var favoritesEnabled = false
     private(set) var photoAlbumID: String?
@@ -1413,6 +1433,8 @@ final class FootprintRecorder: NSObject {
     private var monitoringBackground = false
     private var retryAfter: Date?
     private var segment = UUID()
+    @ObservationIgnored private var passive = PassiveSampling()
+    @ObservationIgnored private var nextPassiveUpload = Date.distantPast
     private var lastPoint: CLLocation?
     private var trackSince = Date.distantFuture
     private var standardUpdatesPausedAt: Date?
@@ -1540,6 +1562,7 @@ final class FootprintRecorder: NSObject {
             cancelSync()
             cancelPhotoScan()
             scope = key
+            atlasOnline = UserDefaults.standard.bool(forKey: pref + ".atlas-online")
             boundOwner = owner
             resetCaptureScope(for: key)
             hasStarted = false
@@ -1610,6 +1633,9 @@ final class FootprintRecorder: NSObject {
     func enable(favorites: Bool) {
         guard accountID == boundOwner, !scope.isEmpty else { return }
         deferSetup()
+        if !hasStarted && !cloudEnabled && UserDefaults.standard.object(forKey: pref + ".cloud") == nil {
+            UserDefaults.standard.set(false, forKey: pref + ".cloud")
+        }
         if !isEnabled { UserDefaults.standard.removeObject(forKey: backgroundTrackSinceKey) }
         isEnabled = true
         hasStarted = true
@@ -1656,7 +1682,10 @@ final class FootprintRecorder: NSObject {
 
     private func loadCloudPreference() {
         let defaults = UserDefaults.standard
-        let preference = defaults.object(forKey: pref + ".cloud") as? Bool
+        // Keep existing journals and explicit account choices. New passive journals
+        // do not enable uploading just because the traveler signed in.
+        let preference = (defaults.object(forKey: pref + ".cloud") as? Bool)
+            ?? (defaults.bool(forKey: pref + ".started") ? nil : false)
         let readPreference = defaults.object(forKey: pref + ".cloudRead") as? Bool
         let mode = Self.journalSyncMode(
             connected: hasAccount && !Secrets.usesLocalOnlyRuntime, isMac: ProcessInfo.processInfo.isMac,
@@ -2212,6 +2241,11 @@ final class FootprintRecorder: NSObject {
         } ?? FootprintHistory()
     }
 
+    func memory(on date: Date) async throws -> AutomaticMemory {
+        guard let interval = Calendar.current.dateInterval(of: .day, for: date) else { return .init() }
+        return try await readHistory { try FootprintDisk.memory(at: $0, day: interval) } ?? .init()
+    }
+
     func journalDay(on date: Date, allowedEntryIDs: Set<UUID>?, preview: Bool) async throws
         -> (map: FootprintMapDay, hasMore: Bool) {
         guard let day = Calendar.current.dateInterval(of: .day, for: date) else { return (FootprintMapDay(), false) }
@@ -2374,6 +2408,15 @@ final class FootprintRecorder: NSObject {
         authorization == .authorizedAlways || authorization == .authorizedWhenInUse
     }
 
+    private func tuneLocation() {
+        let resting = passive.resting && !foreground && walkSession == nil
+        let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled && !foreground
+        let accuracy = resting ? kCLLocationAccuracyHundredMeters : kCLLocationAccuracyNearestTenMeters
+        let distance: Double = walkSession != nil ? kCLDistanceFilterNone : resting ? 55 : lowPower ? 32 : 18
+        if manager.desiredAccuracy != accuracy { manager.desiredAccuracy = accuracy }
+        if manager.distanceFilter != distance { manager.distanceFilter = distance }
+    }
+
     private func reconcileLocation() {
         if let walk = walkSession, !walk.isCurrent(at: .now) || !hasJourneyLocationPermission {
             finishWalk()
@@ -2386,7 +2429,8 @@ final class FootprintRecorder: NSObject {
         manager.pausesLocationUpdatesAutomatically = !activeWalk
         // Reuse the existing location subscription; short fixes are accepted only
         // during an explicit journey, including stationary evidence.
-        manager.distanceFilter = activeWalk ? kCLDistanceFilterNone : 18
+        if activeWalk || foreground { passive = PassiveSampling() }
+        tuneLocation()
         let background = isEnabled && backgroundContinuousEnabled && authorization == .authorizedAlways
         let allowsBackground = background || activeWalk
         if manager.allowsBackgroundLocationUpdates != allowsBackground {
@@ -2441,6 +2485,8 @@ final class FootprintRecorder: NSObject {
             manager.stopMonitoringVisits()
             manager.stopMonitoringSignificantLocationChanges()
         }
+        passive = PassiveSampling()
+        nextPassiveUpload = .distantPast
         isRunning = false
         monitoringBackground = false
         segment = UUID()
@@ -2474,12 +2520,20 @@ final class FootprintRecorder: NSObject {
               permission == .authorizedAlways ||
                 ((foreground || walkSession != nil) && permission == .authorizedWhenInUse) else { return }
         let now = Date()
+        let before = revision
         var precedingIsolated: FootprintEntry?
         for point in samples.sorted(by: { $0.timestamp < $1.timestamp }) {
             if point.timestamp >= trackSince && point.timestamp <= now {
                 resumeStandardUpdatesIfPaused(at: point.timestamp)
             }
             guard captureScope.acceptsTrack(captureID, sample: point, since: trackSince, now: now) else { continue }
+            if walkSession == nil {
+                if !foreground && point.timestamp <= now && now.timeIntervalSince(point.timestamp) < 120 {
+                    passive.observe(point)
+                    tuneLocation()
+                }
+                guard PassiveSampling.useful(point, after: lastPoint, now: now) else { continue }
+            }
             var entry = FootprintEntry(kind: .point, at: FootprintEntry.timestamp(point.timestamp),
                                        latitude: point.coordinate.latitude, longitude: point.coordinate.longitude,
                                        accuracy: point.horizontalAccuracy, segment: segment)
@@ -2512,8 +2566,12 @@ final class FootprintRecorder: NSObject {
                 } catch { storageFailed = true }
             }
         }
+        guard revision != before || walkSession != nil else { return }
         refreshTravelEvidence()
-        sync()
+        if foreground || walkSession != nil || now >= nextPassiveUpload {
+            nextPassiveUpload = now.addingTimeInterval(180)
+            sync()
+        }
     }
 
     func confirmStop(_ item: FootprintEntry, name: String, remember: Bool, isCafe: Bool = false,
@@ -2848,7 +2906,11 @@ final class FootprintRecorder: NSObject {
     private func record(visit: FootprintVisitObservation, from captureID: UUID) {
         guard captureScope.id == captureID, isEnabled, isRunning, account.identity?.userID == boundOwner,
               manager.authorizationStatus == .authorizedAlways, CLLocationCoordinate2DIsValid(visit.coordinate) else { return }
-        if visit.departureDate <= Date() { resumeStandardUpdatesIfPaused(at: visit.departureDate) }
+        if visit.departureDate >= trackSince && visit.departureDate <= Date() {
+            passive = PassiveSampling()
+            tuneLocation()
+            resumeStandardUpdatesIfPaused(at: visit.departureDate)
+        }
         let hasArrival = visit.arrivalDate != .distantPast
         if hasArrival && !captureScope.accepts(captureID, at: visit.arrivalDate) { return }
         let previous = hasArrival ? try? disk?.visit(arriving: FootprintEntry.timestamp(visit.arrivalDate)) : try? disk?.openVisit()

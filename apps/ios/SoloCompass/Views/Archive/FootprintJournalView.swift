@@ -610,8 +610,8 @@ struct FootprintRecordingWelcome: View {
     @Environment(\.dismiss) private var dismiss
 
     @Environment(NotificationService.self) private var notifications
-    @State private var favorites = true
-    @State private var reminders = true
+    @State private var favorites = false
+    @State private var reminders = false
     @State private var starting = false
 
     var body: some View {
@@ -621,6 +621,7 @@ struct FootprintRecordingWelcome: View {
                     .font(.largeTitle).foregroundStyle(FootprintStyle.accent)
                 Text(FootprintText.text("setupTitle")).font(.largeTitle.bold())
                 Text(FootprintText.text("setupDetail")).foregroundStyle(.secondary)
+                AtlasAccess(recorder: recorder)
                 Toggle(FootprintText.text("favorites"), isOn:$favorites)
                     .accessibilityIdentifier("footprints.setup.favorites")
                 if recorder.isAccountReady && !Secrets.usesLocalOnlyRuntime {
@@ -2105,6 +2106,7 @@ struct FootprintSettingsView: View {
             }
             .accessibilityIdentifier("footprints.localHistory")
             Section(t("recording")) {
+                if !ProcessInfo.processInfo.isMac { AtlasAccess(recorder: recorder) }
                 Label(recorder.recordingStatus, systemImage: recorder.isEnabled ? "location.fill" : "pause.circle")
                 if !ProcessInfo.processInfo.isMac {
                     Toggle(isOn: Binding(get: { recorder.backgroundContinuousEnabled },

@@ -18,6 +18,8 @@ struct CompanionHomeView: View {
     @State private var store: CompanionHomeStore
     @State private var workspace: CompanionWorkspace
     @Binding private var surface: CompanionPrimaryTab
+    @State private var illustrated = true
+    private var showsAtlas: Bool { illustrated && surface == .nearby && !desktop }
     @State private var visitedTabs: Set<CompanionPrimaryTab> = [.now]
     @State private var sheet: CompanionHomePresentation?
     @State private var sheetIsPresented = false
@@ -96,8 +98,11 @@ struct CompanionHomeView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !desktop && !keyboardVisible && !isEditingConversation {
-                CompanionNavigationBar(selection: surface, onSelect: selectTab)
+            if !desktop && !showsAtlas && !keyboardVisible && !isEditingConversation {
+                CompanionNavigationBar(selection: surface, onSelect: selectTab) {
+                    selectTab(.nearby)
+                    illustrated = true
+                }
                     .background(surface == .me || surface == .itinerary ? CompanionHomeStyle.paper : Color.clear)
             }
         }
@@ -434,16 +439,16 @@ struct CompanionHomeView: View {
                 if !desktop { CompanionHomeStyle.paper.ignoresSafeArea() }
                 // Keep the map and composer stable during window and tab changes.
                 CompanionNearbyView(sheet: $sheet, store: store, routeSession: routeSession,
-                    placement: layout.mapPlacement, desktop: desktop,
+                    placement: showsAtlas ? .hidden : layout.mapPlacement, desktop: desktop,
                     onModelReady: configureTools, onConversation: { selectTab(.now) }, onReturnToSource: returnToSource,
                     onAskPlace: askAboutPlace, onAskArea: askAboutArea, messageRevealToken: mapRevealToken,
                     footprintsRevealToken: footprintsRevealToken)
                     .frame(width: layout.mapWidth, height: viewport.size.height)
                     .desktopPane(desktop)
                     .frame(maxWidth: .infinity, alignment: .trailing)
-                    .opacity(layout.showsMap ? 1 : 0)
-                    .allowsHitTesting(layout.showsMap)
-                    .accessibilityHidden(!layout.showsMap)
+                    .opacity(layout.showsMap && !showsAtlas ? 1 : 0)
+                    .allowsHitTesting(layout.showsMap && !showsAtlas)
+                    .accessibilityHidden(!layout.showsMap || showsAtlas)
                 conversationSurface(showsInlineMap: layout.isSplit)
                     .frame(width: layout.conversationWidth, height: viewport.size.height)
                     .desktopPane(desktop)
@@ -451,6 +456,11 @@ struct CompanionHomeView: View {
                     .opacity(surface == .now ? 1 : 0)
                     .allowsHitTesting(surface == .now)
                     .accessibilityHidden(surface != .now)
+                if showsAtlas {
+                    AtlasHome(active: navigationReady && sheet == nil,
+                        standard: { illustrated = false }, trips: { selectTab(.itinerary) },
+                        account: { selectTab(.me) }, conversation: { selectTab(.now) })
+                }
                 if layout.isSplit {
                     CompanionPaneDivider(layout: layout, preferredWidth: $preferredWidth)
                         .padding(.leading, layout.conversationWidth)
@@ -874,6 +884,7 @@ struct CompanionHomeView: View {
     }
 
     private func selectTab(_ value: CompanionPrimaryTab) {
+        illustrated = false
         if value != .now { store.cancelVoiceTranscription(); messageTranscriber.cancel() }
         guard value != surface else { return }
         navigationRevision &+= 1

@@ -25,6 +25,12 @@ final class ChatAndMeUITests: XCTestCase {
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launchEnvironment["FF_CONTINUOUS_COMPANION"] = "1"
         app.launch()
+        let atlas = app.buttons["atlas.search"]
+        XCTAssertTrue(atlas.waitForExistence(timeout: 25))
+        atlas.tap()
+        let chatTab = app.buttons["companion.surface.now"].firstMatch
+        XCTAssertTrue(chatTab.waitForExistence(timeout: 10))
+        chatTab.tap()
         if !restoreLatest {
             XCTAssertTrue(tab("now").waitForExistence(timeout: 30))
             return

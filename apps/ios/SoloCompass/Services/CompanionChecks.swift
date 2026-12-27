@@ -522,5 +522,5 @@ final class CompanionChecks {
 }
 
 func checkText(_ key: String) -> String {
-    NSLocalizedString("companion.check." + key, comment: "Travel companion schedules")
+    NSLocalizedString("companion.check.\(key)", comment: "Travel companion schedules")
 }
