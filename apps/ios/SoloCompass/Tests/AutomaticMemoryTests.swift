@@ -266,11 +266,21 @@ final class AtlasNavigationTests: XCTestCase {
         let tiles = FootprintPostcardTiles.covering(view, aspect: 2)
         let slow = try XCTUnwrap(tiles.first)
         let (previews, feed) = AsyncStream<Int>.makeStream()
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let ready = try FootprintPostcardTiles.decode(sample, tile: slow).count * (tiles.count - 1)
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(5))
+            release.finish()
+        }
+        defer { timeout.cancel() }
         let loader = AtlasTiles(scope: "test", store: AtlasTileStore(root: root), index: { "test" }) { tile, _ in
-            if tile == slow { try await Task.sleep(for: .seconds(1)) }
+            if tile == slow { for await _ in gate { break } }
             return sample
         }
-        let result = try await loader.load(request) { layers in feed.yield(layers.count) }
+        let result = try await loader.load(request) { layers in
+            feed.yield(layers.count)
+            if layers.count == ready { release.finish() }
+        }
         feed.finish()
         var sizes: [Int] = []
         for await count in previews { sizes.append(count) }
@@ -294,7 +304,12 @@ final class AtlasNavigationTests: XCTestCase {
             do {
                 _ = try await loader.load(request)
                 XCTFail("Missing tile should remain retryable")
-            } catch is URLError { }
+            } catch is CancellationError {
+                XCTAssertEqual(code, .networkConnectionLost, "Only the cleared scope should be cancelled")
+            } catch let error as URLError {
+                XCTAssertNotEqual(code, .networkConnectionLost)
+                XCTAssertEqual(error.code, .cannotLoadFromNetwork)
+            }
             let attempts = await counts.attempts
             XCTAssertEqual(attempts[tile], code == .timedOut ? 2 : 1)
         }
