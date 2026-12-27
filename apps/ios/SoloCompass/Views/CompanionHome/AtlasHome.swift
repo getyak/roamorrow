@@ -174,6 +174,7 @@ struct AtlasHome: View {
                     Button(t("atlas.memories"), systemImage: "book") { destination = .journal }
                 }
                 Button(t("atlas.standard"), systemImage: "map", action: standard)
+                    .accessibilityIdentifier("atlas.standard")
                 Button(
                     NSLocalizedString("companion.tab.itinerary", comment: ""), systemImage: "calendar", action: trips
                 )

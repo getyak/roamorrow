@@ -146,7 +146,7 @@ final class AccountOnboardingUITests: XCTestCase {
         let menu = app.buttons["atlas.menu"]
         XCTAssertTrue(menu.waitForExistence(timeout: 25))
         menu.tap()
-        let nearby = app.buttons["companion.surface.nearby"].firstMatch
+        let nearby = app.buttons["atlas.standard"].firstMatch
         XCTAssertTrue(nearby.wait(for: \.isHittable, toEqual: true, timeout: 10))
         nearby.tap()
         let expand = app.buttons["companion.panel.open"].firstMatch
