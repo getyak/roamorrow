@@ -3,12 +3,14 @@ import MapKit
 /// A single, consistent read of the local day. Never writes the track or its bounds to the tile cache.
 struct AtlasDay: Sendable {
     let map: FootprintMapDay
+    let story: FootprintDayStory
     let bounds: MKMapRect?
     let ids: Set<UUID>
     let photoCount: Int
     let overview: FootprintMapDay.Drawing
 
-    init(_ map: FootprintMapDay) {
+    init(_ map: FootprintMapDay, story: FootprintDayStory? = nil) {
+        self.story = story ?? FootprintDayStory()
         self.map = map
         ids = Set(map.entries.map(\.id))
         // The journal's detail renderer limits visible segments. The overview
@@ -24,7 +26,7 @@ struct AtlasDay: Sendable {
             return .init(id: index, coordinates: points, isLatest: index == map.routes.indices.last)
         }
         overview = .init(
-            trails: trails, isolatedPoints: Array(map.isolatedPoints.suffix(192)),
+            trails: trails, isolatedPoints: Array((story?.isolated ?? map.isolatedPoints).suffix(192)),
             stops: map.stops, photos: Array(map.photos.suffix(96)), endpoint: map.routeEndpoint)
         photoCount = map.rows.lazy.filter { $0.kind == .photo }.count
         switch map.cameraFrame(focusRecent: false) {

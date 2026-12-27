@@ -731,6 +731,7 @@ struct FootprintJournalView: View {
     @State private var recorder = FootprintRecorder.shared
     @State private var date: Date
     @State private var day = FootprintMapDay()
+    @State private var story = FootprintDayStory()
     @State private var loadedQuery: JournalQuery?
     @State private var loadedRevision: Int?
     @State private var drawingRevision = 0
@@ -933,6 +934,10 @@ struct FootprintJournalView: View {
     @ViewBuilder private func journal(scroll: ScrollViewProxy) -> some View {
         let dayRows = day.rows
         dayHeader
+        if !story.moments.isEmpty, !inHistory, allowedEntryIDs == nil {
+            DayStoryTimeline(story: story)
+                .id(Calendar.current.startOfDay(for: date))
+        }
         if isToday, !inHistory, recorder.canStartWalk || recorder.walkSession != nil ||
             (!ProcessInfo.processInfo.isMac && recorder.authorization == .notDetermined) {
             walkControl
@@ -1555,7 +1560,7 @@ struct FootprintJournalView: View {
                     let result = try? await recorder.journalDay(on: query.date, allowedEntryIDs: allowedEntryIDs, preview: preview)
                     guard !Task.isCancelled, query == journalQuery else { return }
                     guard let result else { break }
-                    showDay(result.map)
+                    showDay(result.map, story: result.story)
                     loadedQuery = query
                     if !framedDay { frameDay() }
                     if !result.hasMore {
@@ -1580,7 +1585,8 @@ struct FootprintJournalView: View {
         .init(day: drawingRevision, calibration: coordinateSpace.revision, camera: camera)
     }
 
-    private func showDay(_ value: FootprintMapDay) {
+    private func showDay(_ value: FootprintMapDay, story: FootprintDayStory = .init()) {
+        self.story = story
         day = value
         if !value.hasMap {
             renderedDrawing = .empty
@@ -2122,6 +2128,19 @@ struct FootprintSettingsView: View {
                         }
                     }
                     .accessibilityIdentifier("footprints.backgroundContinuous")
+                    if recorder.isEnabled, recorder.walkSession == nil {
+                        Toggle(isOn: Binding(get: { recorder.activityAssist },
+                                             set: { recorder.setActivityAssist($0) })) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(t("story.assist"))
+                                Text(t("story.assistDetail")).font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                        .accessibilityIdentifier("footprints.activityAssist")
+                        if recorder.activityAssist, recorder.motionBlocked {
+                            Button(t("story.motionBlocked"), action: openSystemSettings)
+                        }
+                    }
                 }
                 if recorder.isEnabled {
                     if recorder.authorization == .authorizedWhenInUse, recorder.backgroundContinuousEnabled {

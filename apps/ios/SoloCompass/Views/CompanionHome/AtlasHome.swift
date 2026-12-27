@@ -57,8 +57,11 @@ struct AtlasHome: View {
         let day = page.map
         if day.entries.isEmpty { return t("empty") }
         var parts: [String] = []
-        if !day.routes.isEmpty { parts.append(t("atlas.route")) }
-        if !day.stops.isEmpty { parts.append(String(format: t("visitCount"), day.stops.count)) }
+        if let event = page.story.highlight, case .travel(let mode) = event.kind {
+            parts.append(mode == .movement ? t("atlas.route") : event.title)
+        }
+        if page.story.stopCount > 0 { parts.append(String(format: t("visitCount"), page.story.stopCount)) }
+        if !page.story.gaps.isEmpty { parts.append(t("story.gapShort")) }
         if page.photoCount > 0 { parts.append(String(format: t("photoCount"), page.photoCount)) }
         return parts.isEmpty ? t("atlas.points") : parts.joined(separator: " · ")
     }

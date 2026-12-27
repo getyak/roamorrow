@@ -296,7 +296,8 @@ struct AtlasMap: View {
                     }
                     if let page {
                         AtlasInk(drawing: manualDate == date && transform.zoom > 1.2
-                                 ? page.map.drawing(in: live.rect) : page.overview, view: view, size: size, open: open)
+                                 ? page.map.drawing(in: live.rect) : page.overview,
+                                 story: page.story, view: view, size: size, top: top, bottom: bottom, open: open)
                     }
                 }
                 .frame(width: size.width, height: size.height)
@@ -442,9 +443,14 @@ private struct RiverLight: View {
 
 private struct AtlasInk: View {
     let drawing: FootprintMapDay.Drawing
+    let story: FootprintDayStory
     let view: FootprintPostcardViewport
     let size: CGSize
+    let top: CGFloat
+    let bottom: CGFloat
     let open: () -> Void
+
+    @State private var selectedStop: String?
 
     private func project(_ point: CLLocationCoordinate2D) -> CGPoint {
         view.position(MKMapPoint(point), in: size)
@@ -462,24 +468,61 @@ private struct AtlasInk: View {
             return true
         }
     }
+    private var visibleMarkers: [FootprintDayStory.Moment] {
+        var frames: [CGRect] = []
+        let bounds = CGRect(x: 4, y: top, width: size.width - 8, height: max(0, size.height - top - bottom))
+        var markers: [FootprintDayStory.Moment] = []
+        for marker in story.markers.reversed() {
+            let p = project(marker.location)
+            let frame = CGRect(x: p.x - 22, y: p.y - 44, width: 44, height: 44)
+            guard bounds.contains(frame), !frames.contains(where: { $0.intersects(frame) }) else { continue }
+            frames.append(frame)
+            markers.append(marker)
+            if markers.count == 7 { break }
+        }
+        return markers
+    }
+
+    // The two short dotted ends deliberately leave the middle empty. A full
+    // chord would manufacture a route, particularly over water or private land.
+    private func gaps(in c: inout GraphicsContext) {
+        for gap in story.gaps.prefix(96) {
+            let a = project(gap.from)
+            let b = project(gap.to)
+            let length = hypot(b.x - a.x, b.y - a.y)
+            guard length > 52 else { continue }
+            let scale = min(0.32, 45 / length)
+            var path = Path()
+            for (start, end) in [(a, b), (b, a)] {
+                path.move(to: start)
+                path.addLine(to: CGPoint(x: start.x + (end.x - start.x) * scale,
+                                         y: start.y + (end.y - start.y) * scale))
+            }
+            c.stroke(path, with: .color(FootprintPaperMap.ink.opacity(0.68)),
+                     style: StrokeStyle(lineWidth: 2.6, lineCap: .round, dash: [1, 6]))
+        }
+    }
+
     var body: some View {
         Canvas { c, _ in
+            gaps(in: &c)
             for trail in drawing.trails {
+                let mode = story.modes.indices.contains(trail.id) ? story.modes[trail.id] : .movement
                 let path = FootprintPaperMap.trail(
                     trail.coordinates, viewport: view, in: CGRect(origin: .zero, size: size))
                 c.stroke(
                     path, with: .color(.white.opacity(0.95)),
                     style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round))
                 c.stroke(
-                    path, with: .color(FootprintPaperMap.ink),
+                    path, with: .color(mode.atlasColor),
                     style: StrokeStyle(lineWidth: 3.2, lineCap: .round, lineJoin: .round))
             }
-            for coordinate in drawing.isolatedPoints {
+            for coordinate in story.isolated.suffix(192) {
                 let p = project(coordinate)
                 c.fill(Path(ellipseIn: CGRect(x: p.x - 2, y: p.y - 2, width: 4, height: 4)),
                        with: .color(FootprintPaperMap.ink.opacity(0.65)))
             }
-            for coordinate in drawing.stops.compactMap(\.coordinate) {
+            for coordinate in story.markers.map(\.location) {
                 let p = project(coordinate)
                 let circle = Path(ellipseIn: CGRect(x: p.x - 4, y: p.y - 4, width: 8, height: 8))
                 c.stroke(circle, with: .color(.white), lineWidth: 3)
@@ -493,6 +536,37 @@ private struct AtlasInk: View {
             }
         }
         .allowsHitTesting(false)
+        ForEach(visibleMarkers) { marker in
+            let p = project(marker.location)
+            Button { selectedStop = marker.id } label: {
+                Image(systemName: marker.symbol).font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 30, height: 30)
+                    .background(marker.tint, in: Circle())
+                    .overlay(Circle().stroke(.white, lineWidth: 2))
+                    .shadow(color: .black.opacity(0.15), radius: 3, y: 2)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel(marker.title + " · " + marker.subtitle)
+            .accessibilityIdentifier("atlas.stop")
+            .popover(isPresented: Binding(
+                get: { selectedStop == marker.id },
+                set: { if !$0 && selectedStop == marker.id { selectedStop = nil } }
+            )) {
+                VStack(alignment: .leading, spacing: 7) {
+                    Label(marker.title, systemImage: marker.symbol).font(.headline)
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(marker.start, style: .time)
+                        Text(marker.subtitle)
+                    }.font(.subheadline)
+                    Text(marker.evidence).font(.footnote).foregroundStyle(.secondary)
+                }
+                .padding().frame(idealWidth: 260, maxWidth: 290)
+                .fixedSize(horizontal: false, vertical: true)
+                .presentationCompactAdaptation(.popover)
+            }
+            .position(x: p.x, y: p.y - 22)
+        }
         ForEach(photos) { entry in
             if let position = entry.coordinate {
                 Button(action: open) {

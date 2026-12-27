@@ -82,6 +82,16 @@ struct PassiveSampling {
     private(set) var resting = false
     private var anchor: CLLocation?
     private var latest: Date?
+    private(set) var movingFilter = 18.0
+
+    func distanceFilter(lowPower: Bool) -> Double {
+        if resting { return 55 }
+        return lowPower ? 32 : movingFilter
+    }
+
+    static func reliableMovement(_ fix: CLLocation) -> Bool {
+        fix.speed >= 1 && fix.speedAccuracy >= 0 && fix.speedAccuracy < min(fix.speed, 4)
+    }
 
     static func permits(foreground: Bool, journey: Bool, background: Bool, permission: CLAuthorizationStatus) -> Bool {
         if foreground || journey { return permission == .authorizedAlways || permission == .authorizedWhenInUse }
@@ -93,7 +103,8 @@ struct PassiveSampling {
         // wake fine sampling without itself becoming a point on the route.
         if resting, let anchor, fix.timestamp > (latest ?? .distantPast),
             CLLocationCoordinate2DIsValid(fix.coordinate), fix.horizontalAccuracy > 55,
-            fix.distance(from: anchor) > fix.horizontalAccuracy + anchor.horizontalAccuracy + 32
+            (fix.distance(from: anchor) > fix.horizontalAccuracy + anchor.horizontalAccuracy + 32 ||
+                (fix.horizontalAccuracy <= 150 && Self.reliableMovement(fix)))
         {
             self = PassiveSampling()
             return
@@ -106,13 +117,15 @@ struct PassiveSampling {
             self.anchor = fix
             return
         }
-        let moving = (fix.speed >= 1 && fix.speedAccuracy >= 0 && fix.speedAccuracy < fix.speed)
+        let moving = Self.reliableMovement(fix)
         let displacement = fix.distance(from: anchor)
         if moving || displacement > max(32, fix.horizontalAccuracy + anchor.horizontalAccuracy) {
             resting = false
+            movingFilter = moving && fix.speed >= 7 ? 26 : moving && fix.horizontalAccuracy <= 10 ? 13 : 18
             self.anchor = fix
         } else if fix.timestamp.timeIntervalSince(anchor.timestamp) >= 150 {
             resting = true
+            movingFilter = 18
         }
     }
 
@@ -124,5 +137,53 @@ struct PassiveSampling {
         let moved = fix.distance(from: previous)
         let uncertainty = max(fix.horizontalAccuracy, previous.horizontalAccuracy)
         return moved >= max(12, uncertainty) || elapsed >= 300 && moved >= 8
+    }
+}
+
+/// Classify only the points already accepted by passive recording. Pending
+/// candidates are discarded on a capture boundary or a long silence.
+struct PassiveRecognition {
+    typealias Classifier = FootprintJourneyClassifier
+
+    struct Signal {
+        let mode: Classifier.Motion
+        let at: Date
+        func value(at date: Date) -> Classifier.Motion? {
+            (0...120).contains(date.timeIntervalSince(at)) ? mode : nil
+        }
+    }
+
+    struct Batch {
+        let activity: FootprintActivity
+        let ids: [UUID]
+        let from: Date
+    }
+
+    private var classifier = Classifier()
+    private var pending: [(date: Date, id: UUID)] = []
+    private var segment: UUID?
+    private var last: Date?
+    private var confirmed: Classifier.State?
+
+    mutating func observe(_ sample: Classifier.Sample, id: UUID, segment: UUID) -> Batch? {
+        guard sample.hasValidFix else { return nil }
+        if self.segment != segment || last.map({ sample.at.timeIntervalSince($0) > 90 }) == true {
+            self = Self()
+            self.segment = segment
+        }
+        guard last.map({ $0 < sample.at }) ?? true else { return nil }
+        last = sample.at
+        pending.append((sample.at, id))
+        if pending.count > 12 { pending.removeFirst() }
+        guard let state = classifier.observe(sample), classifier.lastObservationSupportsState,
+              state.stage != .unknown else { return nil }
+        // A return to a previously confirmed mode must not annotate intervening
+        // unsupported samples as if they were part of that mode.
+        let since = state == confirmed ? sample.at : state.startedAt
+        let accepted = pending.filter { $0.date >= since }
+        confirmed = state
+        pending.removeAll(keepingCapacity: true)
+        guard let first = accepted.first else { return nil }
+        return Batch(activity: FootprintActivity(state.stage), ids: accepted.map(\.id), from: first.date)
     }
 }
