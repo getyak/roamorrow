@@ -55,7 +55,8 @@ targets:
           - en
           - zh-Hans
         NSSupportsLiveActivities: true
-        UILaunchScreen: {}
+        UILaunchScreen:
+          UIColorName: RoamorrowPaper
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft

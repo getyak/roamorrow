@@ -286,6 +286,30 @@ final class UIAuditSnapshotTests: XCTestCase {
 
     func testOnboardingPage() throws {
         try write(renderPage(AccountSetupView()), "onboarding")
+        try write(renderPage(AccountSetupView(), size: .init(width: 834, height: 1194)), "onboarding-tablet")
+        try write(renderPage(AccountSetupView(), size: .init(width: 1194, height: 834), appearance: .dark),
+                  "onboarding-wide-dark")
+        try write(renderPage(AccountSetupView().environment(\.dynamicTypeSize, .accessibility3),
+                             size: .init(width: 834, height: 1194)), "onboarding-tablet-large")
+    }
+
+    func testLaunchAndOnboardingShareTheSameAdaptivePaper() throws {
+        let launch = try XCTUnwrap(Bundle.main.infoDictionary?["UILaunchScreen"] as? [String: Any])
+        let name = try XCTUnwrap(launch["UIColorName"] as? String)
+        let color = try XCTUnwrap(UIColor(named: name))
+        let light = UITraitCollection(userInterfaceStyle: .light)
+        let dark = UITraitCollection(userInterfaceStyle: .dark)
+        XCTAssertNotEqual(color.resolvedColor(with: light), color.resolvedColor(with: dark))
+        let paper = UIColor(CompanionHomeStyle.paper)
+        for appearance in [light, dark] {
+            let launchComponents = try XCTUnwrap(color.resolvedColor(with: appearance).cgColor.components)
+            let paperComponents = try XCTUnwrap(paper.resolvedColor(with: appearance).cgColor.components)
+            XCTAssertEqual(launchComponents.count, paperComponents.count)
+            // SwiftUI and UIKit round the sRGB components differently when bridging.
+            for (lhs, rhs) in zip(launchComponents, paperComponents) {
+                XCTAssertEqual(lhs, rhs, accuracy: 0.000_001)
+            }
+        }
     }
 
     // MARK: - 5. PaywallView

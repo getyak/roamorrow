@@ -79,6 +79,10 @@ struct SoloCompassApp: App {
     @State private var memoryAccount = EmailAccountService.shared
 
     init() {
+        let preferences = UserPreferences()
+        _preferences = State(initialValue: preferences)
+        _firstLaunchCover = State(initialValue: Self.initialCover(completed: preferences.hasCompletedOnboarding))
+
         // #68: ExperienceCardView uses bare `AsyncImage(url:)`, which talks to
         // `URLSession.shared` and therefore shares `URLCache.shared`. The
         // system default is ~4MB memory / ~20MB disk — too small for a map
@@ -118,7 +122,7 @@ struct SoloCompassApp: App {
     // persist. A bare AIService() leaves modelContext nil, silently disabling
     // both — which masks why Explore never escapes skeleton mode.
     @State private var aiService = AIService(useSharedCache: true)
-    @State private var preferences = UserPreferences()
+    @State private var preferences: UserPreferences
     @State private var companionSurface: CompanionPrimaryTab = {
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("-devDesktopWorkspace") { return .now }
@@ -152,7 +156,9 @@ struct SoloCompassApp: App {
     }
 
     @State private var dismissingOnboarding = false
-    @State private var firstLaunchCover: FirstLaunchCover? = {
+    @State private var firstLaunchCover: FirstLaunchCover?
+
+    private static func initialCover(completed: Bool) -> FirstLaunchCover? {
         #if DEBUG
         // Reopen the account setup for debug launch audits.
         if ProcessInfo.processInfo.arguments.contains("-forceOnboarding") {
@@ -169,14 +175,17 @@ struct SoloCompassApp: App {
             return nil
         }
         #endif
-        return !TermsConsentSheet.hasAccepted ? .terms : nil
-    }()
+        guard TermsConsentSheet.hasAccepted else { return .terms }
+        return completed ? nil : .onboarding
+    }
 
     var body: some Scene {
         WindowGroup {
-            Group {
-                if TermsConsentSheet.hasAccepted {
-                    CompanionHomeView(surface: $companionSurface, navigationReady: firstLaunchCover == nil &&
+            // Keep a stable presenter. Mounting the map behind the account
+            // cover exposed its controls to VoiceOver on iPad.
+            ZStack {
+                if firstLaunchCover == nil && TermsConsentSheet.hasAccepted {
+                    CompanionHomeView(surface: $companionSurface, navigationReady:
                         preferences.hasCompletedOnboarding && didPrepareRoutes)
                 } else {
                     CompanionHomeStyle.paper.ignoresSafeArea()
@@ -254,29 +263,11 @@ struct SoloCompassApp: App {
                         }
                     }
                     #endif
-                    // If terms were accepted on a previous launch but the
-                    // 4-step onboarding never completed (user killed the app
-                    // mid-flow), surface onboarding now. The Terms-accept
-                    // branch in the cover handles the same case for first
-                    // launches; this covers warm re-entry.
-                    if firstLaunchCover == nil
-                        && TermsConsentSheet.hasAccepted
-                        && !preferences.hasCompletedOnboarding {
-                        firstLaunchCover = .onboarding
-                    }
-
                     runBootstrapIfConsented()
                 }
                 .onChange(of: firstLaunchCover) { _, cover in
-                    // Bridge consent → bootstrap. .onAppear fires once when
-                    // CompassMapView first enters the hierarchy, which on a
-                    // fresh install is BEFORE the user has tapped Accept; it
-                    // does NOT fire again when the cover dismisses. Without
-                    // this hook the user accepts → cover closes → map sits
-                    // dark until next cold launch. Fires when the cover state
-                    // settles to nil (terms accepted + onboarding done, or
-                    // onboarding skipped). Idempotent: each service inside
-                    // runBootstrapIfConsented re-entry-safe.
+                    // The stable presenter has already appeared by the time
+                    // consent is complete. Resume bootstrap when the cover closes.
                     if cover == nil { runBootstrapIfConsented() }
                 }
                 .onChange(of: memoryAccount.identityGeneration) { _, _ in

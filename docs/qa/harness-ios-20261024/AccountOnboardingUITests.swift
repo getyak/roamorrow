@@ -25,6 +25,14 @@ final class AccountOnboardingUITests: XCTestCase {
         attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
     }
 
+    private func enterAsGuest() {
+        let guest = app.buttons["account.guest"]
+        XCTAssertTrue(guest.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertFalse(app.buttons["atlas.search"].exists, "Map controls must stay behind onboarding")
+        guest.tap()
+        XCTAssertTrue(guest.waitForNonExistence(timeout: 10), "One tap should leave onboarding")
+    }
+
     func test01InvalidEmailKeepsTheRealEntryRecoverable() {
         XCTAssertTrue(app.staticTexts["登录 Roamorrow"].exists)
         XCTAssertFalse(app.switches["account.calendar"].exists)
@@ -40,7 +48,7 @@ final class AccountOnboardingUITests: XCTestCase {
     }
 
     func test03GuestCanSeeAndDismissRecordingConsent() {
-        app.buttons["account.guest"].tap()
+        enterAsGuest()
         let recording = app.buttons["atlas.recording"]
         XCTAssertTrue(recording.waitForExistence(timeout: 20))
         recording.tap()
@@ -71,7 +79,7 @@ final class AccountOnboardingUITests: XCTestCase {
     }
 
     func test04SwitchDatesWithoutOpeningJournalOrLosingAtlas() {
-        app.buttons["account.guest"].tap()
+        enterAsGuest()
         let day = app.buttons["atlas.day"]
         let previous = app.buttons["atlas.previous"]
         let today = app.buttons["atlas.today"]
@@ -97,7 +105,7 @@ final class AccountOnboardingUITests: XCTestCase {
         app.launch()
         let guest = app.buttons["account.guest"]
         XCTAssertTrue(guest.waitForExistence(timeout: 25))
-        guest.tap()
+        enterAsGuest()
         XCTAssertTrue(app.staticTexts["atlas.example"].waitForExistence(timeout: 25))
         let day = app.buttons["atlas.day"]
         let chat = app.buttons["companion.surface.now"].firstMatch
@@ -121,7 +129,7 @@ final class AccountOnboardingUITests: XCTestCase {
     }
 
     func testAtlasSearchOpensAnEditableFieldAndReturnsHome() {
-        app.buttons["account.guest"].tap()
+        enterAsGuest()
         let atlas = app.buttons["atlas.search"]
         XCTAssertTrue(app.staticTexts["atlas.example"].waitForExistence(timeout: 25))
         atlas.tap()
@@ -142,7 +150,7 @@ final class AccountOnboardingUITests: XCTestCase {
     }
 
     func testGuestCanInspectAMapPlaceAndReturnToTheResults() {
-        app.buttons["account.guest"].tap()
+        enterAsGuest()
         let menu = app.buttons["atlas.menu"]
         XCTAssertTrue(menu.waitForExistence(timeout: 25))
         menu.tap()
@@ -202,7 +210,7 @@ final class AccountOnboardingUITests: XCTestCase {
     }
 
     func test02GuestCanStartWithoutGoogleOrEmail() {
-        app.buttons["account.guest"].tap()
+        enterAsGuest()
         let atlas = app.buttons["atlas.search"]
         XCTAssertTrue(atlas.waitForExistence(timeout: 25))
         XCTAssertTrue(app.buttons["atlas.day"].waitForExistence(timeout: 10))
@@ -257,7 +265,7 @@ final class AccountOnboardingUITests: XCTestCase {
     }
 
     private func openTripPlanner() {
-        app.buttons["account.guest"].tap()
+        enterAsGuest()
         let menu = app.buttons["atlas.menu"]
         XCTAssertTrue(menu.waitForExistence(timeout: 20))
         menu.tap()
@@ -297,7 +305,7 @@ final class AccountOnboardingUITests: XCTestCase {
     }
 
     private func openPlans() {
-        app.buttons["account.guest"].tap()
+        enterAsGuest()
         let menu = app.buttons["atlas.menu"]
         XCTAssertTrue(menu.waitForExistence(timeout: 25))
         menu.tap()

@@ -122,7 +122,26 @@ struct AccountSetupView: View {
                     .centerShortScrollContent()
                 }
             } else {
-                ScrollView { signInForm }
+                GeometryReader { proxy in
+                    let spacious = !isSettings && proxy.size.width >= 700 && verticalSizeClass != .compact
+                    let showArtwork = spacious && !dynamicTypeSize.isAccessibilitySize
+                    let wide = showArtwork && proxy.size.width >= 1000
+                    let layout = wide ? AnyLayout(HStackLayout(spacing: 24)) : AnyLayout(VStackLayout(spacing: 0))
+                    ScrollView {
+                        layout {
+                            if showArtwork {
+                                Image("CompanionRiver")
+                                    .resizable().scaledToFit()
+                                    .frame(maxWidth: wide ? 430 : 360, maxHeight: wide ? 340 : 196)
+                                    .accessibilityHidden(true)
+                            }
+                            signInForm
+                                .frame(maxWidth: wide ? 480 : .infinity)
+                        }
+                        .frame(minHeight: spacious ? proxy.size.height : 0)
+                        .frame(maxWidth: .infinity)
+                    }
+                }
             }
         }
         .scrollDismissesKeyboard(.interactively)
@@ -238,6 +257,7 @@ struct AccountSetupView: View {
                 Toggle(isOn: $enableFootprintSync) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(accountText("account.footprints.sync")).font(.subheadline.weight(.semibold))
+                            .fixedSize(horizontal: false, vertical: true)
                         Text(accountText("account.footprints.upload")).font(.footnote)
                             .foregroundStyle(CompanionHomeStyle.secondaryInk)
                             .lineSpacing(2)
