@@ -3432,6 +3432,9 @@
 "footprints.later" = "Later";
 "footprints.background" = "Background recording enabled";
 "footprints.backgroundContinuous" = "Continue in background";
+"footprints.systemIndicator" = "Show location arrow";
+"footprints.systemIndicatorDetail" = "Show the blue iOS arrow during background location use. Turning it off keeps recording on.";
+"footprints.activity.since" = "Since %@";
 "footprints.backgroundContinuousDetail" = "Keep recording location after the app goes to the background to recognize walking, running, hiking and stops. Requires Always location access and uses more battery. You can turn it off anytime.";
 "footprints.islandDemo" = "Dynamic Island demo";
 "footprints.islandDemoDetail" = "Preview outdoor or travel scenes on the Home Screen. Each scene lasts about 4.5 seconds. No stops or routes are saved.";
@@ -4266,6 +4269,7 @@
 "footprints.activity.startJourney" = "Record a journey";
 "footprints.activity.startJourneyDetail" = "Walking, stops and rides are grouped automatically.";
 "footprints.activity.endJourney" = "End recording";
+"footprints.activity.endShort" = "End";
 
 "companion.tab.copilot" = "Companion";
 "companion.reply.queued" = "Waiting for a reply";

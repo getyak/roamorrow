@@ -48,6 +48,45 @@ final class AutomaticMemoryTests: XCTestCase {
         XCTAssertEqual(day.isolatedPoints.count, 2)
     }
 
+    func testBlueIndicatorPreferenceNeverChangesSamplingOrGrantsBackgroundAccess() {
+        let permissions: [CLAuthorizationStatus] = [.notDetermined, .restricted, .denied, .authorizedWhenInUse, .authorizedAlways]
+        for permission in permissions {
+            for automatic in [false, true] {
+                for journey in [false, true] {
+                    let quiet = FootprintBackgroundPolicy(authorization: permission, automatic: automatic,
+                                                          journey: journey, showIndicator: false)
+                    let visible = FootprintBackgroundPolicy(authorization: permission, automatic: automatic,
+                                                            journey: journey, showIndicator: true)
+                    let expected = PassiveSampling.permits(foreground: false, journey: journey,
+                                                          background: automatic, permission: permission)
+                    XCTAssertEqual(quiet.allowsUpdates, expected)
+                    XCTAssertEqual(visible.allowsUpdates, expected)
+                    XCTAssertEqual(quiet.monitorsVisits, automatic && permission == .authorizedAlways)
+                    XCTAssertEqual(visible.monitorsVisits, quiet.monitorsVisits)
+                    XCTAssertFalse(quiet.requestsIndicator)
+                    XCTAssertEqual(visible.requestsIndicator, expected && permission == .authorizedAlways)
+                }
+            }
+        }
+    }
+
+    func testQuietRecordingSurvivesExplicitJourneyAndPermissionDowngrade() {
+        func policy(_ authorization: CLAuthorizationStatus, _ journey: Bool) -> FootprintBackgroundPolicy {
+            FootprintBackgroundPolicy(authorization: authorization, automatic: true, journey: journey, showIndicator: false)
+        }
+        for journey in [false, true, false] {
+            let always = policy(.authorizedAlways, journey)
+            XCTAssertTrue(always.allowsUpdates)
+            XCTAssertTrue(always.monitorsVisits)
+            XCTAssertFalse(always.requestsIndicator)
+        }
+        XCTAssertFalse(policy(.authorizedWhenInUse, false).allowsUpdates)
+        XCTAssertTrue(policy(.authorizedWhenInUse, true).allowsUpdates)
+        XCTAssertFalse(policy(.authorizedWhenInUse, true).monitorsVisits)
+        XCTAssertFalse(policy(.denied, true).allowsUpdates)
+        XCTAssertFalse(policy(.denied, true).monitorsVisits)
+    }
+
     func testAlwaysAuthorizationCannotOverrideBackgroundOptOut() {
         XCTAssertFalse(
             PassiveSampling.permits(foreground: false, journey: false, background: false, permission: .authorizedAlways)

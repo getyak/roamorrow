@@ -983,14 +983,14 @@ struct FootprintJournalView: View {
     @ViewBuilder private func journal(scroll: ScrollViewProxy) -> some View {
         let dayRows = day.rows
         dayHeader
-        if !story.moments.isEmpty, !inHistory, allowedEntryIDs == nil {
-            DayStoryTimeline(story: story)
-                .id(Calendar.current.startOfDay(for: date))
-        }
         if isToday, !inHistory, recorder.canStartWalk || recorder.walkSession != nil ||
             (!ProcessInfo.processInfo.isMac && recorder.authorization == .notDetermined) {
             walkControl
             recognitionCard
+        }
+        if !story.moments.isEmpty, !inHistory, allowedEntryIDs == nil {
+            DayStoryTimeline(story: story)
+                .id(Calendar.current.startOfDay(for: date))
         }
         if !inHistory {
             VStack(alignment: .leading, spacing: 0) {
@@ -1097,45 +1097,63 @@ struct FootprintJournalView: View {
         }
     }
 
+    private func journeyMetrics(_ walk: FootprintWalkSession) -> some View {
+        let since = String(format: t("activity.since"),
+                           walk.stageStartedAt.formatted(date: .omitted, time: .shortened))
+        let distance = Measurement(value: walk.distance, unit: UnitLength.meters)
+            .formatted(.measurement(width: .abbreviated, usage: .asProvided))
+        return ViewThatFits(in: .horizontal) {
+            Text(verbatim: "\(since)  ·  \(distance)").fixedSize()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(since)
+                Text(distance)
+            }
+        }
+        .font(.footnote)
+        .foregroundStyle(FootprintPostcard.paper.opacity(0.85))
+    }
+
     private var walkControl: some View {
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
             : AnyLayout(HStackLayout(spacing: 12))
         return VStack(alignment: .leading, spacing: 10) {
             layout {
-                Image(systemName: recorder.walkSession.map { FootprintActivity($0.stage).symbol } ?? "figure.walk")
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(FootprintPaperMap.gold)
-                    .frame(width: 44, height: 44)
-                    .background(.white.opacity(0.08), in: .rect(cornerRadius: 10))
-                    .accessibilityHidden(true)
                 if let walk = recorder.walkSession {
+                    if walk.stage == .unknown {
+                        Image(decorative: "CompanionCharacter")
+                            .resizable().scaledToFit().frame(width: 48, height: 48)
+                    } else {
+                        Image(systemName: FootprintActivity(walk.stage).symbol)
+                            .font(.system(size: 22, weight: .medium))
+                            .foregroundStyle(FootprintPaperMap.gold)
+                            .frame(width: 48, height: 48)
+                            .accessibilityHidden(true)
+                    }
                     VStack(alignment: .leading, spacing: 4) {
                         Text(walkStatusTitle(walk))
                             .font(.headline)
-                        HStack(spacing: 6) {
-                            Text(walk.stageStartedAt, style: .timer).monospacedDigit()
-                            Text("·").accessibilityHidden(true)
-                            Text(Measurement(value: walk.distance, unit: UnitLength.meters)
-                                .formatted(.measurement(width: .abbreviated, usage: .asProvided)))
-                        }
-                        .font(.footnote)
-                        .foregroundStyle(FootprintPostcard.paper.opacity(0.85))
+                        journeyMetrics(walk)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("footprints.walk.status")
-                    Spacer(minLength: 4)
                     Button {
                         recorder.endWalk()
                         walkStartFailed = false
                     } label: {
-                        Text(t("activity.endJourney"))
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 44)
-                            .background(.white.opacity(0.1), in: .rect(cornerRadius: 9))
-                            .contentShape(Rectangle())
+                        HStack(spacing: 6) {
+                            Image(systemName: "stop.fill")
+                                .font(.caption2).foregroundStyle(FootprintPaperMap.gold)
+                            Text(t("activity.endShort")).font(.subheadline.weight(.semibold))
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 44)
+                        .background(.white.opacity(0.1), in: Capsule())
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(t("activity.endJourney"))
                     .accessibilityIdentifier("footprints.walk.end")
                 } else {
                     Button {
@@ -1146,7 +1164,10 @@ struct FootprintJournalView: View {
                             walkStartFailed = !recorder.startWalk()
                         }
                     } label: {
-                        HStack {
+                        HStack(spacing: 12) {
+                            Image(decorative: "CompanionCharacter")
+                                .resizable().scaledToFit()
+                                .frame(width: 48, height: 48)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(t("activity.startJourney")).font(.headline)
                                 Text(t("activity.startJourneyDetail"))
@@ -1154,7 +1175,11 @@ struct FootprintJournalView: View {
                                     .foregroundStyle(FootprintPostcard.paper.opacity(0.85))
                             }
                             Spacer(minLength: 4)
-                            Image(systemName: "arrow.right").font(.subheadline.weight(.semibold))
+                            Image(systemName: "play.fill")
+                                .font(.subheadline)
+                                .foregroundStyle(FootprintPaperMap.gold)
+                                .frame(width: 32, height: 32)
+                                .background(.white.opacity(0.1), in: Circle())
                                 .accessibilityHidden(true)
                         }
                         .frame(minHeight: 44)
@@ -1320,7 +1345,7 @@ struct FootprintJournalView: View {
 
     @ViewBuilder private var recordingControls: some View {
         Button { showingSettings = true } label: {
-            Label(recorder.recordingStatus, systemImage: recorder.isEnabled ? "location.fill" : "pause.circle")
+            Label(recorder.recordingStatus, systemImage: recorder.recordingSymbol)
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(recorder.authorization == .authorizedAlways && recorder.isEnabled ? FootprintStyle.accent : Color.secondary)
                 .frame(minHeight: 44).contentShape(Rectangle())
@@ -1909,7 +1934,19 @@ struct FootprintPhotoImage: View {
 
 @MainActor
 extension FootprintRecorder {
+    var recordingSymbol: String {
+        if walkSession != nil { return "shoeprints.fill" }
+        guard hasStarted || isEnabled else { return "leaf" }
+        guard isEnabled else { return "pause.circle" }
+        switch authorization {
+        case .denied, .restricted: return "exclamationmark.circle"
+        case .authorizedAlways where backgroundContinuousEnabled: return "leaf.fill"
+        default: return "leaf"
+        }
+    }
+
     var recordingStatus: String {
+        if walkSession != nil { return FootprintText.text("activity.recordingJourney") }
         guard isEnabled else { return FootprintText.text("paused") }
         return switch authorization {
         case .authorizedAlways: FootprintText.text(backgroundContinuousEnabled ? "background" : "foreground")
@@ -2186,7 +2223,7 @@ struct FootprintSettingsView: View {
             .accessibilityIdentifier("footprints.localHistory")
             Section(t("recording")) {
                 if !ProcessInfo.processInfo.isMac { AtlasAccess(recorder: recorder) }
-                Label(recorder.recordingStatus, systemImage: recorder.isEnabled ? "location.fill" : "pause.circle")
+                Label(recorder.recordingStatus, systemImage: recorder.recordingSymbol)
                 if !ProcessInfo.processInfo.isMac {
                     Toggle(isOn: Binding(get: { recorder.backgroundContinuousEnabled },
                                         set: { recorder.setBackgroundContinuous($0) })) {
@@ -2196,6 +2233,17 @@ struct FootprintSettingsView: View {
                         }
                     }
                     .accessibilityIdentifier("footprints.backgroundContinuous")
+                    if recorder.authorization == .authorizedAlways,
+                       (recorder.isEnabled && recorder.backgroundContinuousEnabled) || recorder.walkSession != nil {
+                        Toggle(isOn: Binding(get: { recorder.showsSystemLocationIndicator },
+                                             set: { recorder.setSystemLocationIndicator($0) })) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(t("systemIndicator"))
+                                Text(t("systemIndicatorDetail")).font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                        .accessibilityIdentifier("footprints.systemIndicator")
+                    }
                     if recorder.isEnabled, recorder.walkSession == nil {
                         Toggle(isOn: Binding(get: { recorder.activityAssist },
                                              set: { recorder.setActivityAssist($0) })) {

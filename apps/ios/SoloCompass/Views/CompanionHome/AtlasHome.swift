@@ -155,17 +155,25 @@ struct AtlasHome: View {
             Button {
                 destination = recorder.hasStarted || recorder.isEnabled ? .settings : .setup
             } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: recordingLive ? "location.fill" : "location.circle")
-                        .foregroundStyle(recordingLive ? Color.teal : .primary)
-                    Text(recordingLive ? t("atlas.live") : recordingLabel)
+                HStack(spacing: 6) {
+                    if recordingLive {
+                        Image(decorative: "CompanionCharacter")
+                            .resizable().scaledToFit()
+                            .frame(width: 32, height: 32)
+                    } else {
+                        Image(systemName: recorder.recordingSymbol)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(recordingLive && recorder.walkSession == nil ? t("atlas.live") : recordingLabel)
                         .lineLimit(2).minimumScaleFactor(0.8)
                 }
-                .font(.subheadline.weight(.semibold)).padding(.horizontal, 15)
+                .font(.subheadline.weight(.medium))
+                .padding(.leading, recordingLive ? 7 : 14).padding(.trailing, 15)
                 .frame(minHeight: 44).background(.regularMaterial, in: Capsule())
             }
-            .accessibilityShowsLargeContentViewer { Label(recordingLabel, systemImage: "location.circle") }
+            .accessibilityShowsLargeContentViewer { Label(recordingLabel, systemImage: recorder.recordingSymbol) }
             .accessibilityLabel(recordingLabel)
+            .accessibilityHint(t("recordSettings"))
             .accessibilityIdentifier("atlas.recording")
             Spacer(minLength: 0)
             Button(action: search) {
@@ -183,7 +191,7 @@ struct AtlasHome: View {
                 )
                 .accessibilityIdentifier("companion.surface.itinerary")
                 if !recorder.hasStarted && !recorder.isEnabled {
-                    Button(t("recordSettings"), systemImage: "location.circle") { destination = .settings }
+                    Button(t("recordSettings"), systemImage: "shoeprints.fill") { destination = .settings }
                 }
                 Button(
                     NSLocalizedString("companion.tab.me", comment: ""), systemImage: "person.crop.circle",
@@ -198,7 +206,8 @@ struct AtlasHome: View {
     }
 
     private var recordingLive: Bool {
-        recorder.isEnabled && recorder.authorization == .authorizedAlways && recorder.backgroundContinuousEnabled
+        recorder.walkSession != nil ||
+            (recorder.isEnabled && recorder.authorization == .authorizedAlways && recorder.backgroundContinuousEnabled)
     }
 
     private var recordingLabel: String {

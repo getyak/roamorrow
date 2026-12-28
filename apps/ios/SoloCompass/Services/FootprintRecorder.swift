@@ -1400,6 +1400,21 @@ struct FootprintCloudStatus: Decodable {
     }
 }
 
+/// Indicator preference affects only the optional blue system pill. With
+/// When In Use access, iOS owns the indicator for a user-initiated journey.
+struct FootprintBackgroundPolicy {
+    let monitorsVisits: Bool
+    let allowsUpdates: Bool
+    let requestsIndicator: Bool
+
+    init(authorization: CLAuthorizationStatus, automatic: Bool, journey: Bool, showIndicator: Bool) {
+        let always = authorization == .authorizedAlways
+        monitorsVisits = automatic && always
+        allowsUpdates = monitorsVisits || (journey && (always || authorization == .authorizedWhenInUse))
+        requestsIndicator = always && allowsUpdates && showIndicator
+    }
+}
+
 @MainActor @Observable
 final class FootprintRecorder: NSObject {
     static let shared = FootprintRecorder()
@@ -1407,6 +1422,7 @@ final class FootprintRecorder: NSObject {
     /// Whether the traveler lets Footprints keep sensing location after the app
     /// leaves the foreground. Off means only an explicit journey keeps running.
     private(set) var backgroundContinuousEnabled = true
+    private(set) var showsSystemLocationIndicator = false
     private(set) var activityAssist = false
     private(set) var motionBlocked = false
     @ObservationIgnored private var passiveMotion: CMMotionActivityManager?
@@ -1576,7 +1592,6 @@ final class FootprintRecorder: NSObject {
         manager.distanceFilter = 18
         manager.activityType = .other
         manager.pausesLocationUpdatesAutomatically = true
-        manager.showsBackgroundLocationIndicator = true
 
         let callbacks = FootprintLocationCallbacks(
             authorizationChanged: { [weak self] in
@@ -1714,8 +1729,23 @@ final class FootprintRecorder: NSObject {
     // Reading the account journal does not grant permission to upload local recordings.
     private func loadBackgroundContinuousPreference() {
         let defaults = UserDefaults.standard
+        showsSystemLocationIndicator = defaults.bool(forKey: pref + ".system-location-indicator")
         activityAssist = defaults.bool(forKey: pref + ".activity-assist")
         backgroundContinuousEnabled = (defaults.object(forKey: pref + ".background-continuous") as? Bool) ?? true
+    }
+
+    private var backgroundPolicy: FootprintBackgroundPolicy {
+        FootprintBackgroundPolicy(authorization: authorization, automatic: isEnabled && backgroundContinuousEnabled,
+                                  journey: walkSession != nil, showIndicator: showsSystemLocationIndicator)
+    }
+
+    /// Do not restart GPS, discard the previous fix or change an active walk
+    /// when the traveler only changes the system indicator.
+    func setSystemLocationIndicator(_ enabled: Bool) {
+        guard accountID == boundOwner, !scope.isEmpty, authorization == .authorizedAlways else { return }
+        UserDefaults.standard.set(enabled, forKey: pref + ".system-location-indicator")
+        showsSystemLocationIndicator = enabled
+        if isRunning { manager.showsBackgroundLocationIndicator = backgroundPolicy.requestsIndicator }
     }
 
     /// The traveler chooses whether Footprints keeps tracking in the background.
@@ -2615,10 +2645,13 @@ final class FootprintRecorder: NSObject {
         // during an explicit journey, including stationary evidence.
         if activeWalk || foreground { passive = PassiveSampling() }
         tuneLocation()
-        let background = isEnabled && backgroundContinuousEnabled && authorization == .authorizedAlways
-        let allowsBackground = background || activeWalk
-        if manager.allowsBackgroundLocationUpdates != allowsBackground {
-            manager.allowsBackgroundLocationUpdates = allowsBackground
+        let policy = backgroundPolicy
+        let background = policy.monitorsVisits
+        if manager.showsBackgroundLocationIndicator != policy.requestsIndicator {
+            manager.showsBackgroundLocationIndicator = policy.requestsIndicator
+        }
+        if manager.allowsBackgroundLocationUpdates != policy.allowsUpdates {
+            manager.allowsBackgroundLocationUpdates = policy.allowsUpdates
         }
         if !isRunning || background != monitoringBackground {
             let defaults = UserDefaults.standard
@@ -2680,6 +2713,7 @@ final class FootprintRecorder: NSObject {
         if isRunning {
             manager.stopUpdatingLocation()
             manager.allowsBackgroundLocationUpdates = false
+            manager.showsBackgroundLocationIndicator = false
         }
         if monitoringBackground {
             manager.stopMonitoringVisits()

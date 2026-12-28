@@ -3443,6 +3443,9 @@
 "footprints.later" = "稍后";
 "footprints.background" = "已开启后台记录";
 "footprints.backgroundContinuous" = "后台持续记录";
+"footprints.systemIndicator" = "显示系统定位箭头";
+"footprints.systemIndicatorDetail" = "开启后，iOS 会在后台定位时显示蓝色箭头。关闭只影响提示，足迹仍会记录。";
+"footprints.activity.since" = "%@ 开始";
 "footprints.backgroundContinuousDetail" = "App 退到后台后继续记录位置，用于识别步行、跑步、徒步和停留。需要「始终允许」定位，会更耗电，可随时关闭。";
 "footprints.islandDemo" = "灵动岛演示";
 "footprints.islandDemoDetail" = "开始后回到主屏幕查看。每个状态约 4.5 秒，不会写入足迹。";
@@ -4273,10 +4276,11 @@
 "footprints.activity.running" = "跑步";
 "footprints.activity.hiking" = "徒步";
 "footprints.activity.cycling" = "骑行";
-"footprints.activity.recordingJourney" = "记录中";
+"footprints.activity.recordingJourney" = "正在记录行程";
 "footprints.activity.startJourney" = "记录行程";
 "footprints.activity.startJourneyDetail" = "步行、停留和乘车会自动分段。";
 "footprints.activity.endJourney" = "结束记录";
+"footprints.activity.endShort" = "结束";
 
 "companion.tab.copilot" = "旅伴";
 "companion.reply.queued" = "等待回应";
@@ -4712,7 +4716,7 @@
 "footprints.atlas.example" = "京都 · 示例地图";
 "footprints.atlas.home" = "返回绘本地图";
 
-"footprints.atlas.live" = "记录中";
+"footprints.atlas.live" = "后台记录中";
 "footprints.atlas.drawing" = "正在绘制街区…";
 "footprints.syncReadOnly" = "仅下载足迹";
 "footprints.atlas.localOnly" = "仅保存在本机";
