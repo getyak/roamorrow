@@ -1,26 +1,10 @@
 import SwiftUI
 
-/// Developer-only configuration for the explore POI pipeline's base data
-/// sources, reachable from `DeveloperOptionsView`. Three controls:
-///
-///   1. **Source policy** — compile the pipeline with Amap only, OpenMap only,
-///      or both (region-routed). Writes `DataSourceSettings.policy`, read live
-///      by `EnrichmentAgent.basePOIs`.
-///   2. **Fetch count** — how many POIs each base source pulls per explore
-///      call (`DataSourceSettings.poiFetchLimit`). Applied to the Amap /
-///      Overpass services on the next `MapViewModel` construction.
-///   3. **Connectivity test** — fire one minimal real request per provider via
-///      `DataSourceProbe` and show ok/failed + latency, so a tester can verify
-///      each API is reachable and its key valid without reading Console.
-///
-/// Nothing here is user-reachable: the parent panel is gated on the tester
-/// unlock. Changes take effect without a rebuild.
+/// Developer controls for OpenStreetMap queries.
 struct DataSourceSettingsView: View {
-    @State private var policy: DataSourcePolicy = DataSourceSettings.policy
     @State private var fetchLimit: Int = DataSourceSettings.poiFetchLimit
-    @State private var probeStates: [DataSourceKind: ProbeState] = [:]
+    @State private var state: ProbeState = .idle
 
-    /// Per-provider probe lifecycle for the "Test connection" rows.
     private enum ProbeState: Equatable {
         case idle
         case running
@@ -29,38 +13,12 @@ struct DataSourceSettingsView: View {
 
     var body: some View {
         List {
-            policySection
             fetchCountSection
             connectivitySection
         }
         .listStyle(.insetGrouped)
         .navigationTitle(NSLocalizedString("dev.dataSource.title", comment: "Data sources"))
         .navigationBarTitleDisplayMode(.inline)
-    }
-
-    // MARK: - Policy
-
-    private var policySection: some View {
-        Section {
-            Picker(
-                NSLocalizedString("dev.dataSource.policy.label", comment: "Compile with"),
-                selection: $policy
-            ) {
-                ForEach(DataSourcePolicy.allCases) { option in
-                    Text(NSLocalizedString(option.titleKey, comment: "Data source policy")).tag(option)
-                }
-            }
-            .pickerStyle(.segmented)
-            .onChange(of: policy) { _, newValue in
-                DataSourceSettings.policy = newValue
-                Haptics.selection()
-            }
-        } header: {
-            header("point.3.connected.trianglepath.dotted",
-                   NSLocalizedString("dev.dataSource.policy.header", comment: "Source policy"))
-        } footer: {
-            Text(NSLocalizedString("dev.dataSource.policy.footer", comment: "Policy footer"))
-        }
     }
 
     // MARK: - Fetch count
@@ -72,7 +30,7 @@ struct DataSourceSettingsView: View {
                     step: 5) {
                 settingsIconRow(
                     icon: "dial.medium", color: .indigo,
-                    label: NSLocalizedString("dev.dataSource.fetchCount.label", comment: "POIs per source"),
+                    label: NSLocalizedString("dev.dataSource.fetchCount.label", comment: "OpenStreetMap places"),
                     value: "\(fetchLimit)"
                 )
             }
@@ -92,9 +50,7 @@ struct DataSourceSettingsView: View {
 
     private var connectivitySection: some View {
         Section {
-            ForEach(DataSourceKind.allCases) { kind in
-                connectivityRow(kind)
-            }
+            connectivityRow
         } header: {
             header("wifi",
                    NSLocalizedString("dev.dataSource.probe.header", comment: "Connectivity"))
@@ -103,27 +59,18 @@ struct DataSourceSettingsView: View {
         }
     }
 
-    private func connectivityRow(_ kind: DataSourceKind) -> some View {
-        let state = probeStates[kind] ?? .idle
-        return VStack(alignment: .leading, spacing: 8) {
+    private var connectivityRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                Image(systemName: kind == .amap ? "map" : "globe.asia.australia")
+                Image(systemName: "globe.asia.australia")
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(.white)
                     .frame(width: 30, height: 30)
-                    .background(kind == .amap ? Color.green : Color.blue,
-                                in: RoundedRectangle(cornerRadius: 7))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(NSLocalizedString(kind.titleKey, comment: "Data source name"))
-                        .font(.body)
-                    if !kind.isEnabledByPolicy {
-                        Text(NSLocalizedString("dev.dataSource.probe.disabled", comment: "Disabled by policy"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                    .background(Color.blue, in: RoundedRectangle(cornerRadius: 7))
+                Text(NSLocalizedString("dev.dataSource.openMap.name", comment: "Data source name"))
+                    .font(.body)
                 Spacer()
-                testButton(kind: kind, state: state)
+                testButton
             }
             resultRow(state)
         }
@@ -131,18 +78,18 @@ struct DataSourceSettingsView: View {
     }
 
     @ViewBuilder
-    private func testButton(kind: DataSourceKind, state: ProbeState) -> some View {
+    private var testButton: some View {
         if state == .running {
             ProgressView()
-                .accessibilityLabel(NSLocalizedString(kind.titleKey, comment: "Data source"))
+                .accessibilityLabel(NSLocalizedString("dev.dataSource.openMap.name", comment: "Data source"))
                 .accessibilityValue(NSLocalizedString("skeleton.loading", comment: "Testing"))
         } else {
             Button(NSLocalizedString("dev.dataSource.probe.test", comment: "Test")) {
-                runProbe(kind)
+                runProbe()
             }
             .buttonStyle(.bordered)
             .controlSize(.regular)
-            .accessibilityHint(NSLocalizedString(kind.titleKey, comment: "Data source"))
+            .accessibilityHint(NSLocalizedString("dev.dataSource.openMap.name", comment: "Data source"))
         }
     }
 
@@ -167,12 +114,12 @@ struct DataSourceSettingsView: View {
         }
     }
 
-    private func runProbe(_ kind: DataSourceKind) {
-        probeStates[kind] = .running
+    private func runProbe() {
+        state = .running
         Haptics.selection()
         Task {
-            let result = await DataSourceProbe.probe(kind)
-            probeStates[kind] = .done(result)
+            let result = await DataSourceProbe.probe()
+            state = .done(result)
             Haptics.notify(result.ok ? .success : .error)
         }
     }

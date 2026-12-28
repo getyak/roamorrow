@@ -156,21 +156,20 @@ extension DailyBriefScheduleDraft {
     }
 }
 
-
-/// A local observation exercise, independent of place lookup and account history.
-/// Use the report's civil day so opening an older brief never changes its idea.
-enum DailyWalkIdea {
-    static func key(for date: Date) -> String {
-        let calendar = Calendar(identifier: .gregorian)
-        return "walkIdea" + String(calendar.component(.weekday, from: date))
+extension DailyBriefReport {
+    /// The button shows the full outgoing request. Neither saved visits nor the
+    /// user's unfinished conversation are part of this suggestion.
+    var walkRequest: String {
+        let place = destination.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !place.isEmpty else { return dailyBriefText("walkAnywhere") }
+        return String(format: dailyBriefText("walkAtDestination"), place)
     }
 
-    static func key(localDate: String) -> String {
-        let parts = localDate.split(separator: "-").compactMap { Int($0) }
-        guard parts.count == 3 else { return "walkIdea1" }
-        let calendar = Calendar(identifier: .gregorian)
-        let components = DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12)
-        guard let date = calendar.date(from: components) else { return "walkIdea1" }
-        return key(for: date)
+    var additionalSuggestions: [Suggestion] {
+        content.suggestions.filter {
+            // The report already names the destination and lists the sourced stops.
+            $0.kind != "explore_destination" && $0.kind != "cafe_option" &&
+                !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
     }
 }

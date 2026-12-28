@@ -57,6 +57,25 @@ final class CompanionTimelineTests: XCTestCase {
         XCTAssertEqual(CompanionTimeline.Projection(entries: entries, previous: projection).recentRowIDs.count, limit)
     }
 
+    func testSyncedUserMessagePreservesTheLocalReadingPositionAndRecentRows() {
+        let limit = CompanionTimeline.Projection.measuredRowCount
+        var entries = (0...limit).map { CompanionHomeEntry(role: .companion, text: String($0)) }
+        let original = CompanionTimeline.Projection(entries: entries, revision: 1)
+        entries.append(.init(role: .user, text: "other device", importedFromAccount: true, status: .delivered))
+        let synced = CompanionTimeline.Projection(entries: entries, previous: original, revision: 2)
+        XCTAssertEqual(synced.change.contentRevision, 2)
+        XCTAssertFalse(synced.change.hasUserAction)
+        XCTAssertEqual(synced.change.userActionRevision, original.change.userActionRevision)
+        XCTAssertEqual(synced.historyRowIDs, original.historyRowIDs)
+        XCTAssertEqual(synced.recentRowIDs.first, original.recentRowIDs.first)
+
+        entries.append(.init(role: .user, text: "local"))
+        let sent = CompanionTimeline.Projection(entries: entries, previous: synced, revision: 3)
+        XCTAssertTrue(sent.change.hasUserAction)
+        XCTAssertEqual(sent.change.userActionRevision, 3)
+        XCTAssertEqual(sent.recentRowIDs.count, limit)
+    }
+
     func testRouteReplyIndexMatchesStoredOrderAndBelongsToOneProjection() {
         let turn = CompanionHomeEntry(role: .user, text: "Go", createdAt: .distantFuture)
         let another = CompanionHomeEntry(role: .user, text: "Again", createdAt: .distantPast)

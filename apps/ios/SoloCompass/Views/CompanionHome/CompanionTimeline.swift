@@ -175,7 +175,10 @@ enum CompanionTimeline {
 
         var isUserAction: Bool {
             switch self {
-            case .message(let value): return value.role == .user
+            case .message(let value):
+                // A turn synced from another device did not ask this one
+                // to leave history or move the current rows between stacks.
+                return value.role == .user && value.importedFromAccount != true
             case .invite: return true
             }
         }

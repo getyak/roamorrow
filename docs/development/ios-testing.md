@@ -240,5 +240,3 @@ other failures. If the unit step fails, download `unit-failures-<attempt>`
 while the UI suites run. It contains only the filtered progress output and
 expires after one day. The complete logs and result bundles remain in their normal
 artifacts. A failure does not stop independent suites whose fixtures are ready.
-For Amap quota errors, check the provider allowance before repeating a run.
-Replaying the run cannot replenish a daily allowance.

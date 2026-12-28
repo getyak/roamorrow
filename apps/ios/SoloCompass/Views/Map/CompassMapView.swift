@@ -798,9 +798,7 @@ struct CompassMapContentView: View {
                     }
                     // DEBUG visual-verification: `-triggerExplore` fires one
                     // explore at the resolved city center on cold start so a
-                    // screenshot harness can see real POIs (Amap in mainland
-                    // China, Overpass overseas) instead of the "Quiet patch"
-                    // empty state. Mirrors the -openMe/-openExperience
+                    // screenshot harness can see live places. Mirrors the -openMe/-openExperience
                     // convention: only DEBUG builds honour it. Pairs with
                     // `-devConsentAccepted` which flips the Explore-Here
                     // consent so the sheet never blocks the automated pass.

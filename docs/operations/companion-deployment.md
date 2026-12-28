@@ -85,7 +85,7 @@
 
 ### 附近地点和晨报
 
-给 `HARNESS_DAILY_BRIEF_OVERPASS_URL` 填入自建或获准使用的 [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API) 地址，例如 `https://overpass.example.org/api/interpreter`。这是地址格式示例，不能直接查询。服务要接受 HTTPS POST 请求并返回 Overpass JSON。地址不能含凭据、查询串或片段。客户端构建时的 `AMAP_API_KEY` 和数据采集任务的 `OVERPASS_URL` 均不会填充此项。
+给 `HARNESS_DAILY_BRIEF_OVERPASS_URL` 填入自建或获准使用的 [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API) 地址，例如 `https://overpass.example.org/api/interpreter`。这是地址格式示例，不能直接查询。服务要接受 HTTPS POST 请求并返回 Overpass JSON。地址不能含凭据、查询串或片段。数据采集任务的 `OVERPASS_URL` 不会填充此项。
 
 这个变量名保留了晨报的历史命名。[主对话的地点查询](../../apps/api/internal/harness/companion_tools.go)直接读取它，不要求打开晨报。新版 API 在地址缺失或格式无效时，会从工具目录和模型可选工具中移除 `search_places`。旧版仍可能列出工具，在调用时返回 `search_unavailable`。
 
@@ -176,7 +176,7 @@ curl -fsS http://127.0.0.1:4487/v1/harness/capabilities
 
 ## 其他模块
 
-- 原生构建读取仓库根目录 `.env` 的 `SOLO_HARNESS_BASE_URL` 作为托管 HTTPS 地址，私有登录另存所选服务器。[构建脚本](../../scripts/generate_secrets.sh)还可写入 `AMAP_API_KEY`、`FOURSQUARE_API_KEY`、`OPENWEATHER_API_KEY` 和 `SENTRY_DSN`。这些值会进入客户端，只使用允许分发的配置。[发布脚本](../../scripts/release/publish.py)另外清空 Foursquare、OpenWeather、Sentry 和模型凭据。
+- 原生构建读取仓库根目录 `.env` 的 `SOLO_HARNESS_BASE_URL` 作为托管 HTTPS 地址，私有登录另存所选服务器。[构建脚本](../../scripts/generate_secrets.sh)还可写入 `FOURSQUARE_API_KEY`、`OPENWEATHER_API_KEY` 和 `SENTRY_DSN`。这些值会进入客户端，只使用允许分发的配置。[发布脚本](../../scripts/release/publish.py)另外清空 Foursquare、OpenWeather、Sentry 和模型凭据。
 - [网站](local-web.md)另用 Next.js、Mapbox 和 Supabase。变量见 [Web 模板](../../deploy/web.runtime-env.example)。`SUPABASE_SERVICE_ROLE_KEY` 只能留在服务端。原生账号服务使用自己的 PostgreSQL，不要给它同时配置 Supabase 认证。
 - [Telegram Bot](../../apps/bot/src/index.ts) 启动时需要 `TELEGRAM_BOT_TOKEN`、语音转写用的 `OPENAI_API_KEY` 和文本模型配置。开发时文本模型可用 `DEEPSEEK_API_KEY`，也可设置 `ROAMORROW_MODEL_ORIGIN`、`ROAMORROW_MODEL_SERVICE=bot`、`ROAMORROW_MODEL_TOKEN`，与 API 的 `HARNESS_MODEL_BOT_TOKEN` 匹配。Web、Bot 和城市任务使用[各自的服务令牌](openai-harness-capabilities.md)。
 - [托管账号登录](../architecture/ADR-single-backend.md)可选 Apple 的 `HARNESS_APPLE_CLIENT_ID`。Google 登录使用 `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`HARNESS_TOKEN_KEY` 和 `HARNESS_GOOGLE_LOGIN_REDIRECT`，回调路径为 `/auth/v1/google/callback`。私有配对不需要这些凭据。

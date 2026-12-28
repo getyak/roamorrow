@@ -23,6 +23,22 @@ final class POISearchOutcomeTests: XCTestCase {
         XCTAssertFalse(model.isSearchingWeb)
     }
 
+    func testCompanionAreaQueryOmitsUnsubmittedEditsAndReleasedResults() async {
+        let model = makeModel()
+        model.searchPOIsOverride = { _, _ in [] }
+        XCTAssertNil(model.companionAreaQuery(matching: "draft"))
+        await model.webSearchPOIs(query: "  park  ", near: model.defaultCenterForSelectedCity,
+                                  constrainWorkspaceResults: true)
+        XCTAssertEqual(model.companionAreaQuery(matching: "park"), "park")
+        XCTAssertNil(model.companionAreaQuery(matching: "park notes"))
+        model.searchThisArea()
+        XCTAssertNil(model.companionAreaQuery(matching: "park"))
+        let longQuery = String(repeating: "p", count: 501)
+        await model.webSearchPOIs(query: longQuery, near: model.defaultCenterForSelectedCity,
+                                  constrainWorkspaceResults: true)
+        XCTAssertNil(model.companionAreaQuery(matching: longQuery))
+    }
+
     func testCancelledSearchDoesNotReportNoResults() async {
         let model = makeModel()
         model.searchPOIsOverride = { _, _ in throw CancellationError() }

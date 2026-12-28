@@ -143,6 +143,239 @@ final class TripPlanTests: XCTestCase {
         XCTAssertNil(TripPace.summary(trips: nil, durations: [60], now: Date()).typicalMinutes)
     }
 
+    private func plannerRequest(_ note: String) -> TripAgentPlanner.Request {
+        let city = TripPlannerDestination(id: "cmi", name: "Chiang Mai", center: nil)
+        return TripAgentPlanner.Request(destination: city, scenario: .weekend, start: Date(timeIntervalSince1970: 1_900_000_000),
+                                        dayCount: 1, interest: .coffee,
+                                        coarseOrigin: CLLocationCoordinate2D(latitude: 18.777777, longitude: 98.999999),
+                                        idea: note)
+    }
+
+    private func inPlanner(_ request: TripAgentPlanner.Request, scope: TravelScope? = nil,
+                           choose: TripAgentPlanner.SelectionProvider) async throws -> TripProposal {
+        let suite = "test.trip-planner-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = UserPreferences(defaults: defaults)
+        preferences.lastSelectedCity = "private-last-city"
+        return try await TripAgentPlanner.generate(request, catalog: ExperienceService.hardcodedSeed,
+            preferences: preferences, scope: scope ?? TripWorkspace.currentScope,
+            now: Date(timeIntervalSince1970: 1_800_000_000), choose: choose)
+    }
+
+    func testIdeaOnlyEntersTheExplicitRequestAndDoesNotFillAQuietDay() async throws {
+        let idea = "Just one stop for coffee, then a long break"
+        let request = plannerRequest("  \(idea)\n")
+        var calls = 0
+        let proposal = try await inPlanner(request) { messages, tool in
+            calls += 1
+            XCTAssertEqual(tool.name, "choose_itinerary_stops")
+            XCTAssertEqual(messages.count, 2)
+            let instruction = try XCTUnwrap(messages.first?.content)
+            XCTAssertFalse(instruction.contains(idea))
+            let raw = try XCTUnwrap(messages.last?.content)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
+            XCTAssertEqual(json["idea"] as? String, idea)
+            XCTAssertEqual(Set(json.keys), ["days", "scenario", "interest", "places", "idea"])
+            for omitted in ["18.777777", "98.999999", "private-last-city", "exp_cmi_", "Soi 7"] {
+                XCTAssertFalse(raw.contains(omitted))
+            }
+            let places = try XCTUnwrap(json["places"] as? [[String: Any]])
+            XCTAssertGreaterThan(places.count, 1)
+            let cafe = try XCTUnwrap(places.first { $0["title"] as? String == "Nimman Roasters" })
+            let ref = try XCTUnwrap(cafe["ref"] as? Int)
+            return #"{"days":[[\#(ref)]],"title":"An unhurried morning"}"#
+        }
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(proposal.plan.days.first?.stops.map(\.title), ["Nimman Roasters"])
+        XCTAssertTrue(proposal.plan.title.contains("An unhurried morning"))
+        XCTAssertTrue(proposal.summary.contains(tripText("agent.ideaDraft", "")))
+        let encoded = try JSONEncoder().encode(proposal)
+        XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains(idea))
+        try proposal.plan.validate()
+    }
+
+    func testExplicitStartHourFitsTheBookshopWindowAndDoesNotQuoteTheIdea() async throws {
+        let result = try await inPlanner(plannerRequest("Books after three")) { messages, tool in
+            let raw = try XCTUnwrap(messages.last?.content)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
+            let dates = try XCTUnwrap(json["days"] as? [[String: Any]])
+            XCTAssertEqual(dates.first?["allowedHours"] as? [Int], [9, 21])
+            let places = try XCTUnwrap(json["places"] as? [[String: Any]])
+            let bookshop = try XCTUnwrap(places.first { $0["title"] as? String == "Backstreet Books" })
+            XCTAssertEqual(bookshop["suggestedHours"] as? [[Int]], [[13, 18]])
+            let ref = try XCTUnwrap(bookshop["ref"] as? Int)
+            let content = #"{"days":[[\#(ref)]],"startHours":[15],"title":"BOOKS AFTER THREE"}"#
+            let call = ["id": "fixture", "function": ["name": tool.name, "arguments": content]] as [String: Any]
+            let payload = try JSONSerialization.data(withJSONObject: ["choices": [["message": ["tool_calls": [call]]]]])
+            return TripAgentPlanner.selectionJSON(try AIService.parseAgentResponse(payload))
+        }
+        let chosen = try XCTUnwrap(result.plan.days.first?.stops.first)
+        XCTAssertEqual(chosen.time, "15:00")
+        XCTAssertEqual(chosen.title, "Backstreet Books")
+        XCTAssertFalse(result.plan.title.contains("BOOKS AFTER THREE"))
+    }
+
+    func testLaterIdeaCanMoveANearbyOutingBeyondTheEmptyDefaultWindow() async throws {
+        let city = TripPlannerDestination(id: "cmi", name: "Chiang Mai", center: nil)
+        let request = TripAgentPlanner.Request(destination: city, scenario: .nearby,
+            start: Date(timeIntervalSince1970: 1_900_000_000), dayCount: 1, interest: nil, coarseOrigin: nil,
+            idea: "傍晚去散步")
+        let suite = "test.trip-evening-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = UserPreferences(defaults: defaults)
+        let sunset = try XCTUnwrap(ExperienceService.hardcodedSeed.first { $0.id == "exp_cmi_suan_dok_sunset" })
+        let result = try await TripAgentPlanner.generate(request, catalog: [sunset], preferences: preferences,
+            scope: TripWorkspace.currentScope, now: Date(timeIntervalSince1970: 1_800_000_000)) { _, _ in
+            #"{"days":[[0]],"startHours":[17],"title":"一起傍晚去散步"}"#
+        }
+        XCTAssertEqual(result.plan.days.first?.stops.first?.time, "17:00")
+        XCTAssertFalse(result.plan.title.contains(request.idea))
+        do {
+            _ = try await TripAgentPlanner.generate(request, catalog: [sunset], preferences: preferences,
+                scope: TripWorkspace.currentScope, now: Date(timeIntervalSince1970: 1_800_000_000)) { _, _ in nil }
+            XCTFail("An empty day cannot be presented as a successful draft")
+        } catch TripAgentPlanner.Failure.noAvailableTimes {}
+    }
+
+    func testInvalidHoursDoNotShiftLaterDaysOrAllowOtherTools() throws {
+        for hours in [[-1, 4], [7, 24], [], [8], [9, 10, 11]] {
+            let data = try JSONSerialization.data(withJSONObject: ["days": [[0], [1]], "startHours": hours])
+            let picks = try XCTUnwrap(TripAgentPlanner.parseSelections(String(decoding: data, as: UTF8.self),
+                                                                         allowed: [0..<1, 1..<2], scenario: .weekend))
+            XCTAssertNil(picks.startHours)
+            XCTAssertEqual(picks.days, [[0], [1]])
+        }
+        let raw = #"{"days":[[0]]}"#
+        let wrong = VoiceAgentSession.ToolCall(id: "test", name: "other", argumentsJSON: raw)
+        let right = VoiceAgentSession.ToolCall(id: "test2", name: "choose_itinerary_stops", argumentsJSON: raw)
+        XCTAssertNil(TripAgentPlanner.selectionJSON(.init(content: raw, toolCalls: [wrong])))
+        XCTAssertNil(TripAgentPlanner.selectionJSON(.init(content: nil, toolCalls: [right, right])))
+        XCTAssertEqual(TripAgentPlanner.selectionJSON(.init(content: raw, toolCalls: [])), raw)
+    }
+
+    func testLateStartNeverSchedulesAnUnavailableCafe() async throws {
+        let result = try await inPlanner(plannerRequest("coffee at night")) { messages, _ in
+            let raw = try XCTUnwrap(messages.last?.content)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
+            let places = try XCTUnwrap(json["places"] as? [[String: Any]])
+            let cafe = try XCTUnwrap(places.first { $0["title"] as? String == "Nimman Roasters" })
+            let ref = try XCTUnwrap(cafe["ref"] as? Int)
+            return #"{"days":[[\#(ref)]],"startHours":[20],"title":"After dark"}"#
+        }
+        XCTAssertEqual(result.summary, tripText("agent.ideaFallback", ""))
+        XCTAssertFalse(result.plan.title.contains("After dark"))
+        for stop in result.plan.days[0].stops where stop.title == "Nimman Roasters" {
+            XCTAssertLessThan(stop.startMinute, 11 * 60)
+        }
+    }
+
+    func testNoIdeaUsesTheExistingCatalogPathAndOmitsTheField() async throws {
+        let result = try await inPlanner(plannerRequest(" \n  ")) { messages, _ in
+            let raw = try XCTUnwrap(messages.last?.content)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
+            XCTAssertNil(json["idea"])
+            return nil
+        }
+        XCTAssertGreaterThan(result.plan.days[0].stops.count, 1)
+        XCTAssertEqual(result.summary, tripText("agent.catalogDraft", ""))
+    }
+
+    func testFailedOrUnusableIdeaSelectionIdentifiesCatalogFallback() async throws {
+        for reply in [nil, "bad format", #"{"days":[[99]],"title":"Unverified"}"#] as [String?] {
+            let result = try await inPlanner(plannerRequest("only one stop")) { _, _ in reply }
+            XCTAssertEqual(result.summary, tripText("agent.ideaFallback", ""))
+            XCTAssertFalse(result.plan.title.contains("Unverified"))
+            XCTAssertFalse(result.plan.days[0].stops.isEmpty)
+        }
+    }
+
+    func testPlanIdeaLimitsRejectOversizedTextWithoutSilentlyTruncating() async throws {
+        XCTAssertFalse(TripAgentPlanner.Idea(String(repeating: "读", count: 200)).tooLong)
+        for idea in [String(repeating: "读", count: 201), "x" + String(repeating: "\u{301}", count: 420)] {
+            XCTAssertTrue(TripAgentPlanner.Idea(idea).tooLong)
+            do {
+                _ = try await inPlanner(plannerRequest(idea)) { _, _ in XCTFail("sent oversized text"); return nil }
+                XCTFail("accepted oversized input")
+            } catch TravelResearchError.invalidArguments {}
+        }
+    }
+
+    func testNoIdeaRequestAfterAccountSwitchOrCancellation() async throws {
+        var stale = TripWorkspace.currentScope
+        stale.generation &+= 1
+        do {
+            _ = try await inPlanner(plannerRequest("slow pace"), scope: stale) { _, _ in
+                XCTFail("sent across accounts"); return nil
+            }
+            XCTFail("accepted stale scope")
+        } catch is CancellationError {}
+        do {
+            _ = try await inPlanner(plannerRequest("slow pace")) { _, _ in throw CancellationError() }
+            XCTFail("returned a fallback after cancellation")
+        } catch is CancellationError {}
+    }
+
+    func testNewPlannerDraftCanBeRenamedWithoutChangingTheRoute() throws {
+        var proposal = TripProposal(tripId: nil, baseVersion: nil, summary: "Preview", plan: TripExamples.preview.plan)
+        let revised = try XCTUnwrap(proposal.renamedForReview("  Morning \n light   "))
+        XCTAssertEqual(revised.plan.title, "Morning light")
+        XCTAssertEqual(revised.plan.days, proposal.plan.days)
+        XCTAssertEqual(revised.plan.handbook, proposal.plan.handbook)
+        XCTAssertEqual(revised.summary, proposal.summary)
+        XCTAssertNil(proposal.renamedForReview(" \n "))
+        let padded = String(repeating: "字", count: 160) + "  "
+        XCTAssertEqual(TripProposal.reviewTitle(padded).count, 160)
+        XCTAssertNotNil(proposal.renamedForReview(padded))
+        XCTAssertNil(proposal.renamedForReview(String(repeating: "字", count: 161)))
+        proposal.tripId = "existing"
+        XCTAssertNil(proposal.renamedForReview("Another name"))
+    }
+
+    func testPlannerNamesOnlySurviveWhenTheChosenStopsFitTheirDates() throws {
+        let input = #"{"days":[[0],[1]],"title":"  茶香与河风  "}"#
+        let chosen = try XCTUnwrap(TripAgentPlanner.parseSelections(input, allowed: [0..<1, 1..<3], scenario: .weekend))
+        let days = Array(TripExamples.preview.plan.days.prefix(2))
+        let ids = try days.map { try XCTUnwrap($0.stops.first?.id) }
+        let all = chosen.contribution(to: days, catalogIDs: ids)
+        XCTAssertTrue(all.applied)
+        XCTAssertEqual(all.title, "茶香与河风")
+        let partial = chosen.contribution(to: days, catalogIDs: [ids[0], "unavailable"])
+        XCTAssertTrue(partial.applied)
+        XCTAssertNil(partial.title)
+        let wrongDays = chosen.contribution(to: days, catalogIDs: Array(ids.reversed()))
+        XCTAssertFalse(wrongDays.applied)
+        XCTAssertNil(wrongDays.title)
+    }
+
+    func testPlannerOptionalNameCannotInvalidateAValidOrderOrSupplyAnExternalLink() throws {
+        let raw = #"{"days":[[0]],"title":false}"#
+        let malformed = try XCTUnwrap(TripAgentPlanner.parseSelections(raw, allowed: [0..<1], scenario: .nearby))
+        XCTAssertNil(malformed.title)
+        XCTAssertEqual(malformed.days, [[0]])
+        for title in ["预订已确认", "已 预 订", "营业中", "已出票", "免费入场", "Free Entry",
+                      "Reservation Confirmed", "Tickets BOOKED", "Open today",
+                      "", " ( ) ", "https://example.org", "Road\nTrip", "At 7 PM", "Ab\u{202e}cd", String(repeating: "x", count: 49)] {
+            let data = try JSONSerialization.data(withJSONObject: ["title": title, "days": [[0]]])
+            let selection = try XCTUnwrap(TripAgentPlanner.parseSelections(String(decoding: data, as: UTF8.self),
+                                                                          allowed: [0..<1], scenario: .nearby))
+            XCTAssertNil(selection.title)
+            XCTAssertEqual(selection.days, [[0]])
+        }
+        let legacy = try XCTUnwrap(TripAgentPlanner.parseSelections(#"{"days":[[0]]}"#, allowed: [0..<1], scenario: .nearby))
+        XCTAssertNil(legacy.title)
+        XCTAssertEqual(legacy.days, [[0]])
+    }
+
+    func testPlannerRejectsInvalidOrdersEvenWithAName() throws {
+        for refs in [[[1], [0]], [[0, 0], [1]], [[0]], [[0], [4]], [[0], [1, 2, 3]], [[], []], [[-1], [1]]] {
+            let data = try JSONSerialization.data(withJSONObject: ["title": "Soft light", "days": refs])
+            XCTAssertNil(TripAgentPlanner.parseSelections(String(decoding: data, as: UTF8.self),
+                                                          allowed: [0..<1, 1..<4], scenario: .nearby))
+        }
+    }
+
     func testExamplesAndRainPreview() throws {
         let examples = TripExamples.records
         XCTAssertEqual(examples.map { $0.plan.cityRoute.count }, [3, 2, 2])

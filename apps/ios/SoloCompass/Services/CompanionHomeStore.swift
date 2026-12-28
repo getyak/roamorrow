@@ -58,6 +58,8 @@ final class CompanionHomeStore: AgentExecutionJournal {
         var replyID: UUID? = nil
         var requiresSignIn = false
         var allowsRetry = true
+
+        func permitsRetry(for id: UUID) -> Bool { allowsRetry || replyID != id }
     }
     #if targetEnvironment(macCatalyst)
     var selectedLocalAgent: LocalACPAgent?
@@ -843,13 +845,6 @@ final class CompanionHomeStore: AgentExecutionJournal {
         LanguageService.shared.noteUserMessage(text)
         #if targetEnvironment(macCatalyst)
         let loop = original?.agentLoop ?? (original == nil ? selectedLocalAgent?.rawValue : nil)
-        if loop != nil {
-            guard attachments.isEmpty, nextTurnResearchReference == nil, text.utf8.count <= 30_000 else {
-                errorMessage = NSLocalizedString("acp.chat.text_only",
-                    value: "Send a text-only message with this Agent, or choose Roamorrow for attachments and research context.", comment: "")
-                return
-            }
-        }
         #else
         let loop: String? = nil
         #endif
@@ -865,6 +860,13 @@ final class CompanionHomeStore: AgentExecutionJournal {
             attachments: attachments.isEmpty ? nil : attachments, quotedMessage: quote,
             memoryEpoch: memory.context(for: agentSession).epoch
         )
+        #if targetEnvironment(macCatalyst)
+        if loop != nil, !entry.canSendAsLocalAgentText {
+            errorMessage = NSLocalizedString("acp.chat.text_only",
+                value: "Send a text-only message with this Agent, or choose Roamorrow for attachments and research context.", comment: "")
+            return
+        }
+        #endif
         // New text may arrive before the full history finishes encoding. Keep
         // that draft independent from the accepted original across a restart.
         guard saveOutbox(entry, consumedDraftRevision: consumesDraft ? draftRevision &+ 1 : nil) else { return }
@@ -1034,7 +1036,16 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     @discardableResult
-    func saveInvite(_ invite: CompanionHomeInvite) async -> Bool {
+    func saveInvite(_ invite: CompanionHomeInvite, replacing original: CompanionHomeInvite? = nil) async -> Bool {
+        guard isTranscriptAccountCurrent else { return false }
+        if let original {
+            // A presented editor owns exactly one version. Never recreate a
+            // removed draft or overwrite changes made while it was open.
+            guard original.status == .draft, invite.status == .draft, invite.date > Date(),
+                  original.id == invite.id, original.placeID == invite.placeID,
+                  original.placeName == invite.placeName,
+                  invites.first(where: { $0.id == original.id }) == original else { return false }
+        }
         let previousInvites = invites
         var draft = invite
         draft.status = .draft
@@ -2323,7 +2334,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         if changedHome || merged.count != previous.count {
             entries = merged.sorted { $0.createdAt < $1.createdAt }
         }
-        guard persist() else {
+        guard persistIncomingMessages(added: merged.count > previous.count) else {
             conversationID = expectedConversation
             accountCursor = cursor
             entries = previous
@@ -2338,7 +2349,16 @@ final class CompanionHomeStore: AgentExecutionJournal {
         if let clearedBefore, message.at <= clearedBefore { return true }
         if let old = entries.first(where: { $0.id == message.id }) { return old.role == .companion && old.text == message.text }
         entries.append(.init(id: message.id, role: .companion, text: message.text, accountOrigin: origin, createdAt: message.at, status: .delivered))
-        guard persist() else { entries.removeLast(); return false }
+        guard persistIncomingMessages(added: true) else { entries.removeLast(); return false }
+        return true
+    }
+
+    /// A sheet can cover the conversation while messages arrive. Save
+    /// unread state with the rows even when no active view observes them.
+    private func persistIncomingMessages(added: Bool) -> Bool {
+        let wasUnread = readingState.hasUnread
+        if added && !readingState.followsLatest { readingState.hasUnread = true }
+        guard persist() else { readingState.hasUnread = wasUnread; return false }
         return true
     }
 

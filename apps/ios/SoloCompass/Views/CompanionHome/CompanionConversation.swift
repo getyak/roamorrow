@@ -11,8 +11,10 @@ struct CompanionConversation: View {
     let guideProgress: String?
     let isActive: Bool
     let onSources: (CompanionHomeEntry) -> Void
+    let onResearch: (TravelResearchReference) -> Void
     let onPlace: (CompanionHomeEntry, String?) -> Void
     let onCommitments: () -> Void
+    let onEditInvite: (CompanionHomeInvite) -> Void
     let onMedia: (CompanionMediaAttachment) -> Void
     let onQuote: (CompanionQuotedMessage) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -28,13 +30,17 @@ struct CompanionConversation: View {
     @State private var announcedEntryID: String?
     init(store: CompanionHomeStore, desktop: Bool, guideProgress: String?, isActive: Bool,
          onSources: @escaping (CompanionHomeEntry) -> Void,
+         onResearch: @escaping (TravelResearchReference) -> Void,
          onPlace: @escaping (CompanionHomeEntry, String?) -> Void,
-         onCommitments: @escaping () -> Void, onMedia: @escaping (CompanionMediaAttachment) -> Void,
+         onCommitments: @escaping () -> Void, onEditInvite: @escaping (CompanionHomeInvite) -> Void,
+         onMedia: @escaping (CompanionMediaAttachment) -> Void,
          onQuote: @escaping (CompanionQuotedMessage) -> Void) {
         self.guideProgress = guideProgress
         self.store = store; self.desktop = desktop; self.isActive = isActive; self.onSources = onSources
         self.onPlace = onPlace; self.onCommitments = onCommitments; self.onMedia = onMedia
         self.onQuote = onQuote
+        self.onResearch = onResearch
+        self.onEditInvite = onEditInvite
         _positionAnchorID = State(initialValue: store.readingState.anchorID)
         _scrolling = State(initialValue: CompanionScrollState(reading: store.readingState))
     }
@@ -241,10 +247,10 @@ struct CompanionConversation: View {
                         replyContext: projection.replyContexts[entry.id], isActive: isActive,
                         desktop: desktop,
                         replyNotice: inlineNoticeID == entry.id && notice?.requiresSignIn != true ? notice?.message : nil,
-                        showsRetry: notice?.replyID != entry.id || notice?.allowsRetry != false,
+                        showsRetry: notice?.permitsRetry(for: entry.id) != false,
                         retryBusy: retryBusy,
                         onRetry: { Task { await store.retry(id: entry.id) } },
-                        onSources: { onSources(entry) },
+                        onSources: { onSources(entry) }, onResearch: onResearch,
                         onPlace: { id in onPlace(entry, id) },
                         onChooseSearchArea: { onPlace(entry, nil) },
                         onRetryLocation: { Task { await store.retryLocation(replyID: entry.id) } },
@@ -296,7 +302,7 @@ struct CompanionConversation: View {
                             .transition(.opacity)
                     }
                 case .invite(let invite):
-                    CompanionInviteCard(invite: invite)
+                    CompanionInviteCard(invite: invite) { onEditInvite(invite) }
                 }
             }
         }

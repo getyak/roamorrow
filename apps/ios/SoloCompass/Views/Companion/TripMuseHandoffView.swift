@@ -153,6 +153,8 @@ struct TripProposalReview: View {
     let proposal: TripProposal
     let prior: TripPlan?
     let title: String
+    var editableName: Binding<String>?
+    @FocusState private var editingName: Bool
     let confirm: () -> Void
 
     private var changes: [TripPlanChange] { TripPlanChange.between(prior, and: proposal.plan) }
@@ -160,25 +162,20 @@ struct TripProposalReview: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text(title).font(.system(.largeTitle, design: .serif, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Text(proposal.summary).font(.subheadline)
+                if prior == nil {
+                    nameHeader
+                } else {
+                    Text(title).font(.system(.largeTitle, design: .serif, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
+                }
+                Text(proposal.summary)
+                    .font(.subheadline)
                     .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("trip.review.summary")
                 if prior == nil {
-                    Text(proposal.plan.title).font(.headline)
                     ForEach(proposal.plan.days) { day in
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text("\(tripDateLabel(day)) · \(day.city.name)").font(.subheadline.bold())
-                            if day.stops.isEmpty { Text(tripText("review.freeDay", "Free day")).font(.footnote) }
-                            ForEach(day.stops.sorted { $0.time < $1.time }) { stop in
-                                Label("\(stop.time)  \(stop.title) · " + String(format: tripText("minutes", "%d min"), stop.durationMinutes),
-                                      systemImage: stop.locked ? "lock.fill" : stop.activity.symbol).font(.subheadline)
-                                if let note = stop.note, !note.isEmpty {
-                                    Text(note).font(.footnote).foregroundStyle(CompanionHomeStyle.secondaryInk)
-                                }
-                            }
-                        }
+                        daySection(day)
                     }
                     if !proposal.plan.handbook.isEmpty {
                         DisclosureGroup(tripText("handbook", "Handbook")) {
@@ -220,6 +217,7 @@ struct TripProposalReview: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(22)
         }
+        .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom) {
             Button(action: confirm) {
                 Text(prior == nil ? tripText("save", "Save trip") : tripText("confirm", "Apply changes"))
@@ -228,11 +226,105 @@ struct TripProposalReview: View {
             .buttonStyle(.borderedProminent)
             .tint(CompanionHomeStyle.ink)
             .foregroundStyle(CompanionHomeStyle.paper)
+            .disabled(editableName.map { proposal.renamedForReview($0.wrappedValue) == nil } ?? false)
             .accessibilityIdentifier("trip.confirm")
             .padding(18)
             .background(CompanionHomeStyle.paper)
         }
         .foregroundStyle(CompanionHomeStyle.ink)
         .background(CompanionHomeStyle.paper.ignoresSafeArea())
+    }
+
+    @ViewBuilder private var nameHeader: some View {
+        if let editableName {
+            let label = tripText("review.titleChanged", "Trip name")
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                TextField(label, text: editableName, axis: .vertical)
+                    .font(.system(.title, design: .serif, weight: .semibold))
+                    .focused($editingName)
+                    .accessibilityLabel(label)
+                    .accessibilityIdentifier("trip.review.name")
+                Button { editingName.toggle() } label: {
+                    Image(systemName: editingName ? "checkmark" : "pencil")
+                        .font(.body.weight(.medium))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(CompanionHomeStyle.accent)
+                .accessibilityLabel(editingName ? tripText("done", "Done") : tripText("review.rename", "Edit trip name"))
+            }
+            let count = TripProposal.reviewTitle(editableName.wrappedValue).count
+            if count > TripPlan.titleLimit {
+                Text("\(count) / \(TripPlan.titleLimit)")
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+            }
+        } else {
+            Text(proposal.plan.title)
+                .font(.system(.title, design: .serif, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    private func daySection(_ day: TripDay) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                Text("\(tripDateLabel(day)) · \(day.city.name)")
+                    .font(.system(.headline, design: .serif, weight: .semibold))
+                    .foregroundStyle(CompanionHomeStyle.accent)
+                    .layoutPriority(1)
+                    .accessibilityAddTraits(.isHeader)
+                Rectangle()
+                    .fill(CompanionHomeStyle.secondaryInk.opacity(0.25))
+                    .frame(height: 0.5)
+                    .accessibilityHidden(true)
+            }
+            if day.stops.isEmpty {
+                Text(tripText("review.freeDay", "Free day")).font(.subheadline)
+            }
+            ForEach(day.stops.sorted { $0.time < $1.time }) { stop in
+                stopRow(stop)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func stopRow(_ stop: TripStop) -> some View {
+        let time = Text(stop.time).font(.subheadline.monospacedDigit().weight(.medium))
+        let duration = Text(String(format: tripText("minutes", "%d min"), stop.durationMinutes))
+            .font(.footnote.monospacedDigit()).foregroundStyle(CompanionHomeStyle.secondaryInk)
+        let name = HStack(alignment: .firstTextBaseline, spacing: 6) {
+            if stop.locked {
+                Image(systemName: "lock.fill")
+                    .font(.footnote)
+                    .foregroundStyle(CompanionHomeStyle.accent)
+                    .accessibilityLabel(tripText("locked", "Locked"))
+            }
+            Text(stop.title).font(.body)
+        }
+        return VStack(alignment: .leading, spacing: 5) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 14) {
+                    time.fixedSize()
+                    name.fixedSize()
+                    Spacer(minLength: 0)
+                    duration.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        time
+                        duration
+                    }
+                    name.fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let note = stop.note, !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(note)
+                    .font(.footnote)
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
