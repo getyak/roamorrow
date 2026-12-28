@@ -35,6 +35,26 @@ final class CompanionTimelineTests: XCTestCase {
         }
     }
 
+    func testPassiveRepliesKeepExistingRecentRowsInTheirParentUntilTheNextTurn() {
+        var entries = (0..<24).map { CompanionHomeEntry(role: .user, text: String($0)) }
+        let original = CompanionTimeline.Projection(entries: entries)
+        var projection = original
+        for index in 0..<12 {
+            entries.append(CompanionHomeEntry(role: .companion, text: String(index)))
+            projection = .init(entries: entries, previous: projection)
+            XCTAssertEqual(original.historyRowIDs, projection.historyRowIDs)
+            XCTAssertEqual(original.recentRowIDs.first, projection.recentRowIDs.first)
+        }
+        entries[24].text = "edited"
+        projection = .init(entries: entries, previous: projection)
+        XCTAssertEqual(original.historyRowIDs, projection.historyRowIDs)
+        var burst = entries
+        burst.append(CompanionHomeEntry(role: .companion, text: "overflow"))
+        XCTAssertEqual(CompanionTimeline.Projection(entries: burst, previous: projection).recentRowIDs.count, 12)
+        entries.append(CompanionHomeEntry(role: .user, text: "another turn"))
+        XCTAssertEqual(CompanionTimeline.Projection(entries: entries, previous: projection).recentRowIDs.count, 12)
+    }
+
     func testRouteReplyIndexMatchesStoredOrderAndBelongsToOneProjection() {
         let turn = CompanionHomeEntry(role: .user, text: "Go", createdAt: .distantFuture)
         let another = CompanionHomeEntry(role: .user, text: "Again", createdAt: .distantPast)

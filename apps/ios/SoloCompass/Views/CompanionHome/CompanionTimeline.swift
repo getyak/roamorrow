@@ -20,8 +20,9 @@ enum CompanionTimeline {
         // Slices share the index built for this projection. Older messages
         // remain scroll targets, including the one just before the boundary.
         private static let measuredRowCount = 12
-        var historyRowIDs: ArraySlice<String> { rowIDs.dropLast(Self.measuredRowCount) }
-        var recentRowIDs: ArraySlice<String> { rowIDs.suffix(Self.measuredRowCount) }
+        private let recentStart: Int
+        var historyRowIDs: ArraySlice<String> { rowIDs[..<recentStart] }
+        var recentRowIDs: ArraySlice<String> { rowIDs[recentStart...] }
 
         struct History {
             let before: ArraySlice<String>
@@ -129,6 +130,17 @@ enum CompanionTimeline {
                     timestampIDs.insert(message.id)
                 }
                 priorMessage = message
+            }
+            // Preserve each visible row's SwiftUI parent when an agent reply
+            // arrives. Crossing stacks would tear down a voice transcription,
+            // expanded note or sheet. Repack on the next outgoing turn, with
+            // a hard cap even if a provider streams many separate entries.
+            let defaultStart = max(0, rowIDs.count - Self.measuredRowCount)
+            if !userAction, let first = previous?.recentRowIDs.first, let start = order[first],
+               start <= defaultStart, rowIDs.count - start <= 2 * Self.measuredRowCount {
+                recentStart = start
+            } else {
+                recentStart = defaultStart
             }
             self.timestampIDs = timestampIDs
             self.dayStartIDs = dayStartIDs

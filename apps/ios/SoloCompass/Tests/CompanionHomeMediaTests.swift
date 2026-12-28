@@ -120,6 +120,28 @@ final class CompanionHomeMediaTests: XCTestCase {
         XCTAssertNil(photo.extractedText)
     }
 
+    func testMeasuredPhotosOnlyDecodeNearTheViewportAndHaveBoundedPixelSizes() async throws {
+        let size = CGSize(width: 240, height: 120)
+        XCTAssertFalse(CompanionPhotoDecoder.shouldLoad(size: size, viewport: .init(x: 0, y: 500, width: 390, height: 720)))
+        XCTAssertFalse(CompanionPhotoDecoder.shouldLoad(size: size, viewport: .init(x: 0, y: -850, width: 390, height: 720)))
+        XCTAssertTrue(CompanionPhotoDecoder.shouldLoad(size: size, viewport: .init(x: 0, y: 142, width: 390, height: 720)))
+        XCTAssertTrue(CompanionPhotoDecoder.shouldLoad(size: size, viewport: nil))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 1400, height: 700), format: format).pngData { ctx in
+            ctx.fill(CGRect(x: 0, y: 0, width: 1400, height: 700))
+        }
+        let decoder = CompanionPhotoDecoder.shared
+        let ratio = await decoder.aspect(of: png)
+        XCTAssertEqual(ratio, 2)
+        let small = await decoder.thumbnail(png, compact: true)
+        let regular = await decoder.thumbnail(png, compact: false)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(small?.cgImage?.width), 450)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(regular?.cgImage?.width), 1_080)
+        let invalid = await decoder.thumbnail(Data(), compact: false)
+        XCTAssertNil(invalid)
+    }
+
     func testPhotoTextIsRecognizedFromActualPixels() async throws {
         let image = UIGraphicsImageRenderer(size: CGSize(width: 900, height: 180)).image { _ in
             UIColor.white.setFill(); UIRectFill(CGRect(x: 0, y: 0, width: 900, height: 180))
