@@ -153,21 +153,20 @@ struct WalkIslandMark: View {
 struct WalkActivityTitle: View {
     let walk: WalkActivityPresentation
     var size: CGFloat = 15
+    @ScaledMetric(relativeTo: .largeTitle) private var titleScale: CGFloat = 1
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(walk.title)
-                .font(.islandDisplay(size))
-                .foregroundStyle(WalkActivityPalette.cream)
-                .lineLimit(2)
-                .minimumScaleFactor(0.8)
-            if walk.isStale {
-                Text("walk.activity.waiting")
-                    .font(.caption).foregroundStyle(WalkActivityPalette.mist)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        // Keep the short Chinese labels together so the last character never
+        // wraps alone. Longer English labels can break at a word boundary.
+        let singleLine = walk.isStale || Bundle.main.preferredLocalizations.first?.hasPrefix("zh") == true
+        Text(walk.title)
+            .font(.islandDisplay(size * titleScale))
+            .foregroundStyle(WalkActivityPalette.cream)
+            .lineLimit(singleLine ? 1 : 2)
+            .minimumScaleFactor(0.6)
+            .allowsTightening(true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityHint(walk.isStale ? Text("walk.activity.waiting") : Text(""))
     }
 }
 
