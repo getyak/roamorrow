@@ -30,6 +30,7 @@ final class NotificationServiceHandleURLTests: XCTestCase {
                                          durationMinutes: 45, people: [], note: "")
         let sources: [CompanionHomePresentation] = [
             .editInvite(invite), .journey, .reminder(UUID()),
+            .research(.init(taskID: UUID(), scopeRef: "test")),
             .place(try XCTUnwrap(ExperienceService.hardcodedSeed.first), distance: nil)
         ]
         let url = try XCTUnwrap(URL(string: "solocompass://friends"))

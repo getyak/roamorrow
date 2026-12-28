@@ -13,6 +13,7 @@ struct CompanionMessageRow: View {
     var retryBusy = false
     let onRetry: () -> Void
     let onSources: () -> Void
+    let onResearch: (TravelResearchReference) -> Void
     let onPlace: (String) -> Void
     var onChooseSearchArea: () -> Void = {}
     var onRetryLocation: () -> Void = {}
@@ -199,7 +200,7 @@ struct CompanionMessageRow: View {
                 .accessibilityIdentifier("companion.position.map")
         }
         if !isUser, let reference = entry.researchReference {
-            TravelResearchCard(reference: reference).companionMessageControl()
+            TravelResearchCard(reference: reference, onOpen: onResearch).companionMessageControl()
         }
         if !isUser, let replay = entry.footprintReplay,
            let date = replay.dateInCurrentCalendar,

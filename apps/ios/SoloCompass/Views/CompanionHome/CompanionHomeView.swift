@@ -164,6 +164,9 @@ struct CompanionHomeView: View {
             case .people: CompanionPeopleSheet(store: store)
             case .journey: journeySheet()
             case .editInvite(let invite): CompanionInviteEditor(store: store, invite: invite)
+            case .research(let reference):
+                // Keep nested edits alive when a sync replaces the source row.
+                TravelResearchDetail(reference: reference, service: .shared)
             case .footprintJournal: FootprintJournalView()
             case .footprintSetup: FootprintRecordingWelcome(recorder: footprintRecorder)
             case .reminder(let id): journeySheet(focusedReminderID: id)
@@ -583,6 +586,11 @@ struct CompanionHomeView: View {
                         CompanionConversation(store: store, desktop: desktop, guideProgress: guideProgress?.text,
                             isActive: surface == .now && sheet == nil && scenePhase != .background,
                             onSources: { sheet = .sources($0) },
+                            onResearch: { reference in
+                                guard store.isTranscriptAccountCurrent, sheet == nil,
+                                      TravelResearchService.shared.visibleTask(reference) != nil else { return }
+                                sheet = .research(reference)
+                            },
                             onPlace: { showMessageOnMap($0, $1, inline: showsInlineMap) },
                             onCommitments: { sheet = .journey }, onEditInvite: { sheet = .editInvite($0) },
                             onMedia: openMedia,

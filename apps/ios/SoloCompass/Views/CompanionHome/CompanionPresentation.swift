@@ -7,6 +7,7 @@ enum CompanionHomePresentation: Identifiable {
     case footprintJournal, footprintSetup
     case reminder(UUID)
     case editInvite(CompanionHomeInvite)
+    case research(TravelResearchReference)
     case media(CompanionMediaAttachment)
     case sources(CompanionHomeEntry)
     case place(Experience, distance: String?)
@@ -29,6 +30,7 @@ enum CompanionHomePresentation: Identifiable {
         case .media(let attachment): return "media-\(attachment.id)"
         case .people: return "people"
         case .editInvite(let invite): return "edit-invite-\(invite.id)"
+        case .research(let ref): return "research-\(ref.taskID)"
         case .journey: return "journey"
         case .footprintJournal: return "footprintJournal"
         case .footprintSetup: return "footprintSetup"
@@ -46,13 +48,12 @@ enum CompanionHomePresentation: Identifiable {
         }
     }
 
-    /// A place can contain an in-progress invitation, and the journey
-    /// and reminder sheets can each present a nested editor. Keep the
-    /// original notification pending until the owning sheet has dismissed.
+    /// These sheets can own an invitation or a nested editor. Defer
+    /// notifications until the owning sheet has finished dismissing.
     static func acceptsIncomingLink(sheet: Self?, isPresented: Bool) -> Bool {
         guard let sheet else { return !isPresented }
         switch sheet {
-        case .editInvite, .journey, .reminder, .place, .calendarCoordination: return false
+        case .editInvite, .research, .journey, .reminder, .place, .calendarCoordination: return false
         default: return true
         }
     }
