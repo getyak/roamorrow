@@ -328,7 +328,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     func nearbyReply(for turnID: UUID) -> CompanionHomeEntry? {
-        entries.first { $0.replyToID == turnID && $0.nearbyRouteCard != nil }
+        timelineProjection.nearbyReply(for: turnID)
     }
 
     func nearbyCard(for turnID: UUID) -> CompanionNearbyCardState? {

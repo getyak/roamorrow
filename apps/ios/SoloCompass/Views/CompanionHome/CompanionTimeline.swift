@@ -17,8 +17,45 @@ enum CompanionTimeline {
         // Lazy layout scans identities when resolving native scroll positions.
         // Keep that collection independent of the full message/media payload.
         let rowIDs: [String]
+        // Slices share the index built for this projection. Older messages
+        // remain scroll targets, including the one just before the boundary.
+        // Measure about one phone screen of short rows, leaving some
+        // history visible for the lazy stack to lay out on cold open.
+        // A tall eager section defers its initial height correction to the
+        // first gesture, which can swallow that swipe or a subsequent jump.
+        static let measuredRowCount = 7
+        private let recentStart: Int
+        var historyRowIDs: ArraySlice<String> { rowIDs[..<recentStart] }
+        var recentRowIDs: ArraySlice<String> { rowIDs[recentStart...] }
+
+        struct History {
+            let before: ArraySlice<String>
+            let focus: ArraySlice<String>
+            let after: ArraySlice<String>
+        }
+
+        /// Measure the requested row as well. This part changes only on
+        /// explicit restoration, never as the user scrolls through history.
+        func history(focusing id: String?) -> History {
+            let rows = historyRowIDs
+            guard let id, let index = rowOrder[id], rows.indices.contains(index) else {
+                return History(before: rows, focus: [], after: [])
+            }
+            return History(before: rows[..<index], focus: rows[index...index], after: rows[(index + 1)...])
+        }
+
         let eventIDs: Set<String>
         let replyContexts: [UUID: String]
+        let latestUserID: UUID?
+        private let nearbyReplyRows: [UUID: Int]
+
+        func nearbyReply(for turnID: UUID) -> CompanionHomeEntry? {
+            guard let row = nearbyReplyRows[turnID], case .message(let entry) = events[row] else { return nil }
+            return entry
+        }
+
+        func hasNearbyReply(for turnID: UUID) -> Bool { nearbyReplyRows[turnID] != nil }
+
         let timestampIDs: Set<UUID>
         let dayStartIDs: Set<UUID>
         let change: Change
@@ -63,6 +100,15 @@ enum CompanionTimeline {
             order.reserveCapacity(rowIDs.count)
             for (index, id) in rowIDs.enumerated() { order[id] = index }
             rowOrder = order
+            // Store order defines the first matching reply, even if imported dates
+            // sort differently. Keep only row offsets into this frozen timeline.
+            var replies: [UUID: Int] = [:]
+            for index in entries.indices where entries[index].nearbyRouteCard != nil {
+                guard let turnID = entries[index].replyToID, replies[turnID] == nil else { continue }
+                replies[turnID] = order["message:\(entries[index].id)"]
+            }
+            nearbyReplyRows = replies
+            latestUserID = entries.last(where: { $0.role == .user })?.id
             eventIDs = Set(rowIDs)
             replyContexts = CompanionTimeline.replyContexts(in: events)
             let oldIDs = previous?.eventIDs ?? []
@@ -88,6 +134,17 @@ enum CompanionTimeline {
                     timestampIDs.insert(message.id)
                 }
                 priorMessage = message
+            }
+            // Preserve each visible row's SwiftUI parent when an agent reply
+            // arrives. Crossing stacks would tear down a voice transcription,
+            // expanded note or sheet. Repack on the next outgoing turn, with
+            // a hard cap even if a provider streams many separate entries.
+            let defaultStart = max(0, rowIDs.count - Self.measuredRowCount)
+            if !userAction, let first = previous?.recentRowIDs.first, let start = order[first],
+               start <= defaultStart, rowIDs.count - start <= 2 * Self.measuredRowCount {
+                recentStart = start
+            } else {
+                recentStart = defaultStart
             }
             self.timestampIDs = timestampIDs
             self.dayStartIDs = dayStartIDs

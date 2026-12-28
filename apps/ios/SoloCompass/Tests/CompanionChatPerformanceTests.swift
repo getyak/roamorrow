@@ -403,6 +403,26 @@ final class CompanionChatPerformanceTests: XCTestCase {
         XCTAssertTrue(state.presentation.showsLatest)
     }
 
+    func testHistoryRestoreRetainsLatestControlAcrossInitialBottomReadback() {
+        let reading = CompanionConversationReadingState(anchorID: "message:history", followsLatest: false)
+        let state = CompanionScrollState(reading: reading)
+        state.setNearLatest(true)
+        XCTAssertTrue(state.presentation.showsLatest)
+        XCTAssertFalse(state.intent.followsLatest)
+        XCTAssertFalse(state.pinsLatestDuringLayout)
+        state.setNearLatest(false)
+        state.setInteraction(true)
+        state.setNearLatest(true)
+        state.setInteraction(false)
+        XCTAssertFalse(state.presentation.showsLatest)
+        XCTAssertTrue(state.intent.followsLatest)
+        state.restore(reading: reading)
+        state.setNearLatest(true)
+        XCTAssertTrue(state.presentation.showsLatest)
+        state.revealLatest()
+        XCTAssertFalse(state.presentation.showsLatest)
+    }
+
     func testScrollCommandAndViewportChannelsDoNotInvalidatePresentation() {
         let state = CompanionScrollState(reading: .init())
         let probe = ObservationProbe()

@@ -162,6 +162,51 @@ final class CompanionHomeMediaTests: XCTestCase {
         XCTAssertFalse(place.isValid)
     }
 
+    func testTranscriptionSurvivesSendingAcrossTheRecentRowBoundary() async throws {
+        let audio = CompanionMediaAttachment(kind: .audio, name: "note.m4a", mimeType: "audio/mp4",
+                                             data: Data([1]), duration: 2)
+        let limit = CompanionTimeline.Projection.measuredRowCount
+        var entries = (0..<limit).map { CompanionHomeEntry(role: .user, text: String($0)) }
+        entries[0].attachments = [audio]
+        let before = CompanionTimeline.Projection(entries: entries)
+        let key = CompanionAudioRetries.Key(messageID: entries[0].id, attachmentID: audio.id)
+        let retries = CompanionAudioRetries()
+        var saved: [String] = []
+        let work = try XCTUnwrap(retries.start(key, recognize: {
+            await Task.yield()
+            return CompanionRecognition(text: "bookshop", source: nil)
+        }, stop: { XCTFail("A new turn must not cancel a live request") }, save: {
+            saved.append($0.text)
+            return true
+        }))
+        entries.append(CompanionHomeEntry(role: .user, text: "new"))
+        let after = CompanionTimeline.Projection(entries: entries, previous: before)
+        XCTAssertEqual(before.recentRowIDs.first, after.historyRowIDs.first)
+        retries.discardRemovedMessages(in: after)
+        XCTAssertEqual(retries.status[key], .working)
+        await work.value
+        XCTAssertEqual(retries.status[key], .updated)
+        XCTAssertEqual(saved, ["bookshop"])
+        retries.cancelAll()
+        XCTAssertTrue(retries.status.isEmpty)
+    }
+
+    func testTranscriptionCancellationRejectsLateResultsAndAllowsNewWorkOnSameAttachment() async throws {
+        let key = CompanionAudioRetries.Key(messageID: UUID(), attachmentID: UUID())
+        let retries = CompanionAudioRetries()
+        var stops = 0
+        for remove in [true, false] {
+            let job = try XCTUnwrap(retries.start(key, recognize: {
+                await Task.yield()
+                return CompanionRecognition(text: "late", source: nil)
+            }, stop: { stops += 1 }, save: { _ in XCTFail("Cancelled result was saved"); return false }))
+            if remove { retries.discardRemovedMessages(in: .init()) } else { retries.cancelAll() }
+            XCTAssertNil(retries.status[key])
+            await job.value
+        }
+        XCTAssertEqual(stops, 2)
+    }
+
     func testVoiceTranscriptReplacesOnlyItsRecordingAndRestoresEditableDraft() throws {
         let url = location()
         let store = CompanionHomeStore(url: url)
