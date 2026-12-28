@@ -987,6 +987,29 @@ final class CompanionHomeAgentSourceTests: XCTestCase {
         XCTAssertFalse(request.context.deviceTools.contains("get_footprint_day"))
     }
 
+    func testOvernightClueIsDeviceOnlyAndNeverClaimsCheckIn() async throws {
+        let fixture = EvaluationFixture()
+        defer { fixture.cleanUp() }
+        fixture.installBackend(toolCalls: [.init(name: "present_device_journal", status: "scheduled",
+            presentation: ["view": .string("day"), "date": .string("yesterday"), "language": .string("zh-Hans")])])
+        fixture.agent.sampleCount = { _ in nil }
+        fixture.agent.savedVisitScope = { EvaluationFixture.footprintLease }
+        fixture.agent.currentNearbyFix = { XCTFail("A journal review must not start GPS"); return nil }
+        fixture.agent.savedVisits = { day in
+            let at = FootprintEntry.timestamp(day.start)
+            return [.init(kind: .visit, at: at - 3_600_000, end: at + 28_800_000,
+                          label: "Test Inn", nightStay: .lodging)]
+        }
+        await fixture.store.send(text: "昨天凌晨在哪里过夜？")
+        let answer = try XCTUnwrap(fixture.store.entries.last)
+        XCTAssertEqual(answer.containsPrivateFootprints, true)
+        XCTAssertTrue(answer.text.contains("可能在这里过夜"))
+        XCTAssertFalse(answer.text.contains("已入住"))
+        XCTAssertFalse(try fixture.resultJSON().contains("Test Inn"))
+        XCTAssertFalse(try fixture.resultJSON().contains("过夜"))
+        XCTAssertTrue(CompanionWorkspaceTurn.snapshot(fixture.store.entries, placeForID: { _ in nil }).isEmpty)
+    }
+
     func testRecentJournalDisplaysVisitsWithoutExposingNamesOrReadingCurrentLocation() async throws {
         let fixture = EvaluationFixture()
         defer { fixture.cleanUp() }

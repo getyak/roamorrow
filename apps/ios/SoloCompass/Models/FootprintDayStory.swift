@@ -165,6 +165,13 @@ struct FootprintDayStory: Sendable {
                privacy?.shareableEntries([stop]).isEmpty == false {
                 display.suggestedStopIcon = FootprintLocalVenue.match(stop, in: venues)
             }
+            if !conflict, allowGaps,
+               let night = FootprintNightStay.window(for: stop, within: interval) {
+                display.nightStay = FootprintNightStay.evaluate(stop, during: night, memory: memory, privacy: privacy,
+                                                               entries: day.entries, corrections: corrections)
+                // A nearby business alone is weak evidence for a long night stop.
+                if display.nightStay != nil && stop.suggestedStopIcon == nil { display.suggestedStopIcon = nil }
+            }
             if corrected == .cafe { display.stopIcon = .coffee }
             if corrected == .stop { display.stopIcon = .pin }
             stops.append(Moment(anchor: stop.id, kind: .visit, start: start, end: end, location: coordinate,

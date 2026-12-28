@@ -3445,7 +3445,8 @@
 "footprints.backgroundContinuous" = "后台持续记录";
 "footprints.backgroundContinuousDetail" = "App 退到后台后继续记录位置，用于识别步行、跑步、徒步和停留。需要「始终允许」定位，会更耗电，可随时关闭。";
 "footprints.islandDemo" = "灵动岛演示";
-"footprints.islandDemoDetail" = "依次演示步行、公园、咖啡馆、跑步、徒步、骑行，每种约 4.5 秒。只更新灵动岛，不改动你的足迹记录；开始后按主屏幕键看灵动岛。";
+"footprints.islandDemoDetail" = "开始后回到主屏幕查看。每个状态约 4.5 秒，不会写入足迹。";
+"footprints.islandDemoTravel" = "演示乘车、停留和其他旅途状态";
 "footprints.islandDemoStart" = "开始灵动岛演示";
 "footprints.islandDemoStop" = "停止演示";
 "footprints.islandDemoNow" = "正在演示：";
@@ -4296,6 +4297,13 @@
 "personalSync.network" = "连接中断，点击重试";
 "personalSync.retry" = "尚未同步，点击重试";
 "footprints.recognition.privateDetail" = "开启个人数据和足迹同步后，家和公司的位置会加密保存在服务器上，其他设备登录后可以恢复。实时活动和足迹明信片会隐藏这些地点。";
+"footprints.recognition.lodgingQuestion" = "夜里在这里停了几个小时。那晚住在%@吗？";
+"footprints.recognition.nightQuestion" = "那晚在这里停留了很久。要记下这个地方吗？";
+"footprints.story.night" = "夜间停留";
+"footprints.story.nightLodging" = "可能在这里过夜";
+"footprints.story.nightEvidence" = "按设备时区，这次停留覆盖了凌晨 0 点到 6 点之间的至少 4 小时。仅凭这条记录无法确认入住。";
+"companion.footprints.night" = "夜间停留（凌晨 0 到 6 点间至少 4 小时），地点类型待确认";
+"companion.footprints.nightLodging" = "夜间长停留，地点标为住宿，可能在这里过夜";
 "footprints.recognition.placeQuestion" = "刚刚在%@停留了吗？";
 "footprints.recognition.placeDurationQuestion" = "刚刚在%1$@停留了%2$@吗？";
 "footprints.recognition.severalPlaces" = "刚刚在哪个地点停留？";

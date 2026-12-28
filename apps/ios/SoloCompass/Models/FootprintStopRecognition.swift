@@ -179,7 +179,9 @@ struct FootprintStopMemory: Codable, Equatable, Sendable {
 
     func suggestedPrivatePlace(for entry: FootprintEntry, history: [FootprintEntry],
                                calendar: Calendar) -> FootprintPrivatePlace? {
-        guard let anchor = FootprintStopAnchor(entry: entry), let role = Self.privatePattern(entry, calendar: calendar),
+        // Repeated nights on a trip must not turn a known lodging into "home".
+        guard (icon(for: entry) ?? automaticIcon(for: entry)) != .lodging,
+              let anchor = FootprintStopAnchor(entry: entry), let role = Self.privatePattern(entry, calendar: calendar),
               !anchors.contains(where: { $0.privatePlace == role }) else { return nil }
         let matchingDays = Set(history.compactMap { past -> Date? in
             let elapsed = entry.date.timeIntervalSince(past.date)
@@ -207,7 +209,63 @@ struct FootprintStopMemory: Codable, Equatable, Sendable {
     }
 }
 
+/// Local evidence only. A completed visit may support a night stop, never
+/// a claim of sleep or check-in. Never stitch separate visits across a gap.
+enum FootprintNightStay: Equatable, Sendable {
+    case night, lodging
+
+    /// Clip to the authorized range before measuring elapsed time. Use civil
+    /// midnight and 06:00 so clock changes don't create extra hours of evidence.
+    static func window(for visit: FootprintEntry, within scope: DateInterval? = nil,
+                       calendar: Calendar = .current, now: Date = .now) -> DateInterval? {
+        guard visit.kind == .visit, visit.deleted != true, visit.coordinate != nil,
+              let accuracy = visit.accuracy, (1...45).contains(accuracy),
+              let end = visit.end, end > visit.at, end <= FootprintEntry.timestamp(now) else { return nil }
+        let start = max(visit.date, scope?.start ?? visit.date)
+        let departure = Date(timeIntervalSince1970: Double(end) / 1000)
+        let finish = min(departure, scope?.end ?? departure)
+        let minimum: TimeInterval = 4 * 3600
+        guard finish.timeIntervalSince(start) >= minimum else { return nil }
+        // The first partial morning or the next morning covers every case.
+        let midnight = calendar.startOfDay(for: start)
+        for offset in 0...1 {
+            guard let day = calendar.date(byAdding: .day, value: offset, to: midnight), day < finish,
+                  let morning = calendar.date(bySettingHour: 6, minute: 0, second: 0, of: day) else { continue }
+            let lower = max(start, day), upper = min(finish, morning)
+            if upper.timeIntervalSince(lower) >= minimum { return DateInterval(start: lower, end: upper) }
+        }
+        return nil
+    }
+
+    static func evaluate(_ visit: FootprintEntry, during window: DateInterval,
+                         memory: FootprintStopMemory?, privacy: FootprintPostcardPrivacy?,
+                         entries: [FootprintEntry], corrections: [String: FootprintActivity]) -> Self? {
+        guard let memory, !memory.protects(visit), !memory.skipped.contains(visit.id),
+              privacy?.shareableEntries([visit]).isEmpty == false,
+              corrections[visit.id.uuidString] == nil else { return nil }
+        let icon = memory.icon(for: visit) ?? memory.automaticIcon(for: visit)
+        guard icon == nil || icon == .lodging else { return nil }
+        let start = FootprintEntry.timestamp(window.start), end = FootprintEntry.timestamp(window.end)
+        for other in entries where other.id != visit.id && other.at < end {
+            if other.kind == .point && other.at >= start {
+                // A deleted fix is a redaction, not evidence of staying still.
+                if other.deleted == true { return nil }
+                if let accuracy = other.accuracy, (1...35).contains(accuracy),
+                   let distance = visit.distance(to: other), distance > 100 { return nil }
+            } else if other.kind == .visit && other.deleted != true && (other.end ?? other.at) > start,
+                      let distance = visit.distance(to: other), distance > 100 { return nil }
+        }
+        return icon == .lodging ? .lodging : .night
+    }
+}
+
 struct FootprintStopSuggestion: Equatable, Sendable {
+    var nightStay: FootprintNightStay?
+    func possibleLodging(accuracy: Double?) -> FootprintPlaceCandidate? {
+        guard nightStay != nil, let place = leadingPlace, place.icon == .lodging,
+              let accuracy, (1...25).contains(accuracy), place.distance + accuracy <= 35 else { return nil }
+        return place
+    }
     var places: [FootprintPlaceCandidate] = []
     var privatePlace: FootprintPrivatePlace?
     var leadingPlace: FootprintPlaceCandidate? { places.count == 1 ? places.first : nil }

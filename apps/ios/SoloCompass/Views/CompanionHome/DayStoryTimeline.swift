@@ -24,6 +24,7 @@ extension FootprintDayStory.Moment {
         case .nearby: return "circle.dotted"
         case .sample: return "smallcircle.filled.circle"
         case .visit:
+            if visit?.nightStay != nil { return "moon.fill" }
             switch icon {
             case .home: return "house.fill"
             case .work: return "briefcase.fill"
@@ -48,6 +49,7 @@ extension FootprintDayStory.Moment {
         case .sample: return t("sample")
         case .visit:
             if let label = visit?.label, !label.isEmpty { return label }
+            if visit?.nightStay != nil { return t("night") }
             if let icon, icon != .pin {
                 return visit?.stopIcon != nil ? icon.title : String(format: t("likely"), icon.title)
             }
@@ -70,6 +72,10 @@ extension FootprintDayStory.Moment {
         case .sample: return t("unknown")
         case .visit:
             var parts: [String] = []
+            if let night = visit?.nightStay {
+                if night == .lodging { parts.append(t("nightLodging")) }
+                else if visit?.label != nil { parts.append(t("night")) }
+            }
             if uncertain { parts.append(t("conflict")) }
             if end == nil { parts.append(t("open")) }
             else if !uncertain { parts.append(minutes) }
@@ -87,6 +93,7 @@ extension FootprintDayStory.Moment {
         case .sample, .nearby: return t("nearbyNote")
         case .visit:
             var lines = [uncertain ? t("conflictNote") : t("visitNote")]
+            if visit?.nightStay != nil { lines.append(t("nightEvidence")) }
             if let accuracy = visit?.accuracy, (0...10_000).contains(accuracy) {
                 lines.append(String.localizedStringWithFormat(t("accuracy"), Int(accuracy.rounded())))
             }

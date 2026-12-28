@@ -2230,14 +2230,20 @@ struct FootprintSettingsView: View {
             Section(t("islandDemo")) {
                 Text(t("islandDemoDetail")).font(.footnote).foregroundStyle(.secondary)
                 if let stage = islandDemo.currentStage {
-                    Text(t("islandDemoNow") + " " + t("activity." + stage.rawValue))
+                    Text(t("islandDemoNow") + " " + FootprintActivity(stage).title)
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                Button(islandDemo.isRunning ? t("islandDemoStop") : t("islandDemoStart")) {
-                    islandDemo.toggle()
+                if islandDemo.isRunning {
+                    Button(t("islandDemoStop")) { islandDemo.stop() }
+                        .accessibilityIdentifier("footprints.islandDemo.stop")
+                } else {
+                    Button(t("islandDemoStart")) { islandDemo.start(.outdoors) }
+                        .disabled(!LiveActivityService.shared.isEnabled || recorder.walkSession != nil)
+                        .accessibilityIdentifier("footprints.islandDemo")
+                    Button(t("islandDemoTravel")) { islandDemo.start(.travel) }
+                        .disabled(!LiveActivityService.shared.isEnabled || recorder.walkSession != nil)
+                        .accessibilityIdentifier("footprints.islandDemo.travel")
                 }
-                .disabled(!LiveActivityService.shared.isEnabled)
-                .accessibilityIdentifier("footprints.islandDemo")
             }
 #endif
             if let journal = recorder.journalIdentity, !recorder.savedPrivatePlaces.isEmpty {

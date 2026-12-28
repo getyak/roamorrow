@@ -12,19 +12,19 @@ enum WalkActivityPalette {
 }
 
 extension FootprintWalkActivityStage {
-    var statusSymbol: String? {
+    var statusSymbol: String {
         switch self {
-        case .walking: nil
+        case .walking: "shoeprints.fill"
         case .stroll: "figure.walk"
-        case .cafe: "cup.and.saucer.fill"
-        case .park: "tree.fill"
+        case .cafe: "cup.and.saucer"
+        case .park: "leaf.fill"
         case .transit: "car.side.fill"
         case .boat: "ferry.fill"
         case .flight: "airplane"
-        case .stop: "pause.circle"
-        case .unknown: "location.circle"
+        case .stop: "sofa.fill"
+        case .unknown: "ellipsis"
         case .running: "figure.run"
-        case .hiking: "figure.hiking"
+        case .hiking: "mountain.2.fill"
         case .cycling: "bicycle"
         }
     }
@@ -46,212 +46,152 @@ extension FootprintWalkActivityStage {
         }
     }
 
-    var stageTimerLabel: LocalizedStringKey? {
-        switch self {
-        case .cafe, .stop: "walk.activity.stop_elapsed"
-        case .transit, .boat, .flight: "walk.activity.leg_elapsed"
-        case .walking, .stroll, .park, .unknown, .running, .hiking, .cycling: nil
-        }
-    }
-
-    /// The one colour that changes with the journey: the medallion, keyline
-    /// and whisper all borrow it, so a glance tells walking from running.
+    // Color supports the silhouette, never the sole cue.
     var accent: Color {
         switch self {
-        case .walking, .stroll, .unknown: WalkActivityPalette.ochre
+        case .walking, .stroll: WalkActivityPalette.ochre
         case .park, .hiking: WalkActivityPalette.moss
         case .running: WalkActivityPalette.ember
         case .cycling, .transit, .boat, .flight: WalkActivityPalette.sky
         case .cafe: WalkActivityPalette.latte
-        case .stop: WalkActivityPalette.mist
+        case .stop, .unknown: WalkActivityPalette.mist
         }
     }
 
-    /// One quiet line of company — never a status readout.
-    var whisper: LocalizedStringKey {
-        switch self {
-        case .walking: "walk.whisper.walking"
-        case .stroll: "walk.whisper.stroll"
-        case .cafe: "walk.whisper.cafe"
-        case .park: "walk.whisper.park"
-        case .transit: "walk.whisper.transit"
-        case .boat: "walk.whisper.boat"
-        case .flight: "walk.whisper.flight"
-        case .stop: "walk.whisper.stop"
-        case .unknown: "walk.whisper.unknown"
-        case .running: "walk.whisper.running"
-        case .hiking: "walk.whisper.hiking"
-        case .cycling: "walk.whisper.cycling"
-        }
-    }
 }
 
 struct WalkActivityPresentation {
     let progress: FootprintWalkActivityProgress?
     let isStale: Bool
 
-    var stage: FootprintWalkActivityStage? { isStale ? nil : progress?.stage }
+    var stage: FootprintWalkActivityStage? {
+        guard !isStale, let progress else { return nil }
+        if progress.stage == .stop && progress.stop?.isCafe == true { return .cafe }
+        return progress.stage
+    }
+
+    // Daypart is visual context only. Never expose a lodging inference or a
+    // venue in a Live Activity, including when decoding older activity data.
+    var nightStop: Bool {
+        guard stage == .stop else { return false }
+        let hour = Calendar.current.component(.hour, from: .now)
+        return hour >= 22 || hour < 6
+    }
+
     var title: LocalizedStringKey {
         if isStale { return "walk.activity.stale" }
+        if nightStop { return "walk.activity.night" }
         return stage?.islandTitle ?? "walk.activity.title"
     }
 
-    var stop: FootprintWalkStopPresentation? { isStale ? nil : progress?.stop }
-    var symbol: String? { isStale ? "location.slash" : stop?.isCafe == true ? "cup.and.saucer.fill" : stage?.statusSymbol }
-    var neighborhood: String? { isStale ? nil : progress?.neighborhoodName }
-    var tint: Color {
-        guard !isStale else { return WalkActivityPalette.cream.opacity(0.72) }
-        return stage?.accent ?? WalkActivityPalette.ochre
-    }
-    var whisper: LocalizedStringKey {
-        guard !isStale else { return "walk.whisper.stale" }
-        return stage?.whisper ?? "walk.whisper.unknown"
-    }
-    /// Stable identity for crossfades when the stage or stop changes.
-    var identity: String {
-        if isStale { return "stale" }
-        if let stop { return "stop:" + stop.name }
-        return stage?.rawValue ?? "none"
+    var symbol: String {
+        if isStale { return "pause.fill" }
+        return nightStop ? "moon.fill" : stage?.statusSymbol ?? "ellipsis"
     }
 
-    var timer: (start: Date, label: LocalizedStringKey)? {
-        guard let progress else { return nil }
-        if let label = stage?.stageTimerLabel, let startedAt = progress.stageStartedAt {
-            return (max(startedAt, progress.startedAt), label)
+    var tint: Color {
+        if nightStop { return WalkActivityPalette.cream }
+        return stage?.accent ?? WalkActivityPalette.mist
+    }
+
+    var milestone: (date: Date, label: LocalizedStringKey)? {
+        guard !isStale, let progress else { return nil }
+        if let start = progress.stageStartedAt, start >= progress.startedAt, stage != .unknown {
+            return (start, stage == .cafe || stage == .stop ? "walk.activity.arrived" : "walk.activity.legStart")
         }
-        return (progress.startedAt, "walk.activity.elapsed")
+        return (progress.startedAt, "walk.activity.started")
+    }
+}
+
+/// RAM stays in place. Only the other side changes when the scene changes.
+struct IslandCompanion: View {
+    var height: CGFloat = 25
+
+    var body: some View {
+        Image(decorative: "RouteMascot")
+            .resizable()
+            .scaledToFit()
+            .frame(width: height * 1.24, height: height)
+            .accessibilityHidden(true)
     }
 }
 
 struct WalkIslandMark: View {
     let walk: WalkActivityPresentation
     let size: CGFloat
-
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isLuminanceReduced) private var dimmed
 
     var body: some View {
+        let still = reduceMotion || dimmed
         ZStack {
-            Circle()
-                .fill(walk.tint.opacity(0.18))
-            Circle()
-                .strokeBorder(walk.tint.opacity(0.46), lineWidth: max(1, size * 0.045))
-            Group {
-                if let symbol = walk.symbol {
-                    Image(systemName: symbol)
-                        .font(.system(size: size * 0.5, weight: .semibold))
-                        .foregroundStyle(walk.tint)
-                } else {
-                    WalkCompanionMark(size: size * 0.82)
+            Image(systemName: walk.symbol)
+                .font(.system(size: size * 0.64, weight: .medium))
+                .offset(y: walk.stage == .cafe ? size * 0.09 : 0)
+                .id(walk.symbol)
+                .transition(still ? .identity : .opacity)
+            if walk.stage == .cafe {
+                // Two wisps rise just once on arrival. GPS refreshes keep the same identity.
+                HStack(spacing: size * 0.07) {
+                    ForEach(0..<2) { _ in
+                        Capsule().frame(width: max(1, size * 0.045), height: size * 0.14)
+                    }
                 }
+                .opacity(0.8)
+                .offset(x: -size * 0.04, y: -size * 0.27)
+                .transition(still ? .identity : .asymmetric(
+                    insertion: .offset(y: size * 0.13).combined(with: .opacity), removal: .opacity))
             }
-            .id(walk.symbol)
-            .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.86)))
         }
         .frame(width: size, height: size)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: walk.symbol)
+        .foregroundStyle(walk.tint)
+        .animation(still ? nil : .easeInOut(duration: walk.stage == .cafe ? 1.35 : 0.75), value: walk.symbol)
         .accessibilityRepresentation { Text(walk.title) }
-    }
-}
-
-/// One gentle line of company under the title — the island's human voice.
-struct WalkActivityWhisper: View {
-    let walk: WalkActivityPresentation
-    var size: CGFloat = 12
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 7) {
-            Capsule()
-                .fill(walk.tint)
-                .frame(width: 14, height: 2.5)
-                .accessibilityHidden(true)
-            Text(walk.whisper)
-                .font(.islandDisplay(size, .medium))
-                .foregroundStyle(WalkActivityPalette.cream.opacity(0.88))
-                .lineLimit(1)
-                .minimumScaleFactor(0.78)
-            Spacer(minLength: 0)
-        }
-        .accessibilityElement(children: .combine)
     }
 }
 
 struct WalkActivityTitle: View {
     let walk: WalkActivityPresentation
     var size: CGFloat = 15
-    var showsStop = false
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            ZStack(alignment: .leading) {
-                Group {
-                    if showsStop, let stop = walk.stop { Text(verbatim: stop.name) }
-                    else { Text(walk.title) }
-                }
+        VStack(alignment: .leading, spacing: 4) {
+            Text(walk.title)
                 .font(.islandDisplay(size))
                 .foregroundStyle(WalkActivityPalette.cream)
-                .lineLimit(1)
-                .minimumScaleFactor(0.78)
-                .id(walk.identity)
-                .transition(reduceMotion ? .identity : .opacity)
-            }
-            if showsStop, walk.stop?.isConfirmed == false {
-                Text("walk.activity.confirm_stop")
-                    .font(.islandDisplay(size * 0.76, .medium))
-                    .foregroundStyle(WalkActivityPalette.cream.opacity(0.82))
-                    .lineLimit(1)
-            } else if let neighborhood = walk.neighborhood {
-                Text(neighborhood)
-                    .font(.islandDisplay(size * 0.76, .medium))
-                    .foregroundStyle(WalkActivityPalette.cream.opacity(0.82))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.84)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+            if walk.isStale {
+                Text("walk.activity.waiting")
+                    .font(.caption).foregroundStyle(WalkActivityPalette.mist)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: walk.identity)
         .accessibilityElement(children: .combine)
     }
 }
 
 struct WalkActivityMetrics: View {
     let walk: WalkActivityPresentation
-    var compact = false
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        if let timer = walk.timer {
+        if let milestone = walk.milestone {
             VStack(alignment: .trailing, spacing: 2) {
-                let elapsed = Text(timerInterval: timer.start...Date.distantFuture, countsDown: false)
-                elapsed
-                    .font(.islandMono(compact ? 13 : 17, .semibold))
-                    .monospacedDigit()
+                Text(milestone.label)
+                    .font(.islandDisplay(10, .medium))
+                    .foregroundStyle(WalkActivityPalette.cream.opacity(0.8))
+                Text(milestone.date, style: .time)
+                    .font(.islandDisplay(15, .medium))
                     .foregroundStyle(WalkActivityPalette.cream)
-                    .multilineTextAlignment(.trailing)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.72)
-                    .frame(maxWidth: compact ? 50 : 60, alignment: .trailing)
-                    .accessibilityLabel(Text(timer.label))
-                    .accessibilityValue(elapsed)
-                if !compact {
-                    Text(timer.label)
-                        .font(.islandDisplay(10, .medium))
-                        .foregroundStyle(WalkActivityPalette.cream.opacity(0.82))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .accessibilityHidden(true)
-                    if let distance = walk.progress?.distanceMeters {
-                        Text(Self.distanceText(distance))
-                            .font(.islandMono(10.5))
-                            .foregroundStyle(walk.tint)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                            .contentTransition(reduceMotion ? .identity : .numericText())
-                    }
+                if let distance = walk.progress?.distanceMeters {
+                    Text(Self.distanceText(distance))
+                        .font(.islandDisplay(11))
+                        .foregroundStyle(walk.tint)
                 }
             }
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .accessibilityElement(children: .combine)
         }
     }
 
@@ -267,43 +207,6 @@ struct WalkActivityMetrics: View {
         return measurement.formatted(.measurement(
             width: .abbreviated, usage: .road,
             numberFormatStyle: .number.precision(.fractionLength(0))))
-    }
-}
-
-/// A small trail ornament for the lock screen. The measurement above carries the recorded distance.
-struct WalkTrailMotif: View {
-    var tint: Color = WalkActivityPalette.ochre
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Circle()
-                .fill(tint)
-                .frame(width: 5, height: 5)
-                .offset(y: 3)
-            WalkTrailLine()
-                .stroke(tint.opacity(0.84),
-                        style: StrokeStyle(lineWidth: 1.45, lineCap: .round, dash: [4, 3.5]))
-            Circle()
-                .strokeBorder(tint, lineWidth: 1.25)
-                .frame(width: 6, height: 6)
-                .offset(y: -2)
-        }
-        .frame(width: 126, height: 13)
-        .accessibilityHidden(true)
-    }
-}
-
-private struct WalkTrailLine: Shape {
-    func path(in rect: CGRect) -> Path {
-        Path { path in
-            path.move(to: CGPoint(x: rect.minX, y: rect.midY + 3))
-            path.addCurve(to: CGPoint(x: rect.width * 0.43, y: rect.midY - 3),
-                          control1: CGPoint(x: rect.width * 0.15, y: rect.midY + 7),
-                          control2: CGPoint(x: rect.width * 0.29, y: rect.midY - 6))
-            path.addCurve(to: CGPoint(x: rect.maxX, y: rect.midY - 2),
-                          control1: CGPoint(x: rect.width * 0.66, y: rect.midY + 1),
-                          control2: CGPoint(x: rect.width * 0.69, y: rect.midY + 9))
-        }
     }
 }
 

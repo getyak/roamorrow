@@ -3434,7 +3434,8 @@
 "footprints.backgroundContinuous" = "Continue in background";
 "footprints.backgroundContinuousDetail" = "Keep recording location after the app goes to the background to recognize walking, running, hiking and stops. Requires Always location access and uses more battery. You can turn it off anytime.";
 "footprints.islandDemo" = "Dynamic Island demo";
-"footprints.islandDemoDetail" = "Plays walking, park, café, running, hiking and cycling, about 4.5 seconds each. Only the Live Activity changes — your footprint log is untouched. Press the Home button to watch from the island.";
+"footprints.islandDemoDetail" = "Preview outdoor or travel scenes on the Home Screen. Each scene lasts about 4.5 seconds. No stops or routes are saved.";
+"footprints.islandDemoTravel" = "Preview travel and stops";
 "footprints.islandDemoStart" = "Start island demo";
 "footprints.islandDemoStop" = "Stop island demo";
 "footprints.islandDemoNow" = "Now showing:";
@@ -4285,6 +4286,13 @@
 "personalSync.network" = "Connection interrupted · Retry";
 "personalSync.retry" = "Not synced · Retry";
 "footprints.recognition.privateDetail" = "When personal and footprint sync are active, home and work locations are encrypted on the server. Live Activities and postcards hide them.";
+"footprints.recognition.lodgingQuestion" = "You spent several hours here overnight. Did you stay at %@?";
+"footprints.recognition.nightQuestion" = "There was a long stop here overnight. Would you like to name the place?";
+"footprints.story.night" = "Nighttime stop";
+"footprints.story.nightLodging" = "Possible overnight stay";
+"footprints.story.nightEvidence" = "One visit spanned at least four hours between midnight and 6 am in the device time zone. This can’t confirm a check-in.";
+"companion.footprints.night" = "Long night stop (at least 4 hours between midnight and 6 am). Place type unknown.";
+"companion.footprints.nightLodging" = "Possible overnight stay based on a long night stop and a saved lodging category.";
 "footprints.recognition.placeQuestion" = "Did you stop at %@?";
 "footprints.recognition.placeDurationQuestion" = "Did you spend %2$@ at %1$@?";
 "footprints.recognition.severalPlaces" = "Which nearby place did you stop at?";

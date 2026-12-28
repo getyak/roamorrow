@@ -12,6 +12,7 @@ struct FootprintStopSuggestionCard: View {
 
     private struct Request: Equatable {
         let id: UUID
+        let version: Int64
         let journal: FootprintJournalIdentity?
     }
 
@@ -26,12 +27,20 @@ struct FootprintStopSuggestionCard: View {
                     card(symbol: role.symbol, question: format("privateQuestion", role.title), confirm: {
                         apply(recorder.setPrivatePlace(role, for: entry, journal: journal))
                     }, journal: journal)
+                } else if let stay = presented.possibleLodging(accuracy: entry.accuracy) {
+                    card(symbol: "moon.fill", question: format("lodgingQuestion", stay.name), confirm: {
+                        apply(recorder.confirmStop(entry, name: stay.name, remember: true,
+                                                   suggestedIcon: .lodging, journal: journal))
+                    }, journal: journal)
+                } else if presented.nightStay != nil {
+                    card(symbol: "moon.fill", question: text("nightQuestion"), confirm: nil, journal: journal)
                 } else if let place = presented.leadingPlace {
                     let question = entry.displayedMinutes.map { minutes in
                         format("placeDurationQuestion", place.name,
                                Duration.seconds(minutes * 60).formatted(.units(allowed: [.hours, .minutes], width: .wide)))
                     } ?? format("placeQuestion", place.name)
-                    card(symbol: place.isCafe ? "cup.and.saucer" : "mappin", question: question, confirm: {
+                    let symbol = place.icon == .lodging ? "bed.double" : (place.isCafe ? "cup.and.saucer" : "mappin")
+                    card(symbol: symbol, question: question, confirm: {
                         apply(recorder.confirmStop(entry, name: place.name, remember: true,
                                                    isCafe: place.isCafe, suggestedIcon: place.icon, journal: journal))
                     }, journal: journal)
@@ -40,7 +49,7 @@ struct FootprintStopSuggestionCard: View {
                 }
             }
         }
-        .task(id: Request(id: entry.id, journal: recorder.journalIdentity)) {
+        .task(id: Request(id: entry.id, version: entry.version, journal: recorder.journalIdentity)) {
             resolved = false
             failed = false
             suggestion = .init()

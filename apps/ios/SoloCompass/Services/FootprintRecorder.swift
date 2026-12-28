@@ -90,6 +90,8 @@ struct FootprintEntry: Codable, Identifiable, Equatable, Sendable {
     var journeyActivity: FootprintActivity? = nil
     var stopIcon: FootprintStopIcon? = nil
     var suggestedStopIcon: FootprintStopIcon? = nil
+    // Render-only, excluded from CodingKeys and all synced entries.
+    var nightStay: FootprintNightStay? = nil
 
     private enum CodingKeys: String, CodingKey {
         case id, kind, at, end, latitude, longitude, accuracy, label, segment, preview, deleted, manualRemoval, version, city, district
@@ -2436,10 +2438,33 @@ final class FootprintRecorder: NSObject {
     }
 
     func savedVisitHistory(on day: DateInterval) async throws -> [FootprintEntry]? {
-        guard let expectedScope = savedVisitEvidenceScope else { return nil }
-        let visits = try await readSavedVisits(on: day, includeOpen: true)
-        guard savedVisitEvidenceScope == expectedScope else { throw CancellationError() }
+        guard day.duration > 0, let expectedScope = savedVisitEvidenceScope else { return nil }
+        let memory = stopMemory
+        let privacy = postcardPrivacySnapshot
+        let visits = try await readHistory { url in
+            let range = FootprintEntry.timestamp(day.start)..<FootprintEntry.timestamp(day.end)
+            let records = try FootprintDisk.companionVisits(at: url, in: range, includeOpen: true)
+            return records.map { visit in
+                var display = visit
+                display.nightStay = Self.nightStay(for: visit, within: day, at: url, memory: memory, privacy: privacy)
+                return display
+            }
+        }
+        guard savedVisitEvidenceScope == expectedScope, memory == stopMemory, privacy == postcardPrivacySnapshot else { throw CancellationError() }
         return visits
+    }
+
+    /// Read only the relevant hours on the history queue. Evidence failures
+    /// suppress the hint without preventing the ordinary visit from displaying.
+    private nonisolated static func nightStay(for visit: FootprintEntry, within scope: DateInterval? = nil,
+                                              at url: URL, memory: FootprintStopMemory?,
+                                              privacy: FootprintPostcardPrivacy?) -> FootprintNightStay? {
+        guard let night = FootprintNightStay.window(for: visit, within: scope), !Task.isCancelled else { return nil }
+        let range = FootprintEntry.timestamp(night.start)..<FootprintEntry.timestamp(night.end)
+        guard let records = try? FootprintDisk.history(at: url, includePhotos: false, range: range),
+              let corrections = try? FootprintDisk.activityCorrections(at: url) else { return nil }
+        return FootprintNightStay.evaluate(visit, during: night, memory: memory, privacy: privacy,
+                                           entries: records, corrections: corrections)
     }
 
     private func readSavedVisits(on day: DateInterval, includeOpen: Bool = false) async throws -> [FootprintEntry]? {
@@ -2946,7 +2971,17 @@ final class FootprintRecorder: NSObject {
                                     isCafe: poi.tags["amenity"] == "cafe", latitude: poi.lat, longitude: poi.lon,
                                     icon: FootprintStopIcon.forPOI(poi.tags))
         }
-        let suggestion = FootprintStopSuggestion(places: FootprintStopSuggestion.ranked(mapped + local, accuracy: accuracy))
+        let places = FootprintStopSuggestion.ranked(mapped + local, accuracy: accuracy)
+        let privacy = postcardPrivacySnapshot
+        var night: FootprintNightStay?
+        if FootprintNightStay.window(for: item) != nil {
+            night = try? await readHistory { url in
+                Self.nightStay(for: item, at: url, memory: memory, privacy: privacy)
+            } ?? nil
+            guard canLookUpStop(item), journalSnapshot?.journal == journal, stopMemory == memory,
+                  allowsPublicLookup(item), !Task.isCancelled else { return .init() }
+        }
+        let suggestion = FootprintStopSuggestion(nightStay: night, places: places)
         if cachedStopSuggestions.count >= 32 { cachedStopSuggestions.removeAll() }
         cachedStopSuggestions[item.id] = (item.version, .now, suggestion)
         return suggestion
@@ -3031,12 +3066,12 @@ final class FootprintRecorder: NSObject {
     private func islandStop(for walkID: UUID) -> FootprintWalkStopPresentation? {
         guard walkSession?.id == walkID, let stop = activeStop, allowsPublicLookup(stop)
         else { return nil }
-        if let name = stop.label {
-            return .init(name: name, isConfirmed: true,
-                         isCafe: stopMemory?.matchingPublicPlace(for: stop)?.isCafe == true)
-        }
-        guard let place = activeStopSuggestion?.leadingPlace else { return nil }
-        return .init(name: place.name, isConfirmed: false, isCafe: place.isCafe)
+        guard let memory = stopMemory, !memory.skipped.contains(stop.id) else { return nil }
+        // ActivityKit only needs a public category. A label can contain a
+        // private address, including when the category is missing or wrong.
+        let icon = memory.icon(for: stop) ?? memory.automaticIcon(for: stop)
+        guard icon == .coffee else { return nil }
+        return .init(name: "", isConfirmed: true, isCafe: true)
     }
 
     private func publishActiveStop() {
