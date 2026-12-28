@@ -2,12 +2,12 @@ import SwiftUI
 
 @MainActor struct TravelResearchCard: View {
     let reference: TravelResearchReference
-    @State private var selected: TravelResearchReference?
+    let onOpen: (TravelResearchReference) -> Void
     private let service = TravelResearchService.shared
     var body: some View {
         Group {
             if let task = service.visibleTask(reference) {
-                Button { selected = reference } label: {
+                Button { onOpen(reference) } label: {
                     VStack(alignment: .leading, spacing: 10) {
                         TravelResearchSummary(task: task)
                         HStack(spacing: 5) {
@@ -32,7 +32,6 @@ import SwiftUI
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
-        .sheet(item: $selected) { ref in TravelResearchDetail(reference: ref, service: service) }
     }
 }
 extension TravelResearchReference: Identifiable { var id: UUID { taskID } }

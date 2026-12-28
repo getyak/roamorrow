@@ -18,11 +18,8 @@ final class VoiceComposerUITests: XCTestCase {
         }
         app.launchEnvironment["FF_CONTINUOUS_COMPANION"] = "1"
         app.launch()
-        let atlas = app.buttons["atlas.menu"]
-        XCTAssertTrue(atlas.waitForExistence(timeout: 25))
-        atlas.tap()
         let chatTab = app.buttons["companion.surface.now"].firstMatch
-        XCTAssertTrue(chatTab.waitForExistence(timeout: 10))
+        XCTAssertTrue(chatTab.waitForExistence(timeout: 25))
         chatTab.tap()
         XCTAssertTrue(button("companion.surface.now").waitForExistence(timeout: 30))
         // Previous cases leave only this owned suite's drafts.

@@ -132,6 +132,19 @@ public final class ExperienceRepository {
             .map { $0.0 }
     }
 
+    /// A chat result may only exist in the open conversation. Isolate this
+    /// one insert so a failed write cannot publish a pending row as a favorite
+    /// or roll back other edits held by the live context.
+    func retainPlaceForFavorite(_ place: Experience, save: (ModelContext) throws -> Void) throws {
+        let writer = ModelContext(context.container)
+        writer.autosaveEnabled = false
+        let id = place.id
+        let query = FetchDescriptor<ExperienceRecord>(predicate: #Predicate { $0.id == id })
+        guard try writer.fetchCount(query) == 0 else { return }
+        writer.insert(ExperienceRecord(from: place))
+        try save(writer)
+    }
+
     /// Idempotent merge — skip duplicates by id, return how many were
     /// freshly inserted.
     @discardableResult

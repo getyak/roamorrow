@@ -56,6 +56,21 @@ final class TrustBadgeMappingTests: XCTestCase {
         InformationSource(type: t, attribution: nil, verifiedAt: Date())
     }
 
+    func testNearbyRowsShowTheActualProviderWithoutPersonalAttributionOrVerificationClaims() {
+        let apple = InformationSource(type: .user, attribution: "Apple Maps", verifiedAt: Date())
+        for (source, level) in [(apple, TrustBadge.Level.appleMaps), (src(.amap), .amap), (src(.user), .osm)] {
+            let place = makeExperience(sources: [source])
+            XCTAssertEqual(CompanionPlacePresentation.sourceLabel(for: place), level.label)
+        }
+        let author = InformationSource(type: .fieldVisit, attribution: "@Author", verifiedAt: Date())
+        let curated = makeExperience(id: "seed", sources: [author])
+        XCTAssertFalse(CompanionPlacePresentation.sourceLabel(for: curated).contains("@Author"))
+        let mixed = makeExperience(sources: [src(.user), src(.amap), src(.amap)])
+        let label = CompanionPlacePresentation.sourceLabel(for: mixed)
+        XCTAssertTrue(label.contains("2"))
+        XCTAssertFalse(label.contains("确认") || label.lowercased().contains("verified"))
+    }
+
     // MARK: - Mapping rules
 
     /// ≥2 distinct source types beats every single-source label.

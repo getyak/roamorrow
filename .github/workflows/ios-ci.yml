@@ -180,6 +180,8 @@ jobs:
         run: |
           set -euo pipefail
           cd apps/ios
+          # The local trip workspace stores its key in the simulator keychain.
+          # Use the same ad hoc host identity as the native tests above.
           xcodebuild test \
             -project SoloCompass.xcodeproj \
             -scheme AccountAcceptance \
@@ -192,7 +194,11 @@ jobs:
             -maximum-test-execution-time-allowance 300 \
             -resultBundlePath "$RUNNER_TEMP/account-onboarding.xcresult" \
             -configuration Debug \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee account-onboarding.log
+            CODE_SIGN_IDENTITY=- \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" 2>&1 | tee account-onboarding.log
 
       # Use only this runner's installed app container. The writer rejects local
       # machines and existing non-fixture conversations; no production test hook.
