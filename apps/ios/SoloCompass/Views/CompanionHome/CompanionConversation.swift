@@ -22,6 +22,8 @@ struct CompanionConversation: View {
     // iOS 17 binds this value. On newer systems only a deliberate restore
     // changes the measured row. Passive scrolling writes an ignored checkpoint.
     @State private var positionAnchorID: String?
+    @State private var audioRetries = CompanionAudioRetries()
+    @Environment(\.scenePhase) private var scenePhase
     @State private var scrolling: CompanionScrollState
     /// The last reply the traveler was told about — the arrival tap fires once.
     @State private var announcedEntryID: String?
@@ -144,6 +146,7 @@ struct CompanionConversation: View {
                 .padding(.top, desktop ? 10 : 20).padding(.bottom, 16)
                 .frame(maxWidth: desktop ? .infinity : 640, alignment: .leading).frame(maxWidth: .infinity)
             }
+            .environment(audioRetries)
             .accessibilityIdentifier("companion.stream")
             .background {
                 GeometryReader { proxy in
@@ -182,6 +185,7 @@ struct CompanionConversation: View {
                 if #unavailable(iOS 18.0) { saveReading() }
             }
             .onChange(of: projection.change) { old, new in
+                audioRetries.discardRemovedMessages(in: projection)
                 if new.reset { restoreReading(); return }
                 if new.contentRevision > old.contentRevision {
                     let userAction = new.userActionRevision > old.userActionRevision
@@ -205,7 +209,13 @@ struct CompanionConversation: View {
                 if isActive, approvalID != nil, scrolling.contentArrived(isUserAction: false) { requestLatest() }
             }
             #endif
-            .onChange(of: isActive) { _, active in if active { restoreReading() } }
+            .onChange(of: isActive) { _, active in
+                if active { restoreReading() } else { audioRetries.cancelAll() }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { audioRetries.cancelAll() }
+            }
+            .onDisappear { audioRetries.cancelAll() }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { notification in restoreAfterKeyboardLayout(source: "did-show", notification: notification) }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { notification in restoreAfterKeyboardLayout(source: "did-hide", notification: notification) }
             .modifier(CompanionScrollExecution(scrolling: scrolling,
@@ -243,8 +253,9 @@ struct CompanionConversation: View {
                         onRetryLocation: { Task { await store.retryLocation(replyID: entry.id) } },
                         onMedia: onMedia, onQuote: onQuote,
                         onReaction: { part, emoji in store.toggleReaction(entryID: entry.id, partIndex: part, emoji: emoji) },
-                        onTranscript: { attachmentID, result, expected in
-                            store.setMessageTranscript(entryID: entry.id, attachmentID: attachmentID,
+                        onTranscript: { [store, id = entry.id] attachmentID, result, expected in
+                            guard store.isTranscriptAccountCurrent else { return false }
+                            return store.setMessageTranscript(entryID: id, attachmentID: attachmentID,
                                 text: result.text, source: result.source, replacing: expected)
                         },
                         onVoiceDraft: { text in
