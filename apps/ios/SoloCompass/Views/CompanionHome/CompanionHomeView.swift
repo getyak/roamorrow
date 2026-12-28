@@ -157,6 +157,7 @@ struct CompanionHomeView: View {
             case .media(let attachment): CompanionMediaPreview(attachment: attachment)
             case .people: CompanionPeopleSheet(store: store)
             case .journey: journeySheet()
+            case .editInvite(let invite): CompanionInviteEditor(store: store, invite: invite)
             case .footprintJournal: FootprintJournalView()
             case .footprintSetup: FootprintRecordingWelcome(recorder: footprintRecorder)
             case .reminder(let id): journeySheet(focusedReminderID: id)
@@ -564,7 +565,8 @@ struct CompanionHomeView: View {
                             isActive: surface == .now && sheet == nil && scenePhase != .background,
                             onSources: { sheet = .sources($0) },
                             onPlace: { showMessageOnMap($0, $1, inline: showsInlineMap) },
-                            onCommitments: { sheet = .journey }, onMedia: openMedia,
+                            onCommitments: { sheet = .journey }, onEditInvite: { sheet = .editInvite($0) },
+                            onMedia: openMedia,
                             onQuote: { quote in
                                 store.setDraftQuote(quote)
                                 focusComposer = true
@@ -1169,6 +1171,7 @@ struct CompanionJourneyItems {
 @MainActor
 struct CompanionJourneySheet: View {
     let store: CompanionHomeStore
+    @State private var editingInvite: CompanionHomeInvite?
     var focusedReminderID: UUID? = nil
     var canCompose = true
     var navigate: (CompanionPrimaryTab) -> Void = { _ in }
@@ -1196,6 +1199,7 @@ struct CompanionJourneySheet: View {
             } }
         }
         .tint(CompanionHomeStyle.accent)
+        .sheet(item: $editingInvite) { CompanionInviteEditor(store: store, invite: $0) }
     }
 
     private func open(_ target: CompanionPrimaryTab) {
@@ -1281,8 +1285,9 @@ struct CompanionJourneySheet: View {
             }
             if !items.invites.isEmpty {
                 Section(companionText("companion.journey.invites", "这次的约定")) {
-                    ForEach(items.invites) {
-                        CompanionInviteCard(invite: $0).listRowBackground(Color.clear)
+                    ForEach(items.invites) { invite in
+                        CompanionInviteCard(invite: invite) { editingInvite = invite }
+                            .listRowBackground(Color.clear)
                             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                     }
                 }

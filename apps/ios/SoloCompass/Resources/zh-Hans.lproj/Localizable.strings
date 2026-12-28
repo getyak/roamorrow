@@ -2844,6 +2844,11 @@
 "companion.sources.open" = "参考资料";
 "companion.retry" = "继续处理这件事";
 "companion.invite.draft" = "邀约草稿 · 尚未发送";
+"companion.invite.confirmed" = "已确认的邀约";
+"companion.invite.shareConfirmed" = "分享邀约";
+"companion.invite.edit" = "修改草稿";
+"companion.invite.save" = "保存";
+"companion.invite.saveFailed" = "未能保存，请检查草稿和时间后重试。";
 "companion.invite.share" = "分享这份草稿";
 "companion.journey.pending" = "待继续的对话";
 "companion.journey.noPending" = "暂时没有等待处理的对话。";

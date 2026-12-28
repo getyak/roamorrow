@@ -13,6 +13,7 @@ struct CompanionConversation: View {
     let onSources: (CompanionHomeEntry) -> Void
     let onPlace: (CompanionHomeEntry, String?) -> Void
     let onCommitments: () -> Void
+    let onEditInvite: (CompanionHomeInvite) -> Void
     let onMedia: (CompanionMediaAttachment) -> Void
     let onQuote: (CompanionQuotedMessage) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -27,12 +28,14 @@ struct CompanionConversation: View {
     init(store: CompanionHomeStore, desktop: Bool, guideProgress: String?, isActive: Bool,
          onSources: @escaping (CompanionHomeEntry) -> Void,
          onPlace: @escaping (CompanionHomeEntry, String?) -> Void,
-         onCommitments: @escaping () -> Void, onMedia: @escaping (CompanionMediaAttachment) -> Void,
+         onCommitments: @escaping () -> Void, onEditInvite: @escaping (CompanionHomeInvite) -> Void,
+         onMedia: @escaping (CompanionMediaAttachment) -> Void,
          onQuote: @escaping (CompanionQuotedMessage) -> Void) {
         self.guideProgress = guideProgress
         self.store = store; self.desktop = desktop; self.isActive = isActive; self.onSources = onSources
         self.onPlace = onPlace; self.onCommitments = onCommitments; self.onMedia = onMedia
         self.onQuote = onQuote
+        self.onEditInvite = onEditInvite
         _positionAnchorID = State(initialValue: store.readingState.anchorID)
         _scrolling = State(initialValue: CompanionScrollState(reading: store.readingState))
     }
@@ -285,7 +288,7 @@ struct CompanionConversation: View {
                             .transition(.opacity)
                     }
                 case .invite(let invite):
-                    CompanionInviteCard(invite: invite)
+                    CompanionInviteCard(invite: invite) { onEditInvite(invite) }
                 }
             }
         }

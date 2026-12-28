@@ -2833,6 +2833,11 @@
 "companion.sources.open" = "References";
 "companion.retry" = "Pick this up again";
 "companion.invite.draft" = "Invitation draft · Not sent";
+"companion.invite.confirmed" = "Confirmed invitation";
+"companion.invite.shareConfirmed" = "Share invitation";
+"companion.invite.edit" = "Edit draft";
+"companion.invite.save" = "Save";
+"companion.invite.saveFailed" = "Couldn’t save. Check the draft and time, then try again.";
 "companion.invite.share" = "Share this draft";
 "companion.journey.pending" = "Conversations to pick up";
 "companion.journey.noPending" = "No conversations waiting to be picked up.";

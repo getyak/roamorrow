@@ -80,54 +80,12 @@ struct CompanionPlaceSheet: View {
           placeFacts
           DisclosureGroup(isExpanded: $invitationExpanded) {
             VStack(alignment: .leading, spacing: 18) {
-              Button {
-                choosingPeople = true
-              } label: {
-                HStack {
-                  Label(companionMapText("companion.place.people", "和谁一起"), systemImage: "person.2")
-                  Spacer()
-                  Text(
-                    selectedPeople.isEmpty
-                      ? companionMapText("companion.people.solo", "这次自己走")
-                      : selectedPeople.map(\.name).joined(separator: "、")
-                  )
-                  .foregroundStyle(CompanionHomeStyle.secondaryInk).multilineTextAlignment(.trailing)
-                  Image(systemName: "chevron.right").companionMetadata()
-                }.frame(minHeight: 44)
-              }.foregroundStyle(.primary).accessibilityIdentifier("companion.place.people")
-              DatePicker(companionMapText("companion.place.date", "出发时间"), selection: $date)
-                .onChange(of: date) { _, _ in
-                  saved = false
-                }
-              LabeledContent(
-                companionMapText("companion.place.timeZone", "时区"),
-                value: TimeZone.current.identifier
-              )
-              .companionMetadata()
-              Picker(companionMapText("companion.place.duration", "预计停留"), selection: $duration) {
-                ForEach([30, 60, 90, 120], id: \.self) { minutes in
-                  Text("\(minutes) " + companionMapText("companion.place.minutes", "分钟")).tag(
-                    minutes)
-                }
-              }.onChange(of: duration) { _, _ in
-                saved = false
-              }
-              TextField(
-                companionMapText("companion.place.note", "想一起做什么"), text: $note, axis: .vertical
-              )
-              .padding(12)
-              .background(CompanionHomeStyle.composerSurface, in: RoundedRectangle(cornerRadius: 12))
-              .accessibilityIdentifier("companion.place.inviteNote")
-              .lineLimit(2...5).onChange(of: note) { _, _ in
-                saved = false
-              }
-              if date <= Date() {
-                Label(
-                  companionMapText("companion.place.past", "这个时间已经过去，请手动修改后再保存。"),
-                  systemImage: "clock.badge.exclamationmark"
-                )
-                .foregroundStyle(CompanionHomeStyle.issue).companionMetadata()
-              }
+              CompanionInviteFields(date: $date, duration: $duration, note: $note, people: selectedPeople,
+                                    initialDuration: originalDraft?.durationMinutes ?? duration,
+                                    choosingPeople: $choosingPeople)
+                .onChange(of: date) { _, _ in saved = false }
+                .onChange(of: duration) { _, _ in saved = false }
+                .onChange(of: note) { _, _ in saved = false }
               Button {
                 Task {
                   if await saveDraft() {

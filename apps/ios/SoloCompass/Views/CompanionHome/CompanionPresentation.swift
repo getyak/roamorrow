@@ -6,6 +6,7 @@ enum CompanionHomePresentation: Identifiable {
     case people, journey, settings, addMedia, identity, signIn, savedChats
     case footprintJournal, footprintSetup
     case reminder(UUID)
+    case editInvite(CompanionHomeInvite)
     case media(CompanionMediaAttachment)
     case sources(CompanionHomeEntry)
     case place(Experience, distance: String?)
@@ -27,6 +28,7 @@ enum CompanionHomePresentation: Identifiable {
         case .addMedia: return "addMedia"
         case .media(let attachment): return "media-\(attachment.id)"
         case .people: return "people"
+        case .editInvite(let invite): return "edit-invite-\(invite.id)"
         case .journey: return "journey"
         case .footprintJournal: return "footprintJournal"
         case .footprintSetup: return "footprintSetup"

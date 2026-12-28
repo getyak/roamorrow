@@ -1036,7 +1036,16 @@ final class CompanionHomeStore: AgentExecutionJournal {
     }
 
     @discardableResult
-    func saveInvite(_ invite: CompanionHomeInvite) async -> Bool {
+    func saveInvite(_ invite: CompanionHomeInvite, replacing original: CompanionHomeInvite? = nil) async -> Bool {
+        guard isTranscriptAccountCurrent else { return false }
+        if let original {
+            // A presented editor owns exactly one version. Never recreate a
+            // removed draft or overwrite changes made while it was open.
+            guard original.status == .draft, invite.status == .draft, invite.date > Date(),
+                  original.id == invite.id, original.placeID == invite.placeID,
+                  original.placeName == invite.placeName,
+                  invites.first(where: { $0.id == original.id }) == original else { return false }
+        }
         let previousInvites = invites
         var draft = invite
         draft.status = .draft
