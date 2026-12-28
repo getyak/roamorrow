@@ -154,6 +154,28 @@ public final class ExperienceService {
         preferences.toggleFavorite(id)
     }
 
+    /// The row, preview and detail sheet must all retain the same public
+    /// provider record before exposing a favorite. Never recreate a deleted
+    /// user-authored place or require a record just to remove a favorite.
+    func togglePlaceFavorite(
+        _ place: Experience, in preferences: UserPreferences,
+        save: (ModelContext) throws -> Void = { try $0.save() }
+    ) -> Bool {
+        if !preferences.favoritedExperiences.contains(place.id), getExperience(id: place.id) == nil {
+            guard !place.isUserCreated, let coordinate = place.coordinate,
+                  CLLocationCoordinate2DIsValid(coordinate), !place.id.isEmpty else { return false }
+            do {
+                try repository.retainPlaceForFavorite(place, save: save)
+            } catch {
+                return false
+            }
+            reload()
+            guard getExperience(id: place.id) != nil else { return false }
+        }
+        preferences.toggleFavorite(place.id)
+        return true
+    }
+
     /// Merge a batch of newly generated experiences. Persists through
     /// the repo and refreshes the @Observable mirrors.
     @discardableResult

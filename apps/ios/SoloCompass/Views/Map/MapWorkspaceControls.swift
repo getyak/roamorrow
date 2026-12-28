@@ -10,6 +10,7 @@ struct MapWorkspaceControls<Context: View>: View {
     var onReturnToConversation: (() -> Void)? = nil
     var onAskSelected: ((Experience) -> Void)? = nil
     var onOpenSavedList: (() -> Void)? = nil
+    var onBrowse: ((String?) -> Void)? = nil
 
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -106,9 +107,18 @@ struct MapWorkspaceControls<Context: View>: View {
         return selectorButton(label: localized(showsResults ? "map.workspace.results" : key), selected: selected,
                               identifier: "map.workspace.mode.\(mode.rawValue)",
                               symbol: mode == .saved ? "heart" : "map", compact: compact, showsResults: showsResults) {
-            viewModel.setMapBrowseMode(mode)
-            if showsResults { viewModel.searchThisArea() }
+            browse(mode)
         }
+    }
+
+    func browse(_ mode: MapWorkspaceBrowseMode) {
+        let reselected = mode == viewModel.mapBrowseMode
+        let clearResults = reselected && mode == .nearby && viewModel.messageResultIDs != nil
+        viewModel.setMapBrowseMode(mode)
+        if clearResults { viewModel.searchThisArea() }
+        // A mode change can restore exactly the same stop ID while a walk
+        // occupies the panel. Make that selection visible even without an ID change.
+        onBrowse?(reselected ? nil : viewModel.selectedExperience?.id)
     }
 
     private func selectorButton(label: String, selected: Bool, identifier: String,

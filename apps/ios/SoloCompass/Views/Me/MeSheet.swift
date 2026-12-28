@@ -330,9 +330,12 @@ struct MeSheet: View {
 
     private var travelRecords: some View {
         MeHubSection(title: desktop ? text("me.desktop.onThisMac") : nil) {
-            travelCounts
-                .padding(.horizontal, 20).padding(.vertical, 14)
-                .background(CompanionHomeStyle.outgoing.opacity(0.65))
+            if !preferences.favoritedExperiences.isEmpty || !preferences.completedExperiences.isEmpty {
+                MeTravelCounts(saved: preferences.favoritedExperiences.count,
+                               explored: preferences.completedExperiences.count)
+                    .padding(.horizontal, 20).padding(.vertical, 14)
+                    .background(CompanionHomeStyle.outgoing.opacity(0.65))
+            }
             if !desktop {
                 NavigationLink(value: MeDestination.footprints) {
                     MeHubRow(symbol: "point.topleft.down.to.point.bottomright.curvepath",
@@ -354,11 +357,6 @@ struct MeSheet: View {
                 emptyGuidance
             }
         }
-    }
-
-    private var travelCounts: some View {
-        MeTravelCounts(saved: preferences.favoritedExperiences.count,
-                       explored: preferences.completedExperiences.count)
     }
 
     private var settingsSection: some View {

@@ -64,6 +64,35 @@ final class CompanionPlacePresentationTests: XCTestCase {
             to: destination, from: CLLocationCoordinate2D(latitude: 91, longitude: 98.985)))
     }
 
+    func testFocusPreservesTheMapMeasurementWithoutImplyingGPSOrWalkingTime() throws {
+        let center = CLLocationCoordinate2D(latitude: 35.659, longitude: 139.7)
+        let destination = CLLocationCoordinate2D(latitude: 35.662, longitude: 139.713)
+        let amount = try XCTUnwrap(CompanionPlacePresentation.distanceAmount(to: destination, from: center))
+        let label = try XCTUnwrap(CompanionPlacePresentation.beforeFocus(to: destination, from: center))
+        XCTAssertTrue(label.hasSuffix(amount))
+        XCTAssertNotEqual(label, CompanionPlacePresentation.distance(to: destination, from: center, usesGPS: true))
+        XCTAssertNotEqual(label, CompanionPlacePresentation.distance(to: destination, from: center, usesGPS: false))
+        XCTAssertNil(CompanionPlacePresentation.beforeFocus(to: nil, from: center))
+        XCTAssertNil(CompanionPlacePresentation.beforeFocus(to: destination, from: nil))
+    }
+
+    func testOnlyPresentPlaceFactsAreDisplayed() {
+        typealias Facts = CompanionPlacePresentation.Facts
+        for invalid in [" \n", "javascript:foo()", "file:///local", "about:blank", "https://", "https://user@example.com"] {
+            let facts = Facts(address: "\n", hours: " ", priceLevel: 0, website: invalid)
+            XCTAssertTrue(facts.isEmpty)
+        }
+        for price in [0.5, 4.1, Double.nan, Double.infinity] {
+            XCTAssertTrue(Facts(address: nil, hours: nil, priceLevel: price, website: nil).isEmpty)
+        }
+        let facts = Facts(address: " A St. \n", hours: "\nMon 8–9", priceLevel: 2.5, website: " https://example.org/ ")
+        XCTAssertFalse(facts.isEmpty)
+        XCTAssertEqual(facts.address, "A St.")
+        XCTAssertEqual(facts.hours, "Mon 8–9")
+        XCTAssertEqual(facts.priceLevel, 2.5)
+        XCTAssertEqual(facts.website?.host, "example.org")
+    }
+
     func testSourceLabelsRetainProvenanceWithoutClaimingLiveVerification() {
         let oldRecord = Date(timeIntervalSince1970: 1_577_836_800)
         let user = InformationSource(type: .user, attribution: "Mina & Jun", verifiedAt: oldRecord)

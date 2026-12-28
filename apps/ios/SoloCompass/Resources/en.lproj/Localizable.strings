@@ -192,9 +192,6 @@
 "ai.explanation.title" = "AI Insight";
 "ai.error.missingKey" = "AI features are not configured.";
 "ai.error.request" = "Roamorrow couldn't think that through just now — give it another try in a moment.";
-"amap.error.missingKey" = "Amap key not configured; using global data source.";
-"amap.error.request" = "Couldn't reach the map just now — try again in a moment.";
-"amap.error.api" = "Amap API error %@: %@";
 "ai.fallback.explanation" = "Recommended for solo travelers based on quiet seating, low staff pressure, and a strong local signal.";
 "ai.fallback.voice" = "Showing solo-friendly experiences nearby.";
 "ai.skeleton.pill" = "Gathering details…";
@@ -753,7 +750,6 @@
 "recompile.feed.rejected" = "Closest match was a different venue or lower quality";
 // Cross-compile stage labels
 "recompile.stage.start" = "Deep cross-compile started";
-"recompile.stage.amap" = "Querying Amap (AutoNavi)";
 "recompile.stage.mapKit" = "Querying Apple Maps";
 "recompile.stage.overpass" = "Querying OpenStreetMap";
 "recompile.stage.foursquare" = "Folding in Foursquare signals";
@@ -794,10 +790,9 @@
 "location.error.banner" = "Can't find your location — showing a default area.";
 "location.banner.openSettings" = "Open Settings";
 "explore.skeleton.oneLiner" = "A real spot pulled from OpenStreetMap.";
-"explore.skeleton.oneLiner.amap" = "A real spot pulled from AutoNavi (Amap).";
 "explore.skeleton.oneLiner.mapkit" = "A real spot from Apple Maps, not assessed yet.";
+"explore.skeleton.oneLiner.foursquare" = "A place on Foursquare. No assessment yet.";
 "explore.skeleton.why" = "We don't have a curated story for this place yet. Visit, then add what you found.";
-"explore.skeleton.why.amap" = "We don't have a curated story for this place yet. Visit, then add what you found.";
 "explore.quota.dailyLimit" = "Daily AI limit reached. Showing real places without enrichment until tomorrow.";
 "explore.toast.addedNamed" = "Now exploring %1$@ · %2$d places added";
 "explore.toast.added" = "%d places added near you";
@@ -1085,7 +1080,6 @@
 "location.copyAddress.a11y" = "Copy address to clipboard";
 "location.openIn.apple" = "Apple Maps";
 "location.openIn.google" = "Google Maps";
-"location.openIn.amap" = "Amap";
 // "action.cancel" — duplicate of the canonical entry under
 // "Shared actions" (line 1362). Removed to silence runtime
 // "Duplicate key" warnings; bundle prefers first match either way.
@@ -1621,6 +1615,9 @@
 
 /* US-024 — RouteDetailView */
 "route.detail.save" = "Save to my itinerary";
+"route.detail.leg" = "About %@ straight-line from the previous stop";
+"route.detail.stopMissing" = "Details for this stop are unavailable";
+"route.detail.suggested" = "Suggested by your companion";
 "route.detail.favorite" = "Add to favorites";
 "route.detail.bestNow.yes" = "Best right now";
 "route.detail.bestNow.no" = "Not now";
@@ -2191,34 +2188,24 @@
 "dev.api.notSet" = "Not set";
 "dev.api.foursquare" = "Foursquare key";
 "dev.api.openWeather" = "OpenWeather key";
-"dev.api.amap" = "Amap key";
 "dev.api.placeholder" = "Paste key to override default";
 "dev.api.clear" = "Clear override";
 
 "dev.dataSource.header" = "Data Sources";
-"dev.dataSource.sectionFooter" = "Choose which base map providers compile in, tune how many places each pulls, and test that every API is reachable.";
+"dev.dataSource.sectionFooter" = "Adjust how many places to request from OpenStreetMap and test the connection.";
 "dev.dataSource.title" = "Data sources";
 "dev.dataSource.count.short" = "%d POIs";
-"dev.dataSource.amap.name" = "AMap (AutoNavi)";
-"dev.dataSource.openMap.name" = "OpenMap (OpenStreetMap)";
-"dev.dataSource.policy.header" = "Source policy";
-"dev.dataSource.policy.label" = "Compile with";
-"dev.dataSource.policy.footer" = "\"Both\" routes by region: AMap inside mainland China, OpenMap overseas, each a fallback for the other. Single-source modes pin every explore to one provider.";
-"dev.dataSource.policy.both" = "Both";
-"dev.dataSource.policy.amapOnly" = "AMap only";
-"dev.dataSource.policy.openMapOnly" = "OpenMap only";
+"dev.dataSource.openMap.name" = "OpenStreetMap";
 "dev.dataSource.fetchCount.header" = "Nearby fetch count";
-"dev.dataSource.fetchCount.label" = "POIs per source";
-"dev.dataSource.fetchCount.footer" = "How many nearby places each base source pulls per explore. Ranking still keeps only the strongest few; a wider pool just improves that ranking.";
+"dev.dataSource.fetchCount.label" = "OpenStreetMap places";
+"dev.dataSource.fetchCount.footer" = "Maximum places per OpenStreetMap search. MapKit sets its own limit.";
 "dev.dataSource.probe.header" = "Connectivity";
-"dev.dataSource.probe.footer" = "Fires one tiny real request per provider to confirm the API is reachable and its key valid.";
+"dev.dataSource.probe.footer" = "Check Overpass using a fixed location in London.";
 "dev.dataSource.probe.test" = "Test";
-"dev.dataSource.probe.disabled" = "Disabled by current policy";
 "dev.dataSource.probe.ok" = "OK · %d places";
 "dev.dataSource.probe.httpFailed" = "HTTP error %d";
 "dev.dataSource.probe.networkFailed" = "Network error: %@";
 "dev.dataSource.probe.badRequest" = "Could not build request";
-"dev.dataSource.probe.noKey" = "No key configured";
 
 "dev.flags.header" = "Feature Flags";
 "dev.flags.footer" = "Flip experimental features on or off. \"Default\" restores the shipped value.";
@@ -2812,6 +2799,11 @@
 "companion.people.friend" = "Confirmed friend · Not invited yet";
 "companion.people.localOnly" = "On this device · Not contacted";
 "companion.people.open" = "Choose who is coming this time";
+"companion.journey.emptyTitle" = "What’s next?";
+"companion.journey.file" = "File";
+"companion.journey.write" = "Talk to your companion";
+"companion.journey.choosePlace" = "Find a meeting place";
+"companion.journey.separator" = ": ";
 "companion.journey.open" = "Plans and invitations";
 "companion.settings.open" = "Preferences and settings";
 "companion.more" = "More";
@@ -2825,6 +2817,11 @@
 "companion.sources.open" = "References";
 "companion.retry" = "Pick this up again";
 "companion.invite.draft" = "Invitation draft · Not sent";
+"companion.invite.confirmed" = "Confirmed invitation";
+"companion.invite.shareConfirmed" = "Share invitation";
+"companion.invite.edit" = "Edit draft";
+"companion.invite.save" = "Save";
+"companion.invite.saveFailed" = "Couldn’t save. Check the draft and time, then try again.";
 "companion.invite.share" = "Share this draft";
 "companion.journey.pending" = "Conversations to pick up";
 "companion.journey.noPending" = "No conversations waiting to be picked up.";
@@ -2864,42 +2861,33 @@
 
 "companion.photo.cancel" = "Cancel image text extraction";
 "companion.photo.draft_changed" = "Your draft changed, so your current words were kept. Choose the image again if needed.";
-"guide.guestTrip" = "Sign in and tell me the city. I’ll pick two stops for a walk.";
+"guide.guestTrip" = "Build an itinerary yourself or sign in to plan with your companion.";
 "guide.planningWalk" = "Putting together your two-hour walk…";
 "guide.planningCafe" = "Looking for a café for one…";
-"guide.planningPhoto" = "Putting together your three-shot challenge…";
 "guide.planningFood" = "Planning a breakfast stop and a walk…";
-"dailyBrief.walkIdea1" = "Find a window reflecting the sky. Shift your angle until the sky meets the street.";
-"dailyBrief.walkIdea2" = "At the next corner, pause and listen. Which sound is closest? Which is farthest away?";
-"dailyBrief.walkIdea3" = "Find a door you like. Photograph one tiny detail and let a friend guess what it is.";
-"dailyBrief.walkIdea4" = "Look for the most worn spot outside an old shop. Imagine who passes there every day.";
-"dailyBrief.walkIdea5" = "Walk a familiar street for five minutes. Look up at the second floor for a sign you’ve missed.";
-"dailyBrief.walkIdea6" = "Find a tree shadow. Photograph it falling across two different textures.";
-"dailyBrief.walkIdea7" = "Sit at a street corner and give the street a name only you know.";
+"guide.startTitle" = "Where to today?";
+"guide.explore" = "Explore the map";
+"guide.challenge" = "Give me a ten-minute photo walk challenge.";
+"guide.planningChallenge" = "Designing your photo walk…";
+"guide.slowNearby" = "Plan a two-hour walk nearby.";
+"guide.foodNearby" = "Where can I walk after breakfast nearby?";
 "guide.menu" = "What can you do?";
 "guide.back" = "Other ideas";
 "guide.close" = "Back to chat";
-"guide.hint" = "Or ask me anything below.";
-"guide.hello" = "Hi, I’m %@.";
-"guide.nowTitle" = "Take a walk in one color.";
+"guide.nowTitle" = "A walk nearby";
 "guide.tripTitle" = "Where are you headed?";
-"guide.dailyTitle" = "When do you start your day?";
-"guide.intro" = "I’m your AI travel companion. I can find a café, plan a walk, or put together a daily brief. What’s on your mind?";
-"guide.walk" = "Pick a color and spot it three times. A blue door, a bike, a patch of sky. On the way back, see which one has changed.";
-"guide.tripDetail" = "Enter a city or neighborhood, then pick a pace. Just curious? Try Kyoto.";
-"guide.dailyDetail" = "A small walking idea each day. Pick a time to review your settings. Once confirmed, briefs appear in the app.";
+"guide.dailyTitle" = "Travel brief";
+"guide.walk" = "Explore the map, or sign in to have your companion plan a walk.";
+"guide.tripDetail" = "Enter a destination or start nearby.";
+"guide.dailyDetail" = "Sign in to choose a city and a time. Your brief starts when you confirm.";
 "guide.city" = "City or neighborhood";
 "guide.clear" = "Clear destination";
-"guide.kyoto" = "Kyoto";
-"guide.now" = "I have a little time to spare";
-"guide.trip" = "I’m planning a trip";
-"guide.daily" = "I’d like a daily travel brief";
-"guide.photo" = "Give me a 10-minute photo challenge with three shots on my phone.";
-"guide.coffee" = "Find a café nearby where I can sit on my own.";
-"guide.slow" = "I have two hours in %@. Pick two stops for a slow walk. Where should I start?";
-"guide.food" = "It’s my first time in %@. What local breakfast should I try, and where can I walk after?";
-"guide.early" = "7:30 am · Before I head out";
-"guide.late" = "9:00 am · A slow start";
+"guide.now" = "Take a walk nearby";
+"guide.trip" = "Plan a trip";
+"guide.daily" = "Set up a daily brief";
+"guide.coffee" = "Find a quiet café nearby for one.";
+"guide.slow" = "Plan a two-hour walk in %@.";
+"guide.food" = "Where should I eat breakfast and walk in %@?";
 "guide.journal" = "Keep a travel journal";
 "guide.signIn" = "Sign in to continue";
 "guide.send" = "Send this message";
@@ -2946,6 +2934,9 @@
 "companion.source.amap" = "Amap";
 "companion.source.thisTurnSearch" = "This turn's search";
 "companion.source.tool" = "Tool";
+"companion.distance.previousCenter" = "Straight-line distance from the original map center";
+"companion.place.pendingCheck" = "Unverified";
+"companion.place.saveFailed" = "Couldn’t save this place. Try again.";
 "companion.distance.meters" = "m";
 "companion.distance.km" = "km";
 "companion.distance.gps" = "Approx. straight-line distance from you";
@@ -3145,8 +3136,6 @@
 "account.google.cancelled" = "Connection cancelled. You can continue without Google.";
 "account.social.apple" = "Sign in with Apple";
 "account.social.google" = "Sign in with Google";
-"account.social.orEmail" = "or use email";
-"account.firstParty.subtitle" = "Sign in with your existing Roamorrow account.";
 "account.noManagedServer" = "This build has no Roamorrow server configured. Install the official build to sign in with your Roamorrow account.";
 "account.social.subtitle" = "Choose how to sign in or create an account.";
 "account.social.reauthenticate" = "Sign in again with the same Roamorrow account.";
@@ -3526,7 +3515,7 @@
 "footprints.review.estimatedDuration" = "About %@";
 "footprints.visitCount" = "Stops · %d";
 "footprints.photoCount" = "Photos · %d";
-"footprints.emptyPast" = "Choose another day to see the routes and stops recorded then.";
+"footprints.chooseDay" = "Choose another day";
 "footprints.pointsOnly" = "The route is recording. Stops will appear here as they’re detected.";
 "footprints.showFullDay" = "Fit the day’s route";
 "footprints.showInJournal" = "Shows this stop in the journal";
@@ -3594,8 +3583,6 @@
 // Multi-city trips
 "trip.agent.open" = "Plan with Roamorrow";
 "trip.agent.name" = "Roamorrow Agent";
-"trip.agent.emptyHint" = "Sketch a day out with places from our catalog.";
-"trip.agent.scenarios" = "Ideas to start with";
 "trip.agent.nearby" = "A few hours nearby";
 "trip.agent.nearby.hint" = "A short outing in one area";
 "trip.agent.weekend" = "A weekend in town";
@@ -3603,7 +3590,11 @@
 "trip.agent.indoor" = "An indoor afternoon";
 "trip.agent.indoor.hint" = "Museums, galleries and café breaks";
 "trip.agent.manual" = "Create manually";
-"trip.agent.intro" = "Choose a city and dates. Roamorrow will draft a schedule from experiences in its catalog.";
+"trip.agent.idea" = "What sounds good? (optional)";
+"trip.agent.ideaHint" = "Drafting sends this idea to your companion for stops, timing and a title. Leave out private details.";
+"trip.agent.ideaLimit" = "Use at most 200 characters. Complex symbols can take up more space.";
+"trip.agent.ideaDraft" = "Your companion helped plan this draft. Check the stops, hours and travel times.";
+"trip.agent.ideaFallback" = "No usable suggestions for your idea. This draft uses the local catalog alone. Check hours and travel times.";
 "trip.agent.scenario" = "Trip style";
 "trip.agent.city" = "City";
 "trip.agent.chooseCity" = "Choose a city";
@@ -3621,7 +3612,7 @@
 "trip.agent.preview" = "Review your draft";
 "trip.agent.draftTitle" = "%1$@ · %2$@";
 "trip.agent.catalogDraft" = "Drafted from the Roamorrow catalog on this device. Times are suggestions. Check hours and travel between stops.";
-"trip.agent.groundedDraft" = "Roamorrow Agent chose from our experience catalog. Times are suggestions. Check hours and travel between stops.";
+"trip.agent.groundedDraft" = "Roamorrow Agent helped choose stops. Your device fills gaps and suggests times. Check hours and travel between stops.";
 "trip.agent.noExperiences" = "No matching catalog experiences in %@. Try another city or trip style.";
 "trip.agent.noTimes" = "No catalog experiences fit this time window. Try a different date or trip style.";
 "trip.agent.noTimeZone" = "Couldn’t find the local time zone. Try again online or choose another city.";
@@ -3698,9 +3689,11 @@
 "trip.review" = "Review changes";
 "trip.review.freeDay" = "Free day";
 "trip.review.preserved" = "Locked plans stay in place";
+"trip.review.rename" = "Edit trip name";
 "trip.review.titleChanged" = "Trip name";
 "trip.save" = "Save trip";
 "trip.schedule" = "Schedule";
+"trip.workspace.unavailable" = "Can’t open saved trips on this device.";
 "trip.unavailable" = "Trip unavailable";
 "trip.undo" = "Undo";
 "trip.undone" = "Previous plan restored";
@@ -3856,8 +3849,6 @@
 "dailyBrief.schedule" = "Daily schedule";
 "dailyBrief.schedules" = "Tasks";
 "dailyBrief.history" = "Brief history";
-"dailyBrief.noSchedules" = "No daily tasks yet.";
-"dailyBrief.noReports" = "No briefs yet.";
 "dailyBrief.noDestination" = "No destination selected";
 "dailyBrief.paused" = "Paused";
 "dailyBrief.hour" = "Hour";
@@ -3879,6 +3870,10 @@
 "dailyBrief.saved" = "Task saved";
 "dailyBrief.nextRun" = "Next run";
 "dailyBrief.yesterday" = "Yesterday";
+"dailyBrief.walkAtDestination" = "Give me a playful observation challenge for a walk in %@.";
+"dailyBrief.walkAnywhere" = "Give me an observation challenge I can try on any walk.";
+"dailyBrief.sendWalkRequest" = "Send this question to my companion";
+"dailyBrief.checkHours" = "Check opening hours before you go.";
 "dailyBrief.today" = "Ideas for today";
 "dailyBrief.cafes" = "Cafés";
 "dailyBrief.noSuggestions" = "No suggestions are available for this brief.";
@@ -3889,8 +3884,6 @@
 "dailyBrief.coveragePartial" = "Synced records cover part of the day.";
 "dailyBrief.coverageNotRequested" = "This brief was generated without Footprints.";
 "dailyBrief.coverageUnknown" = "Yesterday’s synced Footprints are unavailable or coverage is unknown.";
-"dailyBrief.suggestionExplore" = "Use %@ as the starting area for today’s plan.";
-"dailyBrief.suggestionCafe" = "Consider a coffee stop at %@. Check its hours before you go.";
 "dailyBrief.unavailable" = "Daily Brief is currently unavailable. Try again later.";
 "dailyBrief.signIn" = "Sign in with a verified email to use Travel Brief.";
 "dailyBrief.signInAction" = "Sign in";
@@ -4547,7 +4540,6 @@
 "private.badServer" = "Enter a server name with an optional port. HTTPS only.";
 "private.expired" = "This code expired or was already used. On your Mac, select Show QR code and scan the new code.";
 "personalSync.behind" = "The server is behind. Sync paused and local edits were kept.";
-"account.social.inactive" = "Dimmed sign-in methods are unavailable. Use email or a private server.";
 "private.local" = "Same Wi-Fi · encrypted connection";
 "private.wifi" = "Your Mac didn’t respond over Wi-Fi or Tailscale. Keep Host open and check that this network allows devices to reach each other.";
 "private.tailnet" = "This address needs Tailscale. Connect both devices to the same private network or scan a new Wi-Fi code on your Mac.";
@@ -4571,7 +4563,7 @@
 "companion.markdown.unchecked" = "To do";
 
 "companion.check.title" = "Check-ins";
-"companion.check.guide" = "Ask for a timely check-in";
+"companion.check.guide" = "Set a reminder";
 "companion.check.morning" = "09:00 · Before heading out";
 "companion.check.evening" = "21:00 · Look back and plan tomorrow";
 "companion.check.journey" = "When my journey changes";
@@ -4691,7 +4683,7 @@
 "footprints.atlas.route" = "Route recorded";
 "footprints.atlas.points" = "Location samples only";
 "footprints.atlas.center" = "Center on the last recorded position";
-"footprints.atlas.search" = "Explore the street map";
+"footprints.atlas.search" = "Search places";
 "footprints.atlas.standard" = "Street map";
 "footprints.atlas.online" = "Illustrate my neighborhood";
 "footprints.atlas.detail" = "OpenFreeMap receives map tile requests for the area in view. Your route and photos stay off the tile service. Map tiles are cached on this device. Turn off to clear them and show only your outline.";
@@ -4704,3 +4696,4 @@
 "footprints.atlas.drawing" = "Drawing the map…";
 "footprints.syncReadOnly" = "Download only";
 "footprints.atlas.localOnly" = "Saved only on this device";
+"companion.place.sourceCount" = "%d source types";

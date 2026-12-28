@@ -15,8 +15,8 @@ struct CompanionMediaTile: View {
         Group {
             if attachment.kind == .image, let data = attachment.data {
                 Button(action: onOpen) {
-                    CompanionPhotoThumbnail(data: data)
-                        .frame(maxHeight: compact ? 100 : 270)
+                    CompanionPhotoThumbnail(data: data, compact: compact)
+                        .id(attachment.id)
                         .clipShape(RoundedRectangle(cornerRadius: 15))
                 }.buttonStyle(.plain)
                     .accessibilityIdentifier("companion.media.\(attachment.id)")
@@ -191,23 +191,74 @@ private struct CompanionQuickLook: UIViewControllerRepresentable {
     }
 }
 
+/// A measured message need not be on screen. Keep only the aspect ratio
+/// offscreen, and keep compressed bytes in the existing attachment.
 private struct CompanionPhotoThumbnail: View {
     let data: Data
+    let compact: Bool
+    @State private var aspect: CGFloat?
+    @State private var isNearViewport = false
     @State private var image: UIImage?
+    @State private var failed = false
+
     var body: some View {
-        Group {
-            if let image { Image(uiImage: image).resizable().scaledToFit() }
-            else { ProgressView().frame(width: 160, height: 100) }
-        }.task {
-            image = await Task.detached(priority: .userInitiated) {
-                guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-                      let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                        kCGImageSourceCreateThumbnailFromImageAlways: true,
-                        kCGImageSourceThumbnailMaxPixelSize: 1_200,
-                        kCGImageSourceCreateThumbnailWithTransform: true
-                      ] as CFDictionary) else { return nil as UIImage? }
-                return UIImage(cgImage: thumbnail)
-            }.value
-        }
+        CompanionHomeStyle.composerSurface
+            .aspectRatio(aspect ?? 1.5, contentMode: .fit)
+            .frame(maxWidth: compact ? 150 : 360, maxHeight: compact ? 100 : 270)
+            .overlay {
+                if let image { Image(uiImage: image).resizable().scaledToFit() }
+                else if failed { Image(systemName: "photo.badge.exclamationmark") }
+                else if isNearViewport { ProgressView() }
+            }
+            .onGeometryChange(for: Bool.self) { proxy in
+                CompanionPhotoDecoder.shouldLoad(size: proxy.size, viewport: proxy.bounds(of: .scrollView))
+            } action: { isNearViewport = $0 }
+            .task {
+                let ratio = await CompanionPhotoDecoder.shared.aspect(of: data)
+                if !Task.isCancelled { aspect = ratio }
+            }
+            .task(id: isNearViewport) {
+                guard isNearViewport else { image = nil; return }
+                guard image == nil, !failed else { return }
+                let thumbnail = await CompanionPhotoDecoder.shared.thumbnail(data, compact: compact)
+                guard !Task.isCancelled else { return }
+                image = thumbnail
+                failed = thumbnail == nil
+            }
+            .onDisappear { image = nil }
+    }
+}
+
+/// Serialize ImageIO work away from the main actor. A queued operation
+/// checks cancellation before allocating pixels and holds no shared cache.
+actor CompanionPhotoDecoder {
+    static let shared = CompanionPhotoDecoder()
+
+    static func shouldLoad(size: CGSize, viewport: CGRect?) -> Bool {
+        guard size.width > 0, size.height > 0 else { return false }
+        guard let viewport else { return true }
+        return viewport.insetBy(dx: -60, dy: -60).intersects(CGRect(origin: .zero, size: size))
+    }
+
+    func aspect(of data: Data) -> CGFloat? {
+        guard !Task.isCancelled, let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = info[kCGImagePropertyPixelWidth] as? NSNumber,
+              let height = info[kCGImagePropertyPixelHeight] as? NSNumber,
+              width.doubleValue > 0, height.doubleValue > 0 else { return nil }
+        let rotated = (5...8).contains((info[kCGImagePropertyOrientation] as? Int) ?? 1)
+        let ratio = CGFloat(width.doubleValue / height.doubleValue)
+        return min(3, max(0.4, rotated ? 1 / ratio : ratio))
+    }
+
+    func thumbnail(_ data: Data, compact: Bool) -> UIImage? {
+        guard !Task.isCancelled, let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: compact ? 450 : 1_080,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true
+              ] as CFDictionary) else { return nil }
+        return UIImage(cgImage: image)
     }
 }

@@ -25,6 +25,47 @@ final class NotificationServiceHandleURLTests: XCTestCase {
         try await super.tearDown()
     }
 
+    func testInvitationEditingKeepsADeepLinkPendingUntilTheOwningSheetDismisses() throws {
+        let invite = CompanionHomeInvite(placeID: "one", placeName: "Bookshop", date: .distantFuture,
+                                         durationMinutes: 45, people: [], note: "")
+        let sources: [CompanionHomePresentation] = [
+            .editInvite(invite), .journey, .reminder(UUID()),
+            .research(.init(taskID: UUID(), scopeRef: "test")),
+            .place(try XCTUnwrap(ExperienceService.hardcodedSeed.first), distance: nil)
+        ]
+        let url = try XCTUnwrap(URL(string: "solocompass://friends"))
+        for sheet in sources {
+            XCTAssertTrue(service.handleURL(url))
+            for presented in [false, true] {
+                let ready = CompanionHomePresentation.acceptsIncomingLink(sheet: sheet, isPresented: presented)
+                XCTAssertNil(service.takeDeepLink(whenReady: ready))
+            }
+            let closing = CompanionHomePresentation.acceptsIncomingLink(sheet: nil, isPresented: true)
+            XCTAssertNil(service.takeDeepLink(whenReady: closing))
+            let done = CompanionHomePresentation.acceptsIncomingLink(sheet: nil, isPresented: false)
+            XCTAssertEqual(service.takeDeepLink(whenReady: done), .friendRequestInbox(requestId: nil))
+            XCTAssertNil(service.takeDeepLink(whenReady: done))
+        }
+        XCTAssertTrue(CompanionHomePresentation.acceptsIncomingLink(sheet: .settings, isPresented: true))
+    }
+
+    func testCalendarAndReminderWaitForTheInvitationAndTakeTurns() {
+        let reminder = NotificationService.CompanionReminderTap(id: UUID(), identityGeneration: 17)
+        func next(_ sheet: CompanionHomePresentation?, closing: Bool = false,
+                  calendar: String? = nil, link: NotificationService.DeepLink? = nil) -> CompanionIncomingLink? {
+            .next(sheet: sheet, isPresented: closing || sheet != nil, calendarID: calendar,
+                  deepLink: link, reminder: reminder)
+        }
+        XCTAssertNil(next(.journey, calendar: "calendar"))
+        XCTAssertNil(next(nil, closing: true, calendar: "calendar"))
+        XCTAssertEqual(next(nil, calendar: "calendar"), .calendar("calendar"))
+        XCTAssertNil(next(.calendarCoordination(.request("calendar"))))
+        XCTAssertNil(next(nil, closing: true))
+        XCTAssertEqual(next(nil, link: .companionChecks), .deepLink(.companionChecks))
+        XCTAssertNil(next(.checks))
+        XCTAssertEqual(next(nil), .reminder(reminder))
+    }
+
     // MARK: - Scheme rejection
 
     func testRejectsForeignScheme() {

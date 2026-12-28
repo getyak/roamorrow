@@ -41,9 +41,9 @@ private struct MessageActionsFixture: View {
                 Button(isActive ? "Deactivate conversation" : "Activate conversation") { isActive.toggle() }
                     .frame(minHeight: 44).accessibilityIdentifier("fixture.toggleActive")
                 CompanionMessageRow(entry: entry, isActive: isActive, onRetry: {},
-                    onSources: { sourceOpenCount += 1 }, onPlace: { _ in },
+                    onSources: { sourceOpenCount += 1 }, onResearch: { _ in }, onPlace: { _ in },
                     onMedia: { _ in mediaOpenCount += 1 }, onQuote: { quote = $0 },
-                    onReaction: toggleReaction, onTranscript: { _, _ in false })
+                    onReaction: toggleReaction, onTranscript: { _, _, _ in false }, onVoiceDraft: { _ in })
                 if let quote {
                     Text(quote.text).accessibilityIdentifier("fixture.quote")
                     Text(quote.partIndex.map(String.init) ?? "nil").accessibilityIdentifier("fixture.quote.part")
@@ -57,9 +57,9 @@ private struct MessageActionsFixture: View {
                 Color.clear.frame(height: 180).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 16) {
                 CompanionMessageRow(entry: mediaEntry, isActive: isActive, onRetry: {}, onSources: {},
-                    onPlace: { _ in placeOpenCount += 1 },
+                    onResearch: { _ in }, onPlace: { _ in placeOpenCount += 1 },
                     onMedia: { _ in mediaOpenCount += 1 }, onQuote: { quote = $0 },
-                    onReaction: { _, _ in }, onTranscript: { _, _ in false })
+                    onReaction: { _, _ in }, onTranscript: { _, _, _ in false }, onVoiceDraft: { _ in })
                 Text(String(mediaOpenCount)).accessibilityIdentifier("fixture.media.openCount")
                 Text(String(placeOpenCount)).accessibilityIdentifier("fixture.map.openCount")
                 Text(audio.playingID == Self.audioID ? "playing" : audio.errorMessage == nil ? "idle" : "error")

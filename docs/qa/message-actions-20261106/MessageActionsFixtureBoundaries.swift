@@ -15,6 +15,7 @@ enum CompanionHomeAgent {
 }
 struct TravelResearchCard: View {
     let reference: TravelResearchReference
+    let onOpen: (TravelResearchReference) -> Void
     var body: some View { EmptyView() }
 }
 struct AgentToolCheckpoint: Codable, Sendable {}

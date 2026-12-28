@@ -356,13 +356,13 @@ struct PeekSummaryCard: View {
     ///
     /// Rubric fix: baseline only reached the AI signal when isSmartPick was
     /// set, so every non-smart-pick peek card showed the hardcoded
-    /// "Strongest <category> pick · Solo N.N" copy. AI-enriched Amap POIs
+    /// "Strongest <category> pick · Solo N.N" copy. AI-enriched POIs
     /// had a real oneLiner (e.g. "深夜串烧配清酒") that never surfaced
     /// until the user tapped through to the detail. Surface it here.
     private var reasonCopy: String {
         // 0. The Solo hint owns this row when it exists — it is the solo-lens
         //    voice ("Order at the bar, sit upstairs") the north-star card
-        //    promises. Amap POIs rarely carry one, so the oneLiner rung below
+        //    promises. Many places lack one, so the oneLiner rung below
         //    still surfaces their enrichment unchanged.
         if hasSoloHint, let hint = experience.soloScore.hint {
             return hint.trimmingCharacters(in: .whitespacesAndNewlines)

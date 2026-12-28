@@ -2,11 +2,8 @@ import SwiftUI
 
 /// C's moss, cream and warm paper identity; functional text keeps its contrast.
 enum CompanionHomeStyle {
-    static let paper = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.075, green: 0.09, blue: 0.08, alpha: 1)
-            : UIColor(red: 0.980, green: 0.969, blue: 0.941, alpha: 1)
-    })
+    // The system launch screen uses this same adaptive catalog color.
+    static let paper = Color("RoamorrowPaper")
     static let desktopCanvas = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
             ? UIColor(red: 0.075, green: 0.09, blue: 0.08, alpha: 1)

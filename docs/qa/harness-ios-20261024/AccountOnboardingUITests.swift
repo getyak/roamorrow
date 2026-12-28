@@ -13,7 +13,9 @@ final class AccountOnboardingUITests: XCTestCase {
             "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launchEnvironment["FF_CONTINUOUS_COMPANION"] = "1"
         app.launch()
-        XCTAssertTrue(app.textFields["account.email"].waitForExistence(timeout: 25))
+        let email = app.textFields["account.email"]
+        XCTAssertTrue(email.waitForExistence(timeout: 25))
+        XCTAssertTrue(email.wait(for: \.isHittable, toEqual: true, timeout: 10))
     }
 
     override func tearDownWithError() throws { app?.terminate() }
@@ -21,6 +23,38 @@ final class AccountOnboardingUITests: XCTestCase {
     private func capture(_ name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
+    }
+
+    private func enterAsGuest() {
+        let guest = app.buttons["account.guest"]
+        XCTAssertTrue(guest.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertFalse(app.buttons["atlas.search"].exists, "Map controls must stay behind onboarding")
+        guest.tap()
+        XCTAssertTrue(guest.waitForNonExistence(timeout: 10), "One tap should leave onboarding")
+    }
+
+    func testFirstLaunchDeclineAndReviewKeepTheMapClosed() {
+        app.terminate()
+        // Override only this launch's argument domain. Never write a consent decision.
+        app.launchArguments = ["-SoloCompass.hasAcceptedTerms", "NO",
+                               "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let decline = app.buttons["暂不"]
+        XCTAssertTrue(decline.waitForExistence(timeout: 25))
+        for _ in 0..<4 where !decline.isHittable { app.swipeUp() }
+        XCTAssertTrue(decline.isHittable)
+        XCTAssertFalse(app.buttons["atlas.search"].exists)
+        XCTAssertFalse(app.buttons["account.guest"].exists)
+        capture("terms-entry")
+        decline.tap()
+        let review = app.buttons["重新查看"]
+        XCTAssertTrue(review.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["atlas.search"].exists)
+        XCTAssertFalse(app.buttons["account.guest"].exists)
+        capture("terms-declined")
+        review.tap()
+        XCTAssertTrue(decline.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["atlas.search"].exists)
     }
 
     func test01InvalidEmailKeepsTheRealEntryRecoverable() {
@@ -38,7 +72,7 @@ final class AccountOnboardingUITests: XCTestCase {
     }
 
     func test03GuestCanSeeAndDismissRecordingConsent() {
-        app.buttons["account.guest"].tap()
+        enterAsGuest()
         let recording = app.buttons["atlas.recording"]
         XCTAssertTrue(recording.waitForExistence(timeout: 20))
         recording.tap()
@@ -57,11 +91,19 @@ final class AccountOnboardingUITests: XCTestCase {
         capture("yesterday")
         day.tap()
         XCTAssertTrue(app.buttons["footprints.returnToToday"].waitForExistence(timeout: 8))
+        let calendar = app.buttons["footprints.chooseDay"]
+        XCTAssertTrue(calendar.waitForExistence(timeout: 5))
+        XCTAssertTrue(calendar.isHittable)
         capture("yesterday-journal")
+        calendar.tap()
+        let done = app.buttons["footprints.calendarDone"]
+        XCTAssertTrue(done.waitForExistence(timeout: 8))
+        done.tap()
+        XCTAssertTrue(calendar.wait(for: \.isHittable, toEqual: true, timeout: 8))
     }
 
     func test04SwitchDatesWithoutOpeningJournalOrLosingAtlas() {
-        app.buttons["account.guest"].tap()
+        enterAsGuest()
         let day = app.buttons["atlas.day"]
         let previous = app.buttons["atlas.previous"]
         let today = app.buttons["atlas.today"]
@@ -76,23 +118,143 @@ final class AccountOnboardingUITests: XCTestCase {
         XCTAssertTrue(today.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["atlas.example"].waitForExistence(timeout: 5))
         XCTAssertTrue(day.isHittable)
-        XCTAssertFalse(app.buttons["atlas.next"].isEnabled)
+        XCTAssertFalse(app.buttons["atlas.next"].exists)
+    }
+
+    func testLargeTypeAtlasKeepsTheDayAndCompanionReachable() {
+        app.terminate()
+        app.launchArguments = ["-forceOnboarding", "-SoloCompass.hasAcceptedTerms", "YES",
+            "-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-AppleInterfaceStyle", "Dark",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        let guest = app.buttons["account.guest"]
+        XCTAssertTrue(guest.waitForExistence(timeout: 25))
+        enterAsGuest()
+        XCTAssertTrue(app.staticTexts["atlas.example"].waitForExistence(timeout: 25))
+        let day = app.buttons["atlas.day"]
+        let chat = app.buttons["companion.surface.now"].firstMatch
+        capture("atlas-large-type")
+        XCTAssertTrue(day.isHittable)
+        XCTAssertTrue(chat.isHittable)
+        app.buttons["atlas.previous"].tap()
+        XCTAssertTrue(app.buttons["atlas.today"].waitForExistence(timeout: 5))
+        capture("atlas-large-type-past")
+        let example = app.staticTexts["atlas.example"]
+        XCTAssertTrue(example.waitForExistence(timeout: 10))
+        XCTAssertLessThanOrEqual(app.buttons["atlas.recording"].frame.maxY, example.frame.minY)
+        XCTAssertLessThan(example.frame.maxY, app.buttons["atlas.today"].frame.minY)
+        XCTAssertLessThanOrEqual(app.buttons["atlas.today"].frame.maxY, day.frame.minY)
+        for button in [day, chat, app.buttons["atlas.next"], app.buttons["atlas.search"]] {
+            XCTAssertTrue(button.isHittable)
+            XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+            XCTAssertTrue(app.frame.insetBy(dx: -1, dy: -1).contains(button.frame))
+        }
+    }
+
+    func testAtlasSearchOpensAnEditableFieldAndReturnsHome() {
+        enterAsGuest()
+        let atlas = app.buttons["atlas.search"]
+        XCTAssertTrue(app.staticTexts["atlas.example"].waitForExistence(timeout: 25))
+        atlas.tap()
+        let field = app.textFields["companion.map.searchField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.typeText("park")
+        XCTAssertEqual(field.value as? String, "park")
+        capture("map-search")
+        app.buttons["companion.map.search"].tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        let home = app.buttons["atlas.return"]
+        XCTAssertTrue(home.waitForExistence(timeout: 5))
+        home.tap()
+        XCTAssertTrue(atlas.waitForExistence(timeout: 10))
+        app.buttons["atlas.menu"].tap()
+        let itinerary = app.buttons["companion.surface.itinerary"]
+        XCTAssertTrue(itinerary.waitForExistence(timeout: 5))
+    }
+
+    func testGuestCanInspectAMapPlaceAndReturnToTheResults() {
+        enterAsGuest()
+        let menu = app.buttons["atlas.menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 25))
+        menu.tap()
+        let nearby = app.buttons["atlas.standard"].firstMatch
+        XCTAssertTrue(nearby.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        nearby.tap()
+        XCTAssertTrue(menu.waitForNonExistence(timeout: 8))
+        // The simulator may have a walking route. Leave it intact and
+        // explicitly ask for the nearby collection from the map header.
+        let collection = app.buttons["map.workspace.mode.nearby"].firstMatch
+        XCTAssertTrue(collection.waitForExistence(timeout: 10))
+        XCTAssertTrue(collection.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        collection.tap()
+        let result = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "companion.nearby.place.")).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 15))
+        XCTAssertTrue(result.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        let placeID = String(result.identifier.dropFirst("companion.nearby.place.".count))
+        let favorite = app.buttons["companion.nearby.save." + placeID]
+        XCTAssertTrue(favorite.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertGreaterThanOrEqual(favorite.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(favorite.frame.height, 44)
+        capture("nearby-results")
+        if !favorite.isSelected {
+            favorite.tap()
+            let saved = favorite.wait(for: \.isSelected, toEqual: true, timeout: 6)
+            if favorite.isSelected { favorite.tap() }
+            XCTAssertTrue(saved)
+            XCTAssertTrue(favorite.wait(for: \.isSelected, toEqual: false, timeout: 6))
+        }
+        let rowText = result.label
+        result.tap()
+        let open = app.buttons["companion.panel.detail"]
+        XCTAssertTrue(open.waitForExistence(timeout: 8))
+        let distance = app.staticTexts["companion.panel.distance"]
+        XCTAssertTrue(distance.waitForExistence(timeout: 6))
+        let amount = distance.label.split(separator: " ").suffix(2).joined(separator: " ")
+        XCTAssertFalse(amount.isEmpty)
+        XCTAssertTrue(rowText.contains(amount))
+        capture("nearby-peek")
+        open.tap()
+        let close = app.buttons["companion.place.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["companion.place.favorite"].exists)
+        XCTAssertTrue(app.buttons["companion.place.directions"].wait(for: \.isHittable, toEqual: true, timeout: 6))
+        capture("nearby-detail")
+        let original = app.descendants(matching: .any)["companion.place.original"].firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 6))
+        if !original.isHittable { app.swipeUp() }
+        XCTAssertTrue(original.isHittable)
+        original.tap()
+        capture("nearby-original")
+        close.tap()
+        let back = app.buttons["companion.panel.backToList"]
+        XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        back.tap()
+        XCTAssertTrue(result.waitForExistence(timeout: 8))
     }
 
     func test02GuestCanStartWithoutGoogleOrEmail() {
-        app.buttons["account.guest"].tap()
+        enterAsGuest()
         let atlas = app.buttons["atlas.search"]
         XCTAssertTrue(atlas.waitForExistence(timeout: 25))
         XCTAssertTrue(app.buttons["atlas.day"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.descendants(matching: .any)["companion.composer"].firstMatch.exists)
         XCTAssertTrue(app.staticTexts["atlas.example"].waitForExistence(timeout: 10))
         capture("illustrated-map-home")
-        atlas.tap()
         let chatTab = app.buttons["companion.surface.now"].firstMatch
         XCTAssertTrue(chatTab.waitForExistence(timeout: 10))
         chatTab.tap()
         let start = app.buttons["companion.guide.now"]
-        XCTAssertTrue(start.waitForExistence(timeout: 20))
+        // The primary device can retain an earlier guest conversation.
+        if !start.waitForExistence(timeout: 5) {
+            let more = app.buttons["companion.more"]
+            XCTAssertTrue(more.waitForExistence(timeout: 10))
+            more.tap()
+            let reopen = app.buttons["companion.guide.open"]
+            XCTAssertTrue(reopen.waitForExistence(timeout: 5))
+            reopen.tap()
+        }
+        XCTAssertTrue(start.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["footprints.setup.enable"].exists)
         XCTAssertTrue(app.buttons["companion.guide.trip"].exists)
         XCTAssertTrue(app.buttons["companion.guide.daily"].exists)
@@ -100,17 +262,199 @@ final class AccountOnboardingUITests: XCTestCase {
         start.tap()
         XCTAssertTrue(app.buttons["companion.guide.signIn"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["companion.guide.coffee"].exists)
-        app.buttons["companion.guide.back"].tap()
-        app.buttons["companion.guide.daily"].tap()
+        XCTAssertTrue(app.buttons["companion.guide.explore"].exists)
+        capture("guest-walk")
+        app.buttons["companion.guide.explore"].tap()
+        XCTAssertTrue(app.buttons["companion.map.search"].waitForExistence(timeout: 10))
+        chatTab.tap()
+        let daily = app.buttons["companion.guide.daily"]
+        XCTAssertTrue(daily.waitForExistence(timeout: 10))
+        daily.tap()
         XCTAssertTrue(app.buttons["companion.guide.journal"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["dailyBrief.confirm"].exists)
         capture("guest-companion-started")
+        app.buttons["companion.guide.back"].tap()
+        app.buttons["companion.guide.trip"].tap()
+        let trips = app.buttons["companion.guide.trips"]
+        XCTAssertTrue(trips.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.textFields["companion.guide.city"].exists)
+        trips.tap()
+        XCTAssertTrue(app.buttons["trip.create"].waitForExistence(timeout: 10))
+        capture("guest-trips")
+        app.buttons["companion.surface.me"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["me.settings.toolbar"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["me.footprints"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["me.archive"].exists)
+        capture("guest-me")
+    }
+
+    private func openTripPlanner() {
+        enterAsGuest()
+        let menu = app.buttons["atlas.menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 20))
+        menu.tap()
+        let trips = app.buttons["companion.surface.itinerary"].firstMatch
+        XCTAssertTrue(trips.waitForExistence(timeout: 8))
+        trips.tap()
+        let create = app.buttons["trip.create"]
+        XCTAssertTrue(create.waitForExistence(timeout: 10))
+        let retry = app.buttons["trip.workspace.retry"]
+        if retry.waitForExistence(timeout: 2) {
+            capture("trip-storage-unavailable")
+            XCTAssertTrue(retry.isHittable)
+            retry.tap()
+            XCTAssertTrue(retry.waitForNonExistence(timeout: 6))
+        }
+        let empty = app.buttons["trip.manual.empty"].firstMatch.waitForExistence(timeout: 3)
+        if empty {
+            let weekend = app.buttons["trip.scenario.weekend"].firstMatch
+            XCTAssertTrue(weekend.waitForExistence(timeout: 5))
+            XCTAssertTrue(weekend.isHittable)
+            weekend.tap()
+        } else {
+            // Retain existing itineraries on shared simulators.
+            create.tap()
+            let plan = app.buttons["用 Roamorrow 规划"].firstMatch
+            XCTAssertTrue(plan.waitForExistence(timeout: 8))
+            plan.tap()
+        }
+        let generate = app.buttons["trip.agent.generate"]
+        XCTAssertTrue(generate.waitForExistence(timeout: 10))
+        let scenario = app.buttons["trip.agent.scenario"].firstMatch
+        XCTAssertTrue(scenario.waitForExistence(timeout: 5))
+        XCTAssertTrue(scenario.isHittable)
+        XCTAssertEqual(scenario.value as? String, empty ? "在城里过个周末" : "在附近逛几个小时")
+        XCTAssertTrue(app.buttons["trip.agent.length"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["trip.agent.interest"].firstMatch.exists)
+    }
+
+    private func openPlans() {
+        enterAsGuest()
+        let menu = app.buttons["atlas.menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 25))
+        menu.tap()
+        let trips = app.buttons["companion.surface.itinerary"].firstMatch
+        XCTAssertTrue(trips.waitForExistence(timeout: 10))
+        trips.tap()
+        let open = app.buttons["companion.journey.open"].firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 10))
+        XCTAssertTrue(open.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        open.tap()
+        let close = app.buttons["companion.journey.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 8))
+    }
+
+    func testEmptyPlansCanSearchForAMeetingPointInOneTap() {
+        openPlans()
+        let search = app.buttons["companion.journey.choosePlace"]
+        guard search.waitForExistence(timeout: 3) else {
+            // Leave existing local plans alone.
+            XCTAssertTrue(app.descendants(matching: .any)["companion.journey.items"].firstMatch.exists)
+            app.buttons["companion.journey.close"].tap()
+            XCTAssertTrue(app.buttons["trip.create"].waitForExistence(timeout: 8))
+            return
+        }
+        search.tap()
+        let field = app.textFields["companion.map.searchField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.typeText("park")
+        XCTAssertEqual(field.value as? String, "park")
+        capture("plans-search")
+    }
+
+    func testPlansAndInvitationsAreReachableWithoutStartingATrip() {
+        openPlans()
+        let close = app.buttons["companion.journey.close"]
+        let write = app.buttons["companion.journey.write"]
+        if write.waitForExistence(timeout: 3) {
+            XCTAssertTrue(write.isHittable)
+            XCTAssertTrue(app.buttons["companion.journey.choosePlace"].isHittable)
+            capture("plans-empty")
+            write.tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 8))
+            XCTAssertTrue(app.descendants(matching: .any)["companion.composer"].firstMatch.waitForExistence(timeout: 12))
+        } else {
+            // An existing local list stays untouched on a shared simulator.
+            XCTAssertTrue(app.descendants(matching: .any)["companion.journey.items"].firstMatch.exists)
+            close.tap()
+            XCTAssertTrue(app.buttons["trip.create"].waitForExistence(timeout: 8))
+        }
+    }
+
+    func testTripPlannerOpensFromAStyleOrTheCreateMenuWithoutSaving() {
+        openTripPlanner()
+        let scenario = app.buttons["trip.agent.scenario"].firstMatch
+        let generate = app.buttons["trip.agent.generate"]
+        let create = app.buttons["trip.create"]
+        capture("trip-planner")
+        scenario.tap()
+        let indoor = app.buttons["找个地方待一下午"].firstMatch
+        XCTAssertTrue(indoor.waitForExistence(timeout: 5))
+        indoor.tap()
+        XCTAssertTrue(scenario.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(scenario.value as? String, "找个地方待一下午")
+        let close = app.navigationBars.buttons["关闭"].firstMatch
+        XCTAssertTrue(close.isHittable)
+        close.tap()
+        XCTAssertTrue(generate.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(create.isHittable)
+    }
+
+    func testCatalogDraftCanBeRenamedAndDismissedBeforeSaving() {
+        openTripPlanner()
+        let scenario = app.buttons["trip.agent.scenario"].firstMatch
+        if scenario.value as? String != "在城里过个周末" {
+            scenario.tap()
+            let weekend = app.buttons["在城里过个周末"].firstMatch
+            XCTAssertTrue(weekend.waitForExistence(timeout: 5))
+            weekend.tap()
+        }
+        let city = app.buttons["trip.agent.city"].firstMatch
+        XCTAssertTrue(city.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        city.tap()
+        let destination = app.buttons["清迈"].firstMatch
+        XCTAssertTrue(destination.waitForExistence(timeout: 8))
+        destination.tap()
+        let idea = app.descendants(matching: .any)["trip.agent.idea"].firstMatch
+        XCTAssertTrue(idea.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        idea.tap()
+        idea.typeText("one coffee stop")
+        XCTAssertTrue(app.staticTexts["trip.agent.ideaHint"].waitForExistence(timeout: 6))
+        let done = app.buttons["trip.agent.idea.done"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        capture("planner-idea")
+        // Draft directly above the keyboard without a separate dismissal.
+        let generate = app.buttons["trip.agent.generate"]
+        XCTAssertTrue(generate.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        generate.tap()
+        let name = app.descendants(matching: .any)["trip.review.name"].firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 40))
+        let save = app.buttons["trip.confirm"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 8))
+        XCTAssertTrue(save.isEnabled)
+        XCTAssertTrue(app.staticTexts["trip.review.summary"].exists)
+        capture("catalog-draft")
+        name.tap()
+        name.typeText(" Walk")
+        XCTAssertTrue((name.value as? String)?.contains("Walk") == true)
+        XCTAssertTrue(save.isEnabled)
+        capture("catalog-rename")
+        app.navigationBars.buttons["返回"].firstMatch.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(generate.isHittable)
+        XCTAssertTrue((idea.value as? String)?.lowercased().contains("one coffee stop") == true)
+        app.navigationBars.buttons["关闭"].firstMatch.tap()
+        XCTAssertTrue(generate.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["trip.create"].isHittable)
     }
 
     func test04PasswordIsSecureAndFootprintUploadsRequireOptIn() {
         XCTAssertTrue(app.secureTextFields["account.password"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.textFields["account.password"].exists)
-        XCTAssertTrue(app.buttons["account.guest"].exists)
+        let guest = app.buttons["account.guest"]
+        XCTAssertTrue(guest.isHittable)
+        XCTAssertGreaterThanOrEqual(guest.frame.height, 44)
+        XCTAssertLessThan(guest.frame.maxY, app.textFields["account.email"].frame.minY)
         let sync = app.switches["account.footprints.sync"].firstMatch
         XCTAssertTrue(sync.waitForExistence(timeout: 5))
         XCTAssertEqual(sync.value as? String, "0")

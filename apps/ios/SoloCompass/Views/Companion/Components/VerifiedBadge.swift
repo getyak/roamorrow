@@ -7,6 +7,7 @@ import SwiftUI
 /// - `.badge` style (default): white card with glyph, title, subtitle, and AvatarStack.
 /// - `.header` and `.inline` stubs return EmptyView for now.
 public struct VerifiedBadge: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let route: Route
     var style: VerifiedStyle = .badge
 
@@ -44,33 +45,33 @@ public struct VerifiedBadge: View {
         HStack(spacing: 10) {
             glyphIcon
                 .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(isVerified ? CT.verifiedGreen : CT.fgMuted)
+                .foregroundStyle(isVerified ? CT.successTextAdaptive : CT.textMutedAdaptive)
                 .frame(width: 32, height: 32)
                 .background(
                     Circle()
                         .fill(isVerified
-                            ? CT.verifiedGreen.opacity(0.14)
-                            : CT.surfaceSunken)
+                            ? CT.successTextAdaptive.opacity(0.14)
+                            : CompanionHomeStyle.incoming)
                 )
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(isVerified
                     ? NSLocalizedString("verified.title.verified", comment: "")
                     : NSLocalizedString("verified.title.watching", comment: ""))
-                    .ctDisplay(13, .semibold)
-                    .foregroundStyle(isVerified ? CT.verifiedGreen : CT.fgPrimary)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(isVerified ? CT.successTextAdaptive : CT.textPrimaryAdaptive)
 
                 Text(String(
                     format: NSLocalizedString("verified.subtitle", comment: ""),
                     walkedByCount
                 ))
-                    .ctBody(12)
-                    .foregroundStyle(CT.fgMuted)
+                    .font(.footnote)
+                    .foregroundStyle(CT.textMutedAdaptive)
             }
 
             Spacer(minLength: 0)
 
-            if !walkedByIds.isEmpty {
+            if !walkedByIds.isEmpty, !typeSize.isAccessibilitySize {
                 AvatarStack(ids: walkedByIds, maxVisible: 5, size: 24)
             }
         }
@@ -78,10 +79,10 @@ public struct VerifiedBadge: View {
         .padding(.vertical, 10)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color.white)
+                .fill(CT.cardAdaptive)
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(CT.accentBorder, lineWidth: 1)
+                        .strokeBorder(CT.borderAdaptive, lineWidth: 1)
                 )
         )
         .accessibilityElement(children: .combine)

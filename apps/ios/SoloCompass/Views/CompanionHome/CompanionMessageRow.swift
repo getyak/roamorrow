@@ -13,6 +13,7 @@ struct CompanionMessageRow: View {
     var retryBusy = false
     let onRetry: () -> Void
     let onSources: () -> Void
+    let onResearch: (TravelResearchReference) -> Void
     let onPlace: (String) -> Void
     var onChooseSearchArea: () -> Void = {}
     var onRetryLocation: () -> Void = {}
@@ -144,7 +145,7 @@ struct CompanionMessageRow: View {
                 else if let replyContext { quoteBlock(replyContext) }
                 ForEach(entry.attachments ?? []) { attachment in
                     if attachment.kind == .audio {
-                        CompanionAudioMessage(attachment: attachment, isActive: isActive,
+                        CompanionAudioMessage(messageID: entry.id, attachment: attachment, isActive: isActive,
                             isPreparingReply: isUser && (entry.status == .queued || entry.status == .working),
                             onTranscript: { onTranscript(attachment.id, $0, $1) }, onDraft: onVoiceDraft,
                             onOpen: { onMedia(attachment) })
@@ -199,7 +200,7 @@ struct CompanionMessageRow: View {
                 .accessibilityIdentifier("companion.position.map")
         }
         if !isUser, let reference = entry.researchReference {
-            TravelResearchCard(reference: reference).companionMessageControl()
+            TravelResearchCard(reference: reference, onOpen: onResearch).companionMessageControl()
         }
         if !isUser, let replay = entry.footprintReplay,
            let date = replay.dateInCurrentCalendar,

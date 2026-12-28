@@ -46,7 +46,6 @@
 	<array>
 		<string>roamorrow-host</string>
 		<string>comgooglemaps</string>
-		<string>iosamap</string>
 	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
@@ -99,7 +98,10 @@
 		<string>location</string>
 	</array>
 	<key>UILaunchScreen</key>
-	<dict/>
+	<dict>
+		<key>UIColorName</key>
+		<string>RoamorrowPaper</string>
+	</dict>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

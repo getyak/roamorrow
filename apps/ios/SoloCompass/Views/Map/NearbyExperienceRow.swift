@@ -326,7 +326,7 @@ struct NearbyExperienceRow: View {
                 }
                 Spacer(minLength: 4)
                 // Provenance signal for the row is carried solely by TrustBadge
-                // (it has a legible text label — OSM / 高德 / verified). The
+                // (it has a legible text label — OSM / Apple Maps / verified). The
                 // former compact ConfidenceBadge rendered here as a lone,
                 // label-less grey dot + tiny health glyph that read as a broken
                 // "⊗" placeholder and duplicated TrustBadge's trust role. Its

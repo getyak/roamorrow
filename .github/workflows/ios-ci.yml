@@ -59,13 +59,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Create placeholder .env
-        env:
-          # Optional: inject the real Amap key from repo secrets so the
-          # CI build matches what TestFlight ships. Empty when the secret
-          # isn't configured (open-source forks) — AmapPOIService still
-          # builds and the wire-format contract tests still run because
-          # they decode inline JSON fixtures, not live network responses.
-          AMAP_API_KEY: ${{ secrets.AMAP_API_KEY }}
         run: |
           printf 'DEEPSEEK_API_KEY=\n' > .env
           printf 'DEEPSEEK_BASE_URL=https://api.deepseek.com/v1\n' >> .env
@@ -73,7 +66,6 @@ jobs:
           # Exercise the sign-in form without contacting a live account service.
           printf 'SOLO_HARNESS_BASE_URL=https://account-ui.invalid\n' >> .env
           printf 'SENTRY_DSN=\n' >> .env
-          printf 'AMAP_API_KEY=%s\n' "${AMAP_API_KEY}" >> .env
           printf 'DEVELOPMENT_TEAM=%s\n' "$DEVELOPMENT_TEAM" >> .env
 
       - name: Select Xcode
@@ -159,6 +151,8 @@ jobs:
         run: |
           set -euo pipefail
           cd apps/ios
+          # ActivityKit needs the simulator host's linked entitlements for
+          # token-backed reminders. Ad hoc signing uses no release credentials.
           xcodebuild test \
             -project SoloCompass.xcodeproj \
             -scheme SoloCompass \
@@ -169,9 +163,11 @@ jobs:
             -default-test-execution-time-allowance 120 \
             -maximum-test-execution-time-allowance 300 \
             -configuration Debug \
-            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_IDENTITY=- \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee test.log
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" 2>&1 | tee test.log
 
           echo "✅ TESTS PASSED"
 
@@ -184,6 +180,8 @@ jobs:
         run: |
           set -euo pipefail
           cd apps/ios
+          # The local trip workspace stores its key in the simulator keychain.
+          # Use the same ad hoc host identity as the native tests above.
           xcodebuild test \
             -project SoloCompass.xcodeproj \
             -scheme AccountAcceptance \
@@ -196,7 +194,11 @@ jobs:
             -maximum-test-execution-time-allowance 300 \
             -resultBundlePath "$RUNNER_TEMP/account-onboarding.xcresult" \
             -configuration Debug \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee account-onboarding.log
+            CODE_SIGN_IDENTITY=- \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" 2>&1 | tee account-onboarding.log
 
       # Use only this runner's installed app container. The writer rejects local
       # machines and existing non-fixture conversations; no production test hook.
