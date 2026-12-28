@@ -217,3 +217,25 @@ these reports are not an automated app/UI verdict.
 
 - [`docs/CI_TEST_MATRIX.md`](../CI_TEST_MATRIX.md) — what CI runs.
 - [`AGENTS.md`](../../AGENTS.md) Testing section — the short version.
+
+### Diagnosing a slow or failing native PR
+
+The schema job records when its checks finish. On the first attempt the native
+job reports the interval to its first step. This includes job teardown and
+runner setup. It is not a billing or pure queue metric. For jobs that never
+start, inspect the run annotations for hosted runner acquisition errors.
+
+PR SwiftLint jobs share one [pending queue](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency#example-queueing-multiple-pending-runs).
+The independent simulator build keeps its own slot request. Main pushes and
+manual runs have separate groups. A newer commit on the same ref still cancels
+the previous workflow. Watch PR lint wait and end-to-end P90 alongside native
+start delay and unacquired jobs. If overall latency regresses, remove only the
+lint job's concurrency block, keeping the workflow-level ref cancellation.
+
+The CI simulator builds use ad hoc signing, without a development team or
+distribution credentials, for ActivityKit and Keychain access. During XCTest,
+look in the running step for the first five distinct failed test identifiers
+per invocation. The complete logs and result bundles remain in their normal
+artifacts. A failure does not stop independent suites whose fixtures are ready.
+For Amap quota errors, check the provider allowance before repeating a run.
+Replaying the run cannot replenish a daily allowance.

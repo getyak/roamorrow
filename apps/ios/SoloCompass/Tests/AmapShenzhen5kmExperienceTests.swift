@@ -14,12 +14,11 @@ final class AmapShenzhen5kmExperienceTests: XCTestCase {
     private let nanshan = CLLocationCoordinate2D(latitude: 22.5348, longitude: 113.9718)
     private let radius = 5000
 
-    private var service: AmapPOIService!
-
-    override func setUp() {
-        super.setUp()
-        service = AmapPOIService()
-    }
+    // One real fetch per distinct query while the service's short-lived
+    // memory cache is fresh. Category, coordinate and distance assertions
+    // still run independently. No cached response survives this test process.
+    private static let liveService = AmapPOIService()
+    private var service: AmapPOIService { Self.liveService }
 
     private func skipIfNoKey() throws {
         try XCTSkipIf(
