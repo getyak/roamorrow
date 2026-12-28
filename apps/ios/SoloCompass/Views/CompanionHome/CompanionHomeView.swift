@@ -46,7 +46,7 @@ struct CompanionHomeView: View {
     @State private var checks = CompanionChecks()
     @State private var footprintRecorder = FootprintRecorder.shared
     @State private var pendingJourneyReturn: UUID?
-    @State private var deferredCalendarRequestID: String?
+    @State private var presentedGuestCalendarID: String?
     @State private var returnNotice: String?
     @State private var socialDestination: MeSheet.SocialRequest?
     @State private var navigationError: String?
@@ -77,16 +77,16 @@ struct CompanionHomeView: View {
         surface == .now && (keyboardVisible || composerFocused)
     }
 
-    private var acceptsIncomingLink: Bool {
-        navigationReady && store.isTranscriptAccountCurrent &&
-            CompanionHomePresentation.acceptsIncomingLink(sheet: sheet, isPresented: sheetIsPresented)
-    }
-
-    private var presentableCompanionReminder: NotificationService.CompanionReminderTap? {
-        let notifications = NotificationService.shared
-        guard navigationReady, scenePhase == .active, store.canResolveCompanionReminder,
-              sheet == nil, !sheetIsPresented, notifications.pendingDeepLink == nil else { return nil }
-        return notifications.pendingCompanionReminder
+    private var incomingLink: CompanionIncomingLink? {
+        guard navigationReady, store.isTranscriptAccountCurrent else { return nil }
+        let service = NotificationService.shared
+        let guest = EmailAccountService.shared.identity == nil
+        let calendar = service.pendingCalendarCoordinationID
+        let ready = scenePhase == .active && store.canResolveCompanionReminder
+        return .next(sheet: sheet, isPresented: sheetIsPresented,
+                     calendarID: guest && calendar == presentedGuestCalendarID ? nil : calendar,
+                     deepLink: service.pendingDeepLink,
+                     reminder: ready ? service.pendingCompanionReminder : nil)
     }
 
     var body: some View {
@@ -321,16 +321,8 @@ struct CompanionHomeView: View {
                 Task { await routeSession.refresh(experiences: experiences.allExperiences) }
             }
         }
-        .onChange(of: acceptsIncomingLink) { _, ready in
-            guard ready else { return }
-            if let id = deferredCalendarRequestID {
-                deferredCalendarRequestID = nil
-                if id == NotificationService.shared.pendingCalendarCoordinationID {
-                    presentCalendarRequest(id)
-                    return
-                }
-            }
-            openJourneyIfCurrent()
+        .onChange(of: sheetIsPresented) { _, presented in
+            if !presented { openJourneyIfCurrent() }
         }
         .onChange(of: footprintRecorder.walkSession?.id) { _, _ in
             openJourneyIfCurrent()
@@ -338,22 +330,9 @@ struct CompanionHomeView: View {
         .onChange(of: liveActivities.currentActivityID) { _, _ in
             Task { await routeSession.refresh(experiences: experiences.allExperiences) }
         }
-        .onChange(of: navigationReady ? NotificationService.shared.pendingCalendarCoordinationID : nil, initial: true) { _, id in
-            guard let id else { deferredCalendarRequestID = nil; return }
-            if acceptsIncomingLink { presentCalendarRequest(id) }
-            else { deferredCalendarRequestID = id }
-        }
-        .onChange(of: acceptsIncomingLink ? NotificationService.shared.pendingDeepLink : nil, initial: true) { _, link in
-            guard link != nil, let request = NotificationService.shared.takeDeepLink(whenReady: acceptsIncomingLink) else { return }
-            presentNavigation(request)
-        }
-        .onChange(of: presentableCompanionReminder, initial: true) { _, reminder in
-            guard reminder != nil,
-                  let id = NotificationService.shared.takeCompanionReminderID(for: store,
-                      identityGeneration: EmailAccountService.shared.identityGeneration) else { return }
-            dismissKeyboard(reason: "reminder")
-            selectTab(.now)
-            sheet = .reminder(id)
+        .onChange(of: incomingLink, initial: true) { _, link in
+            guard let link, link == incomingLink else { return }
+            presentIncomingLink(link)
         }
         .onReceive(NotificationCenter.default.publisher(for: RouteNavigationRequest.didRequestStart)) { note in
             guard navigationReady, let route = RouteNavigationRequest.route(from: note) else { return }
@@ -374,13 +353,29 @@ struct CompanionHomeView: View {
         }
     }
 
-    private func presentCalendarRequest(_ id: String) {
-        selectTab(.now)
-        sheet = .calendarCoordination(.request(id))
-        // A guest invitation survives sign-in. Dismissing the calendar
-        // must not replay a request that was already presented.
-        if EmailAccountService.shared.identity != nil {
-            NotificationService.shared.pendingCalendarCoordinationID = nil
+    private func presentIncomingLink(_ link: CompanionIncomingLink) {
+        let service = NotificationService.shared
+        switch link {
+        case .calendar(let id):
+            selectTab(.now)
+            sheet = .calendarCoordination(.request(id))
+            // Retain the guest's invitation for the first sign-in, without
+            // presenting it again each time this guest dismisses a sheet.
+            if EmailAccountService.shared.identity == nil {
+                presentedGuestCalendarID = id
+            } else {
+                presentedGuestCalendarID = nil
+                service.pendingCalendarCoordinationID = nil
+            }
+        case .deepLink(let request):
+            guard service.takeDeepLink(whenReady: navigationReady) == request else { return }
+            presentNavigation(request)
+        case .reminder:
+            guard let id = service.takeCompanionReminderID(for: store,
+                identityGeneration: EmailAccountService.shared.identityGeneration) else { return }
+            dismissKeyboard(reason: "reminder")
+            selectTab(.now)
+            sheet = .reminder(id)
         }
     }
 
@@ -450,9 +445,8 @@ struct CompanionHomeView: View {
     }
 
     private func openJourneyIfCurrent() {
-        guard acceptsIncomingLink, scenePhase == .active,
-              NotificationService.shared.pendingDeepLink == nil,
-              deferredCalendarRequestID == nil,
+        guard navigationReady, scenePhase == .active, store.isTranscriptAccountCurrent,
+              incomingLink == nil, sheet == nil, !sheetIsPresented,
               footprintRecorder.journalSnapshot != nil,
               let pendingJourneyReturn, footprintRecorder.walkSession?.id == pendingJourneyReturn else { return }
         self.pendingJourneyReturn = nil

@@ -48,6 +48,23 @@ final class NotificationServiceHandleURLTests: XCTestCase {
         XCTAssertTrue(CompanionHomePresentation.acceptsIncomingLink(sheet: .settings, isPresented: true))
     }
 
+    func testCalendarAndReminderWaitForTheInvitationAndTakeTurns() {
+        let reminder = NotificationService.CompanionReminderTap(id: UUID(), identityGeneration: 17)
+        func next(_ sheet: CompanionHomePresentation?, closing: Bool = false,
+                  calendar: String? = nil, link: NotificationService.DeepLink? = nil) -> CompanionIncomingLink? {
+            .next(sheet: sheet, isPresented: closing || sheet != nil, calendarID: calendar,
+                  deepLink: link, reminder: reminder)
+        }
+        XCTAssertNil(next(.journey, calendar: "calendar"))
+        XCTAssertNil(next(nil, closing: true, calendar: "calendar"))
+        XCTAssertEqual(next(nil, calendar: "calendar"), .calendar("calendar"))
+        XCTAssertNil(next(.calendarCoordination(.request("calendar"))))
+        XCTAssertNil(next(nil, closing: true))
+        XCTAssertEqual(next(nil, link: .companionChecks), .deepLink(.companionChecks))
+        XCTAssertNil(next(.checks))
+        XCTAssertEqual(next(nil), .reminder(reminder))
+    }
+
     // MARK: - Scheme rejection
 
     func testRejectsForeignScheme() {

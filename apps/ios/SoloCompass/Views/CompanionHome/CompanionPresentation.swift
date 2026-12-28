@@ -64,3 +64,21 @@ enum CompanionHomePresentation: Identifiable {
         }
     }
 }
+
+/// Only one notification can own the presenter at a time. Other requests
+/// stay in NotificationService until the current destination has closed.
+enum CompanionIncomingLink: Equatable {
+    case calendar(String)
+    case deepLink(NotificationService.DeepLink)
+    case reminder(NotificationService.CompanionReminderTap)
+
+    static func next(sheet: CompanionHomePresentation?, isPresented: Bool,
+                     calendarID: String?, deepLink: NotificationService.DeepLink?,
+                     reminder: NotificationService.CompanionReminderTap?) -> Self? {
+        guard CompanionHomePresentation.acceptsIncomingLink(sheet: sheet, isPresented: isPresented) else { return nil }
+        if let calendarID { return .calendar(calendarID) }
+        if let deepLink { return .deepLink(deepLink) }
+        if let reminder, sheet == nil, !isPresented { return .reminder(reminder) }
+        return nil
+    }
+}
