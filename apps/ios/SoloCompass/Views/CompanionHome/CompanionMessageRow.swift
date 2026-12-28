@@ -144,7 +144,7 @@ struct CompanionMessageRow: View {
                 else if let replyContext { quoteBlock(replyContext) }
                 ForEach(entry.attachments ?? []) { attachment in
                     if attachment.kind == .audio {
-                        CompanionAudioMessage(attachment: attachment, isActive: isActive,
+                        CompanionAudioMessage(messageID: entry.id, attachment: attachment, isActive: isActive,
                             isPreparingReply: isUser && (entry.status == .queued || entry.status == .working),
                             onTranscript: { onTranscript(attachment.id, $0, $1) }, onDraft: onVoiceDraft,
                             onOpen: { onMedia(attachment) })
