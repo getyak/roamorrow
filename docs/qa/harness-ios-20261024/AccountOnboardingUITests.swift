@@ -6,19 +6,43 @@ import XCTest
 final class AccountOnboardingUITests: XCTestCase {
     private var app: XCUIApplication!
 
-    override func setUpWithError() throws {
+    override func setUp() async throws {
+        try await super.setUp()
         continueAfterFailure = false
         app = XCUIApplication(bundleIdentifier: "com.solocompass.app")
         app.launchArguments = ["-forceOnboarding", "-SoloCompass.hasAcceptedTerms", "YES",
             "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launchEnvironment["FF_CONTINUOUS_COMPANION"] = "1"
         app.launch()
+        waitForSignInForm()
+    }
+
+    private func waitForSignInForm() {
         let email = app.textFields["account.email"]
         XCTAssertTrue(email.waitForExistence(timeout: 25))
+        // On cold launch SwiftUI can publish the field before it has a valid
+        // activation point. Asking XCTest for isHittable then throws instead
+        // of polling. Wait for the form to finish its initial setup and lay
+        // out the field, then still require real hittability and native taps.
+        let submit = app.buttons["account.continue"]
+        let formReady = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                guard submit.exists, submit.isEnabled, email.exists else { return false }
+                let frame = email.frame
+                return !frame.isEmpty && !frame.isInfinite
+                    && self.app.frame.contains(CGPoint(x: frame.midX, y: frame.midY))
+            },
+            object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [formReady], timeout: 20), .completed,
+                       "The sign-in form must be ready with the email field on screen")
         XCTAssertTrue(email.wait(for: \.isHittable, toEqual: true, timeout: 10))
     }
 
-    override func tearDownWithError() throws { app?.terminate() }
+    override func tearDown() async throws {
+        app?.terminate()
+        try await super.tearDown()
+    }
 
     private func capture(_ name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
