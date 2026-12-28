@@ -3,18 +3,19 @@ import XCTest
 
 final class CompanionTimelineTests: XCTestCase {
     func testMeasuredTailKeepsEveryHistoryTargetExactlyOnce() {
+        let limit = CompanionTimeline.Projection.measuredRowCount
         let start = Date(timeIntervalSince1970: 1_700_000_000)
         let messages = (0..<5_000).map {
             CompanionHomeEntry(role: .companion, text: String($0), createdAt: start.addingTimeInterval(Double($0)))
         }
         let invite = CompanionHomeInvite(placeID: "one", placeName: "Bookshop", date: start.addingTimeInterval(10_000),
                                          createdAt: start.addingTimeInterval(4_996.5), durationMinutes: 30, people: [], note: "")
-        for count in [0, 1, 11, 12, 13, 4_999, 5_000] {
+        for count in [0, 1, limit - 1, limit, limit + 1, 11, 12, 13, 4_999, 5_000] {
             let projection = CompanionTimeline.Projection(entries: Array(messages.prefix(count)), invites: count > 13 ? [invite] : [])
             let history = projection.historyRowIDs
             let recent = projection.recentRowIDs
             XCTAssertEqual(Array(history) + Array(recent), projection.rowIDs)
-            XCTAssertEqual(recent.count, min(12, projection.rowIDs.count))
+            XCTAssertEqual(recent.count, min(limit, projection.rowIDs.count))
             for id in [history.first, history.last, recent.first, "stream-bottom", "message:missing", nil] {
                 let parts = projection.history(focusing: id)
                 let fullHistory = Array(parts.before) + Array(parts.focus) + Array(parts.after)
@@ -36,10 +37,11 @@ final class CompanionTimelineTests: XCTestCase {
     }
 
     func testPassiveRepliesKeepExistingRecentRowsInTheirParentUntilTheNextTurn() {
+        let limit = CompanionTimeline.Projection.measuredRowCount
         var entries = (0..<24).map { CompanionHomeEntry(role: .user, text: String($0)) }
         let original = CompanionTimeline.Projection(entries: entries)
         var projection = original
-        for index in 0..<12 {
+        for index in 0..<limit {
             entries.append(CompanionHomeEntry(role: .companion, text: String(index)))
             projection = .init(entries: entries, previous: projection)
             XCTAssertEqual(original.historyRowIDs, projection.historyRowIDs)
@@ -50,9 +52,9 @@ final class CompanionTimelineTests: XCTestCase {
         XCTAssertEqual(original.historyRowIDs, projection.historyRowIDs)
         var burst = entries
         burst.append(CompanionHomeEntry(role: .companion, text: "overflow"))
-        XCTAssertEqual(CompanionTimeline.Projection(entries: burst, previous: projection).recentRowIDs.count, 12)
+        XCTAssertEqual(CompanionTimeline.Projection(entries: burst, previous: projection).recentRowIDs.count, limit)
         entries.append(CompanionHomeEntry(role: .user, text: "another turn"))
-        XCTAssertEqual(CompanionTimeline.Projection(entries: entries, previous: projection).recentRowIDs.count, 12)
+        XCTAssertEqual(CompanionTimeline.Projection(entries: entries, previous: projection).recentRowIDs.count, limit)
     }
 
     func testRouteReplyIndexMatchesStoredOrderAndBelongsToOneProjection() {

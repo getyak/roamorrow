@@ -19,7 +19,11 @@ enum CompanionTimeline {
         let rowIDs: [String]
         // Slices share the index built for this projection. Older messages
         // remain scroll targets, including the one just before the boundary.
-        private static let measuredRowCount = 12
+        // Measure about one phone screen of short rows, leaving some
+        // history visible for the lazy stack to lay out on cold open.
+        // A tall eager section defers its initial height correction to the
+        // first gesture, which can swallow that swipe or a subsequent jump.
+        static let measuredRowCount = 7
         private let recentStart: Int
         var historyRowIDs: ArraySlice<String> { rowIDs[..<recentStart] }
         var recentRowIDs: ArraySlice<String> { rowIDs[recentStart...] }

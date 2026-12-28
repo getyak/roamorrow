@@ -123,7 +123,8 @@ final class CompanionHomeMediaTests: XCTestCase {
     func testTranscriptionSurvivesSendingAcrossTheRecentRowBoundary() async throws {
         let audio = CompanionMediaAttachment(kind: .audio, name: "note.m4a", mimeType: "audio/mp4",
                                              data: Data([1]), duration: 2)
-        var entries = (0..<12).map { CompanionHomeEntry(role: .user, text: String($0)) }
+        let limit = CompanionTimeline.Projection.measuredRowCount
+        var entries = (0..<limit).map { CompanionHomeEntry(role: .user, text: String($0)) }
         entries[0].attachments = [audio]
         let before = CompanionTimeline.Projection(entries: entries)
         let key = CompanionAudioRetries.Key(messageID: entries[0].id, attachmentID: audio.id)
