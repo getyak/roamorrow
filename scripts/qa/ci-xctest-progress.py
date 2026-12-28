@@ -14,6 +14,29 @@ CASE = re.compile(
 STAGES = ("unit", "onboarding", "navigation", "chat", "settings", "accessibility", "voice")
 
 
+def failure_label(line):
+    match = CASE.search(line)
+    if match:
+        return ".".join(match.groups())
+    # The test host may never start. Keep these labels static, including
+    # when the underlying error contains signed URLs or environment data.
+    if line.lower().startswith(("error: code sign", "error: codesign", "error: provisioning")):
+        return "code signing"
+    if line.startswith(("xcodebuild: error:", "fatal error:")) or re.search(
+            r"\.swift:\d+(?::\d+)?: error:", line):
+        text = line.lower()
+        if any(key in text for key in ("codesign", "code sign", "signing", "provisioning")):
+            return "code signing"
+        if any(key in text for key in ("simulator", "destination", "failed to boot")):
+            return "simulator or destination"
+        if ".swift:" in text:
+            return "Swift compilation"
+        return "Xcode toolchain"
+    if line.startswith(("Testing failed:", "** TEST FAILED **", "** TEST BUILD FAILED **")):
+        return "test invocation failed"
+    return None
+
+
 def stream(lines, stage, output, summary=None):
     if stage not in STAGES:
         raise ValueError("Unknown test stage")
@@ -24,10 +47,11 @@ def stream(lines, stage, output, summary=None):
         now = time.monotonic()
         if line.startswith("Test Case '") and "' passed (" in line:
             passed += 1
-        match = CASE.search(line)
-        if match and match.groups() not in seen and len(seen) < 5:
-            seen.add(match.groups())
-            test = ".".join(match.groups())
+        test = failure_label(line)
+        if test == "test invocation failed" and seen:
+            continue
+        if test and test not in seen and len(seen) < 5:
+            seen.add(test)
             message = f"{stage} +{int(now - started)}s: {test}"
             print(f"::error title=XCTest failure::{message}", file=output, flush=True)
             if summary:

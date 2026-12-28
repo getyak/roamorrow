@@ -23,6 +23,7 @@ class XCTestProgressTests(unittest.TestCase):
             self.assertIn("ActivityTests.testPinned", summary.getvalue())
             yield "Test Case '-[SoloCompassTests.ActivityTests testPinned]' failed (1.123 seconds).\n"
             yield "Test Case '-[SoloCompassTests.Foo testFailedDelivery]' passed (0.1 seconds).\n"
+            yield "error: expected offline response PRIVATE\n"
             yield "::error::PRIVATE\n"
 
         progress.stream(lines(), "unit", out, summary)
@@ -37,6 +38,20 @@ class XCTestProgressTests(unittest.TestCase):
         progress.stream(lines, "chat", out)
         self.assertEqual(out.getvalue().count("::error"), 5)
         self.assertNotIn("warning", out.getvalue())
+
+    def test_reports_build_and_startup_failures_without_printing_underlying_errors(self):
+        for text, category in [
+            ("xcodebuild: error: Unable to find a destination PRIVATE", "simulator or destination"),
+            ("error: Code signing PRIVATE", "code signing"),
+            ("/PRIVATE/Foo.swift:22:8: error: unknown identifier", "Swift compilation"),
+            ("Testing failed: PRIVATE", "test invocation failed"),
+        ]:
+            with self.subTest(category=category):
+                out = io.StringIO()
+                progress.stream([text, "** TEST FAILED **"], "unit", out)
+                self.assertEqual(out.getvalue().count("::error"), 1)
+                self.assertIn(category, out.getvalue())
+                self.assertNotIn("PRIVATE", out.getvalue())
 
     def test_pipeline_keeps_exit_status_and_unabridged_log_even_without_test_case(self):
         with tempfile.TemporaryDirectory() as tmp:
