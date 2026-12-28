@@ -88,7 +88,7 @@ enum CompanionPlacePresentation {
     case .verified(let count):
       let format = companionMapText("companion.place.sourceCount", "%d 类来源")
       return String(format: format, count)
-    case .appleMaps, .amap, .osm, .userCreated:
+    case .appleMaps, .amap, .osm, .foursquare, .userCreated:
       return level.label
     case .curated:
       guard let source = experience.sources.first else {

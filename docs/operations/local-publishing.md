@@ -38,7 +38,6 @@ evidence and does not substitute another project's credentials.
 ```bash
 "$HOME/.local/share/roamorrow/release-tools/venv/bin/python" \
   scripts/release/publish.py \
-  --app-env /absolute/path/to/this-project/.env \
   --backend-origin "$VERIFIED_ROAMORROW_ORIGIN" \
   --upload
 ```
@@ -62,7 +61,7 @@ inspection failures still stop publication. An active host pause, less than
 
 The exported executable must contain the verified Roamorrow origin, and its
 signed configuration must select Roamorrow account authentication. The mobile
-configuration contains the public endpoint and Amap SDK key. Provider credentials
+configuration contains the public endpoint. Provider credentials
 stay on the API server. The recovery workflow uses the same archive checks and
 supports TestFlight uploads for preprovisioned testers.
 

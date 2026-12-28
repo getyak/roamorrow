@@ -2,8 +2,8 @@ import Foundation
 import CoreLocation
 
 /// Datum conversion at provider boundaries. Persisted coordinates, distances
-/// and geofences use WGS84 [longitude, latitude]. Amap has a mainland routing
-/// gate; MapKit uses explicit operations only after independent calibration.
+/// and geofences use WGS84 [longitude, latitude]. MapKit uses explicit
+/// operations only after independent calibration.
 /// Numerical round-trip residual is not evidence of geographical accuracy.
 enum CoordinateConverter {
     // MARK: - Constants (state-bureau GCJ-02 algorithm)
@@ -16,9 +16,7 @@ enum CoordinateConverter {
 
     // MARK: - Public API
 
-    /// Convert a WGS84 (GPS) coordinate to GCJ-02 for sending to Amap.
-    /// This adapter only serves the mainland Amap route; other provider
-    /// environments must establish their own datum independently.
+    /// Apply the offset only to mainland coordinates.
     static func wgs84ToGcj02(_ wgs: CLLocationCoordinate2D, countryCode: String? = nil) -> CLLocationCoordinate2D {
         guard shouldConvert(wgs, countryCode: countryCode) else { return wgs }
         return applyingGCJ02Offset(wgs)
@@ -36,8 +34,7 @@ enum CoordinateConverter {
         )
     }
 
-    /// Convert a GCJ-02 coordinate (as returned by Amap) back to WGS84 for
-    /// storage / display in the app's native coordinate system.
+    /// Convert a mainland GCJ-02 coordinate back to WGS84.
     ///
     /// There is no closed-form inverse, so we treat `gcj` as a first guess for
     /// the unknown WGS84 point and refine it: re-encode the guess, measure how

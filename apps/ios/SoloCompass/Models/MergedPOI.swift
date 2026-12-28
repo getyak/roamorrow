@@ -9,7 +9,7 @@ public struct SourceEnrichment: Codable, Equatable {
     /// Identifies which upstream data source a merged field value came from.
     public enum SourceName: String, Codable {
         case osm = "osm"
-        case amap = "amap"
+        case amap = "amap" // Decode provenance on previously saved places.
         case foursquare = "foursquare"
         case mapkit = "mapkit"
         case wikivoyage = "wikivoyage"

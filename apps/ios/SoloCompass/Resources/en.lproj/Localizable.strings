@@ -192,9 +192,6 @@
 "ai.explanation.title" = "AI Insight";
 "ai.error.missingKey" = "AI features are not configured.";
 "ai.error.request" = "Roamorrow couldn't think that through just now — give it another try in a moment.";
-"amap.error.missingKey" = "Amap key not configured; using global data source.";
-"amap.error.request" = "Couldn't reach the map just now — try again in a moment.";
-"amap.error.api" = "Amap API error %@: %@";
 "ai.fallback.explanation" = "Recommended for solo travelers based on quiet seating, low staff pressure, and a strong local signal.";
 "ai.fallback.voice" = "Showing solo-friendly experiences nearby.";
 "ai.skeleton.pill" = "Gathering details…";
@@ -753,7 +750,6 @@
 "recompile.feed.rejected" = "Closest match was a different venue or lower quality";
 // Cross-compile stage labels
 "recompile.stage.start" = "Deep cross-compile started";
-"recompile.stage.amap" = "Querying Amap (AutoNavi)";
 "recompile.stage.mapKit" = "Querying Apple Maps";
 "recompile.stage.overpass" = "Querying OpenStreetMap";
 "recompile.stage.foursquare" = "Folding in Foursquare signals";
@@ -794,10 +790,9 @@
 "location.error.banner" = "Can't find your location — showing a default area.";
 "location.banner.openSettings" = "Open Settings";
 "explore.skeleton.oneLiner" = "A real spot pulled from OpenStreetMap.";
-"explore.skeleton.oneLiner.amap" = "A real spot pulled from AutoNavi (Amap).";
 "explore.skeleton.oneLiner.mapkit" = "A real spot from Apple Maps, not assessed yet.";
+"explore.skeleton.oneLiner.foursquare" = "A place on Foursquare. No assessment yet.";
 "explore.skeleton.why" = "We don't have a curated story for this place yet. Visit, then add what you found.";
-"explore.skeleton.why.amap" = "We don't have a curated story for this place yet. Visit, then add what you found.";
 "explore.quota.dailyLimit" = "Daily AI limit reached. Showing real places without enrichment until tomorrow.";
 "explore.toast.addedNamed" = "Now exploring %1$@ · %2$d places added";
 "explore.toast.added" = "%d places added near you";
@@ -1085,7 +1080,6 @@
 "location.copyAddress.a11y" = "Copy address to clipboard";
 "location.openIn.apple" = "Apple Maps";
 "location.openIn.google" = "Google Maps";
-"location.openIn.amap" = "Amap";
 // "action.cancel" — duplicate of the canonical entry under
 // "Shared actions" (line 1362). Removed to silence runtime
 // "Duplicate key" warnings; bundle prefers first match either way.
@@ -2194,34 +2188,24 @@
 "dev.api.notSet" = "Not set";
 "dev.api.foursquare" = "Foursquare key";
 "dev.api.openWeather" = "OpenWeather key";
-"dev.api.amap" = "Amap key";
 "dev.api.placeholder" = "Paste key to override default";
 "dev.api.clear" = "Clear override";
 
 "dev.dataSource.header" = "Data Sources";
-"dev.dataSource.sectionFooter" = "Choose which base map providers compile in, tune how many places each pulls, and test that every API is reachable.";
+"dev.dataSource.sectionFooter" = "Adjust how many places to request from OpenStreetMap and test the connection.";
 "dev.dataSource.title" = "Data sources";
 "dev.dataSource.count.short" = "%d POIs";
-"dev.dataSource.amap.name" = "AMap (AutoNavi)";
-"dev.dataSource.openMap.name" = "OpenMap (OpenStreetMap)";
-"dev.dataSource.policy.header" = "Source policy";
-"dev.dataSource.policy.label" = "Compile with";
-"dev.dataSource.policy.footer" = "\"Both\" routes by region: AMap inside mainland China, OpenMap overseas, each a fallback for the other. Single-source modes pin every explore to one provider.";
-"dev.dataSource.policy.both" = "Both";
-"dev.dataSource.policy.amapOnly" = "AMap only";
-"dev.dataSource.policy.openMapOnly" = "OpenMap only";
+"dev.dataSource.openMap.name" = "OpenStreetMap";
 "dev.dataSource.fetchCount.header" = "Nearby fetch count";
-"dev.dataSource.fetchCount.label" = "POIs per source";
-"dev.dataSource.fetchCount.footer" = "How many nearby places each base source pulls per explore. Ranking still keeps only the strongest few; a wider pool just improves that ranking.";
+"dev.dataSource.fetchCount.label" = "OpenStreetMap places";
+"dev.dataSource.fetchCount.footer" = "Maximum places per OpenStreetMap search. MapKit sets its own limit.";
 "dev.dataSource.probe.header" = "Connectivity";
-"dev.dataSource.probe.footer" = "Fires one tiny real request per provider to confirm the API is reachable and its key valid.";
+"dev.dataSource.probe.footer" = "Check Overpass using a fixed location in London.";
 "dev.dataSource.probe.test" = "Test";
-"dev.dataSource.probe.disabled" = "Disabled by current policy";
 "dev.dataSource.probe.ok" = "OK · %d places";
 "dev.dataSource.probe.httpFailed" = "HTTP error %d";
 "dev.dataSource.probe.networkFailed" = "Network error: %@";
 "dev.dataSource.probe.badRequest" = "Could not build request";
-"dev.dataSource.probe.noKey" = "No key configured";
 
 "dev.flags.header" = "Feature Flags";
 "dev.flags.footer" = "Flip experimental features on or off. \"Default\" restores the shipped value.";

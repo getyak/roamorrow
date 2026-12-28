@@ -9,9 +9,7 @@ import MapKit
 ///
 ///   O1-1  handoff auto-minimize: 30 s (was 10 s → invisible in evidence)
 ///   O1-2  empty state suppressed while `exploreSession.isActive`
-///   O1-3  transient Amap enrichments consumed & folded into poi.tags
-///   O1-4  direct-Anthropic path honors `poi.tags["source"]=="amap"` → .amap
-///   O1-5  defaultTopN raised so dense Amap areas don't collapse to 6
+///   O1-4  preserve saved provenance and keep enough results in dense areas
 ///   O1-6  zoomToFit fits the added cluster instead of a fixed 4 km span
 @MainActor
 final class O1FixesRegressionTests: XCTestCase {
@@ -27,10 +25,10 @@ final class O1FixesRegressionTests: XCTestCase {
 
     // MARK: - O1-5 · defaultTopN
 
-    func testDefaultTopNAllowsDenseAmapAreas() {
+    func testDefaultTopNAllowsDenseAreas() {
         XCTAssertGreaterThanOrEqual(
             EnrichmentAgent.defaultTopN, 12,
-            "defaultTopN too low — dense Amap queries will discard >80% of POIs before synthesis"
+            "defaultTopN too low — dense queries will discard >80% of POIs before synthesis"
         )
         XCTAssertLessThanOrEqual(
             EnrichmentAgent.defaultTopN, 30,
@@ -55,30 +53,6 @@ final class O1FixesRegressionTests: XCTestCase {
             ]
         )
         XCTAssertEqual(e.trustBadgeLevel, .osm)
-    }
-
-    // MARK: - O1-3 · transient enrichment tag-key contract
-
-    /// The bug: `AmapPOIService.transientEnrichments` was populated for 75/75
-    /// POIs but `consumeEnrichments` was never called, so AIService received
-    /// tag-less POIs. The fix reads the enrichment bag and folds it into
-    /// `poi.tags` using the exact key names `AIService.synthesizePrompt`
-    /// already reads at line 1656-1661. This test pins the tag-key contract.
-    func testTransientEnrichmentTagKeysAreStable() {
-        let representativePOI = OverpassService.POI(
-            osmId: 123, name: "test", nameEn: nil,
-            lat: 22.5, lon: 114.0,
-            tags: [
-                "fsq_rating": "4.4",
-                "opening_hours": "18:00-24:00",
-                "phone": "+86-755-8888-8888",
-                "addr": "深圳市福田区福华路 88 号"
-            ]
-        )
-        XCTAssertEqual(representativePOI.tags["fsq_rating"], "4.4")
-        XCTAssertEqual(representativePOI.tags["opening_hours"], "18:00-24:00")
-        XCTAssertEqual(representativePOI.tags["phone"], "+86-755-8888-8888")
-        XCTAssertEqual(representativePOI.tags["addr"], "深圳市福田区福华路 88 号")
     }
 
     // MARK: - O1-6 · zoomToFit clusters the added pins

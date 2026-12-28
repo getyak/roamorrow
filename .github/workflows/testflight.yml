@@ -177,7 +177,6 @@ jobs:
         env:
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           DEVELOPMENT_TEAM: ${{ secrets.DEVELOPMENT_TEAM }}
-          AMAP_API_KEY: ${{ secrets.AMAP_API_KEY }}
           SOLO_HARNESS_BASE_URL: ${{ vars.SOLO_HARNESS_BASE_URL }}
         run: |
           set -euo pipefail
@@ -187,7 +186,6 @@ jobs:
             printf 'SOLO_FIRST_PARTY_AUTH=true\n'
             printf 'SOLO_HARNESS_BASE_URL=%s\n' "${SOLO_HARNESS_BASE_URL%/}"
             printf 'SENTRY_DSN=%s\n' "$SENTRY_DSN"
-            printf 'AMAP_API_KEY=%s\n' "$AMAP_API_KEY"
             printf 'DEVELOPMENT_TEAM=%s\n' "$DEVELOPMENT_TEAM"
           } > .env
           python3 scripts/travel-backend/archive_receipt.py --check-config

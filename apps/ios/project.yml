@@ -82,7 +82,6 @@ targets:
         LSApplicationQueriesSchemes:
           - roamorrow-host
           - comgooglemaps
-          - iosamap
         # solocompass:// scheme — share-sheet / paste-link entry routed by
         # SoloCompassApp.body.onOpenURL → NotificationService.handleURL.
         # Recognized paths: experience/<id> · route/<id> · chat/<id> · friends.
