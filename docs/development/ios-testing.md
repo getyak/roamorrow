@@ -234,8 +234,11 @@ lint job's concurrency block, keeping the workflow-level ref cancellation.
 
 The CI simulator builds use ad hoc signing, without a development team or
 distribution credentials, for ActivityKit and Keychain access. During XCTest,
-look in the running step for the first five distinct failed test identifiers
-per invocation. The complete logs and result bundles remain in their normal
+look for up to five annotations per invocation. The running step and summary
+show up to 25 distinct failure labels, so a noisy suite can leave room for
+other failures. If the unit step fails, download `unit-failures-<attempt>`
+while the UI suites run. It contains only the filtered progress output and
+expires after one day. The complete logs and result bundles remain in their normal
 artifacts. A failure does not stop independent suites whose fixtures are ready.
 For Amap quota errors, check the provider allowance before repeating a run.
 Replaying the run cannot replenish a daily allowance.

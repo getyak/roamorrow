@@ -12,6 +12,8 @@ CASE = re.compile(
     r"(test[A-Za-z0-9_]{1,180})\](?:' failed | : )"
 )
 STAGES = ("unit", "onboarding", "navigation", "chat", "settings", "accessibility", "voice")
+MAX_ANNOTATIONS = 5
+MAX_LABELS = 25
 
 
 def failure_label(line):
@@ -50,17 +52,23 @@ def stream(lines, stage, output, summary=None):
         test = failure_label(line)
         if test == "test invocation failed" and seen:
             continue
-        if test and test not in seen and len(seen) < 5:
+        if test and test not in seen and len(seen) < MAX_LABELS:
             seen.add(test)
             message = f"{stage} +{int(now - started)}s: {test}"
-            print(f"::error title=XCTest failure::{message}", file=output, flush=True)
+            # One failing suite can consume every annotation before other
+            # suites run. Keep subsequent case IDs in the live log as well.
+            if len(seen) <= MAX_ANNOTATIONS:
+                print(f"::error title=XCTest failure::{message}", file=output, flush=True)
+            else:
+                print(f"XCTest failure: {message}", file=output, flush=True)
             if summary:
                 print(f"- XCTest failure · `{message}`", file=summary, flush=True)
         if now - last >= 60:
             print(f"XCTest {stage}: {int(now - started)}s, {passed} passed so far", file=output, flush=True)
             last = now
     print(f"XCTest {stage}: captured {int(time.monotonic() - started)}s, "
-          f"{passed} pass records, {len(seen)} failure annotations. See the full test log.",
+          f"{passed} pass records, {min(len(seen), MAX_ANNOTATIONS)} failure annotations, "
+          f"{len(seen)} failure labels shown (limit {MAX_LABELS}). See the full test log.",
           file=output, flush=True)
 
 

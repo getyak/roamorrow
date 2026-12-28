@@ -39,6 +39,20 @@ class XCTestProgressTests(unittest.TestCase):
         self.assertEqual(out.getvalue().count("::error"), 5)
         self.assertNotIn("warning", out.getvalue())
 
+    def test_later_suites_are_visible_after_annotation_limit_without_raw_assertions(self):
+        lines = [f"Test Case '-[App.Provider testArea{i}]' failed (1.0 seconds).\n" for i in range(8)]
+        lines += ["/src/Foo.swift:22: error: -[App.Reminders testPinned] : PRIVATE\n",
+                  "Test Case '-[App.Reminders testPinned]' failed (0.2 seconds).\n"]
+        lines += [f"Test Case '-[App.Extra testOther{i}]' failed (1.0 seconds).\n" for i in range(50)]
+        out, summary = io.StringIO(), io.StringIO()
+        progress.stream(lines, "unit", out, summary)
+        self.assertEqual(out.getvalue().count("::error"), 5)
+        self.assertEqual(out.getvalue().count("XCTest failure: unit +"), 20)
+        for text in (out.getvalue(), summary.getvalue()):
+            self.assertEqual(text.count("Reminders.testPinned"), 1)
+            self.assertNotIn("PRIVATE", text)
+            self.assertNotIn("testOther49", text)
+
     def test_reports_build_and_startup_failures_without_printing_underlying_errors(self):
         for text, category in [
             ("xcodebuild: error: Unable to find a destination PRIVATE", "simulator or destination"),
