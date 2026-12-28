@@ -300,6 +300,14 @@ extension DailyBriefTests {
         let recovered = CompanionHomeStore(url: url)
         XCTAssertEqual(recovered.entries.last?.id, message.id)
         XCTAssertEqual(recovered.entries.last?.text, message.text)
+        XCTAssertFalse(recovered.readingState.hasUnread)
+        let anchor = "message:\(message.id)"
+        recovered.noteReadingPosition(anchorID: anchor, followsLatest: false, hasUnread: false)
+        XCTAssertTrue(recovered.acceptScheduledMessage(message))
+        XCTAssertFalse(recovered.readingState.hasUnread)
+        let next = CompanionCheckMessage(id: UUID(), at: Date(), text: "Next", notify: false, checkId: nil, delivery: nil)
+        XCTAssertTrue(recovered.acceptScheduledMessage(next))
+        XCTAssertEqual(CompanionHomeStore(url: url).readingState, .init(anchorID: anchor, followsLatest: false, hasUnread: true))
         XCTAssertFalse(recovered.acceptScheduledMessage(.init(id: message.id, at: Date(), text: "Conflict", notify: true, checkId: nil, delivery: nil)))
     }
 

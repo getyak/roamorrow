@@ -2334,7 +2334,7 @@ final class CompanionHomeStore: AgentExecutionJournal {
         if changedHome || merged.count != previous.count {
             entries = merged.sorted { $0.createdAt < $1.createdAt }
         }
-        guard persist() else {
+        guard persistIncomingMessages(added: merged.count > previous.count) else {
             conversationID = expectedConversation
             accountCursor = cursor
             entries = previous
@@ -2349,7 +2349,16 @@ final class CompanionHomeStore: AgentExecutionJournal {
         if let clearedBefore, message.at <= clearedBefore { return true }
         if let old = entries.first(where: { $0.id == message.id }) { return old.role == .companion && old.text == message.text }
         entries.append(.init(id: message.id, role: .companion, text: message.text, accountOrigin: origin, createdAt: message.at, status: .delivered))
-        guard persist() else { entries.removeLast(); return false }
+        guard persistIncomingMessages(added: true) else { entries.removeLast(); return false }
+        return true
+    }
+
+    /// A sheet can cover the conversation while messages arrive. Save
+    /// unread state with the rows even when no active view observes them.
+    private func persistIncomingMessages(added: Bool) -> Bool {
+        let wasUnread = readingState.hasUnread
+        if added && !readingState.followsLatest { readingState.hasUnread = true }
+        guard persist() else { readingState.hasUnread = wasUnread; return false }
         return true
     }
 
