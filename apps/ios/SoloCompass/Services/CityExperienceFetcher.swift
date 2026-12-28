@@ -168,7 +168,6 @@ final class CityExperienceFetcher {
             soloPortioning: overall, ambianceFit: overall, safety: overall
         )
         let howTo = (item.howTo ?? []).enumerated().map { HowToStep(order: $0.offset + 1, text: $0.element) }
-        let isAmap = poi.tags["source"] == "amap"
         return Experience(
             id: "exp_osm_\(poi.osmId)",
             title: item.title,
@@ -187,14 +186,7 @@ final class CityExperienceFetcher {
             howTo: howTo,
             realInconveniences: [],
             soloScore: SoloScore(overall: overall, breakdown: breakdown, hint: item.soloHint, basedOnCount: 0),
-            sources: [
-                InformationSource(
-                    type: isAmap ? .amap : .user,
-                    url: isAmap ? nil : URL(string: "https://www.openstreetmap.org/node/\(poi.osmId)"),
-                    attribution: isAmap ? "© AutoNavi (Amap) + AI" : "© OpenStreetMap contributors + AI",
-                    verifiedAt: now
-                )
-            ],
+            sources: [.place(provider: poi.tags["source"], id: poi.osmId, synthesized: true, now: now)],
             confidence: Confidence(
                 level: 1,
                 lastVerifiedAt: now,

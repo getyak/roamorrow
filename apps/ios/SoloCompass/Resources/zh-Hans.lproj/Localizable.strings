@@ -103,9 +103,6 @@
 "ai.explanation.title" = "AI 洞察";
 "ai.error.missingKey" = "AI 功能尚未配置。";
 "ai.error.request" = "Roamorrow 这会儿没想明白，稍等片刻再试一次。";
-"amap.error.missingKey" = "高德 Key 未配置，已改用全球数据源。";
-"amap.error.request" = "这会儿连不上地图，稍等片刻再试。";
-"amap.error.api" = "高德 API 错误 %@：%@";
 "ai.fallback.explanation" = "推荐给独行旅人：座位安静、员工不打扰、本地信号强。";
 "ai.fallback.voice" = "正在显示附近适合独行的体验。";
 "ai.skeleton.pill" = "正在了解中…";
@@ -423,7 +420,6 @@
 "recompile.feed.rejected" = "最近的匹配是另一个地点或质量更低";
 // 交叉编译各阶段标签
 "recompile.stage.start" = "深度交叉编译已开始";
-"recompile.stage.amap" = "正在查询高德地图";
 "recompile.stage.mapKit" = "正在查询苹果地图";
 "recompile.stage.overpass" = "正在查询 OpenStreetMap";
 "recompile.stage.foursquare" = "正在融合 Foursquare 信号";
@@ -464,10 +460,9 @@
 "location.error.banner" = "无法获取你的位置 — 已显示默认区域。请在「设置」中检查定位权限。";
 "location.banner.openSettings" = "打开设置";
 "explore.skeleton.oneLiner" = "一处来自 OpenStreetMap 的真实地点。";
-"explore.skeleton.oneLiner.amap" = "一处来自高德地图的真实地点。";
 "explore.skeleton.oneLiner.mapkit" = "来自 Apple 地图的真实地点，尚未评估。";
+"explore.skeleton.oneLiner.foursquare" = "来自 Foursquare 的地点，尚未评估。";
 "explore.skeleton.why" = "我们还没有这个地方的精选故事。去看看，然后告诉我们你发现了什么。";
-"explore.skeleton.why.amap" = "我们还没有这个地方的精选故事。去看看，然后告诉我们你发现了什么。";
 "explore.quota.dailyLimit" = "今日 AI 调用次数已达上限。明天恢复前会展示真实地点但不再增强。";
 "explore.toast.addedNamed" = "正在探索 %1$@ · 新增 %2$d 处地点";
 "explore.toast.added" = "附近新增 %d 处地点";
@@ -608,7 +603,6 @@
 "location.copyCoords" = "复制坐标";
 "location.openIn.apple" = "苹果地图";
 "location.openIn.google" = "Google 地图";
-"location.openIn.amap" = "高德地图";
 "action.cancel" = "取消";
 
 /* US-014: Additional chat localization keys */
@@ -2202,34 +2196,24 @@
 "dev.api.notSet" = "未设置";
 "dev.api.foursquare" = "Foursquare 密钥";
 "dev.api.openWeather" = "OpenWeather 密钥";
-"dev.api.amap" = "高德（Amap）密钥";
 "dev.api.placeholder" = "粘贴密钥以覆盖默认值";
 "dev.api.clear" = "清除覆盖";
 
 "dev.dataSource.header" = "数据源";
-"dev.dataSource.sectionFooter" = "选择编译进来的底图数据源、调节每个源拉取的地点数量，并测试各个 API 是否可连通。";
+"dev.dataSource.sectionFooter" = "调整从 OpenStreetMap 获取的地点数量，测试连接。";
 "dev.dataSource.title" = "数据源";
 "dev.dataSource.count.short" = "%d 个地点";
-"dev.dataSource.amap.name" = "高德（AMap）";
-"dev.dataSource.openMap.name" = "OpenMap（OpenStreetMap）";
-"dev.dataSource.policy.header" = "数据源策略";
-"dev.dataSource.policy.label" = "编译使用";
-"dev.dataSource.policy.footer" = "\"两者\"按区域路由：中国大陆用高德，海外用 OpenMap，二者互为回退。单一数据源模式会把每次探索固定到一个源。";
-"dev.dataSource.policy.both" = "两者";
-"dev.dataSource.policy.amapOnly" = "仅高德";
-"dev.dataSource.policy.openMapOnly" = "仅 OpenMap";
+"dev.dataSource.openMap.name" = "OpenStreetMap";
 "dev.dataSource.fetchCount.header" = "周边拉取数量";
-"dev.dataSource.fetchCount.label" = "每个源的地点数";
-"dev.dataSource.fetchCount.footer" = "每次探索时，每个底图数据源拉取的周边地点数量。排序阶段仍只保留最优的少数几个；更大的候选池只会让排序更好。";
+"dev.dataSource.fetchCount.label" = "OpenStreetMap 地点数";
+"dev.dataSource.fetchCount.footer" = "每次查询 OpenStreetMap 返回的地点上限。Apple 地图有独立的数量限制。";
 "dev.dataSource.probe.header" = "连通性";
-"dev.dataSource.probe.footer" = "对每个数据源发起一次极小的真实请求，确认 API 可连通且密钥有效。";
+"dev.dataSource.probe.footer" = "使用伦敦的固定位置测试 Overpass 连接。";
 "dev.dataSource.probe.test" = "测试";
-"dev.dataSource.probe.disabled" = "已被当前策略停用";
 "dev.dataSource.probe.ok" = "正常 · %d 个地点";
 "dev.dataSource.probe.httpFailed" = "HTTP 错误 %d";
 "dev.dataSource.probe.networkFailed" = "网络错误：%@";
 "dev.dataSource.probe.badRequest" = "无法构建请求";
-"dev.dataSource.probe.noKey" = "未配置密钥";
 
 "dev.flags.header" = "功能开关";
 "dev.flags.footer" = "开启或关闭实验性功能。\"默认\"会恢复发布版本的取值。";

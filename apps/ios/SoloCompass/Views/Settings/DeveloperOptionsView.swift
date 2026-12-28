@@ -5,7 +5,7 @@ import SwiftUI
 ///
 /// Three jobs:
 ///   1. **API configuration** — override the baked-in keys (AI provider,
-///      Foursquare, OpenWeather, Amap) at runtime so testers can point the app
+///      Foursquare, OpenWeather) at runtime so testers can point the app
 ///      at their own accounts for debugging. Written straight to the same
 ///      `UserDefaults` keys the `Secrets.resolved*` accessors already prefer
 ///      over the compiled defaults, so changes take effect without a rebuild.
@@ -133,10 +133,6 @@ struct DeveloperOptionsView: View {
                 defaultsKey: Secrets.RuntimeKeys.openWeatherApiKey,
                 icon: "cloud.sun", color: .cyan,
                 title: NSLocalizedString("dev.api.openWeather", comment: "OpenWeather API key"))
-            APIKeyOverrideField(
-                defaultsKey: Secrets.RuntimeKeys.amapApiKey,
-                icon: "map", color: .green,
-                title: NSLocalizedString("dev.api.amap", comment: "Amap API key"))
         } header: {
             header("key.fill", NSLocalizedString("dev.api.header", comment: "API configuration"))
         } footer: {
@@ -163,14 +159,13 @@ struct DeveloperOptionsView: View {
         }
     }
 
-    /// Compact "Both · 60 POIs" summary of the current data-source config.
     private var dataSourceSubtitle: String {
-        let policy = NSLocalizedString(DataSourceSettings.policy.titleKey, comment: "Data source policy")
+        let name = NSLocalizedString("dev.dataSource.openMap.name", comment: "Data source")
         let count = String(
             format: NSLocalizedString("dev.dataSource.count.short", comment: "N POIs"),
             DataSourceSettings.poiFetchLimit
         )
-        return "\(policy) · \(count)"
+        return "\(name) · \(count)"
     }
 
     // MARK: - Feature flags
@@ -350,7 +345,7 @@ struct DeveloperOptionsView: View {
 
 /// A SecureField bound to a `UserDefaults` string key, with a trailing clear
 /// button that removes the override so the compiled-in default resumes. Used
-/// for the Foursquare / OpenWeather / Amap runtime key overrides.
+/// for the Foursquare / OpenWeather runtime key overrides.
 private struct APIKeyOverrideField: View {
     let defaultsKey: String
     let icon: String

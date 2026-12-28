@@ -46,7 +46,6 @@
 	<array>
 		<string>roamorrow-host</string>
 		<string>comgooglemaps</string>
-		<string>iosamap</string>
 	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>

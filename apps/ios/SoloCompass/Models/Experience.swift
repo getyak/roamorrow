@@ -13,7 +13,7 @@ import SwiftUI
 // MARK: - Category
 
 /// The kind of activity an experience represents, used to group and filter the map.
-public enum ExperienceCategory: String, Codable, CaseIterable, Identifiable, Hashable {
+public enum ExperienceCategory: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
     case culture, nature, food, coffee, work, wellness, nightlife, hidden
 
     public var id: String { rawValue }
@@ -439,9 +439,7 @@ public struct Confidence: Codable, Hashable {
 public struct InformationSource: Codable, Hashable, Identifiable {
     /// The kind of place an experience's information was sourced from.
     public enum SourceType: String, Codable, Hashable {
-        // `amap` marks AutoNavi/高德 as provenance for mainland-China POIs.
-        // Per ADR-amap-china-poi §3.2 only this attribution flag persists,
-        // never the raw structured fields (address/phone/rating/hours).
+        // Keep the retired provider’s raw value for saved experiences and sync.
         case wikivoyage, wikipedia, reddit, blog, youtube, user, fieldVisit = "field_visit", amap
     }
 
@@ -459,6 +457,29 @@ public struct InformationSource: Codable, Hashable, Identifiable {
         self.url = url
         self.attribution = attribution
         self.verifiedAt = verifiedAt
+    }
+}
+
+extension InformationSource {
+    /// The shared POI identifier can be synthetic. Only OSM records have an OSM link.
+    static func place(
+        provider: String?, id: Int64, osmType: String = "node",
+        synthesized: Bool = false, hasSignals: Bool = false, now: Date
+    ) -> InformationSource {
+        let suffix = synthesized ? " + AI" : ""
+        switch provider {
+        case "mapkit":
+            return .init(type: .user, attribution: "Apple Maps" + suffix, verifiedAt: now)
+        case "foursquare":
+            return .init(type: .user, attribution: "Foursquare Places" + suffix, verifiedAt: now)
+        case "amap":
+            // Older synchronized city rows still carry the historical source.
+            return .init(type: .amap, attribution: "© AutoNavi (Amap)" + suffix, verifiedAt: now)
+        default:
+            let signals = hasSignals ? " + Foursquare/Apple Maps" : ""
+            return .init(type: .user, url: URL(string: "https://www.openstreetmap.org/\(osmType)/\(id)"),
+                         attribution: "© OpenStreetMap contributors" + signals + suffix, verifiedAt: now)
+        }
     }
 }
 
@@ -680,7 +701,7 @@ public struct Experience: Codable, Hashable, Identifiable {
     }
 
     /// True for hand-curated seed entries: not user-created, not discovered via
-    /// OSM/Amap, and without multi-source verification. Mirrors the `.curated`
+    /// the discovery pipeline, and without multi-source verification. Mirrors the curated
     /// fallback in `trustBadgeLevel`. These cards carry human-written copy and
     /// scores, so the silent auto-upgrade path must never overwrite them.
     public var isCuratedSeed: Bool {
