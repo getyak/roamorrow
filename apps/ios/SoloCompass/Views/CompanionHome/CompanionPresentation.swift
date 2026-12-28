@@ -46,6 +46,17 @@ enum CompanionHomePresentation: Identifiable {
         }
     }
 
+    /// A place can contain an in-progress invitation, and the journey
+    /// and reminder sheets can each present a nested editor. Keep the
+    /// original notification pending until the owning sheet has dismissed.
+    static func acceptsIncomingLink(sheet: Self?, isPresented: Bool) -> Bool {
+        guard let sheet else { return !isPresented }
+        switch sheet {
+        case .editInvite, .journey, .reminder, .place, .calendarCoordination: return false
+        default: return true
+        }
+    }
+
     var isMapTask: Bool {
         switch self {
         case .place, .cities: return true

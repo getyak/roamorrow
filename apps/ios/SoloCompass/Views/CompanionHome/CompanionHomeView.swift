@@ -46,6 +46,7 @@ struct CompanionHomeView: View {
     @State private var checks = CompanionChecks()
     @State private var footprintRecorder = FootprintRecorder.shared
     @State private var pendingJourneyReturn: UUID?
+    @State private var deferredCalendarRequestID: String?
     @State private var returnNotice: String?
     @State private var socialDestination: MeSheet.SocialRequest?
     @State private var navigationError: String?
@@ -74,6 +75,11 @@ struct CompanionHomeView: View {
 
     private var isEditingConversation: Bool {
         surface == .now && (keyboardVisible || composerFocused)
+    }
+
+    private var acceptsIncomingLink: Bool {
+        navigationReady && store.isTranscriptAccountCurrent &&
+            CompanionHomePresentation.acceptsIncomingLink(sheet: sheet, isPresented: sheetIsPresented)
     }
 
     private var presentableCompanionReminder: NotificationService.CompanionReminderTap? {
@@ -315,6 +321,17 @@ struct CompanionHomeView: View {
                 Task { await routeSession.refresh(experiences: experiences.allExperiences) }
             }
         }
+        .onChange(of: acceptsIncomingLink) { _, ready in
+            guard ready else { return }
+            if let id = deferredCalendarRequestID {
+                deferredCalendarRequestID = nil
+                if id == NotificationService.shared.pendingCalendarCoordinationID {
+                    presentCalendarRequest(id)
+                    return
+                }
+            }
+            openJourneyIfCurrent()
+        }
         .onChange(of: footprintRecorder.walkSession?.id) { _, _ in
             openJourneyIfCurrent()
         }
@@ -322,16 +339,12 @@ struct CompanionHomeView: View {
             Task { await routeSession.refresh(experiences: experiences.allExperiences) }
         }
         .onChange(of: navigationReady ? NotificationService.shared.pendingCalendarCoordinationID : nil, initial: true) { _, id in
-            guard let id else { return }
-            selectTab(.now)
-            sheet = .calendarCoordination(.request(id))
-            // Retain an incoming invitation through the first sign-in.
-            if EmailAccountService.shared.identity != nil {
-                NotificationService.shared.pendingCalendarCoordinationID = nil
-            }
+            guard let id else { deferredCalendarRequestID = nil; return }
+            if acceptsIncomingLink { presentCalendarRequest(id) }
+            else { deferredCalendarRequestID = id }
         }
-        .onChange(of: navigationReady ? NotificationService.shared.pendingDeepLink : nil, initial: true) { _, link in
-            guard link != nil, let request = NotificationService.shared.takeDeepLink(whenReady: navigationReady) else { return }
+        .onChange(of: acceptsIncomingLink ? NotificationService.shared.pendingDeepLink : nil, initial: true) { _, link in
+            guard link != nil, let request = NotificationService.shared.takeDeepLink(whenReady: acceptsIncomingLink) else { return }
             presentNavigation(request)
         }
         .onChange(of: presentableCompanionReminder, initial: true) { _, reminder in
@@ -358,6 +371,16 @@ struct CompanionHomeView: View {
             Button("common.done") { navigationError = nil }
         } message: {
             Text(navigationError ?? "")
+        }
+    }
+
+    private func presentCalendarRequest(_ id: String) {
+        selectTab(.now)
+        sheet = .calendarCoordination(.request(id))
+        // A guest invitation survives sign-in. Dismissing the calendar
+        // must not replay a request that was already presented.
+        if EmailAccountService.shared.identity != nil {
+            NotificationService.shared.pendingCalendarCoordinationID = nil
         }
     }
 
@@ -427,7 +450,9 @@ struct CompanionHomeView: View {
     }
 
     private func openJourneyIfCurrent() {
-        guard navigationReady, scenePhase == .active, store.isTranscriptAccountCurrent,
+        guard acceptsIncomingLink, scenePhase == .active,
+              NotificationService.shared.pendingDeepLink == nil,
+              deferredCalendarRequestID == nil,
               footprintRecorder.journalSnapshot != nil,
               let pendingJourneyReturn, footprintRecorder.walkSession?.id == pendingJourneyReturn else { return }
         self.pendingJourneyReturn = nil
