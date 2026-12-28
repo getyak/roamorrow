@@ -25,11 +25,8 @@ final class ChatAndMeUITests: XCTestCase {
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launchEnvironment["FF_CONTINUOUS_COMPANION"] = "1"
         app.launch()
-        let atlas = app.buttons["atlas.menu"]
-        XCTAssertTrue(atlas.waitForExistence(timeout: 25))
-        atlas.tap()
         let chatTab = app.buttons["companion.surface.now"].firstMatch
-        XCTAssertTrue(chatTab.waitForExistence(timeout: 10))
+        XCTAssertTrue(chatTab.waitForExistence(timeout: 25))
         chatTab.tap()
         if !restoreLatest {
             XCTAssertTrue(tab("now").waitForExistence(timeout: 30))
@@ -185,6 +182,7 @@ final class ChatAndMeUITests: XCTestCase {
         tab("me").tap()
         XCTAssertTrue(element("me.profile.edit").waitForExistence(timeout: 8))
         XCTAssertTrue(element("me.archive").exists)
+        XCTAssertFalse(element("me.travel.counts").exists)
         capture("me-light-empty")
         let explore = app.buttons["me.explore"].firstMatch
         for _ in 0..<4 where !explore.isHittable { app.swipeUp() }

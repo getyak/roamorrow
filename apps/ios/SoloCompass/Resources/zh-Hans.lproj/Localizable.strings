@@ -103,9 +103,6 @@
 "ai.explanation.title" = "AI 洞察";
 "ai.error.missingKey" = "AI 功能尚未配置。";
 "ai.error.request" = "Roamorrow 这会儿没想明白，稍等片刻再试一次。";
-"amap.error.missingKey" = "高德 Key 未配置，已改用全球数据源。";
-"amap.error.request" = "这会儿连不上地图，稍等片刻再试。";
-"amap.error.api" = "高德 API 错误 %@：%@";
 "ai.fallback.explanation" = "推荐给独行旅人：座位安静、员工不打扰、本地信号强。";
 "ai.fallback.voice" = "正在显示附近适合独行的体验。";
 "ai.skeleton.pill" = "正在了解中…";
@@ -423,7 +420,6 @@
 "recompile.feed.rejected" = "最近的匹配是另一个地点或质量更低";
 // 交叉编译各阶段标签
 "recompile.stage.start" = "深度交叉编译已开始";
-"recompile.stage.amap" = "正在查询高德地图";
 "recompile.stage.mapKit" = "正在查询苹果地图";
 "recompile.stage.overpass" = "正在查询 OpenStreetMap";
 "recompile.stage.foursquare" = "正在融合 Foursquare 信号";
@@ -464,10 +460,9 @@
 "location.error.banner" = "无法获取你的位置 — 已显示默认区域。请在「设置」中检查定位权限。";
 "location.banner.openSettings" = "打开设置";
 "explore.skeleton.oneLiner" = "一处来自 OpenStreetMap 的真实地点。";
-"explore.skeleton.oneLiner.amap" = "一处来自高德地图的真实地点。";
 "explore.skeleton.oneLiner.mapkit" = "来自 Apple 地图的真实地点，尚未评估。";
+"explore.skeleton.oneLiner.foursquare" = "来自 Foursquare 的地点，尚未评估。";
 "explore.skeleton.why" = "我们还没有这个地方的精选故事。去看看，然后告诉我们你发现了什么。";
-"explore.skeleton.why.amap" = "我们还没有这个地方的精选故事。去看看，然后告诉我们你发现了什么。";
 "explore.quota.dailyLimit" = "今日 AI 调用次数已达上限。明天恢复前会展示真实地点但不再增强。";
 "explore.toast.addedNamed" = "正在探索 %1$@ · 新增 %2$d 处地点";
 "explore.toast.added" = "附近新增 %d 处地点";
@@ -608,7 +603,6 @@
 "location.copyCoords" = "复制坐标";
 "location.openIn.apple" = "苹果地图";
 "location.openIn.google" = "Google 地图";
-"location.openIn.amap" = "高德地图";
 "action.cancel" = "取消";
 
 /* US-014: Additional chat localization keys */
@@ -1384,6 +1378,9 @@
 "route.card.tag" = "路线 · %1$d 站 · %2$@";
 "route.card.now" = "此刻";
 "route.detail.save" = "保存到我的行程";
+"route.detail.leg" = "距上一站直线约 %@";
+"route.detail.stopMissing" = "这一站的资料暂不可用";
+"route.detail.suggested" = "旅伴建议";
 "route.detail.favorite" = "加入收藏";
 "route.detail.bestNow.yes" = "此刻最佳";
 "route.detail.bestNow.no" = "非此刻";
@@ -2202,34 +2199,24 @@
 "dev.api.notSet" = "未设置";
 "dev.api.foursquare" = "Foursquare 密钥";
 "dev.api.openWeather" = "OpenWeather 密钥";
-"dev.api.amap" = "高德（Amap）密钥";
 "dev.api.placeholder" = "粘贴密钥以覆盖默认值";
 "dev.api.clear" = "清除覆盖";
 
 "dev.dataSource.header" = "数据源";
-"dev.dataSource.sectionFooter" = "选择编译进来的底图数据源、调节每个源拉取的地点数量，并测试各个 API 是否可连通。";
+"dev.dataSource.sectionFooter" = "调整从 OpenStreetMap 获取的地点数量，测试连接。";
 "dev.dataSource.title" = "数据源";
 "dev.dataSource.count.short" = "%d 个地点";
-"dev.dataSource.amap.name" = "高德（AMap）";
-"dev.dataSource.openMap.name" = "OpenMap（OpenStreetMap）";
-"dev.dataSource.policy.header" = "数据源策略";
-"dev.dataSource.policy.label" = "编译使用";
-"dev.dataSource.policy.footer" = "\"两者\"按区域路由：中国大陆用高德，海外用 OpenMap，二者互为回退。单一数据源模式会把每次探索固定到一个源。";
-"dev.dataSource.policy.both" = "两者";
-"dev.dataSource.policy.amapOnly" = "仅高德";
-"dev.dataSource.policy.openMapOnly" = "仅 OpenMap";
+"dev.dataSource.openMap.name" = "OpenStreetMap";
 "dev.dataSource.fetchCount.header" = "周边拉取数量";
-"dev.dataSource.fetchCount.label" = "每个源的地点数";
-"dev.dataSource.fetchCount.footer" = "每次探索时，每个底图数据源拉取的周边地点数量。排序阶段仍只保留最优的少数几个；更大的候选池只会让排序更好。";
+"dev.dataSource.fetchCount.label" = "OpenStreetMap 地点数";
+"dev.dataSource.fetchCount.footer" = "每次查询 OpenStreetMap 返回的地点上限。Apple 地图有独立的数量限制。";
 "dev.dataSource.probe.header" = "连通性";
-"dev.dataSource.probe.footer" = "对每个数据源发起一次极小的真实请求，确认 API 可连通且密钥有效。";
+"dev.dataSource.probe.footer" = "使用伦敦的固定位置测试 Overpass 连接。";
 "dev.dataSource.probe.test" = "测试";
-"dev.dataSource.probe.disabled" = "已被当前策略停用";
 "dev.dataSource.probe.ok" = "正常 · %d 个地点";
 "dev.dataSource.probe.httpFailed" = "HTTP 错误 %d";
 "dev.dataSource.probe.networkFailed" = "网络错误：%@";
 "dev.dataSource.probe.badRequest" = "无法构建请求";
-"dev.dataSource.probe.noKey" = "未配置密钥";
 
 "dev.flags.header" = "功能开关";
 "dev.flags.footer" = "开启或关闭实验性功能。\"默认\"会恢复发布版本的取值。";
@@ -2823,6 +2810,11 @@
 "companion.people.friend" = "已确认好友 · 本次尚未邀约";
 "companion.people.localOnly" = "仅本机记名 · 未联系";
 "companion.people.open" = "选择这次的同行人";
+"companion.journey.emptyTitle" = "下一件想做的事";
+"companion.journey.file" = "文件";
+"companion.journey.write" = "跟旅伴聊聊";
+"companion.journey.choosePlace" = "搜个见面地点";
+"companion.journey.separator" = "：";
 "companion.journey.open" = "行程与约定";
 "companion.settings.open" = "偏好与设置";
 "companion.more" = "更多";
@@ -2836,6 +2828,11 @@
 "companion.sources.open" = "参考资料";
 "companion.retry" = "继续处理这件事";
 "companion.invite.draft" = "邀约草稿 · 尚未发送";
+"companion.invite.confirmed" = "已确认的邀约";
+"companion.invite.shareConfirmed" = "分享邀约";
+"companion.invite.edit" = "修改草稿";
+"companion.invite.save" = "保存";
+"companion.invite.saveFailed" = "未能保存，请检查草稿和时间后重试。";
 "companion.invite.share" = "分享这份草稿";
 "companion.journey.pending" = "待继续的对话";
 "companion.journey.noPending" = "暂时没有等待处理的对话。";
@@ -2875,42 +2872,33 @@
 
 "companion.photo.cancel" = "取消图片文字提取";
 "companion.photo.draft_changed" = "草稿已更改，保留了当前文字；需要时可以重新选择图片。";
-"guide.guestTrip" = "登录后告诉我城市，我会帮你选两站，串成一段散步路线。";
+"guide.guestTrip" = "自己安排行程，或登录后请旅伴帮忙。";
 "guide.planningWalk" = "正在安排两小时的散步路线…";
 "guide.planningCafe" = "正在找适合独处的咖啡馆…";
-"guide.planningPhoto" = "正在设计三张照片的小挑战…";
 "guide.planningFood" = "正在找早餐和饭后散步的去处…";
-"dailyBrief.walkIdea1" = "找一块能映出天空的玻璃。换个角度，让天空落在街道上。";
-"dailyBrief.walkIdea2" = "走到下一个街角，听一听。你能分出最近和最远的两种声音吗？";
-"dailyBrief.walkIdea3" = "找一扇你喜欢的门。只拍一个细节，让朋友猜猜它是什么。";
-"dailyBrief.walkIdea4" = "挑一家老店，看看门口哪一处磨得最亮。想想每天谁会经过。";
-"dailyBrief.walkIdea5" = "沿着一条熟悉的街走五分钟，只看二楼。有没有以前错过的招牌？";
-"dailyBrief.walkIdea6" = "找一段树影，拍下它在两种不同材质上的样子。";
-"dailyBrief.walkIdea7" = "找一个能坐下的街角，给眼前这条街起个只有你知道的名字。";
+"guide.startTitle" = "今天想怎么走？";
+"guide.explore" = "打开地图";
+"guide.challenge" = "给我一个十分钟的散步摄影挑战。";
+"guide.planningChallenge" = "正在构思散步挑战…";
+"guide.slowNearby" = "帮我在附近安排两小时的散步。";
+"guide.foodNearby" = "在附近吃顿早餐，接着去哪儿走走？";
 "guide.menu" = "旅伴能做什么？";
 "guide.back" = "换个想法";
 "guide.close" = "回到对话";
-"guide.hint" = "也可以直接在下面问我。";
-"guide.hello" = "你好，我是%@。";
-"guide.nowTitle" = "试试用一种颜色散步。";
+"guide.nowTitle" = "在附近走走";
 "guide.tripTitle" = "第一站想去哪儿？";
-"guide.dailyTitle" = "几点看你的旅行简报？";
-"guide.intro" = "我是你的 AI 旅伴。可以陪你逛附近、排一段行程，也可以每天帮你留意值得去的地方。今天想怎么过？";
-"guide.walk" = "挑一个喜欢的颜色，沿路找三次。比如一扇绿门、一辆绿车、树影里的绿。回来的路上，看看哪一个变了。";
-"guide.tripDetail" = "输入城市或街区，再选一种玩法。还没想好？可以先试试京都。";
-"guide.dailyDetail" = "每天送你一个散步点子。选个时间预览，确认后就能在应用里看简报。";
+"guide.dailyTitle" = "旅行晨报";
+"guide.walk" = "可以先逛逛地图。登录后，旅伴还能为你设计一段散步。";
+"guide.tripDetail" = "填入目的地，或直接从附近出发。";
+"guide.dailyDetail" = "登录后可选择城市和时间，确认后再开启晨报。";
 "guide.city" = "城市或街区";
 "guide.clear" = "清空地点";
-"guide.kyoto" = "京都";
-"guide.now" = "有点空，想出去走走";
-"guide.trip" = "要去一个新地方";
-"guide.daily" = "想每天收到出门灵感";
-"guide.photo" = "我有 10 分钟，给我一个用手机拍三张照片的小挑战。";
-"guide.coffee" = "帮我找附近适合一个人坐的咖啡馆。";
-"guide.slow" = "我在%@有两小时。帮我选两个值得慢慢逛的地方，先去哪儿？";
-"guide.food" = "第一次去%@，想从当地早餐开始。吃什么，吃完去哪儿走走？";
-"guide.early" = "早上 7:30 · 出门前";
-"guide.late" = "上午 9:00 · 慢慢来";
+"guide.now" = "在附近走走";
+"guide.trip" = "规划一段行程";
+"guide.daily" = "订阅旅行晨报";
+"guide.coffee" = "找一家适合独处的附近咖啡馆。";
+"guide.slow" = "帮我在%@安排两小时的散步。";
+"guide.food" = "去%@吃什么早餐，吃完去哪儿走走？";
 "guide.journal" = "记录沿途足迹";
 "guide.signIn" = "登录后继续";
 "guide.send" = "发送这条消息";
@@ -2922,7 +2910,7 @@
 "companion.commitments.empty" = "还没有记下待办。对话会先问清楚，再把需要做的事留在这里。";
 "companion.commitments.complete" = "标记完成";
 "companion.commitments.discuss" = "接着说这件事";
-"companion.commitments.boundary" = "这里记录要做的事；本机记录不会自动联系商家，也不代表正在后台监控。";
+"companion.commitments.boundary" = "待办保存在本机，不会自动联系商家或开启后台监控。";
 "companion.commitments.finished" = "已经完成";
 
 "companion.place.photoAtmosphere" = "氛围参考 · Unsplash";
@@ -2957,6 +2945,9 @@
 "companion.source.amap" = "高德地图";
 "companion.source.thisTurnSearch" = "本轮检索";
 "companion.source.tool" = "工具";
+"companion.distance.previousCenter" = "距原地图中心直线约";
+"companion.place.pendingCheck" = "待核实";
+"companion.place.saveFailed" = "暂时无法收藏，请重试";
 "companion.distance.meters" = "米";
 "companion.distance.km" = "公里";
 "companion.distance.gps" = "距你直线约";
@@ -3156,8 +3147,6 @@
 "account.google.cancelled" = "已取消连接，可以跳过 Google 继续。";
 "account.social.apple" = "使用 Apple 登录";
 "account.social.google" = "使用 Google 登录";
-"account.social.orEmail" = "或使用邮箱";
-"account.firstParty.subtitle" = "使用已有的 Roamorrow 账号登录。";
 "account.noManagedServer" = "此版本未配置 Roamorrow 官方服务器。请安装官方版后使用 Roamorrow 账号登录。";
 "account.social.subtitle" = "选择一种方式登录或创建账号。";
 "account.social.reauthenticate" = "请使用同一个 Roamorrow 账号重新登录。";
@@ -3537,7 +3526,7 @@
 "footprints.review.estimatedDuration" = "约 %@";
 "footprints.visitCount" = "%d 次停留";
 "footprints.photoCount" = "%d 张照片";
-"footprints.emptyPast" = "可以选其他日期查看当天的路线和停留。";
+"footprints.chooseDay" = "选其他日期";
 "footprints.pointsOnly" = "正在记录路线，识别到停留后会显示在这里。";
 "footprints.showFullDay" = "查看全天路线";
 "footprints.showInJournal" = "在日志中查看这条记录";
@@ -3605,8 +3594,6 @@
 // Multi-city trips
 "trip.agent.open" = "用 Roamorrow 规划";
 "trip.agent.name" = "Roamorrow Agent";
-"trip.agent.emptyHint" = "从体验库里挑几个去处，排一排接下来的行程。";
-"trip.agent.scenarios" = "可以从这里开始";
 "trip.agent.nearby" = "在附近逛几个小时";
 "trip.agent.nearby.hint" = "不用跑远，就在一个街区走走";
 "trip.agent.weekend" = "在城里过个周末";
@@ -3614,7 +3601,11 @@
 "trip.agent.indoor" = "找个地方待一下午";
 "trip.agent.indoor.hint" = "逛博物馆、看展，或坐下来喝杯咖啡";
 "trip.agent.manual" = "手动创建";
-"trip.agent.intro" = "选个城市和日期。Roamorrow 会按体验库里的去处拟一份草稿。";
+"trip.agent.idea" = "这趟想怎么逛？（选填）";
+"trip.agent.ideaHint" = "点生成后会把这段话发给旅伴，供选点、排时间和起名。请勿填写隐私信息。";
+"trip.agent.ideaLimit" = "请精简到 200 字以内，少用复杂符号。";
+"trip.agent.ideaDraft" = "旅伴参与了规划。看看是否合意，出发前请核对营业时间和路程。";
+"trip.agent.ideaFallback" = "这次没能用上你的想法。以下是本机体验库草稿，出发前请核对营业时间和路程。";
 "trip.agent.scenario" = "行程风格";
 "trip.agent.city" = "城市";
 "trip.agent.chooseCity" = "选择城市";
@@ -3632,7 +3623,7 @@
 "trip.agent.preview" = "预览行程草稿";
 "trip.agent.draftTitle" = "%1$@ · %2$@";
 "trip.agent.catalogDraft" = "这份草稿由本机根据 Roamorrow 体验库生成。时间是建议，出发前可以再核对营业时间和路程。";
-"trip.agent.groundedDraft" = "Roamorrow Agent 从体验库里挑选了这些去处。时间是建议，出发前可以再核对营业时间和路程。";
+"trip.agent.groundedDraft" = "Roamorrow Agent 参与选点，本机补充去处并建议时间。出发前请核对营业时间和路程。";
 "trip.agent.noExperiences" = "%@的体验库里暂时没有合适的去处。可以换个城市或行程风格。";
 "trip.agent.noTimes" = "体验库里暂时没有适合这段时间的去处。可以换个日期或行程风格。";
 "trip.agent.noTimeZone" = "暂时查不到当地时区。可以联网重试，或选另一座城市。";
@@ -3709,9 +3700,11 @@
 "trip.review" = "查看改动";
 "trip.review.freeDay" = "自由安排";
 "trip.review.preserved" = "已锁定的安排照旧";
+"trip.review.rename" = "修改行程名称";
 "trip.review.titleChanged" = "行程名称";
 "trip.save" = "保存行程";
 "trip.schedule" = "日程";
+"trip.workspace.unavailable" = "暂时无法打开本机保存的行程。";
 "trip.unavailable" = "行程暂不可用";
 "trip.undo" = "撤销";
 "trip.undone" = "已恢复上一版";
@@ -3867,8 +3860,6 @@
 "dailyBrief.schedule" = "每日安排";
 "dailyBrief.schedules" = "任务";
 "dailyBrief.history" = "晨报历史";
-"dailyBrief.noSchedules" = "暂无每日任务。";
-"dailyBrief.noReports" = "暂无晨报。";
 "dailyBrief.noDestination" = "未选择推荐城市";
 "dailyBrief.paused" = "已暂停";
 "dailyBrief.hour" = "小时";
@@ -3890,6 +3881,10 @@
 "dailyBrief.saved" = "任务已保存";
 "dailyBrief.nextRun" = "下次生成";
 "dailyBrief.yesterday" = "昨天";
+"dailyBrief.walkAtDestination" = "在%@散步时，能玩个什么观察小游戏？";
+"dailyBrief.walkAnywhere" = "给我想个散步时随处能玩的观察小游戏。";
+"dailyBrief.sendWalkRequest" = "将这个问题发给旅伴";
+"dailyBrief.checkHours" = "出发前请核对营业时间。";
 "dailyBrief.today" = "今日建议";
 "dailyBrief.cafes" = "咖啡馆";
 "dailyBrief.noSuggestions" = "本次晨报暂无可用建议。";
@@ -3900,8 +3895,6 @@
 "dailyBrief.coveragePartial" = "已同步足迹只覆盖了部分时段。";
 "dailyBrief.coverageNotRequested" = "本次晨报未使用足迹。";
 "dailyBrief.coverageUnknown" = "昨天的已同步足迹不可用，或覆盖情况未知。";
-"dailyBrief.suggestionExplore" = "从 %@ 开始安排今天的行程。";
-"dailyBrief.suggestionCafe" = "可以在 %@ 喝杯咖啡。出发前请核对营业时间。";
 "dailyBrief.unavailable" = "旅行晨报暂不可用，请稍后重试。";
 "dailyBrief.signIn" = "请验证邮箱并登录后使用旅行晨报。";
 "dailyBrief.signInAction" = "登录";
@@ -4558,7 +4551,6 @@
 "private.badServer" = "请输入服务器名称，可带端口，仅支持 HTTPS。";
 "private.expired" = "配对码已失效。请在 Mac 上点「显示配对码」，重新扫码。";
 "personalSync.behind" = "服务器版本较旧，已暂停同步并保留本机修改。";
-"account.social.inactive" = "灰色的登录方式尚未开通，可使用邮箱或私有服务器。";
 "private.local" = "同一 Wi-Fi · 加密连接";
 "private.wifi" = "通过 Wi-Fi 和 Tailscale 都没能连到 Mac。请保持 Host 开启，并确认网络允许设备互访。";
 "private.tailnet" = "此地址需要 Tailscale。请将两台设备加入同一私网，或在 Mac 上重新获取 Wi-Fi 配对码。";
@@ -4582,7 +4574,7 @@
 "companion.markdown.unchecked" = "待完成";
 
 "companion.check.title" = "旅伴安排";
-"companion.check.guide" = "让旅伴在合适的时候提醒我";
+"companion.check.guide" = "安排提醒";
 "companion.check.morning" = "09:00 · 出门前看看今天";
 "companion.check.evening" = "21:00 · 回顾今天，准备明天";
 "companion.check.journey" = "沿途有变化时";
@@ -4702,7 +4694,7 @@
 "footprints.atlas.route" = "走过的路";
 "footprints.atlas.points" = "只记录到零散位置";
 "footprints.atlas.center" = "回到最后记录的位置";
-"footprints.atlas.search" = "搜索地点与收藏";
+"footprints.atlas.search" = "搜索地点";
 "footprints.atlas.standard" = "标准地图";
 "footprints.atlas.online" = "绘制真实街区";
 "footprints.atlas.detail" = "绘制底图时会向 OpenFreeMap 请求可见区域的地图瓦片，不会向它发送轨迹或照片。瓦片会缓存在本机。关闭后清除缓存，仅绘制足迹。";
@@ -4716,6 +4708,7 @@
 "footprints.atlas.drawing" = "正在绘制街区…";
 "footprints.syncReadOnly" = "仅下载足迹";
 "footprints.atlas.localOnly" = "仅保存在本机";
+"companion.place.sourceCount" = "%d 类来源";
 
 "footprints.story.gapShort" = "有缺口";
 "footprints.story.gap" = "轨迹缺口";

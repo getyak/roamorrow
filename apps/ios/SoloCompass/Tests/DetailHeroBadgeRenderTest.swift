@@ -16,7 +16,7 @@ final class DetailHeroBadgeRenderTest: XCTestCase {
 
     private static let size = CGSize(width: 402, height: 900)
 
-    // MARK: - Fixture: mirrors what AmapPOIService + AIService produce
+    // MARK: - Fixture: mirrors an older saved place
 
     private func amapShenzhenIzakaya() -> Experience {
         let now = Date()

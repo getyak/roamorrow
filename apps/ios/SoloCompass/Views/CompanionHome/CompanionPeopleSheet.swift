@@ -6,6 +6,7 @@ struct CompanionPeopleSheet: View {
   var isEmbedded = false
   /// An invitation edits its own recipients without replacing the top-level intention.
   var initialPeople: [CompanionHomePerson]? = nil
+  var draftOnly = false
   var onSelectionSaved: (([CompanionHomePerson]) -> Void)? = nil
   @Environment(\.dismiss) private var dismiss
   @State private var selection: Set<String> = []
@@ -112,6 +113,11 @@ struct CompanionPeopleSheet: View {
         }
         Spacer()
         Button {
+          if draftOnly {
+            onSelectionSaved?(candidates.filter { selection.contains($0.id) })
+            dismiss()
+            return
+          }
           var people = store.people
           for person in confirmedPeople + (initialPeople ?? []) + additions
           where !people.contains(where: { $0.id == person.id }) {

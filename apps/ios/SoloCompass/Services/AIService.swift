@@ -1536,22 +1536,7 @@ public final class AIService {
                     howTo: howTo,
                     realInconveniences: [],
                     soloScore: SoloScore(overall: overall, breakdown: breakdown, hint: item.soloHint, basedOnCount: 0),
-                    sources: [
-                        // type=.amap surfaces AutoNavi provenance in
-                        // ExperienceDetailView's source-strength chip so users
-                        // on the mainland can see amap actually contributed
-                        // (previously the chip just showed "user").
-                        InformationSource(
-                            type: poi.tags["source"] == "amap" ? .amap : .user,
-                            url: poi.tags["source"] == "amap"
-                                ? nil
-                                : URL(string: "https://www.openstreetmap.org/node/\(poi.osmId)"),
-                            attribution: poi.tags["source"] == "amap"
-                                ? "© AutoNavi (Amap) + AI"
-                                : "© OpenStreetMap contributors + AI",
-                            verifiedAt: now
-                        )
-                    ],
+                    sources: [.place(provider: poi.tags["source"], id: poi.osmId, synthesized: true, now: now)],
                     confidence: Confidence(
                         level: 1,
                         lastVerifiedAt: now,
@@ -1719,7 +1704,7 @@ public final class AIService {
              "lat": $0.lat, "lon": $0.lon, "tags": $0.tags]
         }
         let factsData = (try? JSONSerialization.data(withJSONObject: facts, options: [.sortedKeys])) ?? Data()
-        let canonical = "synthesis-facts-v3|" + factsData.base64EncodedString()
+        let canonical = "synthesis-facts-v4|" + factsData.base64EncodedString()
             + "|" + cityCode
             + "|" + locale.identifier
             + "|" + modelName
@@ -1747,8 +1732,7 @@ public final class AIService {
         experiences: [Experience],
         modelName: String
     ) async {
-        // Keep source-restricted live fields out of disk caches. Amap's
-        // process-local POI cache already handles repeated requests.
+        // Never re-cache restricted data from previously saved places.
         guard !experiences.contains(where: { $0.sources.contains { $0.type == .amap } }) else { return }
         await MainActor.run { [weak self] in
             guard let self, let context = self.modelContext else { return }
@@ -2158,37 +2142,14 @@ public final class AIService {
                 howTo: howTo,
                 realInconveniences: [],
                 soloScore: SoloScore(overall: overall, breakdown: breakdown, hint: item.soloHint, basedOnCount: basedOnCount),
-                sources: [
-                    // Slice A / rubric fix: honor `poi.tags["source"]=="amap"` on
-                    // the direct-DeepSeek path the same way the Edge Function
-                    // path does (see line 1201). Without this, mainland-CN Amap
-                    // POIs were mislabeled as `.user` + OSM attribution — the
-                    // TrustBadge would draw the AutoNavi chip only when hand-
-                    // fed an .amap source, which the direct path never emitted.
-                    {
-                        let isAmap = poi.tags["source"] == "amap"
-                        return InformationSource(
-                            type: isAmap ? .amap : .user,
-                            url: isAmap
-                                ? nil
-                                : URL(string: "https://www.openstreetmap.org/node/\(poi.osmId)"),
-                            attribution: isAmap
-                                ? "© AutoNavi (Amap) + AI"
-                                : (basedOnCount > 0
-                                    ? "© OpenStreetMap contributors + Foursquare/Apple Maps + AI"
-                                    : "© OpenStreetMap contributors + AI"),
-                            verifiedAt: now
-                        )
-                    }()
-                ],
+                sources: [.place(provider: poi.tags["source"], id: poi.osmId, synthesized: true,
+                                 hasSignals: basedOnCount > 0, now: now)],
                 confidence: Confidence(
                     // Real provider signals bump confidence one notch above the
                     // pure-OSM baseline so the UI's confidence chip reflects it.
                     level: basedOnCount > 0 ? 2 : 1,
                     lastVerifiedAt: now,
-                    reason: basedOnCount > 0
-                        ? "AI-synthesized from OpenStreetMap + Foursquare/Apple Maps signals"
-                        : "AI-synthesized from OpenStreetMap, unverified",
+                    reason: Self.synthesisReason(provider: poi.tags["source"], hasSignals: basedOnCount > 0),
                     signals: .init(aiScrapeAgeDays: 0, passiveGpsHits30d: 0, activeReports30d: 0, trustedVerifications: 0)
                 ),
                 nearbyExperienceIds: [],
@@ -2234,14 +2195,31 @@ public final class AIService {
         return Array(mapped.prefix(3))
     }
 
-    /// Build a minimal Experience from raw OSM data, used when AI is unavailable.
+    static func synthesisReason(provider: String?, hasSignals: Bool) -> String {
+        switch provider {
+        case "mapkit": return "AI-synthesized from Apple Maps"
+        case "foursquare": return "AI-synthesized from Foursquare"
+        default:
+            return hasSignals
+                ? "AI-synthesized from OpenStreetMap + Foursquare/Apple Maps signals"
+                : "AI-synthesized from OpenStreetMap, unverified"
+        }
+    }
+
+    /// Build a minimal experience from a place when AI is unavailable.
     /// Preserves coordinate + name + category; everything else is conservative defaults.
     static func skeletonExperience(from poi: OverpassService.POI, cityCode: String,
                                    id: String? = nil, osmType: String = "node", now: Date = Date()) -> Experience {
         let category = OverpassService.category(for: poi.tags)
         let displayName = poi.nameEn ?? poi.name
-        let isAmapPOI = poi.tags["source"] == "amap"
-        let isMapKitPOI = poi.tags["source"] == "mapkit"
+        let source = InformationSource.place(provider: poi.tags["source"], id: poi.osmId, osmType: osmType, now: now)
+        let tagline: String
+        let provider: String
+        switch poi.tags["source"] {
+        case "mapkit": (tagline, provider) = ("explore.skeleton.oneLiner.mapkit", "Apple Maps")
+        case "foursquare": (tagline, provider) = ("explore.skeleton.oneLiner.foursquare", "Foursquare")
+        default: (tagline, provider) = ("explore.skeleton.oneLiner", "OpenStreetMap")
+        }
         let breakdown = SoloScore.Breakdown(
             seatingFriendly: 0, soloPatronRatio: 0, staffPressure: 0,
             soloPortioning: 0, ambianceFit: 0, safety: 0
@@ -2249,17 +2227,8 @@ public final class AIService {
         return Experience(
             id: id ?? "exp_osm_\(poi.osmId)",
             title: displayName,
-            // The canonical POI container also carries Amap/MapKit results;
-            // its synthetic osmId does not establish OpenStreetMap provenance.
-            oneLiner: NSLocalizedString(
-                isAmapPOI ? "explore.skeleton.oneLiner.amap"
-                    : isMapKitPOI ? "explore.skeleton.oneLiner.mapkit" : "explore.skeleton.oneLiner",
-                comment: "Generic POI tagline"
-            ),
-            whyItMatters: NSLocalizedString(
-                isAmapPOI ? "explore.skeleton.why.amap" : "explore.skeleton.why",
-                comment: "Generic POI rationale"
-            ),
+            oneLiner: NSLocalizedString(tagline, comment: "Generic POI tagline"),
+            whyItMatters: NSLocalizedString("explore.skeleton.why", comment: "Generic POI rationale"),
             category: category,
             location: enrichedLocation(from: poi, cityCode: cityCode),
             bestTimes: [],
@@ -2267,26 +2236,11 @@ public final class AIService {
             howTo: [],
             realInconveniences: [],
             soloScore: SoloScore(overall: 0, breakdown: breakdown, hint: NSLocalizedString("soloScore.unassessed", comment: "No assessment available"), basedOnCount: 0),
-            sources: [
-                // Same provenance-honesty fix as the AI-enriched path — the
-                // skeleton fallback used to also mislabel Amap POIs as .user.
-                InformationSource(
-                    type: isAmapPOI ? .amap : .user,
-                    url: isAmapPOI || isMapKitPOI
-                        ? nil
-                        : URL(string: "https://www.openstreetmap.org/\(osmType)/\(poi.osmId)"),
-                    attribution: isAmapPOI
-                        ? "© AutoNavi (Amap)"
-                        : isMapKitPOI ? "Apple Maps" : "© OpenStreetMap contributors",
-                    verifiedAt: now
-                )
-            ],
+            sources: [source],
             confidence: Confidence(
                 level: 1,
                 lastVerifiedAt: now,
-                reason: isAmapPOI
-                    ? "Amap entry, no AI enrichment"
-                    : isMapKitPOI ? "Apple Maps entry, no AI enrichment" : "OpenStreetMap entry, no AI enrichment",
+                reason: "\(provider) entry, no AI enrichment",
                 signals: .init(aiScrapeAgeDays: 0, passiveGpsHits30d: 0, activeReports30d: 0, trustedVerifications: 0)
             ),
             nearbyExperienceIds: [],

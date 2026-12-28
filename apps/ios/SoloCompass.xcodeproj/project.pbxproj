@@ -169,7 +169,6 @@
 		2F532734CA53A554106DC739 /* SeedRoutesParityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A644911E7B2824A7ABBA4D6F /* SeedRoutesParityTests.swift */; };
 		2FB5706AA8E19C86F7D0EE6D /* SoloEmptyState.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF5B74DD3B2E73DD0BC6BAEB /* SoloEmptyState.swift */; };
 		2FB80B03631BD81562822300 /* CompanionChecksPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6E5F3BC50FAD19DF7F77087 /* CompanionChecksPanel.swift */; };
-		2FCF0785691C23EC3D6824C2 /* AmapPOIService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06EEB9F3424112BC6141406F /* AmapPOIService.swift */; };
 		2FDE17BACDABCE85552A022B /* NotificationServiceHandleURLTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49F36F9AC9ED0AE7E3F0E5EA /* NotificationServiceHandleURLTests.swift */; };
 		2FFDD120FE87D1EE121EAB40 /* SkeletonBadgeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 659B2C7C4B36A086968A28EF /* SkeletonBadgeView.swift */; };
 		30293CB7BCCE6B600A82C292 /* EmptyStateAnnouncementTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 763DF01F638C99097DD5FE20 /* EmptyStateAnnouncementTest.swift */; };
@@ -330,7 +329,6 @@
 		5961FD9C2AB1D524BF4ED799 /* ConversationWorkspaceStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F1F806D4214BFFE6486EA0A /* ConversationWorkspaceStateTests.swift */; };
 		59A9E2DAC8378384BBCD8A57 /* RouteShareSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D4181409CE6A219B1C07502 /* RouteShareSheet.swift */; };
 		59D593D7745321EDC79BD83E /* AgentPrivateRecall.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E89830B49FCE1E8EE88BFD7 /* AgentPrivateRecall.swift */; };
-		5A0A16C0E997E1C0A8FD8BFE /* AmapPOIServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CE165B6335EEBF5DDED2C47 /* AmapPOIServiceTests.swift */; };
 		5A6ED332C2DC2693B76CFAEB /* FootprintStopRecognition.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF18D141740993C239F46DAB /* FootprintStopRecognition.swift */; };
 		5A9323A635F6E38C05E3C1D2 /* ComplianceBannerArbitrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EBFA931C11A30D500343248 /* ComplianceBannerArbitrationTests.swift */; };
 		5AECC874C79EC746EB1224BA /* MapZoomLevelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DD99CAC8132E200BBA0AF57 /* MapZoomLevelTests.swift */; };
@@ -640,7 +638,6 @@
 		B86F7FB5B4BF77E2A127D394 /* BaseCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5ECD9C636BD77344AE8BFD79 /* BaseCard.swift */; };
 		B8F69A886E191C3426590EF6 /* AgentRuntimeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B6A1A255BE703EFE84EA67A /* AgentRuntimeTests.swift */; };
 		B99A941BC594A67A75015CDE /* O1FixesRegressionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBA0DDEC1B8F623DFB8C1090 /* O1FixesRegressionTests.swift */; };
-		B9AFA2FC4C9102AF0B27DFFF /* AmapLiveIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D22DBF50B6C3FABE64A9DE2 /* AmapLiveIntegrationTests.swift */; };
 		B9EDA827F7E00B19DF97512C /* ConversationRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12888843433B2A00D7CAB18 /* ConversationRecord.swift */; };
 		BA0DD7D5C46016E81A23B2B4 /* ChatInputBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = B88D9F377D7AF634DAE07A3E /* ChatInputBar.swift */; };
 		BA870AD09C34F9B1E703086D /* DiscoverFriendGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 820F9980B60883E879851303 /* DiscoverFriendGate.swift */; };
@@ -729,7 +726,6 @@
 		CDFE61514D60EAC16659A119 /* PushTokenService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6F061EC88D5CC60CDEE2515 /* PushTokenService.swift */; };
 		CE1A6A1D5EB25B2BEA5B29DA /* MapViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAFFA243BC698EF20C6BC1EF /* MapViewModel.swift */; };
 		CE75A768DA8AD2A14C3046AF /* SavedCity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FCE40A39EEEDA3A22E17689 /* SavedCity.swift */; };
-		CF4221E2BFFB71F398C13EA6 /* AmapShenzhen5kmExperienceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9F11E116B808FF8DFA0A179 /* AmapShenzhen5kmExperienceTests.swift */; };
 		CF43F8E3C069C7DBB4108BB3 /* CompanionMediaViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C41CB83B44267847A7E380A /* CompanionMediaViews.swift */; };
 		CF5CF2D0A6C8DBDC4B552DF8 /* BestNowChipState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CD552D1AF526F0F468EE84F /* BestNowChipState.swift */; };
 		CF8B2BDE6D707CE2537C8688 /* ExperienceDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5B8BA7FFBD93A01E54B7E4A /* ExperienceDetailView.swift */; };
@@ -986,7 +982,6 @@
 		0674DC5D526883C657A63C38 /* CardBottomInsetClearanceTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardBottomInsetClearanceTest.swift; sourceTree = "<group>"; };
 		0684D544E51781C06721A8A5 /* ExperienceReportDraftStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExperienceReportDraftStore.swift; sourceTree = "<group>"; };
 		06B7D586552E9F1EA44F5657 /* MapKitPOIService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapKitPOIService.swift; sourceTree = "<group>"; };
-		06EEB9F3424112BC6141406F /* AmapPOIService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AmapPOIService.swift; sourceTree = "<group>"; };
 		0709110B381DEDA32C3292AE /* ChatUIState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatUIState.swift; sourceTree = "<group>"; };
 		078E6D8F4DB9B55F65E14EAC /* RubricStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RubricStore.swift; sourceTree = "<group>"; };
 		07C8EE9D6C64872261609DEF /* RouteBuilderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteBuilderTests.swift; sourceTree = "<group>"; };
@@ -1320,9 +1315,7 @@
 		6C67B9BC164325818F2D246D /* MapStyleChoice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapStyleChoice.swift; sourceTree = "<group>"; };
 		6CA38159B41E3E998455E922 /* MusicService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicService.swift; sourceTree = "<group>"; };
 		6CC6DA9B19BCDA113CBC8AE0 /* VoiceInteractionLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceInteractionLifecycleTests.swift; sourceTree = "<group>"; };
-		6CE165B6335EEBF5DDED2C47 /* AmapPOIServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AmapPOIServiceTests.swift; sourceTree = "<group>"; };
 		6CFCD8E00E033C02C0A3AE53 /* CompanionChatPerformanceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionChatPerformanceTests.swift; sourceTree = "<group>"; };
-		6D22DBF50B6C3FABE64A9DE2 /* AmapLiveIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AmapLiveIntegrationTests.swift; sourceTree = "<group>"; };
 		6D31F422914779D9228B0278 /* RouteCardNowReasonTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteCardNowReasonTests.swift; sourceTree = "<group>"; };
 		6DE289F1023BD3630C38364C /* TimeCapsule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimeCapsule.swift; sourceTree = "<group>"; };
 		6DFBC1C003B8745713588A23 /* City.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = City.swift; sourceTree = "<group>"; };
@@ -1735,7 +1728,6 @@
 		E934CD39C814AF280C2483DF /* AIObservability.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIObservability.swift; sourceTree = "<group>"; };
 		E9A3AF5B9538F583142315C2 /* VoiceToastA11yTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceToastA11yTests.swift; sourceTree = "<group>"; };
 		E9A911B3CA6DC6D98B25D3AB /* TripCoverKyoto.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = TripCoverKyoto.jpg; sourceTree = "<group>"; };
-		E9F11E116B808FF8DFA0A179 /* AmapShenzhen5kmExperienceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AmapShenzhen5kmExperienceTests.swift; sourceTree = "<group>"; };
 		EA0858036CFEA9774139AFD7 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		EA504783DF81C30B1AE72E41 /* TripImportMarkdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripImportMarkdown.swift; sourceTree = "<group>"; };
 		EA91DC2412CEFA5AE44110F5 /* DiscoveryRefreshPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoveryRefreshPolicy.swift; sourceTree = "<group>"; };
@@ -2017,9 +2009,6 @@
 				25A85B00BE8826D77AA9F54B /* AIServiceRouteProvenanceTests.swift */,
 				ADBFCE62966985F36F55EEA3 /* AIServiceStreamingTests.swift */,
 				D9CF57D3342E9C609CD56801 /* AISynthesisQualityTests.swift */,
-				6D22DBF50B6C3FABE64A9DE2 /* AmapLiveIntegrationTests.swift */,
-				6CE165B6335EEBF5DDED2C47 /* AmapPOIServiceTests.swift */,
-				E9F11E116B808FF8DFA0A179 /* AmapShenzhen5kmExperienceTests.swift */,
 				15C512E1C0A5CFFE798CEEEA /* AppLaunchPerformanceTest.swift */,
 				804618047547A9D7F3F8EAAA /* ApprovalTrustSignalTest.swift */,
 				C4EEEDE6604CC69A4C92E303 /* ArchiveCodexEntryTests.swift */,
@@ -2567,7 +2556,6 @@
 				94528EF9FE097A4F46EAA62A /* AIModelRouter.swift */,
 				E934CD39C814AF280C2483DF /* AIObservability.swift */,
 				F4814DBCEAB5975B6338558D /* AIService.swift */,
-				06EEB9F3424112BC6141406F /* AmapPOIService.swift */,
 				EEF04600907C1137CC70AFFC /* AnalyticsService.swift */,
 				15720012D06D8C0F34FAF77B /* AppClock.swift */,
 				42FC5ADBFDDA89BC42C8748D /* AppleSignInService.swift */,
@@ -3556,9 +3544,6 @@
 				4D71ED658F780B208D594E67 /* AgentMemoryRuntimeTests.swift in Sources */,
 				46CF148E253462C20165DF13 /* AgentRuntimeTests.swift in Sources */,
 				8632F83028F07E07435FE075 /* AgentTests.swift in Sources */,
-				B9AFA2FC4C9102AF0B27DFFF /* AmapLiveIntegrationTests.swift in Sources */,
-				5A0A16C0E997E1C0A8FD8BFE /* AmapPOIServiceTests.swift in Sources */,
-				CF4221E2BFFB71F398C13EA6 /* AmapShenzhen5kmExperienceTests.swift in Sources */,
 				E3E70311CE0E4C0CB1C47462 /* AppLaunchPerformanceTest.swift in Sources */,
 				352247C1FBF4C8F901D17F32 /* ApprovalTrustSignalTest.swift in Sources */,
 				29D65121172C74D9D31C8292 /* ArchiveCodexEntryTests.swift in Sources */,
@@ -3868,7 +3853,6 @@
 				9DD41EFF73A4BC53A9E3F198 /* AgentRuntimeModels.swift in Sources */,
 				5B57E8C914329B881A6AFB42 /* AgentToolExecutor.swift in Sources */,
 				E5269B04220DBDCE8C759AA3 /* AgentToolPolicy.swift in Sources */,
-				2FCF0785691C23EC3D6824C2 /* AmapPOIService.swift in Sources */,
 				FB7EEAB898783B82525C324D /* AnalyticsService.swift in Sources */,
 				02B7BB2F2628BB52DC128532 /* AppBuildInfo.swift in Sources */,
 				E863ED85BF96F8EF96588A38 /* AppClock.swift in Sources */,

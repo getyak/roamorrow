@@ -2,13 +2,11 @@ import XCTest
 import CoreLocation
 @testable import SoloCompass
 
-/// Verifies the WGS84 ↔ GCJ-02 boundary conversion that isolates Amap's
-/// "Mars coordinate" data from the app's WGS84 world (see `CoordinateConverter`
-/// and ADR-amap-china-poi). Three properties matter:
+/// Verifies the mainland WGS84 ↔ GCJ-02 conversion and geographical limits.
 ///   1. The China gate fires for mainland points and not for Taiwan / HK /
 ///      Macau / overseas (those publish in WGS84 and must be left untouched).
 ///   2. The round trip WGS84 → GCJ-02 → WGS84 recovers the original to well
-///      under a metre, so a converted Amap pin lands on the right street.
+///      under a metre, so a converted pin lands on the right street.
 ///   3. Outside the mainland the transform is the identity, so overseas
 ///      explore (Overpass) is bit-for-bit unaffected.
 final class CoordinateConverterTests: XCTestCase {
@@ -55,7 +53,7 @@ final class CoordinateConverterTests: XCTestCase {
     }
 
     func testZhuhaiIsMainland() {
-        // Zhuhai is a real mainland city; it must route to Amap, not Overpass.
+        // Zhuhai is a real mainland city; the mainland gate applies.
         // The narrowed Macau carve-out must NOT swallow it.
         XCTAssertTrue(CoordinateConverter.isInsideChinaMainland(zhuhai))
     }
@@ -75,7 +73,7 @@ final class CoordinateConverterTests: XCTestCase {
 
     func testShenzhenCBDStaysMainlandDespiteHKBoundary() {
         // The HK carve-out upper bound (~22.515°N) must keep Shenzhen's CBD
-        // (22.5431°N) on the mainland Amap branch — the whole point of the
+        // (22.5431°N) on the mainland branch — the whole point of the
         // feature. Regression guard against over-extending the HK box north.
         XCTAssertTrue(CoordinateConverter.isInsideChinaMainland(shenzhen))
     }

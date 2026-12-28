@@ -20,6 +20,8 @@ concurrency:
 jobs:
   schema-parity:
     name: TS↔Swift Schema Parity
+    outputs:
+      ready_at: ${{ steps.ready.outputs.epoch }}
     runs-on: >-
       ${{ github.repository == 'getyak/roamorrow' && github.event.repository.private &&
           ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
@@ -45,6 +47,13 @@ jobs:
       - name: Check TS↔Swift schema parity
         run: pnpm parity:check
 
+      - name: Exercise native CI reporting before allocating a Mac
+        run: python3 -m unittest discover -s scripts/qa -p 'test_ci_*progress.py'
+
+      - name: Record when native prerequisites completed
+        id: ready
+        run: echo "epoch=$(date +%s)" >> "$GITHUB_OUTPUT"
+
   build-and-test:
     name: Build iOS app (placeholder secrets)
     # Use the Apple Silicon runner that passed the V4 app relaunch and
@@ -55,17 +64,21 @@ jobs:
     needs: [schema-parity]
 
     steps:
+      - name: Measure native runner start delay
+        env:
+          READY_AT: ${{ needs.schema-parity.outputs.ready_at }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          # A failed-job rerun can reuse outputs from an earlier attempt.
+          if [[ "$ATTEMPT" == 1 && "$READY_AT" =~ ^[0-9]+$ ]]; then
+            delay=$(( $(date +%s) - READY_AT ))
+            echo "Schema completion to native runner start: ${delay}s" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Create placeholder .env
-        env:
-          # Optional: inject the real Amap key from repo secrets so the
-          # CI build matches what TestFlight ships. Empty when the secret
-          # isn't configured (open-source forks) — AmapPOIService still
-          # builds and the wire-format contract tests still run because
-          # they decode inline JSON fixtures, not live network responses.
-          AMAP_API_KEY: ${{ secrets.AMAP_API_KEY }}
         run: |
           printf 'DEEPSEEK_API_KEY=\n' > .env
           printf 'DEEPSEEK_BASE_URL=https://api.deepseek.com/v1\n' >> .env
@@ -73,7 +86,6 @@ jobs:
           # Exercise the sign-in form without contacting a live account service.
           printf 'SOLO_HARNESS_BASE_URL=https://account-ui.invalid\n' >> .env
           printf 'SENTRY_DSN=\n' >> .env
-          printf 'AMAP_API_KEY=%s\n' "${AMAP_API_KEY}" >> .env
           printf 'DEVELOPMENT_TEAM=%s\n' "$DEVELOPMENT_TEAM" >> .env
 
       - name: Select Xcode
@@ -141,9 +153,11 @@ jobs:
             -scheme SoloCompass \
             -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
             -configuration Debug \
-            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_IDENTITY=- \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log | python3 ../../scripts/qa/ci-build-progress.py || build_status=$?
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" 2>&1 | tee build.log | python3 ../../scripts/qa/ci-build-progress.py || build_status=$?
 
           if [[ "$build_status" != 0 ]]; then
             tail -n 200 build.log || true
@@ -153,12 +167,15 @@ jobs:
           echo "✅ BUILD SUCCEEDED"
 
       - name: Run Unit Tests
+        id: native_unit
         shell: bash
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
         run: |
           set -euo pipefail
           cd apps/ios
+          # ActivityKit needs the simulator host's linked entitlements for
+          # token-backed reminders. Ad hoc signing uses no release credentials.
           xcodebuild test \
             -project SoloCompass.xcodeproj \
             -scheme SoloCompass \
@@ -169,11 +186,24 @@ jobs:
             -default-test-execution-time-allowance 120 \
             -maximum-test-execution-time-allowance 300 \
             -configuration Debug \
-            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_IDENTITY=- \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee test.log
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" 2>&1 | tee test.log | python3 ../../scripts/qa/ci-xctest-progress.py unit \
+            | tee "$RUNNER_TEMP/unit-progress.log"
 
           echo "✅ TESTS PASSED"
+
+      # Job logs are unavailable through the API while the UI suites run.
+      # Publish only the bounded reporter output here. Keep the full logs below.
+      - name: Publish early unit failure summary
+        if: ${{ !cancelled() && steps.native_unit.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unit-failures-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/unit-progress.log
+          retention-days: 1
 
       - name: Run account onboarding UI tests
         id: account_ui
@@ -184,6 +214,8 @@ jobs:
         run: |
           set -euo pipefail
           cd apps/ios
+          # The local trip workspace stores its key in the simulator keychain.
+          # Use the same ad hoc host identity as the native tests above.
           xcodebuild test \
             -project SoloCompass.xcodeproj \
             -scheme AccountAcceptance \
@@ -196,7 +228,11 @@ jobs:
             -maximum-test-execution-time-allowance 300 \
             -resultBundlePath "$RUNNER_TEMP/account-onboarding.xcresult" \
             -configuration Debug \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee account-onboarding.log
+            CODE_SIGN_IDENTITY=- \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" 2>&1 | tee account-onboarding.log | python3 ../../scripts/qa/ci-xctest-progress.py onboarding
 
       # Use only this runner's installed app container. The writer rejects local
       # machines and existing non-fixture conversations; no production test hook.
@@ -279,7 +315,7 @@ jobs:
             -maximum-test-execution-time-allowance 300 \
             -resultBundlePath "$RUNNER_TEMP/v4-native/interactions.xcresult" \
             -configuration Debug \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee v4-navigation.log
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee v4-navigation.log | python3 ../../scripts/qa/ci-xctest-progress.py navigation
           finish_video
           test -s "$RUNNER_TEMP/v4-native/native-interactions.mp4"
           swift ../../scripts/qa/validate-v4-recording.swift \
@@ -377,7 +413,7 @@ jobs:
                 -test-timeouts-enabled YES -default-test-execution-time-allowance "$test_allowance" \
                 -maximum-test-execution-time-allowance "$test_allowance" \
                 -resultBundlePath "$output/test.xcresult" \
-                -configuration Debug CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$log" || exit 1
+                -configuration Debug CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$log" | python3 ../../scripts/qa/ci-xctest-progress.py chat || exit 1
               xcrun xcresulttool get test-results summary --path "$output/test.xcresult" > "$output/summary.json" || exit 1
               python3 - "$output/summary.json" <<'PY'
           import json, sys
@@ -425,7 +461,7 @@ jobs:
             -test-timeouts-enabled YES -default-test-execution-time-allowance 180 \
             -maximum-test-execution-time-allowance 300 \
             -resultBundlePath "$RUNNER_TEMP/chat-native/me-settings.xcresult" \
-            -configuration Debug CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/chat-native/me-settings.log"
+            -configuration Debug CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/chat-native/me-settings.log" | python3 ../../scripts/qa/ci-xctest-progress.py settings
 
       - name: Seed populated profile with long name (CI-owned device)
         id: chat_populated_fixture
@@ -461,7 +497,7 @@ jobs:
             -test-timeouts-enabled YES -default-test-execution-time-allowance 180 \
             -maximum-test-execution-time-allowance 300 \
             -resultBundlePath "$RUNNER_TEMP/chat-native/me-accessibility.xcresult" \
-            -configuration Debug CODE_SIGNING_ALLOWED=NO 2>&1 | tee me-accessibility.log
+            -configuration Debug CODE_SIGNING_ALLOWED=NO 2>&1 | tee me-accessibility.log | python3 ../../scripts/qa/ci-xctest-progress.py accessibility
 
       # Run after the guarded fixture writers: these cases create genuine local
       # recordings in this job's disposable container, never a personal device.
@@ -488,7 +524,7 @@ jobs:
             -maximum-test-execution-time-allowance 300 \
             -resultBundlePath "$RUNNER_TEMP/voice-composer/voice.xcresult" \
             -configuration Debug CODE_SIGNING_ALLOWED=NO \
-            2>&1 | tee "$RUNNER_TEMP/voice-composer/test.log"
+            2>&1 | tee "$RUNNER_TEMP/voice-composer/test.log" | python3 ../../scripts/qa/ci-xctest-progress.py voice
           xcrun xcresulttool get test-results summary \
             --path "$RUNNER_TEMP/voice-composer/voice.xcresult" \
             > "$RUNNER_TEMP/voice-composer/summary.json"
@@ -555,6 +591,11 @@ jobs:
   lint:
     name: SwiftLint
     runs-on: macos-26-intel
+    # Avoid a burst of PR lint jobs occupying multiple macOS slots while
+    # the simulator jobs wait. Queue peers instead of replacing other PRs.
+    concurrency:
+      group: roamorrow-swiftlint-${{ github.event_name == 'pull_request' && 'prs' || github.run_id }}
+      queue: max
 
     steps:
       - name: Checkout

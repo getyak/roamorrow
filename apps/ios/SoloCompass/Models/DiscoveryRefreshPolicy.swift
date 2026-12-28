@@ -32,6 +32,9 @@ public enum DiscoveryRefreshPolicy {
         "© AutoNavi (Amap)",
         "© AutoNavi (Amap) + AI",
         "Apple Maps",
+        "Apple Maps + AI",
+        "Foursquare Places",
+        "Foursquare Places + AI",
     ]
 
     /// Confidence `reason` strings written verbatim by the same pipelines.
@@ -42,6 +45,9 @@ public enum DiscoveryRefreshPolicy {
         "OpenStreetMap entry, no AI enrichment",
         "Amap entry, no AI enrichment",
         "Apple Maps entry, no AI enrichment",
+        "Foursquare entry, no AI enrichment",
+        "AI-synthesized from Apple Maps",
+        "AI-synthesized from Foursquare",
     ]
 
     /// Why a same-ID incoming experience left the stored row untouched.
@@ -104,7 +110,7 @@ public enum DiscoveryRefreshPolicy {
     // MARK: - Provenance predicates
 
     /// True when the source is one of the known machine-pipeline attributions:
-    /// a machine source type (`.user`/`.amap` as written by the OSM/Amap
+    /// a machine source type (including the legacy source used by older
     /// pipelines) carrying one of `automaticSourceAttributions` verbatim.
     public static func isAutomaticSource(_ source: InformationSource) -> Bool {
         guard let attribution = source.attribution else { return false }

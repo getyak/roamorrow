@@ -1,8 +1,7 @@
 # ADR: 中国大陆 POI 数据源接入高德地图（混合模式）
 
-Current coordinate and data-refresh behavior: [accuracy delivery](../development/map-food-accuracy-delivery.md). The implementation blueprint below retains the original proposal context.
+**已停用。** 以下为历史方案。新版中国大陆附近搜索优先调用 MapKit，空结果或查询失败时使用 OpenStreetMap 的 Overpass 接口。其他区域并行查询两个来源。旧记录保留原有来源标记和坐标。新构建不读取高德密钥。
 
-- **Status**: Proposed
 - **Date**: 2026-06-13
 - **Context owner**: Explore / Enrichment pipeline
 - **Related**: `EnrichmentAgent`, `OverpassService`, `MapViewModel.exploreNearby*`, `docs/architecture/data-source-quality.md`, `docs/PLAN_living_experience_data.md`

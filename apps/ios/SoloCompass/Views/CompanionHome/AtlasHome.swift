@@ -5,9 +5,13 @@ import SwiftUI
 struct AtlasHome: View {
     let active: Bool
     let standard: () -> Void
+    let search: () -> Void
     let trips: () -> Void
     let account: () -> Void
     let conversation: () -> Void
+    @Environment(UserPreferences.self) private var preferences
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var recorder = FootprintRecorder.shared
     @State private var selected = Calendar.current.startOfDay(for: .now)
     @State private var today = Calendar.current.startOfDay(for: .now)
@@ -18,6 +22,7 @@ struct AtlasHome: View {
     @State private var failed: Date?
     @State private var refresh = 0
     @State private var reading: Query?
+    @State private var toolbarHeight: CGFloat = 50
     @State private var footerHeight: CGFloat = 126
     @State private var destination: Destination?
     @State private var recenter = 0
@@ -72,16 +77,34 @@ struct AtlasHome: View {
                 if let journal = recorder.journalSnapshot {
                     AtlasMap(
                         page: page, date: selected, scope: journal.journal.scope,
-                        top: geometry.safeAreaInsets.top + 72, bottom: geometry.safeAreaInsets.bottom + footerHeight,
+                        top: geometry.safeAreaInsets.top + toolbarHeight + 16,
+                        bottom: geometry.safeAreaInsets.bottom + footerHeight,
                         online: recorder.atlasOnline, recenter: recenter,
                         active: query.active && destination == nil, open: { destination = .journal },
                         permissions: { destination = .settings }
                     )
                     .id(journal)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .ignoresSafeArea()
+                }
+                if geometry.safeAreaInsets.top > 0 {
+                    LinearGradient(colors: [CompanionHomeStyle.paper, CompanionHomeStyle.paper.opacity(0.75), .clear],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(height: geometry.safeAreaInsets.top + 32)
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .ignoresSafeArea(edges: .top)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
                 VStack(spacing: 0) {
                     toolbar.padding(.top, 6)
+                        .background {
+                            GeometryReader { proxy in
+                                Color.clear.onChange(of: proxy.size.height, initial: true) { _, height in
+                                    toolbarHeight = height
+                                }
+                            }
+                        }
                     Spacer(minLength: 4)
                     footer
                         .background(
@@ -91,6 +114,9 @@ struct AtlasHome: View {
                                 }
                             })
                 }
+                // Leave the map usable on short screens. The full-size labels
+                // remain available through the large content viewer and journal.
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .padding(.horizontal, 16)
                 .frame(maxWidth: 620)
                 .padding(.bottom, 8)
@@ -138,24 +164,27 @@ struct AtlasHome: View {
                 .font(.subheadline.weight(.semibold)).padding(.horizontal, 15)
                 .frame(minHeight: 44).background(.regularMaterial, in: Capsule())
             }
+            .accessibilityShowsLargeContentViewer { Label(recordingLabel, systemImage: "location.circle") }
             .accessibilityLabel(recordingLabel)
             .accessibilityIdentifier("atlas.recording")
             Spacer(minLength: 0)
-            Button(action: standard) {
+            Button(action: search) {
                 Image(systemName: "magnifyingglass").frame(width: 44, height: 44)
                     .background(.regularMaterial, in: Circle())
             }.accessibilityLabel(t("atlas.search")).accessibilityIdentifier("atlas.search")
             Menu {
-                Button(t("atlas.memories"), systemImage: "book") { destination = .journal }
+                if failed == selected {
+                    Button(t("atlas.memories"), systemImage: "book") { destination = .journal }
+                }
                 Button(t("atlas.standard"), systemImage: "map", action: standard)
+                    .accessibilityIdentifier("atlas.standard")
                 Button(
-                    NSLocalizedString("companion.tab.itinerary", comment: ""), systemImage: "calendar", action: trips)
-                Button(t("recordSettings"), systemImage: "location.circle") { destination = .settings }
-                Button(
-                    NSLocalizedString("companion.tab.copilot", comment: ""), systemImage: "bubble.left",
-                    action: conversation
+                    NSLocalizedString("companion.tab.itinerary", comment: ""), systemImage: "calendar", action: trips
                 )
-                .accessibilityIdentifier("companion.surface.now")
+                .accessibilityIdentifier("companion.surface.itinerary")
+                if !recorder.hasStarted && !recorder.isEnabled {
+                    Button(t("recordSettings"), systemImage: "location.circle") { destination = .settings }
+                }
                 Button(
                     NSLocalizedString("companion.tab.me", comment: ""), systemImage: "person.crop.circle",
                     action: account
@@ -204,28 +233,32 @@ struct AtlasHome: View {
                     }.accessibilityLabel(t("showFullDay")).accessibilityIdentifier("atlas.fit")
                 }
             }
-            VStack(spacing: 3) {
-                Capsule().fill(.secondary.opacity(0.38)).frame(width: 32, height: 4).padding(.top, 8)
+            VStack(spacing: 5) {
+                Capsule().fill(CompanionHomeStyle.secondaryInk.opacity(0.34))
+                    .frame(width: 32, height: 4).padding(.top, 8)
+                    .accessibilityHidden(true)
                 HStack(spacing: 0) {
                     arrow(-1)
-                    Button {
-                        if failed == selected { refresh += 1 } else { destination = .journal }
-                    } label: {
-                        VStack(spacing: 4) {
-                            Text(dateTitle).font(.headline).multilineTextAlignment(.center)
-                            Text(summary).font(.subheadline).foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                        }.padding(.vertical, 6).frame(maxWidth: .infinity, minHeight: 52).contentShape(Rectangle())
-                    }.accessibilityHint(t("atlas.memories")).accessibilityIdentifier("atlas.day")
-                    arrow(1).disabled(selected >= today)
+                    dayButton
+                    if selected < today { arrow(1) }
+                    Divider().frame(height: 32).padding(.horizontal, 6).accessibilityHidden(true)
+                    conversationButton
                 }
-                Text(verbatim: "© OpenStreetMap contributors · OpenFreeMap · © OpenMapTiles")
-                    .font(.caption2).foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center).padding(.horizontal, 10).padding(.bottom, 10)
+                ViewThatFits(in: .horizontal) {
+                    Text(verbatim: "© OpenStreetMap contributors · OpenFreeMap · © OpenMapTiles")
+                        .fixedSize()
+                    Text(verbatim: "© OpenStreetMap contributors\nOpenFreeMap · © OpenMapTiles")
+                }
+                .font(.caption2)
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                .multilineTextAlignment(.center)
+                .padding(.bottom, 11)
             }
-            .padding(.horizontal, 5)
-            .background(.regularMaterial, in: .rect(cornerRadius: 26))
-            .shadow(color: .black.opacity(0.09), radius: 8, y: 3)
+            .padding(.horizontal, 8)
+            .foregroundStyle(CompanionHomeStyle.ink)
+            .background(CompanionHomeStyle.paper.opacity(reduceTransparency ? 1 : 0.94), in: .rect(cornerRadius: 26))
+            .shadow(color: .black.opacity(0.1), radius: 12, y: 4)
             .highPriorityGesture(
                 DragGesture(minimumDistance: 24).onEnded { gesture in
                     let value = gesture.translation
@@ -236,6 +269,53 @@ struct AtlasHome: View {
                     }
                 })
         }
+    }
+
+    private var dayButton: some View {
+        Button {
+            if failed == selected { refresh += 1 } else { destination = .journal }
+        } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(dateTitle)
+                        .font(.system(.title3, design: .serif, weight: .semibold))
+                        .lineLimit(2).minimumScaleFactor(0.85)
+                    if selected == today && !typeSize.isAccessibilitySize {
+                        Text(selected, format: .dateTime.month().day())
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    }
+                }
+                Text(summary).font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    .lineLimit(3)
+            }
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .accessibilityShowsLargeContentViewer { Text(dateTitle + "\n" + summary) }
+        .accessibilityHint(failed == selected ? NSLocalizedString("common.retry", comment: "") : t("atlas.memories"))
+        .accessibilityIdentifier("atlas.day")
+    }
+
+    private var conversationButton: some View {
+        let title = NSLocalizedString("companion.tab.copilot", comment: "")
+        return Button(action: conversation) {
+            VStack(spacing: 0) {
+                CompanionPortrait(style: preferences.agentIdentity.portrait, size: 36)
+                if !typeSize.isAccessibilitySize {
+                    Text(title).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                }
+            }
+            .frame(minWidth: 54, minHeight: 54)
+            .padding(.horizontal, 5)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(title)
+        .accessibilityShowsLargeContentViewer { Label(title, systemImage: "bubble.left") }
+        .accessibilityIdentifier("companion.surface.now")
     }
 
     private func arrow(_ amount: Int) -> some View {
@@ -356,7 +436,10 @@ struct AtlasAccess: View {
         Toggle(isOn: Binding(get: { recorder.atlasOnline }, set: { recorder.setAtlasOnline($0) })) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(FootprintText.text("atlas.online"))
-                Text(FootprintText.text("atlas.detail")).font(.footnote).foregroundStyle(.secondary)
+                Text(FootprintText.text("atlas.detail"))
+                    .font(.footnote)
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

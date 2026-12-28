@@ -607,6 +607,38 @@ struct FootprintSession: ViewModifier {
 }
 
 /// Opened explicitly from the companion or journal, never over the first conversation.
+private struct JournalLeaf: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    var body: some View {
+        if !typeSize.isAccessibilitySize && verticalSizeClass != .compact {
+            Image("JournalLeaf")
+                .resizable()
+                .scaledToFit()
+                .frame(maxWidth: 270)
+                .frame(maxWidth: .infinity)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+private struct RecordingIntroduction: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            JournalLeaf()
+            Text(FootprintText.text("setupTitle"))
+                .font(.system(.title, design: .serif, weight: .semibold))
+                .foregroundStyle(CompanionHomeStyle.ink)
+                .accessibilityAddTraits(.isHeader)
+            Text(FootprintText.text("setupDetail"))
+                .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 @MainActor
 struct FootprintRecordingWelcome: View {
     let recorder: FootprintRecorder
@@ -620,34 +652,42 @@ struct FootprintRecordingWelcome: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                Image(systemName: "figure.walk.motion")
-                    .font(.largeTitle).foregroundStyle(FootprintStyle.accent)
-                Text(FootprintText.text("setupTitle")).font(.largeTitle.bold())
-                Text(FootprintText.text("setupDetail")).foregroundStyle(.secondary)
-                AtlasAccess(recorder: recorder)
-                Toggle(FootprintText.text("favorites"), isOn:$favorites)
-                    .accessibilityIdentifier("footprints.setup.favorites")
-                if recorder.isAccountReady && !Secrets.usesLocalOnlyRuntime {
-                    Toggle(isOn: Binding(get: { recorder.cloudEnabled }, set: { recorder.setCloud($0) })) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(FootprintText.text("cloud"))
-                            Text(FootprintText.text("cloudDetail")).font(.footnote).foregroundStyle(.secondary)
-                        }
-                    }
-                    .accessibilityIdentifier("footprints.setup.sync")
-                    FootprintCloudReadingToggle(recorder: recorder)
+                RecordingIntroduction()
+                VStack(alignment: .leading, spacing: 14) {
+                    AtlasAccess(recorder: recorder)
                     Divider()
-                    Toggle(isOn:$reminders) {
-                        VStack(alignment:.leading,spacing:4) {
-                            Text(NSLocalizedString("settings.companionEvents", comment:""))
-                            Text(NSLocalizedString("settings.companionEvents.detail", comment:"")).font(.footnote).foregroundStyle(.secondary)
+                    Toggle(FootprintText.text("favorites"), isOn: $favorites)
+                        .accessibilityIdentifier("footprints.setup.favorites")
+                    if recorder.isAccountReady && !Secrets.usesLocalOnlyRuntime {
+                        Divider()
+                        Toggle(isOn: Binding(get: { recorder.cloudEnabled }, set: { recorder.setCloud($0) })) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(FootprintText.text("cloud"))
+                                Text(FootprintText.text("cloudDetail")).font(.footnote).foregroundStyle(.secondary)
+                            }
                         }
-                    }.disabled(!recorder.cloudEnabled)
-                        .accessibilityIdentifier("settings.companionEvents")
+                        .accessibilityIdentifier("footprints.setup.sync")
+                        FootprintCloudReadingToggle(recorder: recorder)
+                        Divider()
+                        Toggle(isOn: $reminders) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(NSLocalizedString("settings.companionEvents", comment:""))
+                                Text(NSLocalizedString("settings.companionEvents.detail", comment:"")).font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }.disabled(!recorder.cloudEnabled)
+                            .accessibilityIdentifier("settings.companionEvents")
+                    }
                 }
+                .padding(16)
+                .background(CompanionHomeStyle.desktopComposerSurface, in: .rect(cornerRadius: 20))
             }
+            .foregroundStyle(CompanionHomeStyle.ink)
+            .frame(maxWidth: 540)
             .padding(24)
+            .frame(maxWidth: .infinity)
         }
+        .background(CompanionHomeStyle.paper)
+        .tint(CompanionHomeStyle.accent)
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 8) {
                 Button {
@@ -671,15 +711,21 @@ struct FootprintRecordingWelcome: View {
                         dismiss()
                     }
                 } label: {
-                    Text(FootprintText.text("enable")).frame(maxWidth: .infinity)
+                    Text(FootprintText.text("enable"))
+                        .fontWeight(.semibold)
+                        .frame(maxWidth: .infinity)
+                        .foregroundStyle(CompanionHomeStyle.paper)
                 }
-                .buttonStyle(.borderedProminent).controlSize(.large).tint(FootprintStyle.accent)
+                .buttonStyle(.borderedProminent).controlSize(.large).tint(CompanionHomeStyle.accent)
                 .accessibilityIdentifier("footprints.setup.enable")
                 Button(FootprintText.text("later")) { dismiss() }.frame(minHeight: 44)
                     .accessibilityIdentifier("footprints.setup.later")
             }
+            .frame(maxWidth: 540)
             .padding(.horizontal, 24)
-            .background(.regularMaterial)
+            .padding(.top, 10)
+            .frame(maxWidth: .infinity)
+            .background(CompanionHomeStyle.paper)
         }
         .disabled(starting)
         .interactiveDismissDisabled(starting)
@@ -861,7 +907,7 @@ struct FootprintJournalView: View {
                         macJournalEmptyState
                     } else if !isToday {
                         dayHeader
-                        Text(t("empty")).foregroundStyle(.secondary)
+                        emptyDay
                     } else {
                         setup
                     }
@@ -977,9 +1023,7 @@ struct FootprintJournalView: View {
         if day.entries.isEmpty && loadingDay {
             ProgressView().frame(maxWidth: .infinity).padding(.vertical, 14)
         } else if day.entries.isEmpty {
-            ContentUnavailableView(t("empty"), systemImage: "point.topleft.down.to.point.bottomright.curvepath",
-                                   description: Text(t(isToday ? "emptyDetail" : "emptyPast")))
-                .padding(.vertical, 14)
+            emptyDay
         } else if dayRows.isEmpty {
             if recorder.isEnabled && isToday {
                 Label(t("pointsOnly"), systemImage: "mappin")
@@ -1163,6 +1207,35 @@ struct FootprintJournalView: View {
         .accessibilityIdentifier("footprints.postcard.create")
     }
 
+    private var emptyDay: some View {
+        VStack(spacing: 12) {
+            JournalLeaf()
+            Text(t("empty"))
+                .font(.system(.title3, design: .serif, weight: .medium))
+                .foregroundStyle(CompanionHomeStyle.ink)
+                .accessibilityAddTraits(.isHeader)
+            if isToday {
+                Text(t("emptyDetail"))
+                    .font(.subheadline)
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+            } else if !fixedDay {
+                Button { showingCalendar = true } label: {
+                    Label(t("chooseDay"), systemImage: "calendar")
+                        .font(.subheadline.weight(.medium))
+                        .frame(minHeight: 44)
+                        .padding(.horizontal, 16)
+                        .background(CompanionHomeStyle.incoming, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(CompanionHomeStyle.accent)
+                .accessibilityIdentifier("footprints.chooseDay")
+            }
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 20)
+    }
+
     private var dayHeader: some View {
         VStack(alignment: .leading, spacing: 12) {
             if fixedDay {
@@ -1178,6 +1251,7 @@ struct FootprintJournalView: View {
                         datePickerButton
                         dayNavigation
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             if recorder.storageFailed {
@@ -1196,14 +1270,9 @@ struct FootprintJournalView: View {
 
     private var datePickerButton: some View {
         Button { showingCalendar = true } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
-                dateHeading
-                Image(systemName: "chevron.down")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
-            }
-            .multilineTextAlignment(.leading)
-            .contentShape(Rectangle())
+            dateHeading
+                .multilineTextAlignment(.leading)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(t("day"))
@@ -1221,8 +1290,10 @@ struct FootprintJournalView: View {
             }
             HStack(spacing: 0) {
                 dayArrow(-1, icon: "chevron.backward", label: "previous")
-                Divider().frame(height: 16)
-                dayArrow(1, icon: "chevron.forward", label: "next").disabled(isToday)
+                if !isToday {
+                    Divider().frame(height: 16)
+                    dayArrow(1, icon: "chevron.forward", label: "next")
+                }
             }
             .background(CompanionHomeStyle.desktopComposerSurface, in: Capsule())
         }
@@ -1233,9 +1304,17 @@ struct FootprintJournalView: View {
             Text(date.formatted(.dateTime.weekday(.wide)))
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.secondary)
-            Text(date.formatted(.dateTime.year().month(.abbreviated).day()))
-                .font(.system(.title, design: .serif, weight: .semibold))
-                .foregroundStyle(CompanionHomeStyle.ink)
+            HStack(spacing: 7) {
+                Text(date.formatted(.dateTime.year().month(.abbreviated).day()))
+                    .font(.system(.title, design: .serif, weight: .semibold))
+                    .foregroundStyle(CompanionHomeStyle.ink)
+                if !fixedDay {
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                        .accessibilityHidden(true)
+                }
+            }
         }
     }
 
@@ -1470,21 +1549,7 @@ struct FootprintJournalView: View {
                 walkControl
                 recognitionCard
             }
-            VStack(alignment: .leading, spacing: 11) {
-                Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
-                    .font(.system(size: 29, weight: .medium))
-                    .foregroundStyle(FootprintStyle.accent)
-                    .frame(width: 60, height: 60)
-                    .background(FootprintStyle.accent.opacity(0.11), in: .rect(cornerRadius: 19))
-                    .accessibilityHidden(true)
-                Text(t("setupTitle"))
-                    .font(.largeTitle.weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Text(t("setupDetail"))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.top, 17)
+            RecordingIntroduction()
 
             VStack(alignment: .leading, spacing: 0) {
                 Toggle(isOn: $favorites) {

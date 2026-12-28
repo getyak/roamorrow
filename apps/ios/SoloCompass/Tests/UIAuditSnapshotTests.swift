@@ -103,6 +103,31 @@ final class UIAuditSnapshotTests: XCTestCase {
             ?? ExperienceService.hardcodedSeed.first!
     }
 
+    func testDailyBriefShowsItsSourcesWithoutSendingOnOpen() throws {
+        let data = Data(#"""
+        {"id":"24644f13-5471-4c79-9746-cd579f7eb257","localDate":"2026-11-29","timeZone":"Asia/Shanghai",
+         "destination":"杭州","createdAt":"2026-11-29T01:00:00Z","content":{
+           "yesterday":{"date":"2026-11-28","coverage":"partial","visits":[{"city":"杭州","district":"西湖区"}]},
+           "cafes":[{"id":"sample","name":"示例咖啡店","mapsURL":"https://maps.apple.com/","source":"Sample source"}]}}
+        """#.utf8)
+        let report = try JSONDecoder().decode(DailyBriefReport.self, from: data)
+        let page = NavigationStack {
+            List {
+                DailyBriefReportSections(report: report, canAsk: true) { _ in
+                    XCTFail("Opening a report must never send a message")
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(CompanionHomeStyle.paper)
+            .navigationTitle(dailyBriefText("title"))
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .tint(CompanionHomeStyle.accent)
+        try write(renderPage(page), "daily-brief")
+        try write(renderPage(page.dynamicTypeSize(.xxLarge), size: CGSize(width: 375, height: 667),
+                             appearance: .dark), "daily-brief-compact")
+    }
+
     // MARK: - 1. ExperienceDetailView (most important)
 
     func testExperienceDetailPage() throws {
@@ -119,6 +144,55 @@ final class UIAuditSnapshotTests: XCTestCase {
             }
         )
         try write(renderPage(page, settle: 0.6), "experience-detail")
+        let compact = withServices(
+            NavigationStack {
+                ExperienceDetailView(viewModel: vm, onAskSolo: { _ in })
+            }
+        )
+        try write(renderPage(compact.dynamicTypeSize(.xxLarge), size: CGSize(width: 375, height: 667),
+                             appearance: .dark), "experience-compact")
+        try write(renderPage(compact.dynamicTypeSize(.accessibility2), size: CGSize(width: 375, height: 667)),
+                  "experience-large")
+    }
+
+    func testExperienceCaveatsStayVisibleInDarkAppearance() throws {
+        let page = ExperienceDetailView.caveat(.init(category: .crowds, text: "Timing may vary on busy days."))
+            .padding(20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(CT.pageAdaptive.ignoresSafeArea())
+        try write(renderPage(page.dynamicTypeSize(.xxLarge), size: CGSize(width: 375, height: 245), appearance: .dark),
+                  "experience-warning-dark")
+    }
+
+    func testExperienceNamesRetainLocalSpellingsWithoutRepeatingLabels() {
+        XCTAssertEqual(ExperienceDetailView.displayNames(romanized: " Paris ", local: "PARIS"), ["Paris"])
+        XCTAssertEqual(ExperienceDetailView.displayNames(romanized: "Kyoto", local: "京都"), ["Kyoto", "京都"])
+        XCTAssertEqual(ExperienceDetailView.displayNames(romanized: nil, local: "京都"), ["京都"])
+        XCTAssertTrue(ExperienceDetailView.displayNames(romanized: "  ", local: nil).isEmpty)
+    }
+
+    func testFavoriteAnimationIsInvisibleAtRest() throws {
+        let tile = Color.white.frame(width: 96, height: 96)
+        let plain = try XCTUnwrap(render(tile)?.pngData())
+        let idle = try XCTUnwrap(render(tile.overlay { HeartBurstView(trigger: 0) })?.pngData())
+        XCTAssertEqual(idle, plain, "A favorite animation must not suggest a saved state before a tap")
+    }
+
+    func testTripProposalReviewPages() throws {
+        let proposal = TripProposal(tripId: nil, baseVersion: nil,
+                                    summary: tripText("agent.catalogDraft", "Drafted from the local catalog."),
+                                    plan: TripExamples.preview.plan)
+        let page = NavigationStack {
+            TripProposalReview(proposal: proposal, prior: nil, title: tripText("agent.preview", "Review your draft"),
+                               editableName: .constant(proposal.plan.title)) {}
+                .navigationTitle(tripText("agent.preview", "Review your draft"))
+                .navigationBarTitleDisplayMode(.inline)
+        }
+        try write(renderPage(page), "trip-review")
+        try write(renderPage(page.dynamicTypeSize(.xxLarge), size: CGSize(width: 375, height: 667),
+                             appearance: .dark), "trip-review-compact")
+        try write(renderPage(page.dynamicTypeSize(.accessibility2), size: CGSize(width: 375, height: 667)),
+                  "trip-review-large")
     }
 
     // MARK: - 2. SettingsView
@@ -212,6 +286,38 @@ final class UIAuditSnapshotTests: XCTestCase {
 
     func testOnboardingPage() throws {
         try write(renderPage(AccountSetupView()), "onboarding")
+        try write(renderPage(AccountSetupView(), size: .init(width: 834, height: 1194)), "onboarding-tablet")
+        try write(renderPage(AccountSetupView(), size: .init(width: 1194, height: 834), appearance: .dark),
+                  "onboarding-wide-dark")
+        try write(renderPage(AccountSetupView().environment(\.dynamicTypeSize, .accessibility3),
+                             size: .init(width: 834, height: 1194)), "onboarding-tablet-large")
+    }
+
+    func testFirstLaunchRequiresTermsThenResumesAnInterruptedAccountChoice() {
+        typealias Cover = SoloCompassApp.FirstLaunchCover
+        XCTAssertEqual(Cover.resolve(accepted: false, completed: false), .terms)
+        XCTAssertEqual(Cover.resolve(accepted: false, completed: true), .terms)
+        XCTAssertEqual(Cover.resolve(accepted: true, completed: false), .onboarding)
+        XCTAssertNil(Cover.resolve(accepted: true, completed: true))
+    }
+
+    func testLaunchAndOnboardingShareTheSameAdaptivePaper() throws {
+        let launch = try XCTUnwrap(Bundle.main.infoDictionary?["UILaunchScreen"] as? [String: Any])
+        let name = try XCTUnwrap(launch["UIColorName"] as? String)
+        let color = try XCTUnwrap(UIColor(named: name))
+        let light = UITraitCollection(userInterfaceStyle: .light)
+        let dark = UITraitCollection(userInterfaceStyle: .dark)
+        XCTAssertNotEqual(color.resolvedColor(with: light), color.resolvedColor(with: dark))
+        let paper = UIColor(CompanionHomeStyle.paper)
+        for appearance in [light, dark] {
+            let launchComponents = try XCTUnwrap(color.resolvedColor(with: appearance).cgColor.components)
+            let paperComponents = try XCTUnwrap(paper.resolvedColor(with: appearance).cgColor.components)
+            XCTAssertEqual(launchComponents.count, paperComponents.count)
+            // SwiftUI and UIKit round the sRGB components differently when bridging.
+            for (lhs, rhs) in zip(launchComponents, paperComponents) {
+                XCTAssertEqual(lhs, rhs, accuracy: 0.000_001)
+            }
+        }
     }
 
     // MARK: - 5. PaywallView
@@ -361,6 +467,101 @@ final class UIAuditSnapshotTests: XCTestCase {
         let filled = StayDatesSheet(preferences: preferences, onDismiss: {})
         try write(renderPage(filled), "personal-countdown-form-filled")
     }
+    func testJourneySectionsIgnoreCancelledItemsAndPreserveUnsentText() {
+        let a = CompanionHomeCommitment(title: "First")
+        let b = CompanionHomeCommitment(title: "Second")
+        let closed = CompanionHomeCommitment(title: "Old", status: .cancelled)
+        let done = CompanionHomeCommitment(title: "Done", status: .done)
+        let delivered = CompanionHomeEntry(role: .user, text: "Delivered", status: .delivered)
+        let pending = CompanionHomeEntry(role: .user, text: "Retry", status: .failed)
+        let error = CompanionHomeEntry(role: .companion, text: "Reply", status: .failed)
+        XCTAssertTrue(CompanionJourneyItems(commitments: [closed], entries: [delivered, error], invites: []).isEmpty)
+        let result = CompanionJourneyItems(commitments: [a, closed, b, done], entries: [delivered, pending, error],
+                                            invites: [], focused: b.id)
+        XCTAssertFalse(result.isEmpty)
+        XCTAssertEqual(result.active, [b, a])
+        XCTAssertEqual(result.finished, [done])
+        XCTAssertEqual(result.pending.map(\.id), [pending.id])
+        let blocked = CompanionHomeStore.Notice(message: "Sign in", replyID: pending.id, allowsRetry: false)
+        XCTAssertFalse(blocked.permitsRetry(for: pending.id))
+        XCTAssertTrue(blocked.permitsRetry(for: delivered.id))
+        XCTAssertTrue(CompanionHomeStore.Notice(message: "Offline", replyID: pending.id).permitsRetry(for: pending.id))
+        XCTAssertNil(CompanionJourneyItems.attachmentSummary(pending))
+        var photo = CompanionHomeEntry(role: .user, text: "", status: .failed)
+        let attachment = CompanionMediaAttachment(kind: .image, name: "private.png", mimeType: "image/png")
+        photo.attachments = [attachment, attachment]
+        let description = CompanionJourneyItems.attachmentSummary(photo)
+        XCTAssertTrue(description?.contains("× 2") == true)
+        XCTAssertFalse(description?.contains("private.png") == true)
+        photo.createdAt.addTimeInterval(60)
+        XCTAssertNotEqual(description, CompanionJourneyItems.attachmentSummary(photo))
+        let draft = CompanionJourneyItems.draft(for: a.title, existing: "Unsent")
+        XCTAssertTrue(draft.hasPrefix("Unsent\n\nFirst"))
+        XCTAssertEqual(CompanionJourneyItems.draft(for: a.title, existing: draft), draft)
+    }
+
+    func testRouteDiagramNeverDrawsMissingStopsOrOverstatesPrecision() throws {
+        XCTAssertEqual(RouteDetailView.displayTags([" Nature ", "nature", " ", "Local art", "LOCAL ART"]),
+                       [ExperienceCategory.nature.localizedTitle, "Local art"])
+        let stops = Array(ExperienceService.hardcodedSeed.prefix(3))
+        XCTAssertEqual(stops.count, 3)
+        let points = stops.map(\.coordinate)
+        let diagram = try XCTUnwrap(RouteStopDiagram(points))
+        XCTAssertEqual(diagram.coordinates.count, 3)
+        XCTAssertGreaterThan(diagram.minimumDistance, 0)
+        XCTAssertNil(RouteStopDiagram([]))
+        XCTAssertNil(RouteStopDiagram([points[0], nil, points[2]]))
+        let incomplete = RouteStopDiagram.knownMinimum([points[0], points[1], nil, points[2]])
+        XCTAssertGreaterThan(incomplete, 1_000)
+        XCTAssertNil(RouteStopDiagram.distanceLabel(meters: 500, minimum: incomplete))
+        XCTAssertEqual(RouteStopDiagram.knownMinimum([points[0], nil, points[2]]), 0)
+        XCTAssertNil(RouteStopDiagram([points[0], points[0]]))
+        XCTAssertNil(RouteStopDiagram([points[0], .init(latitude: 92, longitude: 0)]))
+        XCTAssertNil(RouteStopDiagram([.init(latitude: 1, longitude: -179), .init(latitude: 1, longitude: 179)]))
+        XCTAssertNil(RouteStopDiagram.distanceLabel(meters: 0, minimum: nil))
+        XCTAssertNil(RouteStopDiagram.distanceLabel(meters: 1400, minimum: 4900))
+        XCTAssertNotNil(RouteStopDiagram.distanceLabel(meters: 5040, minimum: 4900))
+        XCTAssertEqual(StopsList.distanceLabel(index: 2, stops: [stops[0], nil, stops[2]]), "")
+        let label = StopsList.distanceLabel(index: 1, stops: stops)
+        XCTAssertFalse(label.isEmpty)
+        let speech = StopsList.rowAccessibilityLabel(index: 1, experience: stops[1], distanceText: label)
+        XCTAssertTrue(speech.contains(stops[1].title))
+        XCTAssertTrue(speech.contains(stops[1].shortName))
+        XCTAssertTrue(speech.hasSuffix(label))
+    }
+
+    func testJourneyOnlyReadsLocalCommitmentsAndInvites() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = CompanionHomeStore(url: directory.appendingPathComponent("v1.json"))
+        let page = CompanionJourneySheet(store: store, navigate: { _ in XCTFail("No navigation on open") })
+        try write(renderPage(page, size: .init(width: 375, height: 667)), "journey-empty")
+        try write(renderPage(page, size: .init(width: 375, height: 667), appearance: .dark), "journey-empty-dark")
+        try write(renderPage(page.environment(\.dynamicTypeSize, .accessibility3),
+                             size: .init(width: 375, height: 667)), "journey-empty-large")
+        let request = try CompanionHomeFollowUpRequest(argumentsJSON: #"""
+        {"action":"create","title":"确认前往美术馆的末班电车","note":"从书店出发","dueAt":"2027-05-09T09:00:00Z"}
+        """#)
+        let result = store.manageFollowUp(request, originEntryID: UUID())
+        let item = try XCTUnwrap(result.commitment)
+        let invite = CompanionHomeInvite(placeID: "example", placeName: "河畔书店", date: try XCTUnwrap(item.dueAt),
+            createdAt: item.updatedAt, durationMinutes: 45, people: [], note: "看看新书")
+        let saved = await store.saveInvite(invite)
+        XCTAssertTrue(saved)
+        let focus = CompanionJourneySheet(store: store, focusedReminderID: item.id)
+        try write(renderPage(focus, appearance: .dark), "journey-active")
+        try write(renderPage(focus.environment(\.dynamicTypeSize, .accessibility3)), "journey-large")
+        let savedInvite = try XCTUnwrap(store.invites.first)
+        let editor = CompanionInviteEditor(store: store, invite: savedInvite)
+        try write(renderPage(editor, size: .init(width: 375, height: 667)), "invite-editor")
+        try write(renderPage(editor.environment(\.dynamicTypeSize, .accessibility3), appearance: .dark), "invite-editor-large")
+        XCTAssertEqual(store.invites, [savedInvite])
+        XCTAssertEqual(store.activeCommitments.map(\.id), [item.id])
+        XCTAssertEqual(store.invites.first?.status, .draft)
+        XCTAssertTrue(store.entries.isEmpty)
+        XCTAssertTrue(store.composerDraft.isEmpty)
+    }
+
     func testRouteDetailDock() throws {
         let stops = Array(ExperienceService.hardcodedSeed.prefix(3))
         let route = Route(id: RouteId(rawValue: "audit-route-detail"),
@@ -370,6 +571,7 @@ final class UIAuditSnapshotTests: XCTestCase {
                           pace: .relaxed, tags: ["nature"], source: .aiGenerated)
         let page = withServices(NavigationStack { RouteDetailView(route: route) })
         try write(renderPage(page), "route-detail-dock")
+        try write(renderPage(page, size: .init(width: 375, height: 667), appearance: .dark), "route-detail-dark")
         try write(renderPage(page.environment(\.dynamicTypeSize, .accessibility3)), "route-detail-dock-large")
     }
 

@@ -26,7 +26,7 @@ public struct ExploreSession: Equatable {
     /// multiRing / progressive / synthesize / expand) into the 4 buckets
     /// a user can distinguish from a single pill.
     public enum Phase: Equatable {
-        case scanning       // hitting OSM / Amap / MapKit / Foursquare
+        case scanning       // hitting OSM / MapKit / Foursquare
         case verifying      // (reserved for future cross-source verify)
         case synthesizing   // AIService generating the Experience batch
         case widening       // progressive ring expanded to a bigger radius
