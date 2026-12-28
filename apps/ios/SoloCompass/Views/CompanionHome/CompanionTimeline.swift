@@ -17,6 +17,28 @@ enum CompanionTimeline {
         // Lazy layout scans identities when resolving native scroll positions.
         // Keep that collection independent of the full message/media payload.
         let rowIDs: [String]
+        // Slices share the index built for this projection. Older messages
+        // remain scroll targets, including the one just before the boundary.
+        private static let measuredRowCount = 12
+        var historyRowIDs: ArraySlice<String> { rowIDs.dropLast(Self.measuredRowCount) }
+        var recentRowIDs: ArraySlice<String> { rowIDs.suffix(Self.measuredRowCount) }
+
+        struct History {
+            let before: ArraySlice<String>
+            let focus: ArraySlice<String>
+            let after: ArraySlice<String>
+        }
+
+        /// Measure the requested row as well. This part changes only on
+        /// explicit restoration, never as the user scrolls through history.
+        func history(focusing id: String?) -> History {
+            let rows = historyRowIDs
+            guard let id, let index = rowOrder[id], rows.indices.contains(index) else {
+                return History(before: rows, focus: [], after: [])
+            }
+            return History(before: rows[..<index], focus: rows[index...index], after: rows[(index + 1)...])
+        }
+
         let eventIDs: Set<String>
         let replyContexts: [UUID: String]
         let latestUserID: UUID?

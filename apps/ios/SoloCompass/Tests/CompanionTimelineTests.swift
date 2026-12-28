@@ -2,6 +2,39 @@ import XCTest
 @testable import SoloCompass
 
 final class CompanionTimelineTests: XCTestCase {
+    func testMeasuredTailKeepsEveryHistoryTargetExactlyOnce() {
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let messages = (0..<5_000).map {
+            CompanionHomeEntry(role: .companion, text: String($0), createdAt: start.addingTimeInterval(Double($0)))
+        }
+        let invite = CompanionHomeInvite(placeID: "one", placeName: "Bookshop", date: start.addingTimeInterval(10_000),
+                                         createdAt: start.addingTimeInterval(4_996.5), durationMinutes: 30, people: [], note: "")
+        for count in [0, 1, 11, 12, 13, 4_999, 5_000] {
+            let projection = CompanionTimeline.Projection(entries: Array(messages.prefix(count)), invites: count > 13 ? [invite] : [])
+            let history = projection.historyRowIDs
+            let recent = projection.recentRowIDs
+            XCTAssertEqual(Array(history) + Array(recent), projection.rowIDs)
+            XCTAssertEqual(recent.count, min(12, projection.rowIDs.count))
+            for id in [history.first, history.last, recent.first, "stream-bottom", "message:missing", nil] {
+                let parts = projection.history(focusing: id)
+                let fullHistory = Array(parts.before) + Array(parts.focus) + Array(parts.after)
+                XCTAssertEqual(fullHistory, Array(history))
+                if let id, history.contains(id) {
+                    XCTAssertEqual(Array(parts.focus), [id])
+                } else {
+                    XCTAssertTrue(parts.focus.isEmpty)
+                }
+            }
+            if let older = history.last, let newer = recent.first {
+                XCTAssertEqual(projection.readingAnchor(visibleIDs: [newer, older], retaining: nil), newer)
+                XCTAssertEqual(projection.readingAnchor(visibleIDs: [newer, older], retaining: older), older)
+                XCTAssertNotNil(projection.event(forID: older))
+                XCTAssertNotNil(projection.event(forID: newer))
+            }
+            if count > 13 { XCTAssertTrue(recent.contains("invite:\(invite.id)")) }
+        }
+    }
+
     func testRouteReplyIndexMatchesStoredOrderAndBelongsToOneProjection() {
         let turn = CompanionHomeEntry(role: .user, text: "Go", createdAt: .distantFuture)
         let another = CompanionHomeEntry(role: .user, text: "Again", createdAt: .distantPast)
