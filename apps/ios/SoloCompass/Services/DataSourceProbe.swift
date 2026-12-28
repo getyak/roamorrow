@@ -24,6 +24,7 @@ public enum DataSourceProbe {
 
     private static let openMapProbeCenter = CLLocationCoordinate2D(latitude: 51.5079, longitude: -0.1281) // Trafalgar Square, London
 
+    /// Checks Overpass at a fixed location and reports response time and decoding status.
     public static func probe(session: URLSession = .shared) async -> Result {
         guard let endpoint = URL(string: "https://overpass-api.de/api/interpreter") else {
             return Result(ok: false, message: badRequestMessage(), latencyMs: nil)

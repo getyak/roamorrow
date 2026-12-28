@@ -27,6 +27,7 @@ public enum DataSourceSettings {
         }
     }
 
+    /// Clears the saved Overpass result limit so the next request uses the default.
     public static func reset() {
         UserDefaults.standard.removeObject(forKey: Keys.poiFetchLimit)
     }
