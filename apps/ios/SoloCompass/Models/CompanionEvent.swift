@@ -93,6 +93,26 @@ struct CompanionFeedEvent: Codable, Identifiable, Equatable, Sendable {
     /// When the server composed the event.
     var createdAt: Date? { CompanionEventTime.date(from: created_at) }
 
+    func isFresh(at now: Date) -> Bool {
+        guard Kind(rawValue: type) != nil, let createdAt else { return false }
+        return (0...120).contains(now.timeIntervalSince(createdAt))
+    }
+
+    func canSuggestRest(during walk: FootprintWalkSession?, at now: Date, calendar: Calendar) -> Bool {
+        guard isFresh(at: now), type == Kind.walking.rawValue, let walk,
+              [.walking, .stroll, .hiking, .running].contains(walk.stage),
+              (8..<23).contains(calendar.component(.hour, from: now)),
+              let last = walk.lastObservedAt, (0...120).contains(now.timeIntervalSince(last)),
+              case .string(let startText) = payload["started_at"],
+              case .string(let observedText) = payload["observed_at"],
+              let start = CompanionEventTime.date(from: startText),
+              let observed = CompanionEventTime.date(from: observedText),
+              start >= max(walk.startedAt, walk.stageStartedAt).addingTimeInterval(-1),
+              observed.timeIntervalSince(start) >= 600, (0...120).contains(now.timeIntervalSince(observed))
+        else { return false }
+        return true
+    }
+
     /// The identity used for dedupe: the server's key, or the event id when the
     /// server did not send one.
     var dedupeIdentity: String { dedupe_key.isEmpty ? id : dedupe_key }

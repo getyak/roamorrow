@@ -300,6 +300,23 @@ struct AtlasHome: View {
                             .font(.subheadline.weight(.medium)).lineLimit(1).padding(.horizontal, 14)
                             .frame(minHeight: 44).background(.regularMaterial, in: Capsule())
                     }
+                } else if active, period == .day, NotificationService.shared.showsWalkingHint(at: .now) {
+                    TimelineView(.periodic(from: .now, by: 10)) { tick in
+                        if NotificationService.shared.showsWalkingHint(at: tick.date) {
+                            HStack(spacing: 4) {
+                                Button {
+                                    NotificationService.shared.dismissWalkingHint()
+                                    search()
+                                } label: {
+                                    Label(t("atlas.rest"), systemImage: "cup.and.saucer")
+                                        .font(.subheadline.weight(.medium)).padding(.leading, 12)
+                                }
+                                Button { NotificationService.shared.dismissWalkingHint() } label: {
+                                    Image(systemName: "xmark").frame(width: 44, height: 44)
+                                }.accessibilityLabel(NSLocalizedString("common.close", comment: ""))
+                            }.background(.regularMaterial, in: Capsule())
+                        }
+                    }
                 } else if period == .day, page?.ids.isEmpty == true, let latest = window.latest, latest < today {
                     Button { select(latest) } label: {
                         Label(t("atlas.recent") + " · " + latest.formatted(.dateTime.month().day()), systemImage: "clock")

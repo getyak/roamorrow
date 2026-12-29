@@ -332,6 +332,27 @@ type companionStoredSignal struct {
 	timezone  string
 }
 
+// The phone reports cumulative intervals with a stable start. Only the latest
+// observed stage can be actionable. An open legacy interval has no fresh fix.
+func currentCompanionInterval(signals []companionStoredSignal, now time.Time) (companionStoredSignal, bool) {
+	var latest companionStoredSignal
+	for _, signal := range signals {
+		if signal.startedAt.After(now) || signal.startedAt.Before(latest.startedAt) {
+			continue
+		}
+		if signal.startedAt.Equal(latest.startedAt) && latest.endedAt != nil &&
+			(signal.endedAt == nil || !signal.endedAt.After(*latest.endedAt)) {
+			continue
+		}
+		latest = signal
+	}
+	if latest.endedAt == nil || latest.endedAt.After(now) || now.Sub(*latest.endedAt) > 2*time.Minute ||
+		!latest.endedAt.After(latest.startedAt) {
+		return companionStoredSignal{}, false
+	}
+	return latest, true
+}
+
 // detectCompanionEvents turns recent signals into at most a few events per
 // day. The rules are deterministic: no model call decides whether an event
 // exists, so the same signals always produce the same events.
@@ -389,43 +410,19 @@ func (s *Server) detectCompanionEvents(ctx context.Context, owner string, now ti
 		return nil
 	}
 
-	walks := []companionInterval{}
-	walkStart := time.Time{}
-	bestStay := companionStoredSignal{}
-	bestStaySeconds := 0
-	for _, signal := range signals {
-		switch signal.kind {
-		case "walking":
-			start := signal.startedAt.UTC()
-			end := now
-			if signal.endedAt != nil {
-				end = signal.endedAt.UTC()
-			}
-			if end.After(start) {
-				walks = append(walks, companionInterval{start: start, end: end})
-				if walkStart.IsZero() || start.Before(walkStart) {
-					walkStart = start
-				}
-			}
-		case "staying":
-			seconds := signal.dwell
-			if seconds <= 0 {
-				seconds = signalDuration(signal, now)
-			}
-			if seconds > bestStaySeconds {
-				bestStay, bestStaySeconds = signal, seconds
-			}
-		}
+	latest, ok := currentCompanionInterval(signals, now)
+	if !ok {
+		return nil
 	}
-	walkingSeconds := mergedSeconds(walks)
+	seconds := signalDuration(latest, now)
 	quiet := quietHours(zone, now)
-	if bestStaySeconds >= int(companionEventStayMinimum.Seconds()) && !quiet {
-		minutes := bestStaySeconds / 60
+	if latest.kind == "staying" && seconds >= int(companionEventStayMinimum.Seconds()) && !quiet {
+		minutes := seconds / 60
 		inserted, err := s.insertCompanionEvent(ctx, owner, now, "stay",
 			"旅伴提醒",
 			fmt.Sprintf("已停留 %d 分钟，要看看附近有什么吗？", minutes),
-			"", fmt.Sprintf("stay:%d", companionEventBucket(bestStay.startedAt)),
-			map[string]any{"dwell_seconds": bestStaySeconds})
+			"", fmt.Sprintf("stay:%d", companionEventBucket(latest.startedAt)),
+			map[string]any{"dwell_seconds": seconds})
 		if err != nil {
 			return err
 		}
@@ -433,13 +430,13 @@ func (s *Server) detectCompanionEvents(ctx context.Context, owner string, now ti
 			budget++
 		}
 	}
-	if walkingSeconds >= int(companionEventWalkingMinimum.Seconds()) && budget < companionEventDailyBudget && !quiet {
-		minutes := walkingSeconds / 60
+	if latest.kind == "walking" && seconds >= int(companionEventWalkingMinimum.Seconds()) && budget < companionEventDailyBudget && !quiet {
+		minutes := seconds / 60
 		if _, err := s.insertCompanionEvent(ctx, owner, now, "walking",
 			"散步中",
 			fmt.Sprintf("已步行 %d 分钟，要找个地方歇歇吗？", minutes),
-			"", fmt.Sprintf("walking:%d", companionEventBucket(walkStart)),
-			map[string]any{"walking_seconds": walkingSeconds}); err != nil {
+			"", fmt.Sprintf("walking:%d", companionEventBucket(latest.startedAt)),
+			map[string]any{"walking_seconds": seconds, "observed_at": latest.endedAt.UTC(), "started_at": latest.startedAt.UTC()}); err != nil {
 			return err
 		}
 	}

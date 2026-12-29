@@ -263,6 +263,41 @@ final class CompanionEventFeedTests: XCTestCase {
         XCTAssertTrue(client.acknowledged.isEmpty)
     }
 
+    func testExpiredEventIsAcknowledgedWithoutPermissionAndDoesNotBlockThePage() async throws {
+        let client = FakeCompanionEventClient()
+        let notifier = FakeCompanionEventNotifier()
+        notifier.isAuthorized = false
+        let coordinator = Self.coordinator(client: client, notifier: notifier, account: FakeAccount("a"),
+                                           defaults: try Self.defaults())
+        let old = CompanionFeedEvent(id: "old", type: "walking", title: "", body: "", placeName: "",
+            createdAt: CompanionEventTime.string(from: Date().addingTimeInterval(-121)), dedupeKey: "old", payload: [:])
+        client.pages = [([old], "advanced"), ([], nil)]
+        await coordinator.poll()
+        await coordinator.poll()
+        XCTAssertEqual(client.acknowledged, ["old"])
+        XCTAssertEqual(client.requestedCursors, [nil, "advanced"])
+        XCTAssertTrue(notifier.delivered.isEmpty)
+    }
+
+    func testWalkingAdviceNeedsThisStageFreshEvidenceAndDaylight() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let now = Date(timeIntervalSince1970: 43_200)
+        let start = now.addingTimeInterval(-600)
+        var walk = FootprintWalkSession(id: UUID(), startedAt: start, activity: .init(stage: .walking, startedAt: start),
+                                        lastObservedAt: now)
+        let event = CompanionFeedEvent(id: "one", type: "walking", title: "", body: "", placeName: "",
+            createdAt: CompanionEventTime.string(from: now), dedupeKey: "one",
+            payload: ["started_at": .string(CompanionEventTime.string(from: start)),
+                      "observed_at": .string(CompanionEventTime.string(from: now))])
+        XCTAssertTrue(event.canSuggestRest(during: walk, at: now, calendar: calendar))
+        XCTAssertFalse(event.canSuggestRest(during: walk, at: now.addingTimeInterval(121), calendar: calendar))
+        walk.activity = .init(stage: .stop, startedAt: now)
+        XCTAssertFalse(event.canSuggestRest(during: walk, at: now, calendar: calendar))
+        walk.activity = .init(stage: .walking, startedAt: now)
+        XCTAssertFalse(event.canSuggestRest(during: walk, at: now, calendar: calendar))
+    }
+
     // MARK: - Fixtures
 
     private static func defaults() throws -> UserDefaults {
@@ -287,7 +322,7 @@ final class CompanionEventFeedTests: XCTestCase {
 
     private static func event(id: String, dedupe: String) -> CompanionFeedEvent {
         CompanionFeedEvent(id: id, type: "stay", title: "A place", body: "Stay a while",
-                           placeName: "Cafe", createdAt: "2026-01-02T03:04:05Z",
+                           placeName: "Cafe", createdAt: CompanionEventTime.string(from: .now),
                            dedupeKey: dedupe, payload: [:])
     }
 }

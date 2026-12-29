@@ -308,26 +308,24 @@ final class CompanionEventCoordinator {
             reportPullFailure(error)
             return
         }
-        guard isCurrent(), notifier.isAuthorized else {
-            // Without notification permission there is nothing to show, so
-            // nothing is acknowledged either: the page stays unacked and the
-            // cursor stays where it is. The events composed before the
-            // traveler allows notifications are delivered later, not lost.
-            return
-        }
+        guard isCurrent() else { return }
         var complete = true
         for event in events {
-            guard isCurrent(), notifier.isAuthorized else { return }
-            guard !event.id.isEmpty else { continue }
-            if acked.contains(event.dedupeIdentity) { continue }
-            guard await notifier.deliverCompanionEvent(event) else {
-                complete = false
-                continue
-            }
-            // The event was shown: it is remembered before the ack, so a
-            // failing ack cannot make the next pull show it a second time.
             guard isCurrent() else { return }
-            remember(event.dedupeIdentity)
+            guard !event.id.isEmpty else { continue }
+            if !acked.contains(event.dedupeIdentity) {
+                // Expired advice is terminal even without notification permission.
+                // A fresh event may still be useful on a near-immediate retry.
+                if event.isFresh(at: .now) {
+                    guard notifier.isAuthorized, await notifier.deliverCompanionEvent(event) else {
+                        complete = false
+                        continue
+                    }
+                }
+                guard isCurrent() else { return }
+                remember(event.dedupeIdentity)
+            }
+            // A failed ack is retried without repeating the visible suggestion.
             do { try await client.acknowledge(id: event.id) }
             catch {
                 complete = false
@@ -335,7 +333,7 @@ final class CompanionEventCoordinator {
             }
         }
         if isCurrent(), complete, let nextCursor {
-            // Only a fully delivered page moves the cursor, and it moves to the
+            // Only a fully handled page moves the cursor, and it moves to the
             // server's own position — never to the device clock.
             cursor = nextCursor
             persistCursor()
