@@ -58,26 +58,9 @@ struct AtlasMemory: Sendable {
         }
         placesByVisit = byID
 
-        // Merge chronological streams. Ambiguous overlapping stays have no automatic owner.
-        let visits = places.flatMap(\.visits).sorted { $0.entry.at < $1.entry.at }
-        var cursor = 0
-        var active: [FootprintReview.Visit] = []
-        var owners: [UUID: UUID] = [:]
-        var related: [UUID: [FootprintEntry]] = [:]
-        for photo in map.photos {
-            while cursor < visits.count, visits[cursor].entry.at <= photo.at {
-                active.append(visits[cursor])
-                cursor += 1
-            }
-            active.removeAll { ($0.entry.end ?? .min) < photo.at }
-            let candidates = active.filter { $0.contains(photo) }
-            if candidates.count == 1, let match = candidates.first {
-                owners[photo.id] = match.id
-                related[match.id, default: []].append(photo)
-            }
-        }
-        photoVisit = owners
-        photosByVisit = related
+        let photos = FootprintReview.PhotoIndex(places: places, photos: map.photos)
+        photoVisit = photos.owner
+        photosByVisit = photos.byVisit
 
         var days = Set<Date>()
         var areaDays: [String: Set<Date>] = [:]
@@ -149,7 +132,7 @@ struct AtlasMemory: Sendable {
         let date = max(firstDay ?? entry.date, entry.date)
         let day = includes(entry, in: filter) ? filter.day : nil
         return AtlasSelection(visit: visit, photo: entry.kind == .photo ? entry.id : nil,
-                              day: day ?? calendar.startOfDay(for: date))
+                              day: day ?? calendar.startOfDay(for: date), area: filter.area)
     }
 }
 
@@ -165,6 +148,23 @@ extension FootprintPostcardViewport {
 }
 
 extension AtlasDay {
+    func restored(_ selection: AtlasSelection) -> AtlasSelection {
+        guard !selection.passages.isEmpty else { return selection }
+        let wanted = Set(selection.passages.map(\.id))
+        var result = selection
+        var matches: [AtlasPassage] = []
+        for (trail, samples) in map.routeSamples.enumerated() {
+            for (index, fix) in samples.enumerated() where wanted.contains(fix.id) {
+                matches.append(.init(id: fix.id, trail: trail, index: index, date: fix.date))
+            }
+        }
+        guard !matches.isEmpty else { return AtlasSelection() }
+        result.passages = matches.sorted { $0.date > $1.date }
+        result.passage = matches.first { $0.id == selection.passage?.id }
+        result.day = result.passage.map { memory.calendar.startOfDay(for: $0.date) }
+        return result
+    }
+
     var coverPhoto: FootprintEntry? {
         if let stop = story.markers.last(where: { $0.kind == .visit && !$0.uncertain && $0.visit?.displayedMinutes != nil }) {
             return memory.photosByVisit[stop.anchor]?.last

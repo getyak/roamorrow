@@ -69,13 +69,7 @@ struct FootprintReview: Sendable {
         }
 
         func relatedPhotos(in photos: [FootprintEntry]) -> [FootprintEntry] {
-            var matches: [FootprintEntry] = []
-            for photo in photos.reversed() where photo.kind == .photo && photo.deleted != true {
-                guard visits.contains(where: { $0.contains(photo) }) else { continue }
-                matches.append(photo)
-                if matches.count == 16 { break }
-            }
-            return matches
+            PhotoIndex(places: [self], photos: photos).byPlace[mapID] ?? []
         }
 
         func matches(_ entry: FootprintEntry) -> Bool {
@@ -94,6 +88,37 @@ struct FootprintReview: Sendable {
                 }
             }
             return candidateName == nil && (latest.entry.distance(to: entry) ?? .infinity) <= 50
+        }
+    }
+
+    /// Merge chronological streams. Overlapping visits to one place can
+    /// support a place card, but only a unique visit can own a photograph.
+    struct PhotoIndex: Sendable {
+        private(set) var byPlace: [UUID: [FootprintEntry]] = [:]
+        private(set) var byVisit: [UUID: [FootprintEntry]] = [:]
+        private(set) var owner: [UUID: UUID] = [:]
+
+        init(places: [Place] = [], photos: [FootprintEntry] = []) {
+            let visits = places.flatMap { place in place.visits.map { (visit: $0, id: place.mapID) } }
+                .sorted { $0.visit.entry.at < $1.visit.entry.at }
+            var cursor = 0
+            var active: [(visit: Visit, id: UUID)] = []
+            for photo in photos {
+                if Task.isCancelled { break }
+                while cursor < visits.count, visits[cursor].visit.entry.at <= photo.at {
+                    active.append(visits[cursor])
+                    cursor += 1
+                }
+                active.removeAll { ($0.visit.entry.end ?? .min) < photo.at }
+                let matches = active.filter { $0.visit.contains(photo) }
+                guard let match = matches.first, matches.allSatisfy({ $0.id == match.id }) else { continue }
+                byPlace[match.id, default: []].append(photo)
+                if matches.count == 1 {
+                    owner[photo.id] = match.visit.id
+                    byVisit[match.visit.id, default: []].append(photo)
+                }
+            }
+            byPlace = byPlace.mapValues { Array($0.suffix(16).reversed()) }
         }
     }
 

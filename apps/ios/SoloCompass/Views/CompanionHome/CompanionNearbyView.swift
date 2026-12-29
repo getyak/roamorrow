@@ -871,7 +871,7 @@ private struct CompanionNearbyMap: View {
 
     private func relatedFootprintPhotos(for detail: FootprintMapDetail) -> [FootprintEntry] {
         guard case .place(let place) = detail else { return [] }
-        return place.relatedPhotos(in: footprintLayer.day.photos)
+        return footprintLayer.relatedPhotos.byPlace[place.mapID] ?? []
     }
 
     private var footprintSummaryDetail: String {
@@ -999,14 +999,15 @@ private struct CompanionNearbyMap: View {
         let task = Task.detached(priority: .userInitiated) {
             let selection = history.select(query.filter)
             let places = FootprintReview.mapPlaces(selection.map.stops)
+            let photos = FootprintReview.PhotoIndex(places: places, photos: selection.map.photos)
             let fit = selection.map.cameraFrame(focusRecent: false)
             let recent = selection.map.latestTrailFrame
             let hasNewRoutes = !hadRoutes && recent != nil
             let shouldFrame = reframe || hasNewRoutes
             let local = shouldFrame && !query.filter.isActive ? coordinate.flatMap { selection.map.localRouteRegion(near: $0) } : nil
-            return (selection, places, fit, recent, local, shouldFrame)
+            return (selection, places, photos, fit, recent, local, shouldFrame)
         }
-        let (selection, places, fit, recent, local, shouldFrame) = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        let (selection, places, photos, fit, recent, local, shouldFrame) = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         guard !Task.isCancelled, footprintQuery == query else { return }
         footprintLayer.snapshot = query.snapshot
         if !preview {
@@ -1019,6 +1020,7 @@ private struct CompanionNearbyMap: View {
         }
         footprintLayer.day = selection.map
         footprintLayer.places = places
+        footprintLayer.relatedPhotos = photos
         footprintLayer.drawingRevision &+= 1
         footprintLayer.fitFrame = fit
         footprintLayer.recentFrame = recent

@@ -116,11 +116,10 @@ struct WalkRecommendationEditor: View {
             if let initial, selected.isEmpty, choices.contains(where: { $0.id == initial }) { selected = [initial] }
         }
         .onChange(of: recorder.journalSnapshot) { _, value in if journal != value { dismiss() } }
-        .onChange(of: recorder.revision) { _, _ in
-            // Never hand out a draft from an obsolete journal snapshot.
-            preview = nil
-            confirmed = false
-            dismiss()
+        .onChange(of: choices) { _, available in
+            let ids = Set(available.map(\.id))
+            selected.removeAll { !ids.contains($0) }
+            if draft != preview { preview = nil; confirmed = false }
         }
     }
 }

@@ -493,9 +493,11 @@ private struct AtlasInk: View {
         let bounds = CGRect(x: 4, y: top, width: size.width - 8, height: max(0, size.height - top - bottom))
         var markers: [FootprintDayStory.Moment] = []
         for marker in story.markers.reversed() {
-            if let day = selection.day, !page.memory.calendar.isDate(marker.start, inSameDayAs: day),
-               selection.visit != marker.anchor { continue }
-            if let area = selection.area, marker.visit.map(AtlasMemory.areaName) != area { continue }
+            if let visit = marker.visit {
+                if !page.memory.includes(visit, in: selection) && marker.anchor != selection.visit { continue }
+            } else if selection.area != nil || selection.day.map({ !page.memory.calendar.isDate(marker.start, inSameDayAs: $0) }) == true {
+                continue
+            }
             let p = project(marker.location)
             let frame = CGRect(x: p.x - 22, y: p.y - 44, width: 44, height: 44)
             guard bounds.contains(frame), !frames.contains(where: { $0.intersects(frame) }) else { continue }
@@ -615,7 +617,8 @@ private struct AtlasInk: View {
         ForEach(visibleMarkers) { marker in
             let p = project(marker.location)
             Button {
-                open(AtlasSelection(visit: marker.anchor, day: page.memory.calendar.startOfDay(for: marker.start)))
+                if let visit = marker.visit { open(page.memory.selection(for: visit, within: selection)) }
+                else { open(AtlasSelection(visit: marker.anchor, day: page.memory.calendar.startOfDay(for: marker.start))) }
             } label: {
                 Image(systemName: marker.symbol).font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
@@ -637,7 +640,7 @@ private struct AtlasInk: View {
         }
         ForEach(photos) { entry in
             if let position = entry.coordinate {
-                Button { open(page.memory.selection(for: entry)) } label: {
+                Button { open(page.memory.selection(for: entry, within: selection)) } label: {
                     FootprintPhotoImage(entry: entry, isThumbnail: true)
                         .frame(width: 56, height: 56).clipShape(.rect(cornerRadius: 12))
                         .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white, lineWidth: 3))

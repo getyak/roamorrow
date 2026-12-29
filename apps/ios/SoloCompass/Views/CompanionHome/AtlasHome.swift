@@ -476,7 +476,7 @@ struct AtlasHome: View {
     private func advance() {
         guard window.revision != recorder.revision else { return }
         let changes = recorder.atlasChanges(since: window.revision)
-        if !selection.passages.isEmpty || changes == nil ||
+        if changes == nil ||
             [selection.visit, selection.photo].compactMap({ $0 }).contains(where: { changes?.ids.contains($0) == true }) {
             selection = AtlasSelection()
             if destination == .memories { destination = nil }
@@ -519,6 +519,9 @@ struct AtlasHome: View {
                 let value = try await recorder.atlasDay(on: key.day, calendar: calendar, period: key.period)
                 guard query == key, !Task.isCancelled else { return }
                 window.insert(value, on: key.day, selected: key.day, calendar: calendar)
+            }
+            if let updated = window.pages[key.day], !selection.passages.isEmpty {
+                selection = updated.restored(selection)
             }
             lastPage = window.pages[key.day]
             lastDate = key.day

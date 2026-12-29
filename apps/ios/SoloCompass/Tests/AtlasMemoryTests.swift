@@ -137,3 +137,35 @@ extension AtlasMemoryTests {
         XCTAssertNil(FriendStreet(conversation: group, user: "a", messages: rows))
     }
 }
+
+extension AtlasMemoryTests {
+    func testOverlappingStoresCannotBothClaimPhoto() {
+        let a = FootprintEntry(kind: .visit, at: 0, end: 3_600_000, latitude: 1, longitude: 1, label: "Cafe")
+        var b = a
+        b.id = UUID()
+        b.latitude = 1.0002
+        b.label = "Library"
+        let photo = FootprintEntry(kind: .photo, at: 7_000, latitude: 1.0001, longitude: 1)
+        let index = FootprintReview.PhotoIndex(places: FootprintReview.mapPlaces([a, b]), photos: [photo])
+        XCTAssertTrue(index.byPlace.isEmpty)
+        XCTAssertTrue(index.byVisit.isEmpty)
+        XCTAssertTrue(index.owner.isEmpty)
+    }
+
+    func testPassageRestoresByFixAfterEarlierSegmentSync() {
+        let a = FootprintEntry(kind: .point, at: 3_000, latitude: 1, longitude: 1, segment: UUID())
+        let b = FootprintEntry(kind: .point, at: 4_000, latitude: 1, longitude: 1.0001, segment: a.segment)
+        let pass = AtlasPassage(id: a.id, trail: 0, index: 0, date: a.date)
+        let selection = AtlasSelection(passages: [pass], passage: pass)
+        var c = a
+        c.id = UUID()
+        c.segment = UUID()
+        c.at = 1_000
+        var d = c
+        d.id = UUID()
+        d.at = 2_000
+        let updated = AtlasDay(.init(entries: [c, d, a, b]))
+        XCTAssertEqual(updated.restored(selection).passage?.trail, 1)
+        XCTAssertEqual(AtlasDay(.init(entries: [c, d])).restored(selection), AtlasSelection())
+    }
+}
