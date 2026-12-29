@@ -48,6 +48,20 @@ separately by journal. Disabling online streets clears that journal’s tiles.
 The app composes the route and photos in memory. Location recording, uploading
 and downloading history have separate controls.
 
+The day timeline is computed locally from saved fixes and visits on the history
+reader. A long silence with significant displacement splits the route. Its
+endpoints are shown separately and their separation is excluded from mileage.
+Repeated nearby fixes are grouped without inserting a visit. Conflicting
+movement leaves the visit duration uncertain. Local venue hints require a
+precise, unambiguous match outside protected places.
+
+Passive recording uses the existing location subscription. Resting reduces
+precision and a credible movement signal restores it. Activity observations
+are keyed to accepted local point IDs and never enter the sync payload.
+Automatic Motion & Fitness assistance defaults off for each journal. It stops
+when passive recording loses access, the owner changes or a manual journey
+takes over. History can still estimate walking and transport from GPS alone.
+
 The active map view owns its camera and screen composition. The footprint map
 state owns the selected journal, filters and draw data. A filter or account
 reset invalidates in-flight results, including a return to an earlier filter.

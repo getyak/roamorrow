@@ -7,4 +7,4 @@
 "NSCameraUsageDescription" = "Roamorrow uses the camera to take photos you choose to attach to a conversation or a place.";
 "NSPhotoLibraryUsageDescription" = "Roamorrow can add photos from Favorites or an album you choose to Footprints, and lets you attach selected photos to conversations and places.";
 
-"NSMotionUsageDescription" = "Roamorrow uses motion during journeys you start to distinguish walking, stops and rides.";
+"NSMotionUsageDescription" = "Roamorrow uses motion during journeys you start or when you enable activity assistance for automatic recording to identify walks, runs and rides.";

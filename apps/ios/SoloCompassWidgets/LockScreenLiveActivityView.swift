@@ -11,7 +11,9 @@ struct LockScreenLiveActivityView: View {
     let walk: WalkActivityPresentation
 
     var body: some View {
-        if kind == .footprintWalk {
+        if walk.isStale && kind == .route {
+            StaleActivityLabel().padding(14)
+        } else if kind == .footprintWalk {
             WalkLockScreenActivity(walk: walk)
         } else if kind == .route, state.isCompanionWalk {
             HStack(alignment: .top, spacing: 12) {
@@ -50,11 +52,11 @@ struct LockScreenLiveActivityView: View {
         case .countdown:
             IslandIconTile(systemName: "person.2.fill", size: 38)
         case .compile:
-            IslandIconTile(systemName: "sparkles", size: 38)
+            IslandIconTile(systemName: "text.book.closed.fill", size: 38)
         case .soloAgentHint:
             IslandIconTile(systemName: "sparkle", size: 38)
         case .timeCapsule:
-            IslandIconTile(systemName: "hourglass", size: 38)
+            IslandIconTile(systemName: "envelope.fill", size: 38)
         case .dailyOmen:
             IslandIconTile(systemName: "sun.max.fill", size: 38)
         case .footprintWalk:
@@ -132,11 +134,9 @@ struct LockScreenLiveActivityView: View {
                 .foregroundStyle(IP.cream(0.76))
                 .lineLimit(1)
         case .soloAgentHint:
-            if let date = state.checkDate {
-                HStack {
-                    Label(state.checkTimeText, systemImage: "clock")
-                    CountdownText(date: date, font: .islandMono(14, .medium)).frame(width: 76)
-                }.foregroundStyle(IP.sunGoldSoft)
+            if state.checkDate != nil {
+                Label(state.checkTimeText, systemImage: walk.isStale ? "bell.fill" : "bell")
+                    .font(.subheadline).foregroundStyle(IP.sunGoldSoft)
             } else if !state.hintAnchorName.isEmpty {
                 Label(state.hintAnchorName, systemImage: "mappin.and.ellipse")
                     .font(.caption)
@@ -145,7 +145,7 @@ struct LockScreenLiveActivityView: View {
             }
         case .timeCapsule:
             if !state.capsuleAnchorName.isEmpty {
-                Label(state.capsuleAnchorName, systemImage: "hourglass")
+                Label(state.capsuleAnchorName, systemImage: "envelope.fill")
                     .font(.caption)
                     .foregroundStyle(IP.cream(0.76))
                     .lineLimit(1)
@@ -162,7 +162,7 @@ struct LockScreenLiveActivityView: View {
         }
     }
 
-    // MARK: trailing (live number)
+    // MARK: trailing detail
 
     @ViewBuilder private var trailing: some View {
         switch kind {
@@ -181,11 +181,9 @@ struct LockScreenLiveActivityView: View {
                 .accessibilityElement(children: .combine)
             }
         case .countdown:
-            CountdownText(date: state.departureDate, font: .islandMono(22, .medium))
-                .foregroundStyle(IP.sunGoldSoft)
+            ActivityTime(date: state.departureDate, label: "activity.countdown.meet")
         case .recording:
-            DurationText(since: state.recordingStartDate, font: .islandMono(18, .medium))
-                .foregroundStyle(IP.cream)
+            ActivityTime(date: state.recordingStartDate, label: "activity.recording.started")
         case .compile:
             IslandCompileDots()
         case .soloAgentHint, .timeCapsule, .dailyOmen, .footprintWalk:
@@ -199,23 +197,10 @@ private struct WalkLockScreenActivity: View {
     let walk: WalkActivityPresentation
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 11) {
-                WalkIslandMark(walk: walk, size: 44)
-                VStack(alignment: .leading, spacing: 4) {
-                    WalkActivityTitle(walk: walk, size: 18)
-                    WalkActivityWhisper(walk: walk, size: 12)
-                }
-                if walk.timer != nil {
-                    Rectangle()
-                        .fill(WalkActivityPalette.cream.opacity(0.24))
-                        .frame(width: 1, height: 28)
-                        .accessibilityHidden(true)
-                    WalkActivityMetrics(walk: walk)
-                }
-            }
-            WalkTrailMotif(tint: walk.tint)
-                .padding(.leading, 7)
+        HStack(spacing: 12) {
+            WalkIslandMark(walk: walk, size: 40).accessibilityHidden(true)
+            WalkActivityTitle(walk: walk, size: 18)
+            WalkActivityMetrics(walk: walk)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)

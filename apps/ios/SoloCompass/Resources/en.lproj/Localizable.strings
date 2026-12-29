@@ -3432,9 +3432,13 @@
 "footprints.later" = "Later";
 "footprints.background" = "Background recording enabled";
 "footprints.backgroundContinuous" = "Continue in background";
+"footprints.systemIndicator" = "Show location arrow";
+"footprints.systemIndicatorDetail" = "Show the blue iOS arrow during background location use. Turning it off keeps recording on.";
+"footprints.activity.since" = "Since %@";
 "footprints.backgroundContinuousDetail" = "Keep recording location after the app goes to the background to recognize walking, running, hiking and stops. Requires Always location access and uses more battery. You can turn it off anytime.";
 "footprints.islandDemo" = "Dynamic Island demo";
-"footprints.islandDemoDetail" = "Plays walking, park, café, running, hiking and cycling, about 4.5 seconds each. Only the Live Activity changes — your footprint log is untouched. Press the Home button to watch from the island.";
+"footprints.islandDemoDetail" = "Preview outdoor or travel scenes on the Home Screen. Each scene lasts about 4.5 seconds. No stops or routes are saved.";
+"footprints.islandDemoTravel" = "Preview travel and stops";
 "footprints.islandDemoStart" = "Start island demo";
 "footprints.islandDemoStop" = "Stop island demo";
 "footprints.islandDemoNow" = "Now showing:";
@@ -4265,6 +4269,7 @@
 "footprints.activity.startJourney" = "Record a journey";
 "footprints.activity.startJourneyDetail" = "Walking, stops and rides are grouped automatically.";
 "footprints.activity.endJourney" = "End recording";
+"footprints.activity.endShort" = "End";
 
 "companion.tab.copilot" = "Companion";
 "companion.reply.queued" = "Waiting for a reply";
@@ -4285,6 +4290,13 @@
 "personalSync.network" = "Connection interrupted · Retry";
 "personalSync.retry" = "Not synced · Retry";
 "footprints.recognition.privateDetail" = "When personal and footprint sync are active, home and work locations are encrypted on the server. Live Activities and postcards hide them.";
+"footprints.recognition.lodgingQuestion" = "You spent several hours here overnight. Did you stay at %@?";
+"footprints.recognition.nightQuestion" = "There was a long stop here overnight. Would you like to name the place?";
+"footprints.story.night" = "Nighttime stop";
+"footprints.story.nightLodging" = "Possible overnight stay";
+"footprints.story.nightEvidence" = "One visit spanned at least four hours between midnight and 6 am in the device time zone. This can’t confirm a check-in.";
+"companion.footprints.night" = "Long night stop (at least 4 hours between midnight and 6 am). Place type unknown.";
+"companion.footprints.nightLodging" = "Possible overnight stay based on a long night stop and a saved lodging category.";
 "footprints.recognition.placeQuestion" = "Did you stop at %@?";
 "footprints.recognition.placeDurationQuestion" = "Did you spend %2$@ at %1$@?";
 "footprints.recognition.severalPlaces" = "Which nearby place did you stop at?";
@@ -4688,6 +4700,7 @@
 "footprints.atlas.online" = "Illustrate my neighborhood";
 "footprints.atlas.detail" = "OpenFreeMap receives map tile requests for the area in view. Your route and photos stay off the tile service. Map tiles are cached on this device. Turn off to clear them and show only your outline.";
 "footprints.atlas.offline" = "Local outline · Map settings";
+"footprints.atlas.partial" = "Map partially loaded · Retry";
 "footprints.atlas.retry" = "Map unavailable · Retry";
 "footprints.atlas.example" = "Kyoto · Sample map";
 "footprints.atlas.home" = "Back to illustrated map";
@@ -4697,3 +4710,32 @@
 "footprints.syncReadOnly" = "Download only";
 "footprints.atlas.localOnly" = "Saved only on this device";
 "companion.place.sourceCount" = "%d source types";
+
+"footprints.story.gapShort" = "Route gap";
+"footprints.story.gap" = "Route missing";
+"footprints.story.nearby" = "Nearby fixes";
+"footprints.story.sample" = "Location fix";
+"footprints.story.likely" = "Likely · %@";
+"footprints.story.visitEstimate" = "Possible stop";
+"footprints.story.minutes" = "%d min";
+"footprints.story.short" = "Under a minute";
+"footprints.story.meters" = "%d m";
+"footprints.story.km" = "%.1f km";
+"footprints.story.apart" = "%@ apart";
+"footprints.story.fixes" = "%d location fixes";
+"footprints.story.unknown" = "Too little data to infer an activity";
+"footprints.story.conflict" = "Timing uncertain";
+"footprints.story.open" = "Departure unknown";
+"footprints.story.gapNote" = "No reliable route between these fixes. Their straight-line distance is excluded from your total.";
+"footprints.story.edited" = "You chose this activity.";
+"footprints.story.live" = "Estimated during recording from %d fixes and available activity signals.";
+"footprints.story.inferred" = "Estimated from the timing, accuracy and spacing of %d fixes.";
+"footprints.story.nearbyNote" = "These fixes show where you were at those moments. They cannot confirm a continuous stay.";
+"footprints.story.conflictNote" = "Several accurate fixes place you elsewhere during this visit. The recorded times may overlap a journey.";
+"footprints.story.visitNote" = "From a visit recorded by your iPhone. Arrival and departure times are approximate.";
+"footprints.story.accuracy" = "Location accuracy about %d m.";
+"footprints.story.heading" = "Your day";
+"footprints.story.more" = "Show more";
+"footprints.story.assist" = "Use motion for activities";
+"footprints.story.assistDetail" = "While automatic recording is on, use Motion & Fitness to help identify runs, rides and walks. Activity estimates stay on this device.";
+"footprints.story.motionBlocked" = "Motion unavailable · Open Settings";

@@ -7,4 +7,4 @@
 "NSCameraUsageDescription" = "Roamorrow 使用相机，拍摄你选择附在对话或地点里的照片。";
 "NSPhotoLibraryUsageDescription" = "Roamorrow 可以把爱心照片或你指定相簿中的照片加入足迹，也可以将你选中的照片附到对话或地点。";
 
-"NSMotionUsageDescription" = "Roamorrow 仅在你主动开启行程记录时使用动作数据，帮助区分步行、停留和乘车。";
+"NSMotionUsageDescription" = "在你主动开启行程或启用自动记录的辅助识别后，Roamorrow 会使用运动数据帮助区分步行、跑步、骑行和乘车。";

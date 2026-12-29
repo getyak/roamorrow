@@ -757,9 +757,10 @@ private struct CompanionNearbyMap: View {
         if let active = footprintRecorder.activeStop {
             FootprintStopSuggestionCard(entry: active, live: true) { stopToEdit = active }
                 .id(active.id)
-        } else if let latest = footprintLayer.day.stops.reversed().first(where: {
-            $0.label == nil && Calendar.current.isDateInToday($0.date) && $0.displayedMinutes != nil
-                && (1...65).contains($0.accuracy ?? 0)
+        } else if let latest = footprintLayer.day.stops.reversed().first(where: { stop in
+            guard stop.label == nil, stop.displayedMinutes != nil, (1...65).contains(stop.accuracy ?? 0),
+                  let end = stop.end else { return false }
+            return Calendar.current.isDateInToday(Date(timeIntervalSince1970: Double(end) / 1000))
         }) {
             FootprintStopSuggestionCard(entry: latest) { stopToEdit = latest }
                 .id(latest.id)

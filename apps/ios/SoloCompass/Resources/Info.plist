@@ -78,7 +78,7 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Roamorrow uses the microphone to record voice messages you choose to send or for voice input.</string>
 	<key>NSMotionUsageDescription</key>
-	<string>Roamorrow uses motion only during a journey you start to distinguish walking, stops, and rides.</string>
+	<string>Roamorrow uses motion during journeys you start or when you enable activity assistance for automatic recording to identify walks, runs and rides.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Roamorrow can add photos from Favorites or an album you choose to Footprints, and lets you attach selected photos to conversations and places.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

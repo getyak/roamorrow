@@ -3,18 +3,8 @@ import WidgetKit
 import ActivityKit
 import AppIntents
 
-/// The Live Activity widget — one `ActivityConfiguration` driving all four
-/// scenarios (route / countdown / recording / compile) via `attributes.kind`.
-///
-/// Layout maps the design's three island states onto ActivityKit's regions:
-///   · minimal      → `.minimal` (one glyph)
-///   · compact      → `.compactLeading` + `.compactTrailing`
-///   · expanded     → the `.expanded` regions (the long-press big card)
-///   · lock screen  → the configuration's `content` closure (the banner card)
-///
-/// Visual language is a direct port of `island_notif.css`: black island glass,
-/// cream text, JetBrains-Mono numbers (SF Mono stand-in), sun-gold accents, and
-/// the warm-amber DayPage system throughout.
+/// The compact pair identifies Roamorrow and the scene. Details, wall-clock
+/// milestones and interactive controls live in the expanded and lock views.
 struct SoloCompassLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: SoloCompassActivityAttributes.self) { context in
@@ -35,11 +25,11 @@ struct SoloCompassLiveActivity: Widget {
             return DynamicIsland {
                 expandedRegions(kind: kind, state: state, walk: walk, activityID: context.activityID, isStale: context.isStale)
             } compactLeading: {
-                CompactLeading(kind: kind, state: state, walk: walk)
+                IslandCompanion()
             } compactTrailing: {
-                CompactTrailing(kind: kind, state: state, walk: walk)
+                IslandCue(kind: kind, state: state, walk: walk)
             } minimal: {
-                MinimalGlyph(kind: kind, state: state, walk: walk)
+                IslandCue(kind: kind, state: state, walk: walk)
             }
             .keylineTint(kind == .footprintWalk ? walk.tint
                 : kind == .route && state.isCompanionWalk ? IP.routeMint : IP.sunGold)
@@ -101,9 +91,9 @@ private struct ExpandedLeading: View {
             }
         case .countdown:      IslandIconTile(systemName: "person.2.fill")
         case .recording:      IslandIconTile(systemName: "mic.fill", fill: IP.recTile, tint: IP.rec)
-        case .compile:        IslandIconTile(systemName: "sparkles")
+        case .compile:        IslandIconTile(systemName: "text.book.closed.fill")
         case .soloAgentHint:  IslandIconTile(systemName: state.checkDate == nil ? "sparkle" : "clock.badge.checkmark")
-        case .timeCapsule:    IslandIconTile(systemName: "hourglass")
+        case .timeCapsule:    IslandIconTile(systemName: "envelope.fill")
         case .dailyOmen:      IslandIconTile(systemName: "sun.max.fill")
         }
     }
@@ -149,19 +139,21 @@ private struct ExpandedTrailing: View {
         case .footprintWalk:
             WalkActivityMetrics(walk: walk)
         case .route:
-            if state.isCompanionWalk {
+            if walk.isStale {
+                Image(systemName: "pause.fill").foregroundStyle(WalkActivityPalette.mist)
+            } else if state.isCompanionWalk {
                 RouteActivityMetric(state: state, presentation: .expanded)
-            } else {
+            } else if state.totalStops > 1 {
                 IslandPill(text: "\(state.currentStopIndex)/\(state.totalStops)")
                     .lineLimit(1).fixedSize(horizontal: true, vertical: false)
             }
         case .countdown:      EmptyView()
-        case .recording:      RecPill(start: state.recordingStartDate)
+        case .recording:      ActivityTime(date: state.recordingStartDate, label: "activity.recording.started")
         case .compile:        IslandCompileDots()
         case .soloAgentHint:
-            if let date = state.checkDate {
-                CountdownText(date: date, font: .islandMono(15, .medium)).foregroundStyle(IP.sunGoldSoft).frame(width: 80)
-            } else { IslandPill(text: NSLocalizedString("activity.hint.short", comment: "Island badge")) }
+            if state.checkDate == nil {
+                IslandPill(text: NSLocalizedString("activity.hint.short", comment: "Island badge"))
+            }
         case .timeCapsule:    IslandPill(text: NSLocalizedString("activity.capsule.short", comment: "Island badge"))
         case .dailyOmen:      IslandPill(text: NSLocalizedString("activity.omen.short", comment: "Island badge"))
         }
@@ -175,9 +167,11 @@ private struct ExpandedCenter: View {
     var body: some View {
         switch kind {
         case .footprintWalk:
-            WalkActivityTitle(walk: walk, showsStop: true)
+            WalkActivityTitle(walk: walk)
         case .route:
-            if state.isCompanionWalk {
+            if walk.isStale {
+                StaleActivityLabel()
+            } else if state.isCompanionWalk {
                 RouteActivityTitle(state: state)
             } else {
                 ExpandedTitle(title: state.routeTitle, sub: NSLocalizedString("activity.route.inProgress", comment: "Active route"))
@@ -195,7 +189,7 @@ private struct ExpandedCenter: View {
         case .timeCapsule:
             ExpandedTitle(title: state.activityTitle(for: kind),
                           sub: state.capsuleAnchorName,
-                          subIcon: "hourglass")
+                          subIcon: "envelope.fill")
         case .dailyOmen:
             ExpandedTitle(title: state.activityTitle(for: kind),
                           sub: state.omenMicroTask,
@@ -213,12 +207,12 @@ private struct ExpandedBottom: View {
     var body: some View {
         switch kind {
         case .footprintWalk:
-            WalkActivityWhisper(walk: walk, size: 12.5)
+            EmptyView()
                 .padding(.top, 2)
         case .route:
             if state.isCompanionWalk {
                 CompanionWalkBottom(state: state, activityID: activityID, isStale: isStale)
-            } else {
+            } else if !isStale {
                 RouteBottom(state: state)
             }
         case .countdown:
@@ -227,11 +221,12 @@ private struct ExpandedBottom: View {
             IslandWaveform(samples: state.waveformSamples, barCount: 26, height: 34)
                 .padding(.top, 4)
         case .compile:
-            CompileSkeleton(progress: state.compileProgress)
-                .padding(.top, 6)
+            if state.compileProgress.isFinite && state.compileProgress >= 0 {
+                ProgressView(value: min(state.compileProgress, 1)).tint(IP.sunGold).padding(.top, 6)
+            }
         case .soloAgentHint:
             if state.checkDate != nil {
-                Label("Roamorrow", systemImage: isStale ? "arrow.clockwise" : "arrow.up.forward.app")
+                Label(isStale ? "activity.check.due" : "activity.check.view", systemImage: isStale ? "bell.fill" : "bell")
                     .font(.caption.weight(.medium)).foregroundStyle(IP.sunGoldSoft)
             }
         case .timeCapsule, .dailyOmen:
@@ -294,7 +289,8 @@ private struct RecordingTitle: View {
 
 // MARK: - Compact + minimal accessories
 
-private struct CompactLeading: View {
+/// One stable shape per state, also legible in the detached minimal island.
+private struct IslandCue: View {
     let kind: SoloCompassActivityAttributes.Kind
     let state: SoloCompassActivityState
     let walk: WalkActivityPresentation
@@ -302,122 +298,45 @@ private struct CompactLeading: View {
     var body: some View {
         switch kind {
         case .footprintWalk:
-            WalkIslandMark(walk: walk, size: 24)
+            WalkIslandMark(walk: walk, size: 25)
         case .route:
-            if state.isCompanionWalk {
-                RouteWalkingMascot(stop: state.mascotPose, size: 19)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text("activity.route.inProgress"))
+            if walk.isStale {
+                cue("pause.fill", WalkActivityPalette.mist, "activity.stale")
             } else {
-                Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(IP.sunGold)
+                cue("map.fill", IP.routeMint, "activity.route.inProgress")
             }
         case .countdown:
-            Image(systemName: "person.2.fill")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(IP.sunGold)
+            cue("person.2.fill", WalkActivityPalette.ochre, "activity.countdown.meet")
         case .recording:
-            Image(systemName: "mic.fill")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(IP.rec)
+            cue("mic.fill", IP.rec, "activity.recording")
         case .compile:
-            Image(systemName: "sparkles")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(IP.sunGold)
+            cue("text.book.closed.fill", WalkActivityPalette.latte, "activity.compile")
         case .soloAgentHint:
-            Image(systemName: state.checkDate == nil ? "sparkle" : "clock.fill")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(IP.sunGold)
+            if state.checkDate == nil {
+                cue("sparkles", WalkActivityPalette.sky, "activity.hint.title")
+            } else {
+                cue(walk.isStale ? "bell.fill" : "bell", IP.sunGoldSoft,
+                    walk.isStale ? "activity.check.due" : "activity.check.view")
+            }
         case .timeCapsule:
-            Image(systemName: "hourglass")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(IP.sunGoldSoft)
+            cue("envelope.fill", WalkActivityPalette.latte, "activity.capsule.title")
         case .dailyOmen:
-            Image(systemName: "sun.max.fill")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(IP.sunGold)
+            cue("sun.max.fill", IP.sunGold, "activity.omen.title")
         }
+    }
+
+    private func cue(_ symbol: String, _ tint: Color, _ label: LocalizedStringKey) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 16, weight: .medium))
+            .frame(width: 25, height: 25)
+            .foregroundStyle(tint)
+            .accessibilityLabel(Text(label))
     }
 }
 
-private struct CompactTrailing: View {
-    let kind: SoloCompassActivityAttributes.Kind
-    let state: SoloCompassActivityState
-    let walk: WalkActivityPresentation
-
+struct StaleActivityLabel: View {
     var body: some View {
-        switch kind {
-        case .footprintWalk:
-            WalkActivityMetrics(walk: walk, compact: true)
-        case .route:
-            if state.isCompanionWalk && state.etaText.isEmpty && state.totalStops <= 1 {
-                Image(systemName: "shoeprints.fill")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(IP.routeMint)
-                    .accessibilityHidden(true)
-            } else if state.isCompanionWalk {
-                RouteActivityMetric(state: state, presentation: .compact)
-            } else {
-                HStack(spacing: 3) {
-                    Image(systemName: "figure.walk").font(.system(size: 11)).foregroundStyle(IP.cream(0.76))
-                    Text(state.etaText.isEmpty ? "\(state.currentStopIndex)/\(state.totalStops)" : state.etaText)
-                        .font(.islandMono(13, .medium))
-                        .foregroundStyle(IP.cream)
-                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                }
-            }
-        case .countdown:
-            CountdownText(date: state.departureDate, font: .islandMono(13, .medium))
-                .foregroundStyle(IP.sunGoldSoft)
-        case .recording:
-            DurationText(since: state.recordingStartDate, font: .islandMono(13, .medium))
-                .foregroundStyle(IP.cream)
-        case .compile:
-            IslandCompileDots()
-        case .soloAgentHint:
-            if let date = state.checkDate {
-                CountdownText(date: date, font: .islandMono(12, .medium))
-                    .foregroundStyle(IP.sunGoldSoft).frame(width: 60).minimumScaleFactor(0.8)
-            } else { Text("Roamorrow").font(.islandMono(11, .medium)).foregroundStyle(IP.sunGoldSoft) }
-        case .timeCapsule:
-            Text("activity.capsule.open").font(.islandMono(11, .medium)).foregroundStyle(IP.sunGoldSoft)
-        case .dailyOmen:
-            Text("activity.omen.today").font(.islandMono(11, .medium)).foregroundStyle(IP.sunGoldSoft)
-        }
-    }
-}
-
-private struct MinimalGlyph: View {
-    let kind: SoloCompassActivityAttributes.Kind
-    let state: SoloCompassActivityState
-    let walk: WalkActivityPresentation
-
-    var body: some View {
-        switch kind {
-        case .footprintWalk:
-            WalkIslandMark(walk: walk, size: 22)
-        case .route:
-            if state.isCompanionWalk {
-                RouteWalkingMascot(stop: state.mascotPose, size: 15)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text("activity.route.inProgress"))
-            } else {
-                Image(systemName: "point.topleft.down.to.point.bottomright.curvepath").foregroundStyle(IP.sunGold)
-            }
-        case .countdown:
-            Image(systemName: "person.2.fill").foregroundStyle(IP.sunGold)
-        case .recording:
-            Circle().fill(IP.rec).frame(width: 9, height: 9)
-        case .compile:
-            Image(systemName: "sparkles").foregroundStyle(IP.sunGold)
-        case .soloAgentHint:
-            Image(systemName: state.checkDate == nil ? "sparkle" : "clock.fill").foregroundStyle(IP.sunGold)
-        case .timeCapsule:
-            Image(systemName: "hourglass").foregroundStyle(IP.sunGoldSoft)
-        case .dailyOmen:
-            Image(systemName: "sun.max.fill").foregroundStyle(IP.sunGold)
-        }
+        Text("activity.stale").font(.subheadline).foregroundStyle(IP.cream)
     }
 }
 
@@ -481,7 +400,7 @@ struct RouteActivityTitle: View {
 }
 
 struct RouteActivityMetric: View {
-    enum Presentation { case compact, expanded, lockScreen }
+    enum Presentation { case expanded, lockScreen }
 
     let state: SoloCompassActivityState
     let presentation: Presentation
@@ -491,7 +410,7 @@ struct RouteActivityMetric: View {
     private var position: String { "\(min(max(state.currentStopIndex, 1), state.totalStops))/\(state.totalStops)" }
 
     @ViewBuilder var body: some View {
-        if presentation != .expanded && !state.etaText.isEmpty {
+        if !state.etaText.isEmpty && (presentation == .lockScreen || state.totalStops <= 1) {
             VStack(alignment: .trailing, spacing: 2) {
                 metric(state.etaText)
                 if presentation == .lockScreen {
@@ -598,19 +517,7 @@ private struct CountdownBottom: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            // The activity carries a meeting time, not an arrival receipt.
-            HStack(alignment: .firstTextBaseline) {
-                Text("activity.countdown.until")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(IP.sunGold)
-                Spacer(minLength: 6)
-                CountdownText(date: state.departureDate, font: .islandMono(26, .semibold))
-                    .foregroundStyle(IP.cream)
-                    .multilineTextAlignment(.trailing)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-            }
-            .accessibilityElement(children: .combine)
+            ActivityTime(date: state.departureDate, label: "activity.countdown.meet")
             if !state.memberSummary.isEmpty || !state.memberInitials.isEmpty {
                 HStack(spacing: 9) {
                     IslandAvatarStack(initials: state.memberInitials)
@@ -627,82 +534,20 @@ private struct CountdownBottom: View {
     }
 }
 
-/// Shimmer skeleton rows for the compile scenario. Three rows of decreasing
-/// width; when `progress >= 0` a gold fill shows how far synthesis has reached.
-private struct CompileSkeleton: View {
-    let progress: Double
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            ShimmerRow(widthFraction: 0.9, progress: progress)
-            ShimmerRow(widthFraction: 0.7, progress: progress)
-            ShimmerRow(widthFraction: 0.5, progress: progress)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-private struct ShimmerRow: View {
-    let widthFraction: CGFloat
-    let progress: Double
-
-    var body: some View {
-        GeometryReader { geo in
-            let trackW = geo.size.width * widthFraction
-            ZStack(alignment: .leading) {
-                Capsule().fill(IP.cream(0.1)).frame(width: trackW)
-                if progress >= 0 {
-                    Capsule().fill(IP.sunGold.opacity(0.55))
-                        .frame(width: trackW * CGFloat(min(max(progress, 0), 1)))
-                }
-            }
-        }
-        .frame(height: 8)
-    }
-}
-
-// MARK: - Live timer helpers
-
-/// Live count-DOWN to a future date, rendered as a mono mm:ss the OS ticks for us.
-struct CountdownText: View {
+/// No fabricated 00:00 or changing seconds when a time hasn't arrived.
+struct ActivityTime: View {
     let date: Date?
-    let font: Font
+    let label: LocalizedStringKey
 
     var body: some View {
         if let date {
-            Text(timerInterval: Date.now...max(date, Date.now.addingTimeInterval(1)),
-                 countsDown: true)
-                .font(font)
-                .monospacedDigit()
-        } else {
-            Text("--:--").font(font)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(label).font(.caption2).foregroundStyle(IP.cream(0.76))
+                Text(date, style: .time).font(.subheadline.weight(.medium)).foregroundStyle(IP.cream)
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .accessibilityElement(children: .combine)
         }
-    }
-}
-
-/// Live count-UP from a start date (recording duration).
-struct DurationText: View {
-    let since: Date?
-    let font: Font
-
-    var body: some View {
-        if let since {
-            Text(timerInterval: since...Date.distantFuture, countsDown: false)
-                .font(font)
-                .monospacedDigit()
-        } else {
-            Text("0:00").font(font)
-        }
-    }
-}
-
-private struct RecPill: View {
-    let start: Date?
-    var body: some View {
-        DurationText(since: start, font: .islandMono(11, .medium))
-            .foregroundStyle(IP.sunGoldSoft)
-            .padding(.horizontal, 9).padding(.vertical, 3)
-            .background(Capsule().fill(IP.rec.opacity(0.18)))
-            .overlay(Capsule().stroke(IP.rec.opacity(0.3), lineWidth: 1))
     }
 }
