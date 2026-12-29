@@ -77,3 +77,63 @@ extension AtlasMemoryTests {
         XCTAssertEqual(loop.passages(near: tap, drawing: loop.overview, view: view, size: size).count, 2)
     }
 }
+
+extension AtlasMemoryTests {
+    func testWalkIsAnExplicitPublicCopyWithNoTrackOrSourceMetadata() throws {
+        let visit = FootprintEntry(kind: .visit, at: 0, end: 900_000, latitude: 1, longitude: 1,
+                                   accuracy: 10, label: "Cafe")
+        var other = visit
+        other.id = UUID()
+        other.label = "Library"
+        other.latitude = 2
+        var privateStop = visit
+        privateStop.id = UUID()
+        privateStop.label = "Private"
+        privateStop.stopIcon = .home
+        var overnight = other
+        overnight.id = UUID()
+        overnight.label = "Lodging"
+        overnight.end = 32_400_000
+        let entries = [visit, privateStop, overnight, other]
+        let memory = FootprintStopMemory()
+        XCTAssertTrue(WalkRecommendation.candidates(entries, privacy: nil, memory: memory).isEmpty)
+        let visible = WalkRecommendation.candidates(entries, privacy: .init(places: []), memory: memory)
+        XCTAssertEqual(visible.map(\.id), [visit.id, other.id])
+        let hidden = try XCTUnwrap(FootprintPostcardPrivacy.Place(id: visit.id, coordinate: XCTUnwrap(visit.coordinate)))
+        let protected = WalkRecommendation.candidates(entries, privacy: .init(places: [hidden]), memory: memory)
+        XCTAssertEqual(protected.map(\.id), [other.id])
+        let draft = try XCTUnwrap(WalkRecommendation.draft(stops: visible.compactMap(\.label), note: "沿河走"))
+        let data = try JSONEncoder().encode(draft)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(Set(json.keys), ["v", "stops", "note"])
+        let url = try XCTUnwrap(draft.link)
+        XCTAssertEqual(url.host, "roamorrow.com")
+        XCTAssertNil(url.query)
+        XCTAssertFalse(url.absoluteString.contains(visit.id.uuidString))
+        XCTAssertNil(WalkRecommendation.draft(stops: ["Cafe", " cafe "], note: ""))
+    }
+
+    func testOurStreetOnlyAcceptsTwoFriendsAndFixedSignsInThisThread() throws {
+        let id = ConversationId(rawValue: "one")
+        let now = "2026-12-01T11:00:00Z"
+        let later = "2026-12-08T11:00:00Z"
+        let thread = Conversation(id: id, participantIds: ["a", "b"], type: .friendDirect, createdAt: now, updatedAt: later)
+        func message(_ sender: String, _ text: String, _ date: String, threadID: ConversationId? = nil) -> ChatMessage {
+            ChatMessage(id: .init(rawValue: UUID().uuidString), conversationId: threadID ?? id,
+                        senderId: sender, body: text, createdAt: date)
+        }
+        let cafe = FriendStreet.Shop.cafe.message
+        let books = FriendStreet.Shop.books.message
+        let rows = [message("a", cafe, now), message("b", books, now), message("a", FriendStreet.Shop.art.message, later),
+                    message("b", cafe, later, threadID: ConversationId(rawValue: "other")),
+                    message("b", cafe + " 12.34,56.78", later), message("c", books, later)]
+        let street = try XCTUnwrap(FriendStreet(conversation: thread, user: "a", messages: rows))
+        XCTAssertEqual(street.mine, .art)
+        XCTAssertEqual(street.theirs, .books)
+        XCTAssertEqual(street.chapters.count, 2)
+        XCTAssertEqual(street.chapters.last?.mine, .cafe)
+        XCTAssertNil(FriendStreet(conversation: thread, user: "c", messages: rows))
+        let group = Conversation(id: id, participantIds: ["a", "b", "c"], type: .groupRoute, createdAt: now, updatedAt: later)
+        XCTAssertNil(FriendStreet(conversation: group, user: "a", messages: rows))
+    }
+}

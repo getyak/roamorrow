@@ -7,6 +7,7 @@ struct AtlasMemorySheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @State private var sharing = false
     private func t(_ key: String) -> String { FootprintText.text("atlas." + key) }
     private var memory: AtlasMemory { page.memory }
     private var moment: FootprintDayStory.Moment? {
@@ -62,6 +63,11 @@ struct AtlasMemorySheet: View {
                 }
             }
         }
+        .sheet(isPresented: $sharing) {
+            if let snapshot = FootprintRecorder.shared.journalSnapshot {
+                WalkRecommendationEditor(page: page, initial: selection.visit, journal: snapshot)
+            }
+        }
         .tint(FootprintStyle.accent)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: selection.photo)
         .presentationDetents([.medium, .large])
@@ -89,6 +95,7 @@ struct AtlasMemorySheet: View {
                     }
                 }
             }
+            shareButton
             journalButton(moment.start)
         }
     }
@@ -129,6 +136,7 @@ struct AtlasMemorySheet: View {
                     }
                 }
             }
+            shareButton
             let dates = memory.areas.first { $0.id == selection.area }?.dates ?? memory.days
             if memory.period != .day {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -179,6 +187,13 @@ struct AtlasMemorySheet: View {
                 }
             }
         }
+    }
+
+    private var shareButton: some View {
+        Button { sharing = true } label: {
+            Label(FootprintText.text("walk.share"), systemImage: "figure.walk")
+                .frame(minHeight: 44)
+        }.accessibilityIdentifier("atlas.walk.share")
     }
 
     private func journalButton(_ date: Date) -> some View {

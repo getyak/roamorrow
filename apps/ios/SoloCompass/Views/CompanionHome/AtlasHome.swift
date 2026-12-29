@@ -253,6 +253,9 @@ struct AtlasHome: View {
                 if failed == selected {
                     Button(t("atlas.memories"), systemImage: "book") { destination = .journal }
                 }
+                if let page, !page.ids.isEmpty {
+                    Button(t("atlas.overview"), systemImage: "photo.on.rectangle") { showMemory(AtlasSelection()) }
+                }
                 Button(t("atlas.standard"), systemImage: "map", action: standard)
                     .accessibilityIdentifier("atlas.standard")
                 Button(

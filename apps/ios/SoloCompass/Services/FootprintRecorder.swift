@@ -2934,6 +2934,11 @@ final class FootprintRecorder: NSObject {
         return true
     }
 
+    func walkCandidates(_ entries: [FootprintEntry], journal: FootprintJournalSnapshot) -> [FootprintEntry] {
+        guard journal == journalSnapshot else { return [] }
+        return WalkRecommendation.candidates(entries, privacy: postcardPrivacySnapshot, memory: stopMemory)
+    }
+
     private func allowsPublicLookup(_ entry: FootprintEntry) -> Bool {
         stopMemory?.protects(entry) == false && postcardPrivacySnapshot?.shareableEntries([entry]).isEmpty == false
     }
