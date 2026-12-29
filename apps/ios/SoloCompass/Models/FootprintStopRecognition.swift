@@ -112,6 +112,12 @@ struct FootprintStopMemory: Codable, Equatable, Sendable {
         return nil
     }
 
+    func placeID(for entry: FootprintEntry) -> UUID? {
+        if let exact = anchors.first(where: { $0.sourceVisit == entry.id }) { return exact.id }
+        guard let source = rememberedStopID(for: entry) else { return nil }
+        return anchors.first(where: { $0.sourceVisit == source })?.id
+    }
+
     func icon(for entry: FootprintEntry) -> FootprintStopIcon? {
         icons?[entry.id] ?? rememberedStopID(for: entry).flatMap { icons?[$0] }
     }

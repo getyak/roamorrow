@@ -221,3 +221,34 @@ final class FootprintReviewTests: XCTestCase {
         XCTAssertNil(try FootprintDisk.visit(at: disk.url, id: entry.id))
     }
 }
+
+extension FootprintReviewTests {
+    func testBranchIdentityAndPhotoBelongToOriginalVisit() throws {
+        var early = visit(-21, -20, "Cafe")
+        var later = visit(-7, -6, "Cafe", latitude: 31.2307)
+        var photo = visit(-20.5, nil, nil, latitude: 31.23001)
+        photo.kind = .photo
+        let separate = FootprintReview.mapPlaces([early, later])
+        XCTAssertEqual(separate.count, 2)
+        XCTAssertEqual(separate.last?.relatedPhotos(in: [photo]), [photo])
+        XCTAssertEqual(separate.first?.relatedPhotos(in: [photo]), [])
+        early.localPlaceID = UUID()
+        later.localPlaceID = early.localPlaceID
+        let confirmed = try XCTUnwrap(FootprintReview.mapPlaces([early, later]).first)
+        XCTAssertEqual(confirmed.visits.count, 2)
+        XCTAssertEqual(confirmed.relatedPhotos(in: [photo]), [photo])
+        later.latitude = early.latitude
+        later.localPlaceID = UUID()
+        XCTAssertEqual(FootprintReview.mapPlaces([early, later]).count, 2)
+    }
+
+    func testDeletedFixCannotSupplyPositionInReview() {
+        let segment = UUID()
+        let a = point(-10, segment: segment)
+        var b = point(-9.99, segment: segment)
+        b.deleted = true
+        let c = point(-9.98, segment: segment)
+        let review = FootprintReview(entries: [a, b, c], now: today, calendar: calendar)
+        XCTAssertEqual(review.position(at: b.date), .missing(before: a.date, after: c.date))
+    }
+}

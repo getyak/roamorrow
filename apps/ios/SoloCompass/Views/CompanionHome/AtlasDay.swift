@@ -17,13 +17,8 @@ struct AtlasDay: Sendable {
         // instead retains both ends of every segment and never bridges gaps.
         let pointBudget = max(2, min(512, 16_384 / max(1, map.routes.count)))
         let trails: [FootprintMapDay.Drawing.Trail] = map.routes.enumerated().map { index, route in
-            let points =
-                route.count <= pointBudget
-                ? route
-                : (0..<pointBudget).map {
-                    route[$0 * (route.count - 1) / (pointBudget - 1)]
-                }
-            return .init(id: index, coordinates: points, isLatest: index == map.routes.indices.last, sourceRange: 0...(route.count - 1))
+            FootprintTrailGeometry.trail(id: index, in: map, range: 0...(route.count - 1),
+                                         limit: pointBudget, sections: story?.sections[index] ?? [])
         }
         overview = .init(
             trails: trails, isolatedPoints: Array((story?.isolated ?? map.isolatedPoints).suffix(192)),

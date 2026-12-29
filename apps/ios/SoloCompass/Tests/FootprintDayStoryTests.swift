@@ -202,3 +202,45 @@ final class FootprintDayStoryTests: XCTestCase {
         XCTAssertEqual(sampling.distanceFilter(lowPower: false), 26)
     }
 }
+
+extension FootprintDayStoryTests {
+    func testFourMinuteGapInEveryReader() {
+        let points = [point(0, 0), point(20, 20), point(260, 320), point(280, 340)]
+        let map = FootprintDayStory.map(points)
+        XCTAssertEqual(map.routes.map(\.count), [2, 2])
+        let history = FootprintHistory(entries: points).select(.init())
+        XCTAssertEqual(history.map.routeSamples, map.routeSamples)
+        XCTAssertEqual(FootprintReview(entries: points, now: start.addingTimeInterval(86_400)).yesterdayGaps.count, 1)
+        XCTAssertFalse(point(180, 300).breaksRoute(from: points[0]))
+        XCTAssertTrue(point(181, 300).breaksRoute(from: points[0]))
+        XCTAssertFalse(point(240, 90).breaksRoute(from: points[0]))
+        XCTAssertFalse(point(240, 150, error: 45).breaksRoute(from: point(0, 0, error: 45)))
+    }
+
+    func testVertexSurvivesBothBudgetsWithSourceIndices() throws {
+        let entries = (0...1024).map { i -> FootprintEntry in
+            var entry = point(i * 3, Double(min(i, 512) * 3))
+            entry.longitude = 135 + Double(max(0, i - 512)) / 30_000
+            return entry
+        }
+        let map = FootprintMapDay(entries: entries)
+        for drawing in [map.drawing(in: .world), AtlasDay(map).overview] {
+            let line = try XCTUnwrap(drawing.trails.first)
+            let indices = try XCTUnwrap(line.sourceIndices)
+            XCTAssertTrue(indices.contains(512))
+            XCTAssertEqual(indices, indices.sorted())
+            XCTAssertEqual(line.coordinates.map(\.latitude), indices.compactMap { entries[$0].latitude })
+        }
+    }
+
+    func testDriftOnlyAffectsRenderingAndKeepsPreciseReturn() throws {
+        let fixes = [point(0, 0), point(10, 35, error: 40), point(20, 2), point(30, 35), point(40, 2)]
+        let map = FootprintMapDay(entries: fixes)
+        XCTAssertEqual(map.recordedSegments.first, fixes)
+        XCTAssertEqual(map.drawing(in: .world).trails.first?.sourceIndices, [0, 2, 3, 4])
+        var photo = fixes[1]
+        photo.kind = .photo
+        photo.id = UUID()
+        XCTAssertEqual(AtlasDay(FootprintMapDay(entries: fixes + [photo])).overview.trails.first?.sourceIndices, [0, 1, 2, 3, 4])
+    }
+}

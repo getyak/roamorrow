@@ -92,6 +92,7 @@ struct FootprintEntry: Codable, Identifiable, Equatable, Sendable {
     var suggestedStopIcon: FootprintStopIcon? = nil
     // Render-only, excluded from CodingKeys and all synced entries.
     var nightStay: FootprintNightStay? = nil
+    var localPlaceID: UUID? = nil
 
     private enum CodingKeys: String, CodingKey {
         case id, kind, at, end, latitude, longitude, accuracy, label, segment, preview, deleted, manualRemoval, version, city, district
@@ -111,12 +112,20 @@ struct FootprintEntry: Codable, Identifiable, Equatable, Sendable {
         return from.distance(from: to)
     }
 
+    /// A long wait alone need not mean travel. Require displacement beyond both error circles.
+    func hasObservationGap(from previous: FootprintEntry, distance: CLLocationDistance) -> Bool {
+        date.timeIntervalSince(previous.date) > 180 &&
+            distance > max(120, 2 * ((previous.accuracy ?? 55) + (accuracy ?? 55)))
+    }
+
     func breaksRoute(from previous: FootprintEntry) -> Bool {
-        guard segment == previous.segment, let distance = distance(to: previous) else { return true }
+        guard deleted != true, previous.deleted != true, segment == previous.segment, let distance = distance(to: previous) else { return true }
         let elapsed = date.timeIntervalSince(previous.date)
         if journeyActivity == .flight, previous.journeyActivity == .flight,
            (1...180).contains(elapsed), distance / elapsed <= 350 { return false }
-        return Self.startsNewSegment(elapsed: elapsed, distance: distance)
+        return elapsed < 0 || (elapsed == 0 && distance > 0) ||
+            hasObservationGap(from: previous, distance: distance) ||
+            Self.startsNewSegment(elapsed: elapsed, distance: distance)
     }
 
     var date: Date { Date(timeIntervalSince1970: Double(at) / 1000) }
@@ -2959,6 +2968,7 @@ final class FootprintRecorder: NSObject {
     private nonisolated static func displayStopLabel(_ entry: FootprintEntry, memory: FootprintStopMemory?) -> FootprintEntry {
         guard entry.kind == .visit else { return entry }
         var display = entry
+        display.localPlaceID = memory?.placeID(for: entry)
         display.stopIcon = memory?.icon(for: entry)
         display.suggestedStopIcon = memory?.automaticIcon(for: entry)
         if let role = memory?.matchingPrivatePlace(for: entry)?.privatePlace {

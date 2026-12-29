@@ -209,6 +209,7 @@ struct FootprintMapDay: Sendable {
             let coordinates: [CLLocationCoordinate2D]
             let isLatest: Bool
             var sourceRange: ClosedRange<Int>?
+            var sourceIndices: [Int]?
         }
 
         let trails: [Trail]
@@ -255,28 +256,19 @@ struct FootprintMapDay: Sendable {
             if Task.isCancelled || trails.count == Self.routeLimit { break }
             guard bounds.contains(where: { $0.intersects(routeBounds[index]) }) else { continue }
             let route = routes[index]
-            let points: [CLLocationCoordinate2D]
-            var sourceRange: ClosedRange<Int>?
-            if route.count <= Self.routePointLimit {
-                points = route
-            } else {
+            var first = 0
+            var last = route.count - 1
+            if route.count > Self.routePointLimit {
                 let all = bounds.contains { $0.contains(routeBounds[index]) }
                 let blocks = routeBlocks[index]
-                var first = 0
-                var last = route.count - 1
                 if !all {
                     let visible = blocks.indices.filter { i in bounds.contains { $0.intersects(blocks[i]) } }
                     guard let start = visible.first, let end = visible.last else { continue }
                     first = max(0, start * Self.blockSize - 1)
                     last = min(last, (end + 1) * Self.blockSize - 1)
                 }
-                // Refine the portion near the viewport, preserving actual
-                // boundary points and the ordering of the original trail.
-                sourceRange = first...last
-                let count = min(last - first + 1, Self.routePointLimit)
-                points = (0..<count).map { route[first + $0 * (last - first) / (count - 1)] }
             }
-            trails.append(.init(id: index, coordinates: points, isLatest: index == routes.indices.last, sourceRange: sourceRange))
+            trails.append(FootprintTrailGeometry.trail(id: index, in: self, range: first...last, limit: Self.routePointLimit))
         }
         return trails.reversed()
     }
