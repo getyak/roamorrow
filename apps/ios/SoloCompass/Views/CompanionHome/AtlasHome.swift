@@ -68,7 +68,7 @@ struct AtlasHome: View {
         if failed == selected || recorder.storageFailed { return t("localUnavailable") }
         guard let page else { return t("localLoading") }
         let day = page.map
-        if page.ids.isEmpty { return t("empty") }
+        if page.ids.isEmpty { return t(period == .day ? "empty" : "atlas.emptyRange") }
         if period != .day {
             let counts = String.localizedStringWithFormat(t("atlas.days"), page.memory.days.count)
             if period == .month, let area = page.memory.areas.first {
