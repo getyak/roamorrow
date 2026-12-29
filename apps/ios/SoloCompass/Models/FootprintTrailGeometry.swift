@@ -15,20 +15,24 @@ enum FootprintTrailGeometry {
         let samples = day.routeSamples[id]
         var anchors = Set(sections.map(\.offset).filter(range.contains))
         // Keep observed entry/exit points and the fixes bracketing a photo.
-        if range.count > limit || !day.rows.isEmpty {
-            for row in day.rows {
-                for instant in [row.at, row.end].compactMap({ $0 }) {
-                    guard instant >= samples[range.lowerBound].at, instant <= samples[range.upperBound].at else { continue }
-                    var low = range.lowerBound
-                    var high = range.upperBound
-                    while low < high {
-                        let mid = (low + high) / 2
-                        if samples[mid].at < instant { low = mid + 1 } else { high = mid }
-                    }
-                    anchors.insert(low)
-                    if low > range.lowerBound, samples[low].at != instant { anchors.insert(low - 1) }
-                }
+        let times = day.anchorTimes
+        var cursor = 0
+        var upper = times.count
+        while cursor < upper {
+            let mid = (cursor + upper) / 2
+            if times[mid] < samples[range.lowerBound].at { cursor = mid + 1 } else { upper = mid }
+        }
+        while cursor < times.count, times[cursor] <= samples[range.upperBound].at {
+            let instant = times[cursor]
+            var low = range.lowerBound
+            var high = range.upperBound
+            while low < high {
+                let mid = (low + high) / 2
+                if samples[mid].at < instant { low = mid + 1 } else { high = mid }
             }
+            anchors.insert(low)
+            if low > range.lowerBound, samples[low].at != instant { anchors.insert(low - 1) }
+            cursor += 1
         }
         var candidates = [Int]()
         for i in range {

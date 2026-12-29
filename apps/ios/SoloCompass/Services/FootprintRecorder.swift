@@ -1060,7 +1060,8 @@ final class FootprintDisk {
     nonisolated static func reviewEntries(at url: URL, window: FootprintReview.Window) throws -> [FootprintEntry] {
         try reading(at: url) { handle in
             try read(handle, """
-                SELECT body FROM entries WHERE (deleted=0 OR kind='point') AND at<=? AND (
+                SELECT body, at, id, (SELECT activity FROM journey_observations WHERE point_id=entries.id)
+                FROM entries WHERE (deleted=0 OR kind='point') AND at<=? AND (
                     (kind='point' AND at>=?) OR
                     (kind='visit' AND (at>=? OR json_extract(CAST(body AS TEXT), '$.end')>?))
                 ) ORDER BY at,id

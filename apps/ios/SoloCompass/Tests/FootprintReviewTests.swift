@@ -240,6 +240,8 @@ extension FootprintReviewTests {
         later.latitude = early.latitude
         later.localPlaceID = UUID()
         XCTAssertEqual(FootprintReview.mapPlaces([early, later]).count, 2)
+        let unconfirmed = visit(-3, -2, "Cafe")
+        XCTAssertEqual(FootprintReview.mapPlaces([unconfirmed, early, later]).count, 3)
     }
 
     func testDeletedFixCannotSupplyPositionInReview() {

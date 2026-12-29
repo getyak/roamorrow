@@ -182,11 +182,15 @@ struct FootprintReview: Sendable {
         let ordered = visits.sorted {
             $0.entry.at != $1.entry.at ? $0.entry.at > $1.entry.at : $0.id.uuidString > $1.id.uuidString
         }
-        let namedVisits = ordered.filter { name(of: $0.entry) != nil }
-        let unnamedVisits = ordered.filter { name(of: $0.entry) == nil }
+        // Establish identities first. An ambiguous, unconfirmed visit must never
+        // become a bridge between two confirmed stores (including batch renames).
+        let confirmed = ordered.filter { $0.entry.localPlaceID != nil }
+        let unconfirmed = ordered.filter { $0.entry.localPlaceID == nil }
+        let namedVisits = unconfirmed.filter { name(of: $0.entry) != nil }
+        let unnamedVisits = unconfirmed.filter { name(of: $0.entry) == nil }
         var places: [Place] = []
         var placeIndices: [PlaceCell: [Int]] = [:]
-        for visit in namedVisits + unnamedVisits {
+        for visit in confirmed + namedVisits + unnamedVisits {
             if Task.isCancelled { break }
             let cell = visit.entry.coordinate.map(PlaceCell.init)
             let matches = (cell?.neighbors.flatMap { placeIndices[$0] ?? [] } ?? [])
