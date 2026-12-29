@@ -2413,8 +2413,8 @@ final class FootprintRecorder: NSObject {
         revision.flatMap { historyChanges.changes(since: $0, through: self.revision) }
     }
 
-    func atlasDay(on date: Date, calendar: Calendar) async throws -> AtlasDay {
-        guard let day = calendar.dateInterval(of: .day, for: date) else { throw CocoaError(.fileReadUnknown) }
+    func atlasDay(on date: Date, calendar: Calendar, period: AtlasPeriod = .day) async throws -> AtlasDay {
+        guard let day = period.interval(through: date, calendar: calendar) else { throw CocoaError(.fileReadUnknown) }
         let range = FootprintEntry.timestamp(day.start)..<FootprintEntry.timestamp(day.end)
         let venues = self.venues
         let privacy = postcardPrivacySnapshot
@@ -2427,7 +2427,7 @@ final class FootprintRecorder: NSObject {
             let story = FootprintDayStory(day: map, interval: day, corrections: corrections,
                                           allowGaps: !entries.contains { $0.deleted == true },
                                           venues: venues, memory: memory, privacy: privacy)
-            return AtlasDay(map, story: story)
+            return AtlasDay(map, story: story, period: period, calendar: calendar, interval: day)
         }) else { throw CancellationError() }
         return page
     }

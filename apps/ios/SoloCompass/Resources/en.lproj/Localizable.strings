@@ -4739,3 +4739,14 @@
 "footprints.story.assist" = "Use motion for activities";
 "footprints.story.assistDetail" = "While automatic recording is on, use Motion & Fitness to help identify runs, rides and walks. Activity estimates stay on this device.";
 "footprints.story.motionBlocked" = "Motion unavailable · Open Settings";
+"footprints.atlas.day" = "Day";
+"footprints.atlas.week" = "7 days";
+"footprints.atlas.month" = "30 days";
+"footprints.atlas.days" = "%d days recorded";
+"footprints.atlas.recent" = "Last memory";
+"footprints.atlas.returnVisit" = "Back to this visit";
+"footprints.atlas.overview" = "All memories";
+"footprints.atlas.passages" = "When did you pass here?";
+"footprints.atlas.areas" = "Neighborhoods explored";
+"footprints.atlas.journalDay" = "Open this day in my journal";
+"footprints.atlas.nextStop" = "Next stop";

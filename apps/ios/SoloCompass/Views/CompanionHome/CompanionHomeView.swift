@@ -505,6 +505,8 @@ struct CompanionHomeView: View {
                 }
                 if showsAtlas {
                     AtlasHome(active: navigationReady && sheet == nil,
+                        nextStop: routeSession.active?.placeName,
+                        revealRoute: { illustrated = false; routeSession.reveal() },
                         standard: { illustrated = false },
                         search: { mapSearchRequested = true; illustrated = false },
                         trips: { selectTab(.itinerary) },

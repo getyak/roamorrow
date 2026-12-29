@@ -4,12 +4,15 @@ import MapKit
 struct AtlasDay: Sendable {
     let map: FootprintMapDay
     let story: FootprintDayStory
+    let memory: AtlasMemory
     let bounds: MKMapRect?
     let ids: Set<UUID>
     let photoCount: Int
     let overview: FootprintMapDay.Drawing
 
-    init(_ map: FootprintMapDay, story: FootprintDayStory? = nil) {
+    init(_ map: FootprintMapDay, story: FootprintDayStory? = nil, period: AtlasPeriod = .day,
+         calendar: Calendar = .current, interval: DateInterval? = nil) {
+        memory = AtlasMemory(map, period: period, calendar: calendar, interval: interval)
         self.story = story ?? FootprintDayStory()
         self.map = map
         ids = Set(map.entries.map(\.id))

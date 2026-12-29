@@ -4750,3 +4750,14 @@
 "footprints.story.assist" = "辅助识别出行方式";
 "footprints.story.assistDetail" = "自动记录时，使用运动与健身数据辅助识别跑步、骑行、步行和乘车。识别结果仅保存在这台设备上。";
 "footprints.story.motionBlocked" = "运动数据不可用，前往设置";
+"footprints.atlas.day" = "单日";
+"footprints.atlas.week" = "近 7 天";
+"footprints.atlas.month" = "近 30 天";
+"footprints.atlas.days" = "%d 天有记录";
+"footprints.atlas.recent" = "最近回忆";
+"footprints.atlas.returnVisit" = "回到这次停留";
+"footprints.atlas.overview" = "全部回忆";
+"footprints.atlas.passages" = "选择哪一次经过";
+"footprints.atlas.areas" = "走过的街区";
+"footprints.atlas.journalDay" = "查看这一天的日记";
+"footprints.atlas.nextStop" = "下一站";
