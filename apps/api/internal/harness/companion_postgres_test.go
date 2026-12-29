@@ -355,17 +355,16 @@ func TestPostgresCompanionSignalsArePruned(t *testing.T) {
 	}
 }
 
-// TestPostgresCompanionStayStaysOneEventAcrossABucketBoundary: the dedupe
-// bucket follows the signal, so one stay that is detected on both sides of a
-// bucket boundary stays one event.
-func TestPostgresCompanionStayStaysOneEventAcrossABucketBoundary(t *testing.T) {
+// A stay never spends the walking budget. A fresh walk across a bucket
+// boundary remains one event even if the detector and ingest both run.
+func TestPostgresCompanionEventOnlyFreshWalkAcrossABucketBoundary(t *testing.T) {
 	db := companionTestPostgres(t)
 	ctx := context.Background()
 	owner := "cc330000-0000-4000-8000-0000000000d1"
 	cipher := newCompanionTestCipher(t)
 	companionClearOwner(t, db, owner)
 	srv := &Server{store: NewPostgresStore(db), crypto: cipher}
-	started := time.Date(2026, 12, 12, 7, 30, 0, 0, time.UTC)
+	started := time.Date(2026, 12, 12, 11, 29, 0, 0, time.UTC)
 	ended := started.Add(30 * time.Minute)
 	signal := companionSignal{
 		ID: "99999999-9999-4999-8999-999999999999", Kind: "staying",
@@ -385,21 +384,26 @@ func TestPostgresCompanionStayStaysOneEventAcrossABucketBoundary(t *testing.T) {
 		owner, signal.ID, sealed, started, ended, signal.DwellSeconds, started); err != nil {
 		t.Fatal(err)
 	}
-	// The first detection happens in the bucket of the signal, the second one
-	// in the next bucket.
-	if err := srv.detectCompanionEvents(ctx, owner, time.Date(2026, 12, 12, 8, 0, 0, 0, time.UTC)); err != nil {
-		t.Fatalf("first detection: %v", err)
+	check := func(at time.Time, want int) {
+		t.Helper()
+		if err := srv.detectCompanionEvents(ctx, owner, at); err != nil {
+			t.Fatal(err)
+		}
+		var events int
+		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM harness.companion_events WHERE owner_id=$1", owner).Scan(&events); err != nil {
+			t.Fatal(err)
+		}
+		if events != want {
+			t.Fatalf("at %v want %d events, got %d", at, want, events)
+		}
 	}
-	if err := srv.detectCompanionEvents(ctx, owner, time.Date(2026, 12, 12, 13, 0, 0, 0, time.UTC)); err != nil {
-		t.Fatalf("second detection: %v", err)
-	}
-	var events int
-	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM harness.companion_events WHERE owner_id=$1", owner).Scan(&events); err != nil {
+	check(ended, 0)
+	if _, err := db.ExecContext(ctx, `UPDATE harness.companion_signals SET kind='walking' WHERE owner_id=$1`, owner); err != nil {
 		t.Fatal(err)
 	}
-	if events != 1 {
-		t.Fatalf("one stay must stay one event, got %d", events)
-	}
+	check(ended.Add(3*time.Minute), 0)
+	check(ended, 1)
+	check(ended.Add(time.Minute), 1)
 }
 
 func TestPostgresCompanionCancelledRunCannotArchiveReply(t *testing.T) {
@@ -447,7 +451,7 @@ func TestPostgresCompanionDeletedOwnerCannotReceiveNewEvent(t *testing.T) {
 	if _, err := store.RequestAccountDeletion(ctx, Identity{ID: owner, Email: "companion-deletion@example.test"}, now); err != nil {
 		t.Fatal(err)
 	}
-	inserted, err := server.insertCompanionEvent(ctx, owner, now, "stay", "Title", "Body", "Place", "key", nil)
+	inserted, err := server.insertCompanionEvent(ctx, owner, now, localDayStart("UTC", now), "stay", "Title", "Body", "Place", "key", nil)
 	if err != nil || inserted {
 		t.Fatalf("late event recreated deleted data: inserted=%t err=%v", inserted, err)
 	}

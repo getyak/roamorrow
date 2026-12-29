@@ -17,7 +17,6 @@ import (
 
 const (
 	companionEventWalkingMinimum = 10 * time.Minute
-	companionEventStayMinimum    = 15 * time.Minute
 	companionEventDedupeWindow   = 6 * time.Hour
 	companionEventDailyBudget    = 3
 	companionSignalWindow        = 24 * time.Hour
@@ -283,8 +282,7 @@ func (s *Server) acknowledgeCompanionEvent(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"acknowledged": affected == 1})
 }
 
-// RunCompanionEvents re-evaluates open signals on a slow tick so a stay that
-// is still going becomes an event without waiting for the device to report it.
+// RunCompanionEvents retries recent observations. A tick never extends an interval.
 func (s *Server) RunCompanionEvents(ctx context.Context) {
 	if _, ok := s.companionEventStore(); !ok {
 		return
@@ -401,52 +399,27 @@ func (s *Server) detectCompanionEvents(ctx context.Context, owner string, now ti
 			zone = signal.timezone
 		}
 	}
-	var budget int
-	if err := postgres.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM harness.companion_events
-		WHERE owner_id=$1 AND created_at>$2`, owner, localDayStart(zone, now)).Scan(&budget); err != nil {
-		return err
-	}
-	if budget >= companionEventDailyBudget {
-		return nil
-	}
-
 	latest, ok := currentCompanionInterval(signals, now)
-	if !ok {
+	// Stays can end a walk but have no actionable hint of their own.
+	if !ok || latest.kind != "walking" || quietHours(zone, now) {
 		return nil
 	}
 	seconds := signalDuration(latest, now)
-	quiet := quietHours(zone, now)
-	if latest.kind == "staying" && seconds >= int(companionEventStayMinimum.Seconds()) && !quiet {
-		minutes := seconds / 60
-		inserted, err := s.insertCompanionEvent(ctx, owner, now, "stay",
-			"旅伴提醒",
-			fmt.Sprintf("已停留 %d 分钟，要看看附近有什么吗？", minutes),
-			"", fmt.Sprintf("stay:%d", companionEventBucket(latest.startedAt)),
-			map[string]any{"dwell_seconds": seconds})
-		if err != nil {
-			return err
-		}
-		if inserted {
-			budget++
-		}
+	if seconds < int(companionEventWalkingMinimum.Seconds()) {
+		return nil
 	}
-	if latest.kind == "walking" && seconds >= int(companionEventWalkingMinimum.Seconds()) && budget < companionEventDailyBudget && !quiet {
-		minutes := seconds / 60
-		if _, err := s.insertCompanionEvent(ctx, owner, now, "walking",
-			"散步中",
-			fmt.Sprintf("已步行 %d 分钟，要找个地方歇歇吗？", minutes),
-			"", fmt.Sprintf("walking:%d", companionEventBucket(latest.startedAt)),
-			map[string]any{"walking_seconds": seconds, "observed_at": latest.endedAt.UTC(), "started_at": latest.startedAt.UTC()}); err != nil {
-			return err
-		}
-	}
-	return nil
+	_, err = s.insertCompanionEvent(ctx, owner, now, localDayStart(zone, now), "walking",
+		"散步中",
+		fmt.Sprintf("已步行 %d 分钟，要找个地方歇歇吗？", seconds/60),
+		"", fmt.Sprintf("walking:%d", companionEventBucket(latest.startedAt)),
+		map[string]any{"walking_seconds": seconds, "observed_at": latest.endedAt.UTC(), "started_at": latest.startedAt.UTC()})
+	return err
 }
 
 // insertCompanionEvent stores one event. The readable content is sealed under
 // the row identity, and the natural dedupe key is blinded, so neither the
 // sentence nor the place it names is readable in the table.
-func (s *Server) insertCompanionEvent(ctx context.Context, owner string, now time.Time, kind, title, body, place, naturalKey string, payload map[string]any) (bool, error) {
+func (s *Server) insertCompanionEvent(ctx context.Context, owner string, now, dayStart time.Time, kind, title, body, place, naturalKey string, payload map[string]any) (bool, error) {
 	postgres, _ := s.companionEventStore()
 	id, err := newCompanionEventID()
 	if err != nil {
@@ -472,6 +445,15 @@ func (s *Server) insertCompanionEvent(ctx context.Context, owner string, now tim
 		return false, err
 	}
 	defer tx.Rollback()
+	// The background tick and the ingest request share the same owner lock.
+	var budget int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM harness.companion_events
+		WHERE owner_id=$1 AND created_at >= $2 AND type=$3`, owner, dayStart, kind).Scan(&budget); err != nil {
+		return false, err
+	}
+	if budget >= companionEventDailyBudget {
+		return false, nil
+	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO harness.companion_events
 		(owner_id, id, type, content_enc, dedupe_key, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6)
@@ -501,7 +483,7 @@ func newCompanionEventID() (string, error) {
 }
 
 // companionEventBucket is the dedupe bucket of one signal. The bucket
-// follows the instant the signal started: one stay that is detected on both
+// follows the instant the signal started: one walk that is detected on both
 // sides of a bucket boundary stays one event.
 func companionEventBucket(startedAt time.Time) int64 {
 	return startedAt.UTC().Unix() / int64(companionEventDedupeWindow.Seconds())
