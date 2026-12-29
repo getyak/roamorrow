@@ -7,7 +7,7 @@ import Foundation
 ///    traveler's journey (walking / staying / arrival / departure). The app
 ///    uploads these in batches so the server can compose a companion event.
 ///  • **in** — `CompanionFeedEvent` is one composed event the server wants to
-///    surface locally. It is delivered as a local notification and then acked.
+///    surface in the atlas. Expired or irrelevant suggestions are acked silently.
 ///
 /// Field names stay in the wire's snake_case so the encoded payload matches
 /// the harness contract without a translation layer.

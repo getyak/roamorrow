@@ -87,7 +87,7 @@ struct AtlasMemorySheet: View {
             Label(moment.title, systemImage: moment.symbol).font(.title2.bold())
             Text(moment.start.formatted() + " · " + moment.subtitle).font(.subheadline)
             Text(moment.evidence).foregroundStyle(.secondary).font(.footnote)
-            thumbnails(memory.photosByVisit[moment.anchor] ?? [])
+            thumbnails(memory.visitPhotos(moment.anchor, on: selection.day))
             if let place = memory.place(for: moment.anchor), place.visits.count > 1 {
                 Text(FootprintText.arrivals(place.visits.count)).font(.headline)
                 ForEach(place.visits) { visit in
@@ -103,7 +103,7 @@ struct AtlasMemorySheet: View {
                 }
             }
             shareButton
-            journalButton(moment.start)
+            journalButton(selection.day ?? moment.start)
         }
     }
 

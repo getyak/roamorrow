@@ -520,7 +520,7 @@ struct AtlasHome: View {
                 guard query == key, !Task.isCancelled else { return }
                 window.insert(value, on: key.day, selected: key.day, calendar: calendar)
             }
-            if let updated = window.pages[key.day], !selection.passages.isEmpty {
+            if let updated = window.pages[key.day] {
                 selection = updated.restored(selection)
             }
             lastPage = window.pages[key.day]

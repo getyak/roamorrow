@@ -135,6 +135,12 @@ struct AtlasMemory: Sendable {
         return entry.date < interval.end && (entry.date >= day || (entry.end ?? entry.at) > FootprintEntry.timestamp(day))
     }
 
+    func visitPhotos(_ id: UUID, on day: Date?) -> [FootprintEntry] {
+        let entries = photosByVisit[id] ?? []
+        guard let day else { return entries }
+        return entries.filter { calendar.isDate(day, inSameDayAs: $0.date) }
+    }
+
     func selection(for entry: FootprintEntry, within filter: AtlasSelection = .init()) -> AtlasSelection {
         let visit = entry.kind == .photo ? photoVisit[entry.id] : entry.id
         let date = max(firstDay ?? entry.date, entry.date)
@@ -157,6 +163,12 @@ extension FootprintPostcardViewport {
 
 extension AtlasDay {
     func restored(_ selection: AtlasSelection) -> AtlasSelection {
+        if let photo = selection.photo {
+            guard ids.contains(photo) else { return AtlasSelection() }
+            var result = selection
+            result.visit = memory.photoVisit[photo]
+            return result
+        }
         guard !selection.passages.isEmpty else { return selection }
         let wanted = Set(selection.passages.map(\.id))
         var result = selection

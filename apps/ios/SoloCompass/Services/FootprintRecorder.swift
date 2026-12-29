@@ -717,6 +717,10 @@ final class FootprintDisk {
             }
             try setMetadata("guest_owner", value: mayClaim ? scope : "")
             guard mayClaim else { return }
+            if let streets = try metadata("friend_streets_v1") {
+                try setMetadata("sealed_friend_streets_v1", value: streets)
+                try setStreets([])
+            }
             if let memory = try metadata("stop_recognition") {
                 try setMetadata("sealed_stop_recognition", value: memory)
                 try setStopMemory(.init())
@@ -796,6 +800,12 @@ final class FootprintDisk {
                         }
                         try setStopMemory(destination)
                     }
+                    if let raw = try guest.metadata("sealed_friend_streets_v1") {
+                        let archived = try JSONDecoder().decode([FriendStreet].self, from: Data(raw.utf8))
+                        let current = try streets()
+                        let known = Set(current.map(\.id))
+                        try setStreets(current + archived.filter { !known.contains($0.id) })
+                    }
                     try setMetadata("guest_imported", value: "1")
                 }
                 try exec("DETACH DATABASE guest_journal")
@@ -805,7 +815,7 @@ final class FootprintDisk {
             }
         }
         try guest.transaction {
-            try guest.exec("DELETE FROM journal_meta WHERE key='sealed_stop_recognition'")
+            try guest.exec("DELETE FROM journal_meta WHERE key IN ('sealed_stop_recognition','sealed_friend_streets_v1')")
             try guest.exec("""
                 DROP TABLE IF EXISTS guest_archive;
                 DELETE FROM journey_observations WHERE point_id NOT IN (SELECT id FROM entries);

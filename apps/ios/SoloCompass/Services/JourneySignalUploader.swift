@@ -19,7 +19,13 @@ final class JourneySignalUploader {
 
     private let client: CompanionEventServing
     private let authorization: @MainActor () -> Access?
-    private let activity: @MainActor () -> FootprintJourneyClassifier.State?
+    struct Observation {
+        let activity: FootprintJourneyClassifier.State
+        let at: Date
+    }
+
+    private let observation: @MainActor (Date) -> Observation?
+    private var lastObserved: Date?
     private var pending: [CompanionJourneySignal] = []
     private var access: Access?
     private var consentID = UUID()
@@ -29,12 +35,14 @@ final class JourneySignalUploader {
 
     init(client: CompanionEventServing, defaults: UserDefaults,
          authorization: @escaping @MainActor () -> Access?,
-         activity: @escaping @MainActor () -> FootprintJourneyClassifier.State? = {
-             FootprintRecorder.shared.walkSession?.activity
+         observation: @escaping @MainActor (Date) -> Observation? = { _ in
+             guard let walk = FootprintRecorder.shared.walkSession,
+                   let state = walk.activity, let at = walk.lastObservedAt else { return nil }
+             return Observation(activity: state, at: at)
          }) {
         self.client = client
         self.authorization = authorization
-        self.activity = activity
+        self.observation = observation
         // A prior build persisted coordinates and private stop labels. They
         // must never be restored, even if the same account opts in again.
         defaults.removeObject(forKey: "com.solocompass.companionEvents.pendingSignals.v1")
@@ -47,6 +55,7 @@ final class JourneySignalUploader {
         consentStart = .distantFuture
         pending.removeAll()
         segment = nil
+        lastObserved = nil
         lastReport = nil
     }
 
@@ -67,14 +76,24 @@ final class JourneySignalUploader {
             consentStart = now
         }
 
-        let next = activity()
+        // A timer tick is not evidence of movement. Bound both periodic
+        // and final reports by the last fix supporting that exact stage.
+        let sample = observation(now)
+        let next = sample?.activity
         if segment != next {
-            if let segment { record(segment, until: min(next?.startedAt ?? now, now)) }
+            if let segment, let lastObserved, lastObserved > (lastReport ?? .distantPast) {
+                record(segment, until: min(next?.startedAt ?? now, lastObserved))
+            }
             segment = next
+            lastObserved = nil
             lastReport = now
-        } else if let segment, let lastReport, now.timeIntervalSince(lastReport) >= Self.segmentReportInterval {
-            record(segment, until: now)
-            self.lastReport = now
+        }
+        guard let sample, sample.at <= now, sample.at >= sample.activity.startedAt,
+              sample.at > (lastObserved ?? .distantPast) else { return }
+        lastObserved = sample.at
+        if let lastReport, sample.at.timeIntervalSince(lastReport) >= Self.segmentReportInterval {
+            record(sample.activity, until: sample.at)
+            self.lastReport = sample.at
         }
     }
 

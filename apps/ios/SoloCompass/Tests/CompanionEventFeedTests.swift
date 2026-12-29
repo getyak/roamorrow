@@ -166,7 +166,7 @@ final class CompanionEventFeedTests: XCTestCase {
         let account = FakeAccount("a")
         let notifier = FakeCompanionEventNotifier()
         let uploader = JourneySignalUploader(client: client, defaults: defaults,
-            authorization: { .init(owner: "a", generation: 0) }, activity: {
+            authorization: { .init(owner: "a", generation: 0) }, observation: { _ in
                 XCTFail("The disabled coordinator must never inspect the walk")
                 return nil
             })
@@ -193,9 +193,9 @@ final class CompanionEventFeedTests: XCTestCase {
         account.enabled = false
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         let uploader = JourneySignalUploader(client: client, defaults: defaults, authorization: { account.access },
-            activity: {
+            observation: { now in
                 XCTAssertTrue(account.enabled)
-                return .init(stage: .cafe, startedAt: start)
+                return .init(activity: .init(stage: .cafe, startedAt: start), at: now)
             })
         XCTAssertNil(defaults.object(forKey: key))
         XCTAssertNil(defaults.object(forKey: ownerKey))
@@ -218,12 +218,29 @@ final class CompanionEventFeedTests: XCTestCase {
         XCTAssertNil(defaults.object(forKey: key))
     }
 
+    func testPollingAndStageChangesCannotExtendTheLastObservedWalk() async throws {
+        let client = FakeCompanionEventClient()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let uploader = JourneySignalUploader(client: client, defaults: try Self.defaults(),
+            authorization: { .init(owner: "a", generation: 0) }, observation: { now in
+                if now.timeIntervalSince(start) > 600 {
+                    return .init(activity: .init(stage: .cafe, startedAt: now), at: now)
+                }
+                return .init(activity: .init(stage: .walking, startedAt: start),
+                             at: min(now, start.addingTimeInterval(420)))
+            })
+        for offset in [0.0, 300, 420, 600, 900] { uploader.collect(now: start.addingTimeInterval(offset)) }
+        await uploader.flush()
+        let ends = [300.0, 420].map { CompanionEventTime.string(from: start.addingTimeInterval($0)) }
+        XCTAssertEqual(client.uploaded.map(\.ended_at), ends)
+    }
+
     func testRevokingAndRegrantingWhileOfflineDropsIntervalsAndResetsTheStage() async throws {
         let client = FakeCompanionEventClient()
         let account = FakeAccount("a")
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         let uploader = JourneySignalUploader(client: client, defaults: try Self.defaults(),
-            authorization: { account.access }, activity: { .init(stage: .walking, startedAt: start) })
+            authorization: { account.access }, observation: { .init(activity: .init(stage: .walking, startedAt: start), at: $0) })
         uploader.collect(now: start)
         uploader.collect(now: start.addingTimeInterval(300))
         client.uploadFailure = .network
@@ -247,7 +264,7 @@ final class CompanionEventFeedTests: XCTestCase {
         let defaults = try Self.defaults()
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         let uploader = JourneySignalUploader(client: client, defaults: defaults,
-            authorization: { account.access }, activity: { .init(stage: .walking, startedAt: start) })
+            authorization: { account.access }, observation: { .init(activity: .init(stage: .walking, startedAt: start), at: $0) })
         uploader.collect(now: start)
         uploader.collect(now: start.addingTimeInterval(300))
         client.beforeUpload = { account.userID = "b" }
@@ -313,7 +330,7 @@ final class CompanionEventFeedTests: XCTestCase {
                                     defaults: UserDefaults,
                                     reporter: any SyncErrorReporting = LiveSyncErrorReporter()) -> CompanionEventCoordinator {
         let uploader = JourneySignalUploader(client: client, defaults: defaults, authorization: { nil },
-                                             activity: { nil })
+                                             observation: { _ in nil })
         return CompanionEventCoordinator(client: client, uploader: uploader,
                                   notifierProvider: { notifier }, defaults: defaults,
                                   currentOwner: { account.userID }, identityGeneration: { 0 }, remindersEnabled: { true },

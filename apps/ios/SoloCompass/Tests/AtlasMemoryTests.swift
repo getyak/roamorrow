@@ -37,14 +37,26 @@ final class AtlasMemoryTests: XCTestCase {
         XCTAssertFalse(day.memory.includes(photo, in: AtlasSelection(area: "Tokyo")))
         let ambiguous = AtlasDay(.init(entries: [early, visit(200), photo]), period: .week, calendar: calendar)
         XCTAssertNil(ambiguous.memory.photoVisit[photo.id])
+        let open = day.memory.selection(for: photo)
+        let changed = ambiguous.restored(open)
+        XCTAssertEqual(changed.photo, photo.id)
+        XCTAssertNil(changed.visit)
+        XCTAssertEqual(day.restored(changed), open)
+        XCTAssertEqual(AtlasDay(.init(entries: [early])).restored(open), AtlasSelection())
     }
 
     func testOvernightAppearsOnBothDaysButCountsOnce() {
         let late = FootprintEntry(kind: .visit, at: 86_000_000, end: 90_000_000, latitude: 1, longitude: 1)
-        let page = AtlasDay(.init(entries: [late]), period: .month, calendar: calendar,
+        let before = FootprintEntry(kind: .photo, at: 86_200_000, latitude: 1, longitude: 1)
+        let after = FootprintEntry(kind: .photo, at: 87_000_000, latitude: 1, longitude: 1)
+        let page = AtlasDay(.init(entries: [late, before, after]), period: .month, calendar: calendar,
                             interval: DateInterval(start: Date(timeIntervalSince1970: 0), duration: 172_800))
         XCTAssertEqual(page.memory.days.count, 2)
         XCTAssertEqual(page.memory.places.count, 1)
+        let focus = page.memory.selection(for: after)
+        XCTAssertEqual(focus.visit, late.id)
+        XCTAssertEqual(focus.day, Date(timeIntervalSince1970: 86_400))
+        XCTAssertEqual(page.memory.visitPhotos(late.id, on: focus.day), [after])
     }
 
     func testOverlapIsSelectableByJourneyAndFrequencyCountsDays() throws {
@@ -128,6 +140,35 @@ extension AtlasMemoryTests {
         try FootprintDisk(scope: "one", directory: directory).setStreets([street])
         XCTAssertEqual(try FootprintDisk(scope: "one", directory: directory).streets(), [street])
         XCTAssertEqual(try FootprintDisk(scope: "two", directory: directory).streets(), [])
+    }
+
+    func testGuestStreetMovesOnlyOnceAndItsReplyStillWorks() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let guest = try FootprintDisk(scope: "guest", directory: directory)
+        var street = FriendStreet()
+        street.choose(.cafe, now: .now)
+        try guest.setStreets([street])
+        var friend = FriendStreet(id: street.id)
+        XCTAssertTrue(friend.accept(try XCTUnwrap(street.outgoing), now: .now))
+        friend.choose(.books, now: .now)
+        XCTAssertTrue(try guest.sealGuestJournal(for: "first", mayClaim: true))
+        XCTAssertTrue(try guest.streets().isEmpty)
+        let first = try FootprintDisk(scope: "first", directory: directory)
+        let other = try FootprintDisk(scope: "other", directory: directory)
+        XCTAssertThrowsError(try other.importGuestJournal(guest, scope: "other"))
+        try first.importGuestJournal(guest, scope: "first")
+        var imported = try XCTUnwrap(first.streets().first)
+        XCTAssertTrue(imported.accept(try XCTUnwrap(friend.outgoing), now: .now))
+        try first.setStreets([imported])
+        var newStreet = FriendStreet()
+        newStreet.choose(.music, now: .now)
+        try guest.setStreets([newStreet])
+        XCTAssertTrue(try guest.sealGuestJournal(for: "first", mayClaim: false))
+        try first.importGuestJournal(guest, scope: "first")
+        XCTAssertEqual(try guest.streets(), [newStreet])
+        XCTAssertEqual(try first.streets(), [imported])
+        XCTAssertTrue(try other.streets().isEmpty)
     }
 
     func testStreetRoundTripPersistsAndRejectsReplayOrThirdShop() throws {
