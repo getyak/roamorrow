@@ -2,6 +2,7 @@ import MapKit
 
 /// A single, consistent read of the local day. Never writes the track or its bounds to the tile cache.
 struct AtlasDay: Sendable {
+    let revisionID = UUID()
     let map: FootprintMapDay
     let story: FootprintDayStory
     let memory: AtlasMemory

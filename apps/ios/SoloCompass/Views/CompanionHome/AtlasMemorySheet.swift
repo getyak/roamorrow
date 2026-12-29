@@ -79,7 +79,7 @@ struct AtlasMemorySheet: View {
                 Text(FootprintText.arrivals(place.visits.count)).font(.headline)
                 ForEach(place.visits) { visit in
                     Button {
-                        selection = memory.selection(for: visit.entry)
+                        selection = memory.selection(for: visit.entry, within: selection)
                     } label: {
                         HStack {
                             Text(visit.entry.date.formatted())
@@ -147,11 +147,11 @@ struct AtlasMemorySheet: View {
             thumbnails(visible)
             ForEach(memory.places) { place in
                 if let visit = place.visits.first(where: { matches($0.entry) }) {
-                    Button { selection = memory.selection(for: visit.entry) } label: {
+                    Button { selection = memory.selection(for: visit.entry, within: selection) } label: {
                         HStack {
                             Text(place.name ?? FootprintText.text("visit")).lineLimit(2)
                             Spacer()
-                            Text(FootprintText.arrivals(place.visits.count))
+                            Text(FootprintText.arrivals(place.visits.filter { matches($0.entry) }.count))
                             Image(systemName: "chevron.forward")
                         }.frame(minHeight: 44)
                     }
@@ -162,9 +162,7 @@ struct AtlasMemorySheet: View {
     }
 
     private func matches(_ entry: FootprintEntry) -> Bool {
-        if let area = selection.area, AtlasMemory.areaName(entry) != area { return false }
-        guard let day = selection.day, let interval = memory.calendar.dateInterval(of: .day, for: day) else { return true }
-        return entry.date < interval.end && (entry.date >= day || (entry.end ?? entry.at) > FootprintEntry.timestamp(day))
+        memory.includes(entry, in: selection)
     }
 
     @ViewBuilder private func thumbnails(_ entries: [FootprintEntry]) -> some View {
@@ -172,7 +170,7 @@ struct AtlasMemorySheet: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 8) {
                     ForEach(entries.reversed()) { entry in
-                        Button { selection = memory.selection(for: entry) } label: {
+                        Button { selection = memory.selection(for: entry, within: selection) } label: {
                             FootprintPhotoImage(entry: entry, isThumbnail: true)
                                 .frame(width: 94, height: 94)
                                 .clipShape(.rect(cornerRadius: 12))

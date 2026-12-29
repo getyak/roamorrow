@@ -235,6 +235,11 @@ struct AtlasMap: View {
     let selection: AtlasSelection
     let open: (AtlasSelection?) -> Void
     let permissions: () -> Void
+    private struct DetailKey: Equatable {
+        let page: UUID
+        let view: AtlasRequest
+    }
+    @State private var detail: (key: DetailKey, drawing: FootprintMapDay.Drawing)?
     @State private var tiles: AtlasTiles?
     @State private var recent: [AtlasPainting] = []
     @State private var loading = false
@@ -295,10 +300,19 @@ struct AtlasMap: View {
                         .allowsHitTesting(false)
                     }
                     if let page {
-                        let drawing = manualDate == date && transform.zoom > 1.2
-                            ? page.map.drawing(in: request.rect, sections: page.story.sections) : page.overview
+                        let key = manualDate == date && transform.zoom > 1.2
+                            ? DetailKey(page: page.revisionID, view: request) : nil
+                        let drawing = detail?.key == key ? detail?.drawing ?? page.overview : page.overview
                         AtlasInk(drawing: drawing, story: page.story, view: view, size: size, top: top,
                                  bottom: bottom, selection: selection, open: open, page: page)
+                            .task(id: key) {
+                                guard let key else { detail = nil; return }
+                                let job = Task.detached(priority: .userInitiated) {
+                                    page.map.drawing(in: key.view.rect, sections: page.story.sections)
+                                }
+                                let result = await withTaskCancellationHandler { await job.value } onCancel: { job.cancel() }
+                                if !Task.isCancelled { detail = (key, result) }
+                            }
                     }
                 }
                 .frame(width: size.width, height: size.height)
@@ -460,7 +474,8 @@ private struct AtlasInk: View {
     }
     private var photos: [FootprintEntry] {
         var boxes: [CGRect] = []
-        return drawing.photos.reversed().filter { entry in
+        let source = selection.day != nil || selection.area != nil ? page.map.photos : drawing.photos
+        return source.reversed().filter { entry in
             guard boxes.count < (page.memory.period == .month ? 2 : 5), let coordinate = entry.coordinate,
                   selection.day.map({ page.memory.calendar.isDate($0, inSameDayAs: entry.date) }) ?? true,
                   selection.area.map({ AtlasMemory.areaName(entry) == $0 }) ?? true else { return false }
@@ -535,18 +550,20 @@ private struct AtlasInk: View {
                 var level = 1
                 if let pass = selection.passage {
                     level = pass.trail == trail.id && (index...end).contains(pass.index) ? 4 : 0
-                } else if let day = selection.day {
-                    level = memory.routeDays[trail.id][index] == day ? 4 : 0
-                } else if let area = selection.area {
-                    level = AtlasMemory.areaName(page.map.routeSamples[trail.id][index]) == area ? 4 : 0
+                } else if selection.day != nil || selection.area != nil {
+                    let matchesDate = selection.day.map { memory.routeDays[trail.id][index] == $0 } ?? true
+                    let matchesArea = selection.area.map { AtlasMemory.areaName(page.map.routeSamples[trail.id][index]) == $0 } ?? true
+                    level = matchesDate && matchesArea ? 4 : 0
                 } else if memory.period != .day {
                     let count = memory.frequency[trail.id][index]
                     level = count >= 4 ? 3 : count > 1 ? 2 : 1
                 }
                 let a = project(trail.coordinates[i])
                 let b = project(trail.coordinates[i + 1])
-                lines[level, default: Path()].move(to: a)
-                lines[level, default: Path()].addLine(to: b)
+                for (start, finish) in view.edges(a, b, width: size.width) {
+                    lines[level, default: Path()].move(to: start)
+                    lines[level, default: Path()].addLine(to: finish)
+                }
             }
             for level in lines.keys.sorted() {
                 guard let path = lines[level] else { continue }
@@ -572,6 +589,7 @@ private struct AtlasInk: View {
         }
         Canvas { c, _ in
             routes(&c)
+            guard selection.day == nil, selection.area == nil else { return }
             let frame = CGRect(origin: .zero, size: size).insetBy(dx: -5, dy: -5)
             for p in drawing.isolatedPoints.reversed().lazy.map(project).filter({ frame.contains($0) }).prefix(192) {
                 c.fill(Path(ellipseIn: CGRect(x: p.x - 2, y: p.y - 2, width: 4, height: 4)),

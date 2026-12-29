@@ -44,8 +44,10 @@ struct AtlasMemory: Sendable {
     let frequency: [[Int]]
     let calendar: Calendar
     let period: AtlasPeriod
+    let firstDay: Date?
 
     init(_ map: FootprintMapDay, period: AtlasPeriod, calendar: Calendar, interval: DateInterval?) {
+        firstDay = interval?.start
         self.period = period
         self.calendar = calendar
         let places = FootprintReview.mapPlaces(map.stops)
@@ -136,16 +138,40 @@ struct AtlasMemory: Sendable {
         placesByVisit[id].map { places[$0] }
     }
 
-    func selection(for entry: FootprintEntry) -> AtlasSelection {
+    func includes(_ entry: FootprintEntry, in selection: AtlasSelection) -> Bool {
+        if let area = selection.area, Self.areaName(entry) != area { return false }
+        guard let day = selection.day, let interval = calendar.dateInterval(of: .day, for: day) else { return true }
+        return entry.date < interval.end && (entry.date >= day || (entry.end ?? entry.at) > FootprintEntry.timestamp(day))
+    }
+
+    func selection(for entry: FootprintEntry, within filter: AtlasSelection = .init()) -> AtlasSelection {
         let visit = entry.kind == .photo ? photoVisit[entry.id] : entry.id
+        let date = max(firstDay ?? entry.date, entry.date)
+        let day = includes(entry, in: filter) ? filter.day : nil
         return AtlasSelection(visit: visit, photo: entry.kind == .photo ? entry.id : nil,
-                              day: calendar.startOfDay(for: entry.date))
+                              day: day ?? calendar.startOfDay(for: date))
+    }
+}
+
+extension FootprintPostcardViewport {
+    /// Draw and hit-test the same two short copies at the map seam.
+    func edges(_ a: CGPoint, _ b: CGPoint, width: CGFloat) -> [(CGPoint, CGPoint)] {
+        let world = MKMapSize.world.width / span * width
+        let delta = b.x - a.x
+        guard abs(delta) > world / 2 else { return [(a, b)] }
+        let wrap = delta > 0 ? world : -world
+        return [(a, CGPoint(x: b.x - wrap, y: b.y)), (CGPoint(x: a.x + wrap, y: a.y), b)]
     }
 }
 
 extension AtlasDay {
-    /// Hit test the actual rendered edges. Separate local minima preserve an
-    /// out-and-back within a single recording as well as separate journeys.
+    var coverPhoto: FootprintEntry? {
+        if let stop = story.markers.last(where: { $0.kind == .visit && !$0.uncertain && $0.visit?.displayedMinutes != nil }) {
+            return memory.photosByVisit[stop.anchor]?.last
+        }
+        return map.photos.last
+    }
+
     func passages(near tap: CGPoint, drawing: FootprintMapDay.Drawing,
                   view: FootprintPostcardViewport, size: CGSize) -> [AtlasPassage] {
         var hits: [(AtlasPassage, Double)] = []
@@ -154,23 +180,26 @@ extension AtlasDay {
             let samples = map.routeSamples[trail.id]
             var last: Int?
             for i in points.indices.dropLast() {
-                let a = points[i]
-                let b = points[i + 1]
-                let dx = b.x - a.x
-                let dy = b.y - a.y
-                let t = min(1, max(0, ((tap.x - a.x) * dx + (tap.y - a.y) * dy) / max(0.0001, dx * dx + dy * dy)))
-                let distance = hypot(a.x + dx * t - tap.x, a.y + dy * t - tap.y)
-                guard distance <= 18 else { last = nil; continue }
                 let start = trail.sourceIndices?[i] ?? i
                 let end = trail.sourceIndices?[i + 1] ?? (i + 1)
-                let index = start + Int((Double(end - start) * t).rounded())
-                let fix = samples[index]
-                let hit = AtlasPassage(id: fix.id, trail: trail.id, index: index, date: fix.date)
-                if let last, abs(hits[last].0.date.timeIntervalSince(hit.date)) < 120 {
-                    if distance < hits[last].1 { hits[last] = (hit, distance) }
-                } else {
-                    last = hits.count
-                    hits.append((hit, distance))
+                for (a, b) in view.edges(points[i], points[i + 1], width: size.width) {
+                    let dx = b.x - a.x
+                    let dy = b.y - a.y
+                    let t = min(1, max(0, ((tap.x - a.x) * dx + (tap.y - a.y) * dy) / max(0.0001, dx * dx + dy * dy)))
+                    let distance = hypot(a.x + dx * t - tap.x, a.y + dy * t - tap.y)
+                    guard distance <= 18 else { continue }
+                    if hypot(a.x - tap.x, a.y - tap.y) > 18 { last = nil }
+                    // Use an observed, retained endpoint. Interpolating indices would
+                    // assign a time to a discarded GPS spike on nonuniform samples.
+                    let index = t < 0.5 ? start : end
+                    let fix = samples[index]
+                    let hit = AtlasPassage(id: fix.id, trail: trail.id, index: index, date: fix.date)
+                    if let last, abs(hits[last].0.date.timeIntervalSince(hit.date)) < 120 {
+                        if distance < hits[last].1 { hits[last] = (hit, distance) }
+                    } else if hits.last?.0.id != hit.id {
+                        last = hits.count
+                        hits.append((hit, distance))
+                    }
                 }
             }
         }

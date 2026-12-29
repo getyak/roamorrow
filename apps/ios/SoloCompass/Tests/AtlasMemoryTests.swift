@@ -59,3 +59,21 @@ final class AtlasMemoryTests: XCTestCase {
         XCTAssertEqual(day.memory.frequency.first, [2, 2])
     }
 }
+
+extension AtlasMemoryTests {
+    func testNoAcrossWorldHitAndQuickReturnIsSelectable() {
+        let size = CGSize(width: 400, height: 400)
+        let tap = CGPoint(x: 200, y: 200)
+        func day(_ x: [Double]) -> AtlasDay {
+            let points = x.enumerated().map { index, lng in
+                FootprintEntry(kind: .point, at: Int64(index) * 30_000, latitude: 0, longitude: lng)
+            }
+            return AtlasDay(FootprintMapDay(entries: points))
+        }
+        let view = FootprintPostcardViewport(center: MKMapPoint(.init(latitude: 0, longitude: 0)), span: 4000)
+        let crossing = day([179.999, -179.999])
+        XCTAssertTrue(crossing.passages(near: tap, drawing: crossing.overview, view: view, size: size).isEmpty)
+        let loop = day([0, 0.001, 0])
+        XCTAssertEqual(loop.passages(near: tap, drawing: loop.overview, view: view, size: size).count, 2)
+    }
+}

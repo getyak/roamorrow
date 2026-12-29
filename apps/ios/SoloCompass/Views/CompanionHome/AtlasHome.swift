@@ -347,7 +347,7 @@ struct AtlasHome: View {
                 periodPicker
                 HStack(spacing: 0) {
                     arrow(-1)
-                    if period == .day, let photo = page?.map.photos.last {
+                    if period == .day, let photo = page?.coverPhoto {
                         Button { showMemory(page?.memory.selection(for: photo)) } label: {
                             FootprintPhotoImage(entry: photo, isThumbnail: true)
                                 .frame(width: 44, height: 44).clipShape(.rect(cornerRadius: 10))
@@ -473,6 +473,11 @@ struct AtlasHome: View {
     private func advance() {
         guard window.revision != recorder.revision else { return }
         let changes = recorder.atlasChanges(since: window.revision)
+        if !selection.passages.isEmpty || changes == nil ||
+            [selection.visit, selection.photo].compactMap({ $0 }).contains(where: { changes?.ids.contains($0) == true }) {
+            selection = AtlasSelection()
+            if destination == .memories { destination = nil }
+        }
         if let lastPage, !AtlasWindow.canKeepFrame(lastPage, after: changes) {
             self.lastPage = nil
             lastDate = nil
