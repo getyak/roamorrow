@@ -72,10 +72,6 @@ public final class ChatService {
         sdkClient = nil
     }
 
-    func belongsTo(_ user: String) -> Bool {
-        FeatureFlags.companion && restClient.currentSession?.userId == user
-    }
-
     // MARK: - Send
 
     /// Send a plain-text message (≤1000 chars). Enforced client-side; RLS

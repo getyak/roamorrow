@@ -31,6 +31,7 @@ public final class NotificationService {
         /// change its time or drop it. `messageId` identifies the alert.
         case companionCheck(checkId: String, messageId: String?)
         case activeCompanionRoute
+        case street(URL)
         case activeFootprintJourney(sessionID: UUID)
         case dailyBrief(reportID: UUID)
     }
@@ -104,6 +105,9 @@ public final class NotificationService {
         guard let kind = segments.first?.lowercased() else { return false }
         let id = segments.dropFirst().joined(separator: "/")
         switch kind {
+        case "street" where FriendStreet.Card.parse(url) != nil:
+            pendingDeepLink = .street(url)
+            return true
         case "experience" where !id.isEmpty:
             pendingDeepLink = .experienceDetail(experienceId: id)
             return true

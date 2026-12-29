@@ -25,7 +25,6 @@ public struct ChatView: View {
     /// here (round 2 follow-up).
     let initialDraft: String?
     @State private var showingReportSheet = false
-    @State private var showingStreet = false
     @State private var pinnedRoute: Route?
 
     private let currentUserId: String?
@@ -68,15 +67,6 @@ public struct ChatView: View {
         .navigationTitle(NSLocalizedString("companion.chat.title", comment: "Chat nav title"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if conversation.type == .friendDirect, let currentUserId, service.belongsTo(currentUserId) {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { showingStreet = true } label: {
-                        Image(systemName: "storefront")
-                    }
-                    .accessibilityLabel(FootprintText.text("street.title"))
-                    .accessibilityIdentifier("friend.street")
-                }
-            }
             if !isGroupRoute, let otherId = otherUserId {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -101,11 +91,6 @@ public struct ChatView: View {
                     }
                     .accessibilityLabel(NSLocalizedString("companion.report.block.menu", comment: "Report or block"))
                 }
-            }
-        }
-        .sheet(isPresented: $showingStreet) {
-            if let currentUserId {
-                FriendStreetView(conversation: conversation, user: currentUserId, service: service)
             }
         }
         .sheet(isPresented: $showingReportSheet) {

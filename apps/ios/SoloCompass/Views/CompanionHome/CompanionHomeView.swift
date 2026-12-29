@@ -163,6 +163,7 @@ struct CompanionHomeView: View {
             case .media(let attachment): CompanionMediaPreview(attachment: attachment)
             case .people: CompanionPeopleSheet(store: store)
             case .journey: journeySheet()
+            case .street(let card): FriendStreetView(incoming: card)
             case .editInvite(let invite): CompanionInviteEditor(store: store, invite: invite)
             case .research(let reference):
                 // Keep nested edits alive when a sync replaces the source row.
@@ -433,6 +434,8 @@ struct CompanionHomeView: View {
             sheet = nil
             selectTab(.nearby)
             routeSession.reveal()
+        case .street(let url):
+            if let card = FriendStreet.Card.parse(url) { sheet = .street(card) }
         case .activeFootprintJourney(let id):
             pendingJourneyReturn = id
             openJourneyIfCurrent()

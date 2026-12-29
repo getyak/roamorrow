@@ -113,28 +113,33 @@ extension AtlasMemoryTests {
         XCTAssertNil(WalkRecommendation.draft(stops: ["Cafe", " cafe "], note: ""))
     }
 
-    func testOurStreetOnlyAcceptsTwoFriendsAndFixedSignsInThisThread() throws {
-        let id = ConversationId(rawValue: "one")
-        let now = "2026-12-01T11:00:00Z"
-        let later = "2026-12-08T11:00:00Z"
-        let thread = Conversation(id: id, participantIds: ["a", "b"], type: .friendDirect, createdAt: now, updatedAt: later)
-        func message(_ sender: String, _ text: String, _ date: String, threadID: ConversationId? = nil) -> ChatMessage {
-            ChatMessage(id: .init(rawValue: UUID().uuidString), conversationId: threadID ?? id,
-                        senderId: sender, body: text, createdAt: date)
-        }
-        let cafe = FriendStreet.Shop.cafe.message
-        let books = FriendStreet.Shop.books.message
-        let rows = [message("a", cafe, now), message("b", books, now), message("a", FriendStreet.Shop.art.message, later),
-                    message("b", cafe, later, threadID: ConversationId(rawValue: "other")),
-                    message("b", cafe + " 12.34,56.78", later), message("c", books, later)]
-        let street = try XCTUnwrap(FriendStreet(conversation: thread, user: "a", messages: rows))
-        XCTAssertEqual(street.mine, .art)
-        XCTAssertEqual(street.theirs, .books)
-        XCTAssertEqual(street.chapters.count, 2)
-        XCTAssertEqual(street.chapters.last?.mine, .cafe)
-        XCTAssertNil(FriendStreet(conversation: thread, user: "c", messages: rows))
-        let group = Conversation(id: id, participantIds: ["a", "b", "c"], type: .groupRoute, createdAt: now, updatedAt: later)
-        XCTAssertNil(FriendStreet(conversation: group, user: "a", messages: rows))
+    func testStreetRoundTripPersistsAndRejectsReplayOrThirdShop() throws {
+        let now = Date(timeIntervalSince1970: 1_799_000_000)
+        var a = FriendStreet()
+        a.choose(.cafe, now: now)
+        let url = try XCTUnwrap(a.outgoing?.url)
+        let invite = try XCTUnwrap(FriendStreet.Card.parse(url))
+        var b = FriendStreet(id: invite.street)
+        XCTAssertTrue(b.accept(invite, now: now))
+        XCTAssertFalse(b.accept(invite, now: now))
+        b.choose(.books, now: now)
+        let reply = try XCTUnwrap(b.outgoing)
+        XCTAssertTrue(a.accept(reply, now: now))
+        XCTAssertEqual(a.theirs, .books)
+        XCTAssertEqual(b.theirs, .cafe)
+        let restored = try JSONDecoder().decode(FriendStreet.self, from: JSONEncoder().encode(a))
+        XCTAssertEqual(restored, a)
+        var third = FriendStreet(id: invite.street)
+        XCTAssertFalse(third.accept(reply, now: now))
+        third.choose(.garden, now: now)
+        XCTAssertFalse(a.accept(try XCTUnwrap(third.outgoing), now: now))
+        let nextWeek = now.addingTimeInterval(7 * 86_400)
+        a.choose(.music, now: nextWeek)
+        XCTAssertTrue(b.accept(try XCTUnwrap(a.outgoing), now: nextWeek))
+        XCTAssertEqual(b.chapters.count, 2)
+        XCTAssertEqual(b.theirs, .music)
+        XCTAssertFalse(try XCTUnwrap(a.outgoing?.url?.absoluteString).contains("books"))
+        XCTAssertNil(FriendStreet.Card.parse(try XCTUnwrap(URL(string: url.absoluteString + "?lat=1"))))
     }
 }
 

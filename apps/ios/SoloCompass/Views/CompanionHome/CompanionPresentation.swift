@@ -5,6 +5,7 @@ import SwiftUI
 enum CompanionHomePresentation: Identifiable {
     case people, journey, settings, addMedia, identity, signIn, savedChats
     case footprintJournal, footprintSetup
+    case street(FriendStreet.Card)
     case reminder(UUID)
     case editInvite(CompanionHomeInvite)
     case research(TravelResearchReference)
@@ -32,6 +33,7 @@ enum CompanionHomePresentation: Identifiable {
         case .editInvite(let invite): return "edit-invite-\(invite.id)"
         case .research(let ref): return "research-\(ref.taskID)"
         case .journey: return "journey"
+        case .street(let card): return "street-\(card.street)-\(card.sequence)"
         case .footprintJournal: return "footprintJournal"
         case .footprintSetup: return "footprintSetup"
         case .reminder(let id): return "reminder-\(id)"
@@ -53,7 +55,7 @@ enum CompanionHomePresentation: Identifiable {
     static func acceptsIncomingLink(sheet: Self?, isPresented: Bool) -> Bool {
         guard let sheet else { return !isPresented }
         switch sheet {
-        case .editInvite, .research, .journey, .reminder, .place, .calendarCoordination: return false
+        case .editInvite, .research, .journey, .street, .reminder, .place, .calendarCoordination: return false
         default: return true
         }
     }

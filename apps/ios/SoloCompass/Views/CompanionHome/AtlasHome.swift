@@ -36,7 +36,7 @@ struct AtlasHome: View {
     @Environment(\.scenePhase) private var phase
 
     enum Destination: String, Identifiable {
-        case journal, setup, settings, memories
+        case journal, setup, settings, memories, street
         var id: String { rawValue }
     }
     private struct Query: Equatable {
@@ -170,6 +170,7 @@ struct AtlasHome: View {
             journalDate = nil
         }) { destination in
             switch destination {
+            case .street: FriendStreetView(incoming: nil)
             case .journal: FootprintJournalView(date: journalDate ?? selected)
             case .memories:
                 if let page {
@@ -256,6 +257,8 @@ struct AtlasHome: View {
                 if let page, !page.ids.isEmpty {
                     Button(t("atlas.overview"), systemImage: "photo.on.rectangle") { showMemory(AtlasSelection()) }
                 }
+                Button(t("street.title"), systemImage: "storefront") { destination = .street }
+                    .accessibilityIdentifier("atlas.street")
                 Button(t("atlas.standard"), systemImage: "map", action: standard)
                     .accessibilityIdentifier("atlas.standard")
                 Button(

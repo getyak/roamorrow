@@ -581,6 +581,15 @@ final class FootprintDisk {
         return sqlite3_changes(db) > 0
     }
 
+    func streets() throws -> [FriendStreet] {
+        guard let raw = try metadata("friend_streets_v1") else { return [] }
+        return try JSONDecoder().decode([FriendStreet].self, from: Data(raw.utf8))
+    }
+
+    func setStreets(_ streets: [FriendStreet]) throws {
+        try setMetadata("friend_streets_v1", value: String(decoding: JSONEncoder().encode(streets), as: UTF8.self))
+    }
+
     func stopMemory() throws -> FootprintStopMemory {
         guard let raw = try metadata("stop_recognition"), !raw.isEmpty else { return .init() }
         return try JSONDecoder().decode(FootprintStopMemory.self, from: Data(raw.utf8))
@@ -2932,6 +2941,21 @@ final class FootprintRecorder: NSObject {
         guard commitStopMemory(memory) else { return false }
         publishActiveStop()
         return true
+    }
+
+    func streets(for owner: FootprintJournalIdentity) -> [FriendStreet]? {
+        guard owner == journalIdentity, !isClearingRoutes, let disk else { return nil }
+        return try? disk.streets()
+    }
+
+    func saveStreet(_ street: FriendStreet, in owner: FootprintJournalIdentity,
+                    replacing expected: [FriendStreet]) -> [FriendStreet]? {
+        guard let disk, streets(for: owner) == expected else { return nil }
+        let updated = [street] + expected.filter { $0.id != street.id }
+        do {
+            try disk.setStreets(updated)
+            return updated
+        } catch { return nil }
     }
 
     func walkCandidates(_ entries: [FootprintEntry], journal: FootprintJournalSnapshot) -> [FootprintEntry] {
