@@ -207,6 +207,7 @@ struct AtlasHome: View {
                         .foregroundStyle(period == item ? Color.white : CompanionHomeStyle.ink)
                         .background(period == item ? Color(red: 0.12, green: 0.31, blue: 0.27) : .clear,
                                     in: .rect(cornerRadius: 13))
+                        .contentShape(Rectangle())
                 }
                 .accessibilityAddTraits(period == item ? .isSelected : [])
                 .accessibilityIdentifier("atlas.period.\(item.rawValue)")

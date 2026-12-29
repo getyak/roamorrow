@@ -154,6 +154,7 @@ final class AccountOnboardingUITests: XCTestCase {
         for period in [7, 30, 1] {
             let choice = app.buttons["atlas.period.\(period)"]
             XCTAssertTrue(choice.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            XCTAssertGreaterThanOrEqual(choice.frame.width, 44)
             XCTAssertGreaterThanOrEqual(choice.frame.height, 44)
             choice.tap()
             XCTAssertTrue(choice.wait(for: \.isSelected, toEqual: true, timeout: 10))
@@ -166,10 +167,10 @@ final class AccountOnboardingUITests: XCTestCase {
         let street = app.buttons["atlas.street"].firstMatch
         XCTAssertTrue(street.waitForExistence(timeout: 10))
         street.tap()
-        let done = app.buttons["完成"].firstMatch
+        let done = app.buttons["street.done"].firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: 10))
         capture("friend-street")
-        XCTAssertTrue(app.textFields["粘贴朋友的招牌链接"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.textFields["street.invitation"].waitForExistence(timeout: 10))
         done.tap()
         XCTAssertTrue(daily.wait(for: \.isHittable, toEqual: true, timeout: 10))
         XCTAssertTrue(daily.isSelected)

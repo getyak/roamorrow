@@ -143,6 +143,7 @@ struct FriendStreetView: View {
                         }
                         TextField(t("paste"), text: $pasted).textFieldStyle(.roundedBorder)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .accessibilityIdentifier("street.invitation")
                         if let error { Text(error).foregroundStyle(.secondary) }
                         ForEach(active?.chapters ?? []) { week in
                             Divider()
@@ -159,6 +160,7 @@ struct FriendStreetView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(NSLocalizedString("common.done", comment: "")) { dismiss() }
+                        .accessibilityIdentifier("street.done")
                 }
             }
         }
