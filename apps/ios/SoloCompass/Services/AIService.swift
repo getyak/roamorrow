@@ -587,101 +587,107 @@ public final class AIService {
                     let request = try await modelRequestBuilder()
                     try Task.checkCancellation()
                     let (bytes, response) = try await self.session.bytes(for: request.request)
-                    // Also stop a response body rejected at its headers, or one
-                    // held open after [DONE]. Do not leave its data task alive.
-                    defer { bytes.task.cancel() }
-                    guard let http = response as? HTTPURLResponse else {
-                        throw AgentStreamingError.invalidResponse
-                    }
-                    try await Self.validateRelayResponse(http.statusCode, for: request, relay: self.relay)
-                    guard (200..<300).contains(http.statusCode) else {
-                        if http.statusCode == 406 { throw AgentStreamingError.unsupportedStreaming }
-                        if http.statusCode == 400 || http.statusCode == 422 {
-                            let body = try await Self.readAgentBody(bytes, limit: 16_384)
-                            if Self.explicitlyRejectsStreaming(body) { throw AgentStreamingError.unsupportedStreaming }
+                    // A quiet stream can be suspended waiting for another line.
+                    // Cancel the active transfer immediately, even before that await returns.
+                    let transfer = bytes.task
+                    defer { transfer.cancel() }
+                    try await withTaskCancellationHandler {
+                        try Task.checkCancellation()
+                        guard let http = response as? HTTPURLResponse else {
+                            throw AgentStreamingError.invalidResponse
                         }
-                        throw AIError.requestFailed(status: http.statusCode, body: "streaming error")
-                    }
+                        try await Self.validateRelayResponse(http.statusCode, for: request, relay: self.relay)
+                        guard (200..<300).contains(http.statusCode) else {
+                            if http.statusCode == 406 { throw AgentStreamingError.unsupportedStreaming }
+                            if http.statusCode == 400 || http.statusCode == 422 {
+                                let body = try await Self.readAgentBody(bytes, limit: 16_384)
+                                if Self.explicitlyRejectsStreaming(body) { throw AgentStreamingError.unsupportedStreaming }
+                            }
+                            throw AIError.requestFailed(status: http.statusCode, body: "streaming error")
+                        }
 
-                    let mimeType = http.value(forHTTPHeaderField: "Content-Type")?
-                        .split(separator: ";", maxSplits: 1).first?
-                        .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                    if mimeType == "application/json" {
-                        let body = try await Self.readAgentBody(bytes, limit: 1_048_576)
-                        try Self.requireRelayOwner(for: request, relay: self.relay)
-                        guard let json = try JSONSerialization.jsonObject(with: body) as? [String: Any],
-                              let choices = json["choices"] as? [[String: Any]],
-                              let finish = choices.first?["finish_reason"] as? String,
-                              finish == "stop" || finish == "tool_calls" else {
-                            throw AgentStreamingError.incompleteResponse
-                        }
-                        let reply = try Self.parseAgentResponse(body)
-                        guard reply.content?.isEmpty == false || !reply.toolCalls.isEmpty else {
-                            throw AgentStreamingError.invalidResponse
-                        }
-                        firstOutputMs = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
-                        if let text = reply.content, !text.isEmpty { continuation.yield(.contentDelta(text)) }
-                        for call in reply.toolCalls {
-                            continuation.yield(.toolCall(id: call.id, name: call.name, args: call.argumentsJSON))
-                        }
-                    } else {
-                        // Some compatible SSE servers omit Content-Type; keep
-                        // accepting actual data frames, without treating HTML or
-                        // an empty successful response as an assistant message.
-                        guard mimeType == nil || mimeType == "text/event-stream" else {
-                            throw AgentStreamingError.invalidResponse
-                        }
-                        var toolCalls: [Int: (id: String, name: String, args: String)] = [:]
-                        var hasText = false
-                        var sawDone = false
-                        var finishReason: String?
-                        for try await line in bytes.lines {
-                            try Task.checkCancellation()
+                        let mimeType = http.value(forHTTPHeaderField: "Content-Type")?
+                            .split(separator: ";", maxSplits: 1).first?
+                            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        if mimeType == "application/json" {
+                            let body = try await Self.readAgentBody(bytes, limit: 1_048_576)
                             try Self.requireRelayOwner(for: request, relay: self.relay)
-                            guard line.hasPrefix("data:") else { continue }
-                            let payload = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
-                            if payload == "[DONE]" { sawDone = true; break }
-                            guard let data = payload.data(using: .utf8),
-                                  let chunk = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                                  let choices = chunk["choices"] as? [[String: Any]] else {
+                            guard let json = try JSONSerialization.jsonObject(with: body) as? [String: Any],
+                                  let choices = json["choices"] as? [[String: Any]],
+                                  let finish = choices.first?["finish_reason"] as? String,
+                                  finish == "stop" || finish == "tool_calls" else {
+                                throw AgentStreamingError.incompleteResponse
+                            }
+                            let reply = try Self.parseAgentResponse(body)
+                            guard reply.content?.isEmpty == false || !reply.toolCalls.isEmpty else {
                                 throw AgentStreamingError.invalidResponse
                             }
-                            // Usage-only terminal chunks legitimately have no choices.
-                            guard let choice = choices.first else { continue }
-                            if let reason = choice["finish_reason"] as? String { finishReason = reason }
-                            guard let delta = choice["delta"] as? [String: Any] else { continue }
-                            if let text = delta["content"] as? String, !text.isEmpty {
-                                if firstOutputMs == nil { firstOutputMs = Int((ProcessInfo.processInfo.systemUptime - started) * 1000) }
-                                hasText = true
-                                continuation.yield(.contentDelta(text))
+                            firstOutputMs = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
+                            if let text = reply.content, !text.isEmpty { continuation.yield(.contentDelta(text)) }
+                            for call in reply.toolCalls {
+                                continuation.yield(.toolCall(id: call.id, name: call.name, args: call.argumentsJSON))
                             }
-                            if let fragments = delta["tool_calls"] as? [[String: Any]], !fragments.isEmpty {
-                                if firstOutputMs == nil { firstOutputMs = Int((ProcessInfo.processInfo.systemUptime - started) * 1000) }
-                                for fragment in fragments {
-                                    guard let index = fragment["index"] as? Int else { throw AgentStreamingError.invalidResponse }
-                                    var call = toolCalls[index] ?? (id: "", name: "", args: "")
-                                    if let id = fragment["id"] as? String, !id.isEmpty { call.id = id }
-                                    let function = fragment["function"] as? [String: Any]
-                                    if let name = function?["name"] as? String, !name.isEmpty { call.name = name }
-                                    call.args += function?["arguments"] as? String ?? ""
-                                    toolCalls[index] = call
+                        } else {
+                            // Some compatible SSE servers omit Content-Type; keep
+                            // accepting actual data frames, without treating HTML or
+                            // an empty successful response as an assistant message.
+                            guard mimeType == nil || mimeType == "text/event-stream" else {
+                                throw AgentStreamingError.invalidResponse
+                            }
+                            var toolCalls: [Int: (id: String, name: String, args: String)] = [:]
+                            var hasText = false
+                            var sawDone = false
+                            var finishReason: String?
+                            for try await line in bytes.lines {
+                                try Task.checkCancellation()
+                                try Self.requireRelayOwner(for: request, relay: self.relay)
+                                guard line.hasPrefix("data:") else { continue }
+                                let payload = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+                                if payload == "[DONE]" { sawDone = true; break }
+                                guard let data = payload.data(using: .utf8),
+                                      let chunk = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                                      let choices = chunk["choices"] as? [[String: Any]] else {
+                                    throw AgentStreamingError.invalidResponse
                                 }
+                                // Usage-only terminal chunks legitimately have no choices.
+                                guard let choice = choices.first else { continue }
+                                if let reason = choice["finish_reason"] as? String { finishReason = reason }
+                                guard let delta = choice["delta"] as? [String: Any] else { continue }
+                                if let text = delta["content"] as? String, !text.isEmpty {
+                                    if firstOutputMs == nil { firstOutputMs = Int((ProcessInfo.processInfo.systemUptime - started) * 1000) }
+                                    hasText = true
+                                    continuation.yield(.contentDelta(text))
+                                }
+                                if let fragments = delta["tool_calls"] as? [[String: Any]], !fragments.isEmpty {
+                                    if firstOutputMs == nil { firstOutputMs = Int((ProcessInfo.processInfo.systemUptime - started) * 1000) }
+                                    for fragment in fragments {
+                                        guard let index = fragment["index"] as? Int else { throw AgentStreamingError.invalidResponse }
+                                        var call = toolCalls[index] ?? (id: "", name: "", args: "")
+                                        if let id = fragment["id"] as? String, !id.isEmpty { call.id = id }
+                                        let function = fragment["function"] as? [String: Any]
+                                        if let name = function?["name"] as? String, !name.isEmpty { call.name = name }
+                                        call.args += function?["arguments"] as? String ?? ""
+                                        toolCalls[index] = call
+                                    }
+                                }
+                            }
+                            try Task.checkCancellation()
+                            try Self.requireRelayOwner(for: request, relay: self.relay)
+                            guard (sawDone || finishReason != nil),
+                                  finishReason == nil || finishReason == "stop" || finishReason == "tool_calls",
+                                  hasText || !toolCalls.isEmpty else { throw AgentStreamingError.incompleteResponse }
+                            for index in toolCalls.keys.sorted() {
+                                guard let call = toolCalls[index], !call.id.isEmpty, !call.name.isEmpty else {
+                                    throw AgentStreamingError.incompleteResponse
+                                }
+                                continuation.yield(.toolCall(id: call.id, name: call.name, args: call.args))
                             }
                         }
                         try Task.checkCancellation()
                         try Self.requireRelayOwner(for: request, relay: self.relay)
-                        guard (sawDone || finishReason != nil),
-                              finishReason == nil || finishReason == "stop" || finishReason == "tool_calls",
-                              hasText || !toolCalls.isEmpty else { throw AgentStreamingError.incompleteResponse }
-                        for index in toolCalls.keys.sorted() {
-                            guard let call = toolCalls[index], !call.id.isEmpty, !call.name.isEmpty else {
-                                throw AgentStreamingError.incompleteResponse
-                            }
-                            continuation.yield(.toolCall(id: call.id, name: call.name, args: call.args))
-                        }
+                    } onCancel: {
+                        transfer.cancel()
                     }
-                    try Task.checkCancellation()
-                    try Self.requireRelayOwner(for: request, relay: self.relay)
                     completed = true
                     continuation.yield(.done)
                     continuation.finish()
