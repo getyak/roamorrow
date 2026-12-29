@@ -2,14 +2,18 @@ import MapKit
 
 /// A single, consistent read of the local day. Never writes the track or its bounds to the tile cache.
 struct AtlasDay: Sendable {
+    let revisionID = UUID()
     let map: FootprintMapDay
     let story: FootprintDayStory
+    let memory: AtlasMemory
     let bounds: MKMapRect?
     let ids: Set<UUID>
     let photoCount: Int
     let overview: FootprintMapDay.Drawing
 
-    init(_ map: FootprintMapDay, story: FootprintDayStory? = nil) {
+    init(_ map: FootprintMapDay, story: FootprintDayStory? = nil, period: AtlasPeriod = .day,
+         calendar: Calendar = .current, interval: DateInterval? = nil) {
+        memory = AtlasMemory(map, period: period, calendar: calendar, interval: interval)
         self.story = story ?? FootprintDayStory()
         self.map = map
         ids = Set(map.entries.map(\.id))
@@ -17,13 +21,8 @@ struct AtlasDay: Sendable {
         // instead retains both ends of every segment and never bridges gaps.
         let pointBudget = max(2, min(512, 16_384 / max(1, map.routes.count)))
         let trails: [FootprintMapDay.Drawing.Trail] = map.routes.enumerated().map { index, route in
-            let points =
-                route.count <= pointBudget
-                ? route
-                : (0..<pointBudget).map {
-                    route[$0 * (route.count - 1) / (pointBudget - 1)]
-                }
-            return .init(id: index, coordinates: points, isLatest: index == map.routes.indices.last, sourceRange: 0...(route.count - 1))
+            FootprintTrailGeometry.trail(id: index, in: map, range: 0...(route.count - 1),
+                                         limit: pointBudget, sections: story?.sections[index] ?? [])
         }
         overview = .init(
             trails: trails, isolatedPoints: Array((story?.isolated ?? map.isolatedPoints).suffix(192)),

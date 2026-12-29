@@ -24,6 +24,7 @@ struct FootprintMapState {
     var retry = 0
     var day = FootprintMapDay()
     var places: [FootprintReview.Place] = []
+    var relatedPhotos = FootprintReview.PhotoIndex()
     var camera: MapCameraPosition = .automatic
     // The binding's positionedByUser value belongs to the old Map instance.
     // Keep the settled MapKit camera separate from canonical drawing bounds.
@@ -79,6 +80,7 @@ struct FootprintMapState {
         selection = nil
         day = FootprintMapDay()
         places = []
+        relatedPhotos = .init()
         drawing = .empty
         routePreview = nil
         presentedRoutePreview = nil

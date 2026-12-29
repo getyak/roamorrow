@@ -92,6 +92,7 @@ struct FootprintEntry: Codable, Identifiable, Equatable, Sendable {
     var suggestedStopIcon: FootprintStopIcon? = nil
     // Render-only, excluded from CodingKeys and all synced entries.
     var nightStay: FootprintNightStay? = nil
+    var localPlaceID: UUID? = nil
 
     private enum CodingKeys: String, CodingKey {
         case id, kind, at, end, latitude, longitude, accuracy, label, segment, preview, deleted, manualRemoval, version, city, district
@@ -111,12 +112,20 @@ struct FootprintEntry: Codable, Identifiable, Equatable, Sendable {
         return from.distance(from: to)
     }
 
+    /// A long wait alone need not mean travel. Require displacement beyond both error circles.
+    func hasObservationGap(from previous: FootprintEntry, distance: CLLocationDistance) -> Bool {
+        date.timeIntervalSince(previous.date) > 180 &&
+            distance > max(120, 2 * ((previous.accuracy ?? 55) + (accuracy ?? 55)))
+    }
+
     func breaksRoute(from previous: FootprintEntry) -> Bool {
-        guard segment == previous.segment, let distance = distance(to: previous) else { return true }
+        guard deleted != true, previous.deleted != true, segment == previous.segment, let distance = distance(to: previous) else { return true }
         let elapsed = date.timeIntervalSince(previous.date)
         if journeyActivity == .flight, previous.journeyActivity == .flight,
            (1...180).contains(elapsed), distance / elapsed <= 350 { return false }
-        return Self.startsNewSegment(elapsed: elapsed, distance: distance)
+        return elapsed < 0 || (elapsed == 0 && distance > 0) ||
+            hasObservationGap(from: previous, distance: distance) ||
+            Self.startsNewSegment(elapsed: elapsed, distance: distance)
     }
 
     var date: Date { Date(timeIntervalSince1970: Double(at) / 1000) }
@@ -572,6 +581,15 @@ final class FootprintDisk {
         return sqlite3_changes(db) > 0
     }
 
+    func streets() throws -> [FriendStreet] {
+        guard let raw = try metadata("friend_streets_v1") else { return [] }
+        return try JSONDecoder().decode([FriendStreet].self, from: Data(raw.utf8))
+    }
+
+    func setStreets(_ streets: [FriendStreet]) throws {
+        try setMetadata("friend_streets_v1", value: String(decoding: JSONEncoder().encode(streets), as: UTF8.self))
+    }
+
     func stopMemory() throws -> FootprintStopMemory {
         guard let raw = try metadata("stop_recognition"), !raw.isEmpty else { return .init() }
         return try JSONDecoder().decode(FootprintStopMemory.self, from: Data(raw.utf8))
@@ -699,6 +717,10 @@ final class FootprintDisk {
             }
             try setMetadata("guest_owner", value: mayClaim ? scope : "")
             guard mayClaim else { return }
+            if let streets = try metadata("friend_streets_v1") {
+                try setMetadata("sealed_friend_streets_v1", value: streets)
+                try setStreets([])
+            }
             if let memory = try metadata("stop_recognition") {
                 try setMetadata("sealed_stop_recognition", value: memory)
                 try setStopMemory(.init())
@@ -778,6 +800,12 @@ final class FootprintDisk {
                         }
                         try setStopMemory(destination)
                     }
+                    if let raw = try guest.metadata("sealed_friend_streets_v1") {
+                        let archived = try JSONDecoder().decode([FriendStreet].self, from: Data(raw.utf8))
+                        let current = try streets()
+                        let known = Set(current.map(\.id))
+                        try setStreets(current + archived.filter { !known.contains($0.id) })
+                    }
                     try setMetadata("guest_imported", value: "1")
                 }
                 try exec("DETACH DATABASE guest_journal")
@@ -787,7 +815,7 @@ final class FootprintDisk {
             }
         }
         try guest.transaction {
-            try guest.exec("DELETE FROM journal_meta WHERE key='sealed_stop_recognition'")
+            try guest.exec("DELETE FROM journal_meta WHERE key IN ('sealed_stop_recognition','sealed_friend_streets_v1')")
             try guest.exec("""
                 DROP TABLE IF EXISTS guest_archive;
                 DELETE FROM journey_observations WHERE point_id NOT IN (SELECT id FROM entries);
@@ -1051,7 +1079,8 @@ final class FootprintDisk {
     nonisolated static func reviewEntries(at url: URL, window: FootprintReview.Window) throws -> [FootprintEntry] {
         try reading(at: url) { handle in
             try read(handle, """
-                SELECT body FROM entries WHERE (deleted=0 OR kind='point') AND at<=? AND (
+                SELECT body, at, id, (SELECT activity FROM journey_observations WHERE point_id=entries.id)
+                FROM entries WHERE (deleted=0 OR kind='point') AND at<=? AND (
                     (kind='point' AND at>=?) OR
                     (kind='visit' AND (at>=? OR json_extract(CAST(body AS TEXT), '$.end')>?))
                 ) ORDER BY at,id
@@ -2403,8 +2432,8 @@ final class FootprintRecorder: NSObject {
         revision.flatMap { historyChanges.changes(since: $0, through: self.revision) }
     }
 
-    func atlasDay(on date: Date, calendar: Calendar) async throws -> AtlasDay {
-        guard let day = calendar.dateInterval(of: .day, for: date) else { throw CocoaError(.fileReadUnknown) }
+    func atlasDay(on date: Date, calendar: Calendar, period: AtlasPeriod = .day) async throws -> AtlasDay {
+        guard let day = period.interval(through: date, calendar: calendar) else { throw CocoaError(.fileReadUnknown) }
         let range = FootprintEntry.timestamp(day.start)..<FootprintEntry.timestamp(day.end)
         let venues = self.venues
         let privacy = postcardPrivacySnapshot
@@ -2417,7 +2446,7 @@ final class FootprintRecorder: NSObject {
             let story = FootprintDayStory(day: map, interval: day, corrections: corrections,
                                           allowGaps: !entries.contains { $0.deleted == true },
                                           venues: venues, memory: memory, privacy: privacy)
-            return AtlasDay(map, story: story)
+            return AtlasDay(map, story: story, period: period, calendar: calendar, interval: day)
         }) else { throw CancellationError() }
         return page
     }
@@ -2924,6 +2953,26 @@ final class FootprintRecorder: NSObject {
         return true
     }
 
+    func streets(for owner: FootprintJournalIdentity) -> [FriendStreet]? {
+        guard owner == journalIdentity, !isClearingRoutes, let disk else { return nil }
+        return try? disk.streets()
+    }
+
+    func saveStreet(_ street: FriendStreet, in owner: FootprintJournalIdentity,
+                    replacing expected: [FriendStreet]) -> [FriendStreet]? {
+        guard let disk, streets(for: owner) == expected else { return nil }
+        let updated = [street] + expected.filter { $0.id != street.id }
+        do {
+            try disk.setStreets(updated)
+            return updated
+        } catch { return nil }
+    }
+
+    func walkCandidates(_ entries: [FootprintEntry], journal: FootprintJournalSnapshot) -> [FootprintEntry] {
+        guard journal == journalSnapshot else { return [] }
+        return WalkRecommendation.candidates(entries, privacy: postcardPrivacySnapshot, memory: stopMemory)
+    }
+
     private func allowsPublicLookup(_ entry: FootprintEntry) -> Bool {
         stopMemory?.protects(entry) == false && postcardPrivacySnapshot?.shareableEntries([entry]).isEmpty == false
     }
@@ -2959,6 +3008,7 @@ final class FootprintRecorder: NSObject {
     private nonisolated static func displayStopLabel(_ entry: FootprintEntry, memory: FootprintStopMemory?) -> FootprintEntry {
         guard entry.kind == .visit else { return entry }
         var display = entry
+        display.localPlaceID = memory?.placeID(for: entry)
         display.stopIcon = memory?.icon(for: entry)
         display.suggestedStopIcon = memory?.automaticIcon(for: entry)
         if let role = memory?.matchingPrivatePlace(for: entry)?.privatePlace {

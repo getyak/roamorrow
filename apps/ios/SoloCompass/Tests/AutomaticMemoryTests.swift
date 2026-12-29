@@ -168,7 +168,7 @@ final class AtlasNavigationTests: XCTestCase {
     func testPageFitsEarlyRouteEvenWhenLastPointIsIsolated() throws {
         let entries = [
             FootprintEntry(kind: .point, at: 0, latitude: 35, longitude: 135),
-            FootprintEntry(kind: .point, at: 300_000, latitude: 35.02, longitude: 135.02),
+            FootprintEntry(kind: .point, at: 120_000, latitude: 35.02, longitude: 135.02),
             FootprintEntry(kind: .visit, at: 650_000, latitude: 35.08, longitude: 134.92),
             FootprintEntry(kind: .point, at: 1_500_000, latitude: 35.12, longitude: 135.04),
         ]
@@ -184,6 +184,28 @@ final class AtlasNavigationTests: XCTestCase {
         }
         let request = AtlasRequest(view: view, size: size, online: false, retry: 0)
         XCTAssertEqual(page.map.drawing(in: request.rect).trails.first?.coordinates.count, 2)
+    }
+
+    func testPageFitsSeparatedObservationsWithoutInventingAnEarlyRoute() {
+        let entries = [
+            FootprintEntry(kind: .point, at: 0, latitude: 35, longitude: 135),
+            FootprintEntry(kind: .point, at: 300_000, latitude: 35.02, longitude: 135.02),
+            FootprintEntry(kind: .visit, at: 650_000, latitude: 35.08, longitude: 134.92),
+            FootprintEntry(kind: .point, at: 1_500_000, latitude: 35.12, longitude: 135.04),
+        ]
+        let page = AtlasDay(FootprintMapDay(entries: entries))
+        XCTAssertTrue(page.map.routes.isEmpty)
+        XCTAssertNil(page.map.routeEndpoint)
+        XCTAssertEqual(page.map.isolatedPoints.count, 3)
+        let size = CGSize(width: 393, height: 852)
+        let view = page.viewport(size: size, top: 125, bottom: 213)
+        let request = AtlasRequest(view: view, size: size, online: false, retry: 0)
+        XCTAssertTrue(page.map.drawing(in: request.rect).trails.isEmpty)
+        for point in entries.compactMap(\.coordinate) {
+            let position = view.position(MKMapPoint(point), in: size)
+            XCTAssertTrue((0...size.width).contains(position.x))
+            XCTAssertTrue((125...639).contains(position.y))
+        }
     }
 
     func testCrossingDateLineFitsNearbyPointsWithoutWorldZoom() {

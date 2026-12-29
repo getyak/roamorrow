@@ -232,8 +232,14 @@ struct AtlasMap: View {
     let online: Bool
     let recenter: Int
     let active: Bool
-    let open: () -> Void
+    let selection: AtlasSelection
+    let open: (AtlasSelection?) -> Void
     let permissions: () -> Void
+    private struct DetailKey: Equatable {
+        let page: UUID
+        let view: AtlasRequest
+    }
+    @State private var detail: (key: DetailKey, drawing: FootprintMapDay.Drawing)?
     @State private var tiles: AtlasTiles?
     @State private var recent: [AtlasPainting] = []
     @State private var loading = false
@@ -277,7 +283,6 @@ struct AtlasMap: View {
                 let settled = transform.viewport(origin, size: size)
                 let view = transform.applying(motion, size: size).viewport(origin, size: size)
                 let request = AtlasRequest(view: settled, size: size, online: online, retry: retry)
-                let live = AtlasRequest(view: view, size: size, online: online, retry: retry)
                 ZStack {
                     Color(red: 0.96, green: 0.92, blue: 0.83)
                     if let painting = visiblePainting(request), online || example || page == nil {
@@ -295,9 +300,19 @@ struct AtlasMap: View {
                         .allowsHitTesting(false)
                     }
                     if let page {
-                        AtlasInk(drawing: manualDate == date && transform.zoom > 1.2
-                                 ? page.map.drawing(in: live.rect) : page.overview,
-                                 story: page.story, view: view, size: size, top: top, bottom: bottom, open: open)
+                        let key = manualDate == date && transform.zoom > 1.2
+                            ? DetailKey(page: page.revisionID, view: request) : nil
+                        let drawing = detail?.key == key ? detail?.drawing ?? page.overview : page.overview
+                        AtlasInk(drawing: drawing, story: page.story, view: view, size: size, top: top,
+                                 bottom: bottom, selection: selection, open: open, page: page)
+                            .task(id: key) {
+                                guard let key else { detail = nil; return }
+                                let job = Task.detached(priority: .userInitiated) {
+                                    page.map.drawing(in: key.view.rect, sections: page.story.sections)
+                                }
+                                let result = await withTaskCancellationHandler { await job.value } onCancel: { job.cancel() }
+                                if !Task.isCancelled { detail = (key, result) }
+                            }
                     }
                 }
                 .frame(width: size.width, height: size.height)
@@ -448,20 +463,24 @@ private struct AtlasInk: View {
     let size: CGSize
     let top: CGFloat
     let bottom: CGFloat
-    let open: () -> Void
+    let selection: AtlasSelection
+    let open: (AtlasSelection?) -> Void
 
-    @State private var selectedStop: String?
+    let page: AtlasDay
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func project(_ point: CLLocationCoordinate2D) -> CGPoint {
         view.position(MKMapPoint(point), in: size)
     }
     private var photos: [FootprintEntry] {
         var boxes: [CGRect] = []
-        return drawing.photos.reversed().filter { entry in
-            guard boxes.count < 5, let coordinate = entry.coordinate else { return false }
+        let source = selection.day != nil || selection.area != nil ? page.map.photos : drawing.photos
+        return source.reversed().filter { entry in
+            guard boxes.count < (page.memory.period == .month ? 2 : 5), let coordinate = entry.coordinate,
+                  page.memory.includes(entry, in: selection) else { return false }
             let p = project(coordinate)
-            let box = CGRect(x: p.x - 34, y: p.y - 76, width: 68, height: 76)
-            guard CGRect(origin: .zero, size: size).contains(box), !boxes.contains(where: { $0.intersects(box) }) else {
+            let box = CGRect(x: p.x - 72, y: p.y - 104, width: 68, height: 68)
+            guard CGRect(x: 0, y: top, width: size.width, height: max(0, size.height - top - bottom)).contains(box), !boxes.contains(where: { $0.intersects(box) }) else {
                 return false
             }
             boxes.append(box)
@@ -472,7 +491,16 @@ private struct AtlasInk: View {
         var frames: [CGRect] = []
         let bounds = CGRect(x: 4, y: top, width: size.width - 8, height: max(0, size.height - top - bottom))
         var markers: [FootprintDayStory.Moment] = []
-        for marker in story.markers.reversed() {
+        var ordered = Array(story.markers.reversed())
+        if let visit = selection.visit, let index = ordered.firstIndex(where: { $0.anchor == visit }) {
+            ordered.insert(ordered.remove(at: index), at: 0)
+        }
+        for marker in ordered {
+            if let visit = marker.visit {
+                if !page.memory.includes(visit, in: selection) && marker.anchor != selection.visit { continue }
+            } else if selection.area != nil || selection.day.map({ !page.memory.calendar.isDate(marker.start, inSameDayAs: $0) }) == true {
+                continue
+            }
             let p = project(marker.location)
             let frame = CGRect(x: p.x - 22, y: p.y - 44, width: 44, height: 44)
             guard bounds.contains(frame), !frames.contains(where: { $0.intersects(frame) }) else { continue }
@@ -503,24 +531,72 @@ private struct AtlasInk: View {
         }
     }
 
-    var body: some View {
-        Canvas { c, _ in
-            gaps(in: &c)
-            for trail in drawing.trails {
-                let path = FootprintPaperMap.trail(
-                    trail.coordinates, viewport: view, in: CGRect(origin: .zero, size: size))
-                c.stroke(
-                    path, with: .color(.white.opacity(0.95)),
-                    style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round))
+    private func routes(_ context: inout GraphicsContext) {
+        let memory = page.memory
+        if memory.period == .day { gaps(in: &context) }
+        for trail in drawing.trails {
+            let rect = CGRect(origin: .zero, size: size)
+            if selection.day == nil, selection.area == nil, memory.period == .day {
+                let path = FootprintPaperMap.trail(trail.coordinates, viewport: view, in: rect)
+                context.stroke(path, with: .color(.white.opacity(0.95)),
+                               style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round))
                 for (mode, points) in story.strokes(trail) {
                     let line = points.count == trail.coordinates.count ? path :
-                        FootprintPaperMap.trail(points, viewport: view, in: CGRect(origin: .zero, size: size))
-                    c.stroke(line, with: .color(mode.atlasColor),
-                             style: StrokeStyle(lineWidth: 3.2, lineCap: .round, lineJoin: .round))
+                        FootprintPaperMap.trail(points, viewport: view, in: rect)
+                    context.stroke(line, with: .color(mode.atlasColor),
+                                   style: StrokeStyle(lineWidth: 3.2, lineCap: .round, lineJoin: .round))
+                }
+                continue
+            }
+            var lines = [Int: Path]()
+            for i in trail.coordinates.indices.dropLast() {
+                let index = trail.sourceIndices?[i] ?? i
+                let end = trail.sourceIndices?[i + 1] ?? (i + 1)
+                var level = 1
+                if let pass = selection.passage {
+                    level = pass.trail == trail.id && (index...end).contains(pass.index) ? 4 : 0
+                } else if selection.day != nil || selection.area != nil {
+                    let matchesDate = selection.day.map { memory.routeDays[trail.id][index] == $0 } ?? true
+                    let matchesArea = selection.area.map { AtlasMemory.areaName(page.map.routeSamples[trail.id][index]) == $0 } ?? true
+                    level = matchesDate && matchesArea ? 4 : 0
+                } else if memory.period != .day {
+                    let count = memory.frequency[trail.id][index]
+                    level = count >= 4 ? 3 : count > 1 ? 2 : 1
+                }
+                let a = project(trail.coordinates[i])
+                let b = project(trail.coordinates[i + 1])
+                for (start, finish) in view.edges(a, b, width: size.width) {
+                    lines[level, default: Path()].move(to: start)
+                    lines[level, default: Path()].addLine(to: finish)
                 }
             }
+            for level in lines.keys.sorted() {
+                guard let path = lines[level] else { continue }
+                let color = level == 4 ? Color(red: 0.8, green: 0.28, blue: 0.12) : FootprintPaperMap.ink
+                let opacity = [0.14, memory.period == .month ? 0.26 : 0.52, 0.72, 0.95, 1][level]
+                context.stroke(path, with: .color(color.opacity(opacity)),
+                               style: StrokeStyle(lineWidth: level == 4 ? 5 : CGFloat(level) + 1.4, lineCap: .round))
+            }
+        }
+        if let pass = selection.passage, page.map.routes.indices.contains(pass.trail),
+           page.map.routes[pass.trail].indices.contains(pass.index) {
+            let p = project(page.map.routes[pass.trail][pass.index])
+            context.fill(Path(ellipseIn: CGRect(x: p.x - 6, y: p.y - 6, width: 12, height: 12)), with: .color(.orange))
+        }
+    }
+
+    var body: some View {
+        Color.clear.contentShape(Rectangle()).onTapGesture { point in
+            let hits = page.passages(near: point, drawing: drawing, view: view, size: size)
+            let first = hits.count == 1 ? hits.first : nil
+            open(hits.isEmpty ? nil : AtlasSelection(passages: hits, passage: first,
+                                                      day: first.map { page.memory.calendar.startOfDay(for: $0.date) }))
+        }
+        Canvas { c, _ in
+            routes(&c)
+            guard selection.day == nil, selection.area == nil else { return }
             let frame = CGRect(origin: .zero, size: size).insetBy(dx: -5, dy: -5)
-            for p in story.isolated.reversed().lazy.map(project).filter({ frame.contains($0) }).prefix(192) {
+            for p in drawing.isolatedPoints.reversed().lazy.map(project).filter({ frame.contains($0) }).prefix(192) {
                 c.fill(Path(ellipseIn: CGRect(x: p.x - 2, y: p.y - 2, width: 4, height: 4)),
                        with: .color(FootprintPaperMap.ink.opacity(0.65)))
             }
@@ -538,47 +614,49 @@ private struct AtlasInk: View {
             }
         }
         .allowsHitTesting(false)
+        .id(selection.day)
+        .transition(.opacity)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: selection.day)
         ForEach(visibleMarkers) { marker in
             let p = project(marker.location)
-            Button { selectedStop = marker.id } label: {
+            Button {
+                if let visit = marker.visit { open(page.memory.selection(for: visit, within: selection)) }
+                else { open(AtlasSelection(visit: marker.anchor, day: page.memory.calendar.startOfDay(for: marker.start))) }
+            } label: {
                 Image(systemName: marker.symbol).font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
                     .frame(width: 30, height: 30)
                     .background(marker.tint, in: Circle())
+                    .background {
+                        if selection.visit == marker.anchor {
+                            Circle().fill(marker.tint.opacity(0.3)).padding(-7)
+                        }
+                    }
                     .overlay(Circle().stroke(.white, lineWidth: 2))
                     .shadow(color: .black.opacity(0.15), radius: 3, y: 2)
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel(marker.title + " · " + marker.subtitle)
             .accessibilityIdentifier("atlas.stop")
-            .popover(isPresented: Binding(
-                get: { selectedStop == marker.id },
-                set: { if !$0 && selectedStop == marker.id { selectedStop = nil } }
-            )) {
-                VStack(alignment: .leading, spacing: 7) {
-                    Label(marker.title, systemImage: marker.symbol).font(.headline)
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(marker.start, style: .time)
-                        Text(marker.subtitle)
-                    }.font(.subheadline)
-                    Text(marker.evidence).font(.footnote).foregroundStyle(.secondary)
+            .overlay(alignment: .topTrailing) {
+                if let count = page.memory.place(for: marker.anchor)?.visits.count, count > 1 {
+                    Text(verbatim: String(count)).font(.caption2.bold()).foregroundStyle(.white)
+                        .padding(4).background(.brown, in: Circle()).allowsHitTesting(false)
                 }
-                .padding().frame(idealWidth: 260, maxWidth: 290)
-                .fixedSize(horizontal: false, vertical: true)
-                .presentationCompactAdaptation(.popover)
             }
             .position(x: p.x, y: p.y - 22)
         }
         ForEach(photos) { entry in
             if let position = entry.coordinate {
-                Button(action: open) {
+                Button { open(page.memory.selection(for: entry, within: selection)) } label: {
                     FootprintPhotoImage(entry: entry, isThumbnail: true)
                         .frame(width: 56, height: 56).clipShape(.rect(cornerRadius: 12))
                         .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white, lineWidth: 3))
                         .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
                 }
                 .accessibilityLabel(FootprintText.text("photo"))
-                .position(project(position)).offset(y: -37)
+                .accessibilityIdentifier("atlas.photo")
+                .position(project(position)).offset(x: -38, y: -70)
             }
         }
     }

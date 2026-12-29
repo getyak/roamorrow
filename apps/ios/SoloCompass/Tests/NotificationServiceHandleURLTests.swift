@@ -25,6 +25,17 @@ final class NotificationServiceHandleURLTests: XCTestCase {
         try await super.tearDown()
     }
 
+    func testStreetCardRequiresAValidExplicitExchange() throws {
+        var street = FriendStreet()
+        street.choose(.books, now: .now)
+        let url = try XCTUnwrap(street.outgoing?.url)
+        XCTAssertFalse(service.handleURL(try XCTUnwrap(URL(string: url.absoluteString + "?latitude=1"))))
+        XCTAssertNil(service.pendingDeepLink)
+        XCTAssertTrue(service.handleURL(url))
+        XCTAssertNil(service.takeDeepLink(whenReady: false))
+        XCTAssertEqual(service.takeDeepLink(whenReady: true), .street(url))
+    }
+
     func testInvitationEditingKeepsADeepLinkPendingUntilTheOwningSheetDismisses() throws {
         let invite = CompanionHomeInvite(placeID: "one", placeName: "Bookshop", date: .distantFuture,
                                          durationMinutes: 45, people: [], note: "")

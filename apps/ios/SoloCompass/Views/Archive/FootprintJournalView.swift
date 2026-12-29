@@ -62,6 +62,7 @@ struct FootprintMapDay: Sendable {
         entryGroups.count == 1 ? entryGroups[0] : entryGroups.flatMap { $0 }
     }
     let rows: [FootprintEntry]
+    let anchorTimes: [Int64]
     let stops: [FootprintEntry]
     let photos: [FootprintEntry]
     static let photoMarkerLimit = 96
@@ -83,6 +84,7 @@ struct FootprintMapDay: Sendable {
             ? entries : entries.filter { $0.deleted != true && (allowedEntryIDs?.contains($0.id) ?? true) }
         entryGroups = [included]
         rows = included.filter { $0.kind != .point }
+        anchorTimes = (rows.map(\.at) + rows.compactMap(\.end)).sorted()
         stops = rows.filter { $0.kind == .visit }
         photos = rows.filter { $0.kind == .photo && $0.coordinate != nil }
         let routeEnds = [
@@ -153,6 +155,7 @@ struct FootprintMapDay: Sendable {
     init(joining maps: [Self]) {
         entryGroups = maps.flatMap(\.entryGroups)
         rows = maps.flatMap(\.rows)
+        anchorTimes = maps.flatMap(\.anchorTimes).sorted()
         stops = maps.flatMap(\.stops)
         photos = maps.flatMap(\.photos)
         recordedSegments = maps.flatMap(\.recordedSegments)
@@ -209,6 +212,7 @@ struct FootprintMapDay: Sendable {
             let coordinates: [CLLocationCoordinate2D]
             let isLatest: Bool
             var sourceRange: ClosedRange<Int>?
+            var sourceIndices: [Int]?
         }
 
         let trails: [Trail]
@@ -220,7 +224,7 @@ struct FootprintMapDay: Sendable {
         static let empty = Self(trails: [], isolatedPoints: [], stops: [], photos: [], endpoint: nil)
     }
 
-    func drawing(in bounds: MKMapRect) -> Drawing {
+    func drawing(in bounds: MKMapRect, sections: [Int: [FootprintDayStory.Section]] = [:]) -> Drawing {
         let world = MKMapRect.world.width
         let copies = [bounds, bounds.offsetBy(dx: -world, dy: 0), bounds.offsetBy(dx: world, dy: 0)]
         func isVisible(_ point: CLLocationCoordinate2D) -> Bool {
@@ -230,7 +234,7 @@ struct FootprintMapDay: Sendable {
         let dots = Array(isolatedPoints.reversed().lazy.filter(isVisible).prefix(96))
         let visits = Array(stops.reversed().lazy.filter { $0.coordinate.map(isVisible) ?? false }.prefix(96))
         let endpoint = routeEndpoint.flatMap { isVisible($0) ? $0 : nil }
-        return Drawing(trails: drawableTrails(in: copies), isolatedPoints: dots, stops: visits,
+        return Drawing(trails: drawableTrails(in: copies, sections: sections), isolatedPoints: dots, stops: visits,
                        photos: photoMarkers(in: bounds), endpoint: endpoint)
     }
 
@@ -249,34 +253,26 @@ struct FootprintMapDay: Sendable {
         return (visible + other).sorted { $0.id < $1.id }
     }
 
-    private func drawableTrails(in bounds: [MKMapRect]) -> [Drawing.Trail] {
+    private func drawableTrails(in bounds: [MKMapRect], sections: [Int: [FootprintDayStory.Section]] = [:]) -> [Drawing.Trail] {
         var trails: [Drawing.Trail] = []
         for index in routes.indices.reversed() {
             if Task.isCancelled || trails.count == Self.routeLimit { break }
             guard bounds.contains(where: { $0.intersects(routeBounds[index]) }) else { continue }
             let route = routes[index]
-            let points: [CLLocationCoordinate2D]
-            var sourceRange: ClosedRange<Int>?
-            if route.count <= Self.routePointLimit {
-                points = route
-            } else {
+            var first = 0
+            var last = route.count - 1
+            if route.count > Self.routePointLimit {
                 let all = bounds.contains { $0.contains(routeBounds[index]) }
                 let blocks = routeBlocks[index]
-                var first = 0
-                var last = route.count - 1
                 if !all {
                     let visible = blocks.indices.filter { i in bounds.contains { $0.intersects(blocks[i]) } }
                     guard let start = visible.first, let end = visible.last else { continue }
                     first = max(0, start * Self.blockSize - 1)
                     last = min(last, (end + 1) * Self.blockSize - 1)
                 }
-                // Refine the portion near the viewport, preserving actual
-                // boundary points and the ordering of the original trail.
-                sourceRange = first...last
-                let count = min(last - first + 1, Self.routePointLimit)
-                points = (0..<count).map { route[first + $0 * (last - first) / (count - 1)] }
             }
-            trails.append(.init(id: index, coordinates: points, isLatest: index == routes.indices.last, sourceRange: sourceRange))
+            trails.append(FootprintTrailGeometry.trail(id: index, in: self, range: first...last,
+                                                       limit: Self.routePointLimit, sections: sections[index] ?? []))
         }
         return trails.reversed()
     }

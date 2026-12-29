@@ -4,6 +4,8 @@ import SwiftUI
 
 struct AtlasHome: View {
     let active: Bool
+    let nextStop: String?
+    let revealRoute: () -> Void
     let standard: () -> Void
     let search: () -> Void
     let trips: () -> Void
@@ -26,15 +28,18 @@ struct AtlasHome: View {
     @State private var footerHeight: CGFloat = 126
     @State private var destination: Destination?
     @State private var recenter = 0
-    @State private var followsLatest = true
+    @State private var period = AtlasPeriod.day
+    @State private var selection = AtlasSelection()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var clockRevision = 0
     @Environment(\.scenePhase) private var phase
 
-    enum Destination: String, Identifiable {
-        case journal, setup, settings
-        var id: String { rawValue }
+    enum Destination: Hashable, Identifiable {
+        case journal(Date), setup, settings, memories, street
+        var id: Self { self }
     }
     private struct Query: Equatable {
+        let period: AtlasPeriod
         let day: Date
         let journal: FootprintJournalSnapshot?
         let revision: Int
@@ -43,13 +48,16 @@ struct AtlasHome: View {
     }
     private var query: Query {
         Query(
-            day: selected, journal: recorder.journalSnapshot, revision: refresh,
+            period: period, day: selected, journal: recorder.journalSnapshot, revision: refresh,
             active: active && phase == .active, clock: clockRevision)
     }
 
     private func t(_ key: String) -> String { FootprintText.text(key) }
     private var dateTitle: String {
-        selected == today ? t("today") : selected.formatted(.dateTime.year().month().day())
+        if period != .day, let dates = period.interval(through: selected, calendar: .current) {
+            return dates.start.formatted(.dateTime.month().day()) + " – " + selected.formatted(.dateTime.month().day())
+        }
+        return selected == today ? t("today") : selected.formatted(.dateTime.year().month().day())
     }
     private var page: AtlasDay? {
         guard let snapshot, snapshot == recorder.journalSnapshot else { return nil }
@@ -60,12 +68,26 @@ struct AtlasHome: View {
         if failed == selected || recorder.storageFailed { return t("localUnavailable") }
         guard let page else { return t("localLoading") }
         let day = page.map
-        if day.entries.isEmpty { return t("empty") }
+        if page.ids.isEmpty { return t("empty") }
+        if period != .day {
+            let counts = String.localizedStringWithFormat(t("atlas.days"), page.memory.days.count)
+            if period == .month, let area = page.memory.areas.first {
+                return counts + " · " + area.id
+            }
+            if let place = page.memory.places.filter({ $0.name != nil }).max(by: { $0.visits.count < $1.visits.count }),
+               let name = place.name {
+                return counts + " · " + name + " · " + FootprintText.arrivals(place.visits.count)
+            }
+            return counts + " · " + String.localizedStringWithFormat(t("visitCount"), day.stops.count)
+        }
         var parts: [String] = []
-        if let event = page.story.highlight, case .travel(let mode) = event.kind {
+        if let stop = page.story.markers.last(where: { $0.kind == .visit && !$0.uncertain && $0.visit?.displayedMinutes != nil }) {
+            parts.append(stop.title)
+            parts.append(stop.subtitle)
+        } else if let event = page.story.highlight, case .travel(let mode) = event.kind {
             parts.append(mode == .movement ? t("atlas.route") : event.title)
         }
-        if page.story.stopCount > 0 { parts.append(String(format: t("visitCount"), page.story.stopCount)) }
+        if parts.count < 2 && page.story.stopCount > 0 { parts.append(String(format: t("visitCount"), page.story.stopCount)) }
         if !page.story.gaps.isEmpty { parts.append(t("story.gapShort")) }
         if page.photoCount > 0 { parts.append(String(format: t("photoCount"), page.photoCount)) }
         return parts.isEmpty ? t("atlas.points") : parts.joined(separator: " · ")
@@ -80,7 +102,8 @@ struct AtlasHome: View {
                         top: geometry.safeAreaInsets.top + toolbarHeight + 16,
                         bottom: geometry.safeAreaInsets.bottom + footerHeight,
                         online: recorder.atlasOnline, recenter: recenter,
-                        active: query.active && destination == nil, open: { destination = .journal },
+                        active: query.active && (destination == nil || destination == .memories),
+                        selection: selection, open: showMemory,
                         permissions: { destination = .settings }
                     )
                     .id(journal)
@@ -141,13 +164,57 @@ struct AtlasHome: View {
             reset()
             clockRevision += 1
         }
-        .sheet(item: $destination) { destination in
+        .sheet(item: $destination, onDismiss: {
+            selection = AtlasSelection()
+        }) { destination in
             switch destination {
-            case .journal: FootprintJournalView(date: selected)
+            case .street: FriendStreetView(incoming: nil)
+            case .journal(let date): FootprintJournalView(date: date)
+            case .memories:
+                if let page {
+                    AtlasMemorySheet(page: page, selection: $selection) { date in
+                        self.destination = .journal(date)
+                    }
+                } else { ProgressView() }
             case .settings: NavigationStack { FootprintSettingsView(showsDone: true) }
             case .setup: FootprintRecordingWelcome(recorder: recorder)
             }
         }
+    }
+
+    private func showMemory(_ value: AtlasSelection?) {
+        guard let value else {
+            if destination == .memories { destination = nil }
+            selection = AtlasSelection()
+            return
+        }
+        selection = value
+        destination = .memories
+    }
+
+    private var periodPicker: some View {
+        HStack(spacing: 2) {
+            ForEach(AtlasPeriod.allCases, id: \.self) { item in
+                Button {
+                    guard period != item else { return }
+                    reset()
+                    period = item
+                } label: {
+                    Text(item == .day ? (selected == today ? t("today") : t("atlas.day")) :
+                            t(item == .week ? "atlas.week" : "atlas.month"))
+                        .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .foregroundStyle(period == item ? Color.white : CompanionHomeStyle.ink)
+                        .background(period == item ? Color(red: 0.12, green: 0.31, blue: 0.27) : .clear,
+                                    in: .rect(cornerRadius: 13))
+                }
+                .accessibilityAddTraits(period == item ? .isSelected : [])
+                .accessibilityIdentifier("atlas.period.\(item.rawValue)")
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: period)
+        .background(CompanionHomeStyle.secondaryInk.opacity(0.08), in: .rect(cornerRadius: 14))
+        .padding(.horizontal, 6)
     }
 
     private var toolbar: some View {
@@ -182,8 +249,13 @@ struct AtlasHome: View {
             }.accessibilityLabel(t("atlas.search")).accessibilityIdentifier("atlas.search")
             Menu {
                 if failed == selected {
-                    Button(t("atlas.memories"), systemImage: "book") { destination = .journal }
+                    Button(t("atlas.memories"), systemImage: "book") { destination = .journal(selected) }
                 }
+                if let page, !page.ids.isEmpty {
+                    Button(t("atlas.overview"), systemImage: "photo.on.rectangle") { showMemory(AtlasSelection()) }
+                }
+                Button(t("street.title"), systemImage: "storefront") { destination = .street }
+                    .accessibilityIdentifier("atlas.street")
                 Button(t("atlas.standard"), systemImage: "map", action: standard)
                     .accessibilityIdentifier("atlas.standard")
                 Button(
@@ -225,6 +297,35 @@ struct AtlasHome: View {
                             .font(.subheadline.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 44)
                             .background(.regularMaterial, in: Capsule())
                     }.accessibilityIdentifier("atlas.today")
+                } else if period == .day, let nextStop {
+                    Button(action: revealRoute) {
+                        Label(t("atlas.nextStop") + " · " + nextStop, systemImage: "figure.walk")
+                            .font(.subheadline.weight(.medium)).lineLimit(1).padding(.horizontal, 14)
+                            .frame(minHeight: 44).background(.regularMaterial, in: Capsule())
+                    }
+                } else if active, period == .day, NotificationService.shared.showsWalkingHint(at: .now) {
+                    TimelineView(.periodic(from: .now, by: 10)) { tick in
+                        if NotificationService.shared.showsWalkingHint(at: tick.date) {
+                            HStack(spacing: 4) {
+                                Button {
+                                    NotificationService.shared.dismissWalkingHint()
+                                    search()
+                                } label: {
+                                    Label(t("atlas.rest"), systemImage: "cup.and.saucer")
+                                        .font(.subheadline.weight(.medium)).padding(.leading, 12)
+                                }
+                                Button { NotificationService.shared.dismissWalkingHint() } label: {
+                                    Image(systemName: "xmark").frame(width: 44, height: 44)
+                                }.accessibilityLabel(NSLocalizedString("common.close", comment: ""))
+                            }.background(.regularMaterial, in: Capsule())
+                        }
+                    }
+                } else if period == .day, page?.ids.isEmpty == true, let latest = window.latest, latest < today {
+                    Button { select(latest) } label: {
+                        Label(t("atlas.recent") + " · " + latest.formatted(.dateTime.month().day()), systemImage: "clock")
+                            .font(.subheadline.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 44)
+                            .background(.regularMaterial, in: Capsule())
+                    }.accessibilityIdentifier("atlas.recent")
                 } else if recorder.isEnabled && recorder.authorization == .authorizedWhenInUse
                     && recorder.backgroundContinuousEnabled
                 {
@@ -246,8 +347,15 @@ struct AtlasHome: View {
                 Capsule().fill(CompanionHomeStyle.secondaryInk.opacity(0.34))
                     .frame(width: 32, height: 4).padding(.top, 8)
                     .accessibilityHidden(true)
+                periodPicker
                 HStack(spacing: 0) {
                     arrow(-1)
+                    if period == .day, let photo = page?.coverPhoto {
+                        Button { showMemory(page?.memory.selection(for: photo)) } label: {
+                            FootprintPhotoImage(entry: photo, isThumbnail: true)
+                                .frame(width: 44, height: 44).clipShape(.rect(cornerRadius: 10))
+                        }.padding(.trailing, 8).accessibilityLabel(t("photo"))
+                    }
                     dayButton
                     if selected < today { arrow(1) }
                     Divider().frame(height: 32).padding(.horizontal, 6).accessibilityHidden(true)
@@ -274,7 +382,7 @@ struct AtlasHome: View {
                     if abs(value.width) > abs(value.height) {
                         move(value.width < 0 ? 1 : -1)
                     } else if value.height < -30 {
-                        destination = .journal
+                        destination = period == .day ? .journal(selected) : .memories
                     }
                 })
         }
@@ -282,14 +390,16 @@ struct AtlasHome: View {
 
     private var dayButton: some View {
         Button {
-            if failed == selected { refresh += 1 } else { destination = .journal }
+            if failed == selected { refresh += 1 }
+            else if period == .day { destination = .journal(selected) }
+            else if page != nil { showMemory(AtlasSelection()) }
         } label: {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(dateTitle)
                         .font(.system(.title3, design: .serif, weight: .semibold))
                         .lineLimit(2).minimumScaleFactor(0.85)
-                    if selected == today && !typeSize.isAccessibilitySize {
+                    if period == .day && selected == today && !typeSize.isAccessibilitySize {
                         Text(selected, format: .dateTime.month().day())
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(CompanionHomeStyle.secondaryInk)
@@ -339,7 +449,7 @@ struct AtlasHome: View {
 
     private func select(_ date: Date) {
         guard date <= today else { return }
-        followsLatest = false
+        if period != .day { reset() }
         selected = date
     }
 
@@ -348,10 +458,15 @@ struct AtlasHome: View {
     }
     private func checkDate() {
         let current = Calendar.current.startOfDay(for: .now)
-        if selected == today || selected > current { selected = current }
+        if selected == today || selected > current { selectForMidnight(current) }
         today = current
     }
+    private func selectForMidnight(_ date: Date) {
+        if period != .day && selected != date { reset() }
+        selected = date
+    }
     private func reset() {
+        selection = AtlasSelection()
         window = AtlasWindow()
         lastPage = nil
         lastDate = nil
@@ -361,9 +476,17 @@ struct AtlasHome: View {
     private func advance() {
         guard window.revision != recorder.revision else { return }
         let changes = recorder.atlasChanges(since: window.revision)
+        if changes == nil ||
+            [selection.visit, selection.photo].compactMap({ $0 }).contains(where: { changes?.ids.contains($0) == true }) {
+            selection = AtlasSelection()
+            if destination == .memories { destination = nil }
+        }
         if let lastPage, !AtlasWindow.canKeepFrame(lastPage, after: changes) {
             self.lastPage = nil
             lastDate = nil
+        }
+        if period != .day {
+            window = AtlasWindow()
         }
         window.advance(to: recorder.revision, changes: changes, calendar: .current)
     }
@@ -371,7 +494,7 @@ struct AtlasHome: View {
     private func invalidateChangedDays() {
         guard window.revision != recorder.revision else { return }
         advance()
-        if window.pages[selected] == nil || (followsLatest && selected != today) { refresh += 1 }
+        if window.pages[selected] == nil { refresh += 1 }
     }
 
     private func reload(_ key: Query) async {
@@ -383,7 +506,7 @@ struct AtlasHome: View {
         guard !Task.isCancelled, query == key else { return }
         reading = nil
         invalidateChangedDays()
-        guard key == query, failed == nil else { return }
+        guard key == query, failed == nil, period == .day else { return }
         await preload(key)
     }
 
@@ -392,27 +515,22 @@ struct AtlasHome: View {
         let calendar = Calendar.current
         advance()
         do {
-            if followsLatest, destination == nil {
-                if !window.hasLatest {
-                    let next = calendar.date(byAdding: .day, value: 1, to: today) ?? today
-                    let recent = try await recorder.latestMemory(before: next)
-                    guard query == key, !Task.isCancelled else { return }
-                    window.setLatest(recent.map { calendar.startOfDay(for: $0) })
-                }
-                let best = window.latest ?? today
-                if followsLatest && best != selected {
-                    selected = best
-                    return
-                }
-            }
             if window.pages[key.day] == nil {
-                let value = try await recorder.atlasDay(on: key.day, calendar: calendar)
+                let value = try await recorder.atlasDay(on: key.day, calendar: calendar, period: key.period)
                 guard query == key, !Task.isCancelled else { return }
                 window.insert(value, on: key.day, selected: key.day, calendar: calendar)
+            }
+            if let updated = window.pages[key.day] {
+                selection = updated.restored(selection)
             }
             lastPage = window.pages[key.day]
             lastDate = key.day
             failed = nil
+            if key.day == today, key.period == .day, lastPage?.ids.isEmpty == true, !window.hasLatest {
+                let recent = try? await recorder.latestMemory(before: today)
+                guard query == key, !Task.isCancelled else { return }
+                window.setLatest(recent.map { calendar.startOfDay(for: $0) })
+            }
         } catch {
             guard query == key, !Task.isCancelled else { return }
             lastPage = nil

@@ -112,6 +112,12 @@ struct FootprintStopMemory: Codable, Equatable, Sendable {
         return nil
     }
 
+    func placeID(for entry: FootprintEntry) -> UUID? {
+        if let exact = anchors.first(where: { $0.sourceVisit == entry.id }) { return exact.id }
+        guard let source = rememberedStopID(for: entry) else { return nil }
+        return anchors.first(where: { $0.sourceVisit == source })?.id
+    }
+
     func icon(for entry: FootprintEntry) -> FootprintStopIcon? {
         icons?[entry.id] ?? rememberedStopID(for: entry).flatMap { icons?[$0] }
     }
@@ -151,14 +157,10 @@ struct FootprintStopMemory: Codable, Equatable, Sendable {
     func matchingPublicPlace(for entry: FootprintEntry) -> FootprintStopAnchor? {
         guard let accuracy = entry.accuracy, (1...25).contains(accuracy), !protects(entry),
               !skipped.contains(entry.id) else { return nil }
-        var names: [String: FootprintStopAnchor] = [:]
-        for anchor in anchors where anchor.privatePlace == nil && anchor.distance(to: entry) <= 45 + accuracy {
-            guard let name = anchor.name else { continue }
-            let key = name.lowercased()
-            if let current = names[key], current.distance(to: entry) <= anchor.distance(to: entry) { continue }
-            names[key] = anchor
+        let nearby = anchors.filter {
+            $0.privatePlace == nil && $0.name != nil && $0.distance(to: entry) <= 45 + accuracy
         }
-        guard names.count == 1, let anchor = names.values.first, anchor.distance(to: entry) + accuracy <= 35
+        guard nearby.count == 1, let anchor = nearby.first, anchor.distance(to: entry) + accuracy <= 35
         else { return nil }
         return anchor
     }

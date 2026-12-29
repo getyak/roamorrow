@@ -81,25 +81,13 @@ struct FootprintDayStory: Sendable {
 
     init() {}
 
-    /// A long interval and significant displacement are both needed. Stationary fixes
-    /// and poorly located visits are not evidence for a journey between two places.
     static func isGap(_ a: FootprintEntry, _ b: FootprintEntry) -> Bool {
-        guard b.date.timeIntervalSince(a.date) > 180, let distance = a.distance(to: b) else { return false }
-        return distance > max(120, 2 * ((a.accuracy ?? 55) + (b.accuracy ?? 55)))
+        guard let distance = a.distance(to: b) else { return false }
+        return b.hasObservationGap(from: a, distance: distance)
     }
 
     static func map(_ entries: [FootprintEntry], allowed: Set<UUID>? = nil) -> FootprintMapDay {
-        var breaks = Set<UUID>()
-        var previous: [UUID?: FootprintEntry] = [:]
-        for point in entries where point.kind == .point {
-            if point.deleted == true || point.coordinate == nil || allowed?.contains(point.id) == false {
-                previous.removeValue(forKey: point.segment)
-                continue
-            }
-            if let last = previous[point.segment], isGap(last, point) { breaks.insert(point.id) }
-            previous[point.segment] = point
-        }
-        return FootprintMapDay(entries: entries, breakBefore: breaks, allowedEntryIDs: allowed)
+        FootprintMapDay(entries: entries, allowedEntryIDs: allowed)
     }
 
     init(day: FootprintMapDay, interval: DateInterval, corrections: [String: FootprintActivity],
@@ -285,7 +273,7 @@ struct FootprintDayStory: Sendable {
         var start = 0
         var current = 0
         for i in 0..<(points.count - 1) {
-            let source = lower + i * (upper - lower) / (points.count - 1)
+            let source = trail.sourceIndices?[i] ?? (lower + i * (upper - lower) / (points.count - 1))
             var next = current
             while next + 1 < changes.count && changes[next + 1].offset <= source { next += 1 }
             if next != current {
