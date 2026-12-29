@@ -123,14 +123,20 @@ final class ChatAndMeUITests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.exists)
         XCTAssertNotEqual(composer.value as? String, marker)
         print("GET338 bridge-inclusive send-to-visible seconds: \(Date().timeIntervalSince(started))")
-        app.typeText("[native draft] next message")
-        XCTAssertEqual(composer.value as? String, "[native draft] next message")
+        let nextDraft = "[native draft] next message"
+        app.typeText(nextDraft)
+        // Do not dismiss the keyboard while the simulator is still delivering keystrokes.
+        let complete = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in self.composer.value as? String == nextDraft }, object: composer
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [complete], timeout: 15), .completed,
+                       "The full next draft must appear before leaving the conversation")
         let dismissKeyboard = app.buttons["companion.keyboard.dismiss"].firstMatch
         if dismissKeyboard.isHittable { dismissKeyboard.tap() }
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         tab("me").tap()
         tab("now").tap()
-        XCTAssertEqual(composer.value as? String, "[native draft] next message")
+        XCTAssertEqual(composer.value as? String, nextDraft)
         capture("sent-with-next-draft")
     }
 

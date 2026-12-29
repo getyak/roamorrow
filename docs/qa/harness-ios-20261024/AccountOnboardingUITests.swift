@@ -145,6 +145,37 @@ final class AccountOnboardingUITests: XCTestCase {
         XCTAssertFalse(app.buttons["atlas.next"].exists)
     }
 
+    func testMemoryPeriodsAndStreetGuestPreview() {
+        enterAsGuest()
+        XCTAssertTrue(app.staticTexts["atlas.example"].waitForExistence(timeout: 25))
+        let daily = app.buttons["atlas.period.1"]
+        XCTAssertTrue(daily.wait(for: \.isSelected, toEqual: true, timeout: 10))
+        capture("range-1")
+        for period in [7, 30, 1] {
+            let choice = app.buttons["atlas.period.\(period)"]
+            XCTAssertTrue(choice.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            XCTAssertGreaterThanOrEqual(choice.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(choice.frame.height, 44)
+            choice.tap()
+            XCTAssertTrue(choice.wait(for: \.isSelected, toEqual: true, timeout: 10))
+            for p in [1, 7, 30] where p != period {
+                XCTAssertFalse(app.buttons["atlas.period.\(p)"].isSelected)
+            }
+            if period != 1 { capture("range-\(period)") }
+        }
+        app.buttons["atlas.menu"].tap()
+        let street = app.buttons["atlas.street"].firstMatch
+        XCTAssertTrue(street.waitForExistence(timeout: 10))
+        street.tap()
+        let done = app.buttons["street.done"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 10))
+        capture("friend-street")
+        XCTAssertTrue(app.textFields["street.invitation"].waitForExistence(timeout: 10))
+        done.tap()
+        XCTAssertTrue(daily.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertTrue(daily.isSelected)
+    }
+
     func testLargeTypeAtlasKeepsTheDayAndCompanionReachable() {
         app.terminate()
         app.launchArguments = ["-forceOnboarding", "-SoloCompass.hasAcceptedTerms", "YES",
@@ -176,6 +207,17 @@ final class AccountOnboardingUITests: XCTestCase {
         }
     }
 
+    private func typeMapQuery(_ query: String, into field: XCUIElement,
+                              file: StaticString = #filePath, line: UInt = #line) {
+        field.typeText(query)
+        // The simulator may return from typeText with only a prefix visible in AX.
+        let complete = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in field.value as? String == query }, object: field
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [complete], timeout: 10), .completed,
+                       "The map search field must contain the complete query", file: file, line: line)
+    }
+
     func testAtlasSearchOpensAnEditableFieldAndReturnsHome() {
         enterAsGuest()
         let atlas = app.buttons["atlas.search"]
@@ -183,8 +225,7 @@ final class AccountOnboardingUITests: XCTestCase {
         atlas.tap()
         let field = app.textFields["companion.map.searchField"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
-        field.typeText("park")
-        XCTAssertEqual(field.value as? String, "park")
+        typeMapQuery("park", into: field)
         capture("map-search")
         app.buttons["companion.map.search"].tap()
         XCTAssertTrue(field.waitForNonExistence(timeout: 5))
@@ -381,8 +422,7 @@ final class AccountOnboardingUITests: XCTestCase {
         search.tap()
         let field = app.textFields["companion.map.searchField"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
-        field.typeText("park")
-        XCTAssertEqual(field.value as? String, "park")
+        typeMapQuery("park", into: field)
         capture("plans-search")
     }
 

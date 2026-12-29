@@ -37,6 +37,17 @@ struct AtlasMemorySheet: View {
                         visit(moment)
                     } else if !selection.passages.isEmpty {
                         passages
+                    } else if page.ids.isEmpty {
+                        VStack(spacing: 12) {
+                            Image(systemName: "calendar").font(.title).accessibilityHidden(true)
+                            Text(memory.period == .day ? FootprintText.text("empty") : t("emptyRange"))
+                                .font(.headline)
+                            Text(FootprintText.text("emptyDetail"))
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 32)
                     } else {
                         overview
                     }

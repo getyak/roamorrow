@@ -4742,6 +4742,7 @@
 "footprints.atlas.day" = "Day";
 "footprints.atlas.week" = "7 days";
 "footprints.atlas.month" = "30 days";
+"footprints.atlas.emptyRange" = "No footprints for these dates";
 "footprints.atlas.days" = "%d days recorded";
 "footprints.atlas.recent" = "Last memory";
 "footprints.atlas.returnVisit" = "Back to this visit";

@@ -4753,6 +4753,7 @@
 "footprints.atlas.day" = "单日";
 "footprints.atlas.week" = "近 7 天";
 "footprints.atlas.month" = "近 30 天";
+"footprints.atlas.emptyRange" = "这段时间还没有足迹";
 "footprints.atlas.days" = "%d 天有记录";
 "footprints.atlas.recent" = "最近回忆";
 "footprints.atlas.returnVisit" = "回到这次停留";
