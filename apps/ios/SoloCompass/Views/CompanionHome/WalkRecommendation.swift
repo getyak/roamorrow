@@ -26,7 +26,6 @@ struct WalkRecommendation: Codable, Equatable {
     static func candidates(_ entries: [FootprintEntry], privacy: FootprintPostcardPrivacy?,
                            memory: FootprintStopMemory?) -> [FootprintEntry] {
         guard let privacy, let memory else { return [] }
-        var seen = Set<String>()
         return privacy.shareableEntries(entries).filter { entry in
             guard entry.kind == .visit, entry.deleted != true, entry.coordinate != nil,
                   !memory.protects(entry), !memory.skipped.contains(entry.id),
@@ -34,7 +33,7 @@ struct WalkRecommendation: Codable, Equatable {
                   ![.home, .work, .lodging].contains(entry.stopIcon ?? entry.suggestedStopIcon ?? .pin),
                   let name = entry.label?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !name.isEmpty, name.utf16.count <= 90 else { return false }
-            return seen.insert(name.lowercased()).inserted
+            return true
         }
     }
 }
@@ -44,6 +43,7 @@ struct WalkRecommendationEditor: View {
     let initial: UUID?
     let journal: FootprintJournalSnapshot
     @State private var selected: [UUID] = []
+    @State private var names: [UUID: String] = [:]
     @State private var note = ""
     @State private var preview: WalkRecommendation?
     @State private var confirmed = false
@@ -56,9 +56,11 @@ struct WalkRecommendationEditor: View {
     }
     private var draft: WalkRecommendation? {
         let options = choices
-        let names = selected.compactMap { id in options.first { $0.id == id }?.label }
-        guard names.count == selected.count else { return nil }
-        return WalkRecommendation.draft(stops: names, note: note)
+        let labels = selected.compactMap { id in
+            options.first { $0.id == id }.flatMap { names[id] ?? $0.label }
+        }
+        guard labels.count == selected.count else { return nil }
+        return WalkRecommendation.draft(stops: labels, note: note)
     }
 
     var body: some View {
@@ -86,7 +88,10 @@ struct WalkRecommendationEditor: View {
                                 else if selected.count < 6 { selected.append(entry.id) }
                             } label: {
                                 HStack {
-                                    Text(entry.label ?? "")
+                                    VStack(alignment: .leading) {
+                                        Text(entry.label ?? "")
+                                        Text(entry.date.formatted()).font(.caption).foregroundStyle(.secondary)
+                                    }
                                     Spacer()
                                     if let index = selected.firstIndex(of: entry.id) {
                                         Text(verbatim: String(index + 1)).bold()
@@ -96,6 +101,17 @@ struct WalkRecommendationEditor: View {
                         }
                     } header: { Text(t("choose")) } footer: {
                         Text(choices.count < 2 ? t("insufficient") : t("noTrack"))
+                    }
+                    if !selected.isEmpty {
+                        Section {
+                            ForEach(selected, id: \.self) { id in
+                                if let original = choices.first(where: { $0.id == id })?.label {
+                                    TextField(original, text: Binding(
+                                        get: { names[id] ?? original }, set: { names[id] = $0 }
+                                    ))
+                                }
+                            }
+                        } header: { Text(t("names")) } footer: { Text(t("branch")) }
                     }
                     Section {
                         TextField(t("note"), text: $note, axis: .vertical).lineLimit(2...5)

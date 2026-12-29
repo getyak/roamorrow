@@ -108,6 +108,7 @@ struct AtlasMemory: Sendable {
         init?(_ sample: FootprintEntry) {
             guard let coordinate = sample.coordinate else { return nil }
             let point = MKMapPoint(coordinate)
+            guard point.x.isFinite, point.y.isFinite else { return nil }
             x = Int(point.x / 1024)
             y = Int(point.y / 1024)
         }
@@ -122,7 +123,14 @@ struct AtlasMemory: Sendable {
     }
 
     func includes(_ entry: FootprintEntry, in selection: AtlasSelection) -> Bool {
-        if let area = selection.area, Self.areaName(entry) != area { return false }
+        if let area = selection.area {
+            var name = Self.areaName(entry)
+            if name.isEmpty, entry.kind == .photo, let owner = photoVisit[entry.id],
+               let visit = place(for: owner)?.visits.first(where: { $0.id == owner }) {
+                name = Self.areaName(visit.entry)
+            }
+            if name != area { return false }
+        }
         guard let day = selection.day, let interval = calendar.dateInterval(of: .day, for: day) else { return true }
         return entry.date < interval.end && (entry.date >= day || (entry.end ?? entry.at) > FootprintEntry.timestamp(day))
     }

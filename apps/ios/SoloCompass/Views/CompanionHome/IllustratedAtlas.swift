@@ -477,8 +477,7 @@ private struct AtlasInk: View {
         let source = selection.day != nil || selection.area != nil ? page.map.photos : drawing.photos
         return source.reversed().filter { entry in
             guard boxes.count < (page.memory.period == .month ? 2 : 5), let coordinate = entry.coordinate,
-                  selection.day.map({ page.memory.calendar.isDate($0, inSameDayAs: entry.date) }) ?? true,
-                  selection.area.map({ AtlasMemory.areaName(entry) == $0 }) ?? true else { return false }
+                  page.memory.includes(entry, in: selection) else { return false }
             let p = project(coordinate)
             let box = CGRect(x: p.x - 72, y: p.y - 104, width: 68, height: 68)
             guard CGRect(x: 0, y: top, width: size.width, height: max(0, size.height - top - bottom)).contains(box), !boxes.contains(where: { $0.intersects(box) }) else {
@@ -492,7 +491,11 @@ private struct AtlasInk: View {
         var frames: [CGRect] = []
         let bounds = CGRect(x: 4, y: top, width: size.width - 8, height: max(0, size.height - top - bottom))
         var markers: [FootprintDayStory.Moment] = []
-        for marker in story.markers.reversed() {
+        var ordered = Array(story.markers.reversed())
+        if let visit = selection.visit, let index = ordered.firstIndex(where: { $0.anchor == visit }) {
+            ordered.insert(ordered.remove(at: index), at: 0)
+        }
+        for marker in ordered {
             if let visit = marker.visit {
                 if !page.memory.includes(visit, in: selection) && marker.anchor != selection.visit { continue }
             } else if selection.area != nil || selection.day.map({ !page.memory.calendar.isDate(marker.start, inSameDayAs: $0) }) == true {
@@ -624,6 +627,11 @@ private struct AtlasInk: View {
                     .foregroundStyle(.white)
                     .frame(width: 30, height: 30)
                     .background(marker.tint, in: Circle())
+                    .background {
+                        if selection.visit == marker.anchor {
+                            Circle().fill(marker.tint.opacity(0.3)).padding(-7)
+                        }
+                    }
                     .overlay(Circle().stroke(.white, lineWidth: 2))
                     .shadow(color: .black.opacity(0.15), radius: 3, y: 2)
                     .frame(width: 44, height: 44).contentShape(Rectangle())

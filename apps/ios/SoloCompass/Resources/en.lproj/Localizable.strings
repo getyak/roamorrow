@@ -4759,6 +4759,8 @@
 "footprints.walk.edit" = "Edit the walk";
 "footprints.walk.insufficient" = "Choose a longer period or confirm more public stops in your journal. Private and overnight stops are excluded.";
 "footprints.walk.noTrack" = "Only the selected names and your note are included. Your track, photos and visit times stay private.";
+"footprints.walk.names" = "Names your friend will see";
+"footprints.walk.branch" = "Add a city or branch to distinguish stops. Use a different name for each, up to 90 characters. Edits only affect this copy.";
 "footprints.walk.note" = "Add a tip or a city to help friends find the stops";
 "footprints.street.title" = "Our little street";
 "footprints.street.waiting" = "Shop to let";

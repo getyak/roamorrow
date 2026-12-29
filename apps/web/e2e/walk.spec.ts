@@ -24,7 +24,8 @@ for (const width of [320, 390, 1280]) {
       page.on("request", (request) => {
         if (!request.url().startsWith(baseURL + "/")) errors.push("external request");
       });
-      await page.goto(encode(shared));
+      const fragment = process.env.ROAMORROW_TEST_WALK_FRAGMENT;
+      await page.goto(fragment ? "/walk.html#" + fragment : encode(shared));
       await expect(page.getByRole("heading", { name: "送你一段散步" })).toBeVisible();
       await expect(page.locator("li")).toHaveCount(2);
       await expect(page.locator("li a").first()).toHaveAttribute(
@@ -33,6 +34,9 @@ for (const width of [320, 390, 1280]) {
       );
       await page.screenshot({ path: testInfo.outputPath("received.png"), fullPage: true });
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      expect(
+        await page.locator("#day").evaluate((field) => field.clientWidth),
+      ).toBeGreaterThanOrEqual(126);
       await page.getByText("保存计划").click();
       await page.reload();
       await page.getByText("我的散步", { exact: true }).click();

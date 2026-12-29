@@ -8,6 +8,7 @@ struct AtlasMemorySheet: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var sharing = false
+    @State private var detent: PresentationDetent = .medium
     private func t(_ key: String) -> String { FootprintText.text("atlas." + key) }
     private var memory: AtlasMemory { page.memory }
     private var moment: FootprintDayStory.Moment? {
@@ -70,7 +71,13 @@ struct AtlasMemorySheet: View {
         }
         .tint(FootprintStyle.accent)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: selection.photo)
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.medium, .large], selection: $detent)
+        .onChange(of: selection.photo, initial: true) { _, id in
+            if id != nil { detent = .large }
+        }
+        .onChange(of: detent) { _, height in
+            if height == .medium, moment != nil { selection.photo = nil }
+        }
         .presentationDragIndicator(.visible)
         .presentationBackgroundInteraction(.enabled(upThrough: .medium))
     }

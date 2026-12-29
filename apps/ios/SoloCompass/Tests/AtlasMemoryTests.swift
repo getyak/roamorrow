@@ -24,7 +24,8 @@ final class AtlasMemoryTests: XCTestCase {
         func visit(_ at: Int64) -> FootprintEntry {
             .init(kind: .visit, at: at, end: at + 1_800_000, latitude: 1, longitude: 1, label: "Cafe")
         }
-        let early = visit(0)
+        var early = visit(0)
+        early.city = "Kyoto"
         let later = visit(3_600_000)
         let last = visit(86_400_000)
         let photo = FootprintEntry(kind: .photo, at: 1_000, latitude: 1, longitude: 1)
@@ -32,6 +33,8 @@ final class AtlasMemoryTests: XCTestCase {
         XCTAssertEqual(day.memory.days.count, 2)
         XCTAssertEqual(day.memory.place(for: early.id)?.visits.count, 3)
         XCTAssertEqual(day.memory.selection(for: photo).visit, early.id)
+        XCTAssertTrue(day.memory.includes(photo, in: AtlasSelection(area: "Kyoto")))
+        XCTAssertFalse(day.memory.includes(photo, in: AtlasSelection(area: "Tokyo")))
         let ambiguous = AtlasDay(.init(entries: [early, visit(200), photo]), period: .week, calendar: calendar)
         XCTAssertNil(ambiguous.memory.photoVisit[photo.id])
     }
@@ -103,6 +106,10 @@ extension AtlasMemoryTests {
         let protected = WalkRecommendation.candidates(entries, privacy: .init(places: [hidden]), memory: memory)
         XCTAssertEqual(protected.map(\.id), [other.id])
         let draft = try XCTUnwrap(WalkRecommendation.draft(stops: visible.compactMap(\.label), note: "沿河走"))
+        other.label = "Cafe"
+        let branches = WalkRecommendation.candidates([visit, other], privacy: .init(places: []), memory: memory)
+        XCTAssertEqual(branches.count, 2)
+        XCTAssertNotNil(WalkRecommendation.draft(stops: ["Cafe North", "Cafe West"], note: ""))
         let data = try JSONEncoder().encode(draft)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertEqual(Set(json.keys), ["v", "stops", "note"])
@@ -111,6 +118,16 @@ extension AtlasMemoryTests {
         XCTAssertNil(url.query)
         XCTAssertFalse(url.absoluteString.contains(visit.id.uuidString))
         XCTAssertNil(WalkRecommendation.draft(stops: ["Cafe", " cafe "], note: ""))
+    }
+
+    func testStreetReloadIsLimitedToTheSameJournal() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var street = FriendStreet()
+        street.choose(.cafe, now: .now)
+        try FootprintDisk(scope: "one", directory: directory).setStreets([street])
+        XCTAssertEqual(try FootprintDisk(scope: "one", directory: directory).streets(), [street])
+        XCTAssertEqual(try FootprintDisk(scope: "two", directory: directory).streets(), [])
     }
 
     func testStreetRoundTripPersistsAndRejectsReplayOrThirdShop() throws {

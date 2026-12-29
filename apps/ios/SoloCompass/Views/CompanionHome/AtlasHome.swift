@@ -30,14 +30,13 @@ struct AtlasHome: View {
     @State private var recenter = 0
     @State private var period = AtlasPeriod.day
     @State private var selection = AtlasSelection()
-    @State private var journalDate: Date?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var clockRevision = 0
     @Environment(\.scenePhase) private var phase
 
-    enum Destination: String, Identifiable {
-        case journal, setup, settings, memories, street
-        var id: String { rawValue }
+    enum Destination: Hashable, Identifiable {
+        case journal(Date), setup, settings, memories, street
+        var id: Self { self }
     }
     private struct Query: Equatable {
         let period: AtlasPeriod
@@ -167,16 +166,14 @@ struct AtlasHome: View {
         }
         .sheet(item: $destination, onDismiss: {
             selection = AtlasSelection()
-            journalDate = nil
         }) { destination in
             switch destination {
             case .street: FriendStreetView(incoming: nil)
-            case .journal: FootprintJournalView(date: journalDate ?? selected)
+            case .journal(let date): FootprintJournalView(date: date)
             case .memories:
                 if let page {
                     AtlasMemorySheet(page: page, selection: $selection) { date in
-                        journalDate = date
-                        self.destination = .journal
+                        self.destination = .journal(date)
                     }
                 } else { ProgressView() }
             case .settings: NavigationStack { FootprintSettingsView(showsDone: true) }
@@ -252,7 +249,7 @@ struct AtlasHome: View {
             }.accessibilityLabel(t("atlas.search")).accessibilityIdentifier("atlas.search")
             Menu {
                 if failed == selected {
-                    Button(t("atlas.memories"), systemImage: "book") { destination = .journal }
+                    Button(t("atlas.memories"), systemImage: "book") { destination = .journal(selected) }
                 }
                 if let page, !page.ids.isEmpty {
                     Button(t("atlas.overview"), systemImage: "photo.on.rectangle") { showMemory(AtlasSelection()) }
@@ -385,7 +382,7 @@ struct AtlasHome: View {
                     if abs(value.width) > abs(value.height) {
                         move(value.width < 0 ? 1 : -1)
                     } else if value.height < -30 {
-                        destination = period == .day ? .journal : .memories
+                        destination = period == .day ? .journal(selected) : .memories
                     }
                 })
         }
@@ -394,7 +391,7 @@ struct AtlasHome: View {
     private var dayButton: some View {
         Button {
             if failed == selected { refresh += 1 }
-            else if period == .day { destination = .journal }
+            else if period == .day { destination = .journal(selected) }
             else if page != nil { showMemory(AtlasSelection()) }
         } label: {
             VStack(alignment: .leading, spacing: 3) {

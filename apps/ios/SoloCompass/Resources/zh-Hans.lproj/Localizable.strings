@@ -4770,6 +4770,8 @@
 "footprints.walk.edit" = "返回编辑";
 "footprints.walk.insufficient" = "试试更长的时间范围，或先在日记中确认更多公开地点。私密和过夜停留会自动排除。";
 "footprints.walk.noTrack" = "只分享所选名称和留言。轨迹、照片和到访时间留在本机。";
+"footprints.walk.names" = "分享给朋友的名称";
+"footprints.walk.branch" = "可补上城市或分店。每站名称须不同，最多 90 个字符。修改只用于本次分享。";
 "footprints.walk.note" = "写下城市或散步建议，方便朋友找到这几站";
 "footprints.street.title" = "两个人的街";
 "footprints.street.waiting" = "等一家小店";
