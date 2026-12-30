@@ -84,6 +84,7 @@ test("keep feedback clear of mobile browser controls and preserve saved editions
   await save.click();
   const feedback = page.getByRole("status");
   await expect(feedback).toContainText("Saved");
+  await expect(feedback).toBeInViewport({ ratio: 1 });
   expect(
     await feedback.evaluate((el) => innerHeight - el.getBoundingClientRect().bottom),
   ).toBeGreaterThanOrEqual(86);
@@ -101,5 +102,22 @@ test("keep feedback clear of mobile browser controls and preserve saved editions
   await expect(page.getByText("Copy link")).toBeVisible();
   await page.getByText("My walks", { exact: true }).click();
   await open(shared.stops[0]!);
+  await expect(page.getByText("Copy link")).toHaveCount(0);
+});
+
+test("an unchanged edition never overwrites the received plan", async ({ page }) => {
+  await page.goto(encode({ ...shared, note: "" }));
+  const save = page.getByRole("button", { name: "Save plan" });
+  await save.click();
+  await page.getByText("Adapt this walk").click();
+  await page.getByText("Preview copy").click();
+  await save.click();
+  await save.click();
+  await page.reload();
+  await save.click();
+  await page.getByText("My walks", { exact: true }).click();
+  await expect(page.locator("article")).toHaveCount(2);
+  await expect(page.locator("article").filter({ hasText: "Your edition" })).toHaveCount(1);
+  await page.locator("article").filter({ hasText: "Received" }).getByText("Open").click();
   await expect(page.getByText("Copy link")).toHaveCount(0);
 });

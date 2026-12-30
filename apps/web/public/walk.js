@@ -108,7 +108,9 @@
       );
     for (const [i, item] of saved.entries()) {
       const card = el("article");
-      card.append(el("small", item.date), el("h3", item.walk.stops.join(" → ")));
+      const origin =
+        item.own === true ? t("Your edition", "你的散步版本") : t("Received", "收到的散步");
+      card.append(el("small", item.date + " · " + origin), el("h3", item.walk.stops.join(" → ")));
       const actions = el("div", null, "actions");
       actions.append(
         button(t("Open", "查看"), () => show(item.walk, item.date, item.own === true)),
@@ -181,12 +183,12 @@
             // Edition state stays in this browser, outside the share payload.
             const existing = saved.find(
               (item) =>
+                (item.own === true) === own &&
                 item.date === day.value &&
                 item.walk.note === walk.note &&
                 JSON.stringify(item.walk.stops) === JSON.stringify(walk.stops),
             );
             if (!existing) saved.unshift({ date: day.value, walk, own });
-            else if (own) existing.own = true;
             localStorage.setItem(key, JSON.stringify(saved));
             status(t("Saved in My walks on this browser.", "已存到当前浏览器的「我的散步」。"));
           } catch {
