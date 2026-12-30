@@ -194,8 +194,7 @@ private struct CompanionNearbyMap: View {
                 pendingLocationCenter = nil
                 controlsVisible = true
                 level = .collapsed
-                showsSearch = true
-                searchFocused = true
+                openMapSearch()
             }
             .onChange(of: messageRevealToken) { _, _ in
                 consumeMessageReveal()
@@ -525,7 +524,13 @@ private struct CompanionNearbyMap: View {
                     TextField(companionText("companion.map.searchPlaceholder", "地点、咖啡馆、书店…"), text: $searchQuery)
                         .font(.body).submitLabel(.search).onSubmit(performSearch)
                         .focused($searchFocused)
-                        .onAppear { if isActive { searchFocused = true } }
+                        .task {
+                            // During the atlas transition, the field can appear before it
+                            // joins the window. Focus only the mounted, still-visible field.
+                            await Task.yield()
+                            guard !Task.isCancelled, isActive, showsSearch, sheet == nil else { return }
+                            searchFocused = true
+                        }
                         .accessibilityIdentifier("companion.map.searchField")
                     if !searchQuery.isEmpty {
                         Button {
@@ -582,14 +587,22 @@ private struct CompanionNearbyMap: View {
         .accessibilityIdentifier("companion.map.footprints")
     }
 
+    private func openMapSearch() {
+        if showsSearch {
+            searchFocused = true
+        } else {
+            // Setting FocusState before insertion can consume the only focus change.
+            showsSearch = true
+        }
+    }
+
     private var searchButton: some View {
         let closesSearch = showsSearch && !desktop
         let label = closesSearch ? companionText("companion.desktop.closeSearch", "关闭搜索")
             : companionText("companion.map.search", "搜索地点")
         return Button {
             if desktop {
-                showsSearch = true
-                searchFocused = true
+                openMapSearch()
             } else {
                 showsSearch.toggle()
                 if !showsSearch { dismissMapKeyboard(reason: "search-toggle-close") }
@@ -1507,8 +1520,7 @@ private struct CompanionNearbyMap: View {
     private var editSearchButton: some View {
         Button(searchQuery.isEmpty ? companionText("companion.map.search", "搜索地点")
                : companionText("companion.map.editSearch", "修改搜索词")) {
-            showsSearch = true
-            searchFocused = true
+            openMapSearch()
         }
     }
 
