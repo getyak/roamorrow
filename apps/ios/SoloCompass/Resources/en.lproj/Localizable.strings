@@ -4722,6 +4722,7 @@
 "footprints.story.meters" = "%d m";
 "footprints.story.km" = "%.1f km";
 "footprints.story.apart" = "%@ apart";
+"footprints.story.oneFix" = "1 location fix";
 "footprints.story.fixes" = "%d location fixes";
 "footprints.story.unknown" = "Too little data to infer an activity";
 "footprints.story.conflict" = "Timing uncertain";
@@ -4743,7 +4744,12 @@
 "footprints.atlas.week" = "7 days";
 "footprints.atlas.month" = "30 days";
 "footprints.atlas.emptyRange" = "No footprints for these dates";
-"footprints.atlas.days" = "%d days recorded";
+"footprints.atlas.oneDay" = "%d day";
+"footprints.atlas.days" = "%d days";
+"footprints.atlas.oneStop" = "%d stop";
+"footprints.atlas.stops" = "%d stops";
+"footprints.atlas.onePhoto" = "%d photo";
+"footprints.atlas.photos" = "%d photos";
 "footprints.atlas.recent" = "Last memory";
 "footprints.atlas.returnVisit" = "Back to this visit";
 "footprints.atlas.overview" = "All memories";

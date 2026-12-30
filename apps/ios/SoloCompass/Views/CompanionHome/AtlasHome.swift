@@ -2,6 +2,22 @@ import CoreLocation
 import MapKit
 import SwiftUI
 
+enum AtlasTally {
+    case days, stops, photos
+
+    func label(_ count: Int) -> String {
+        let key: String
+        switch self {
+        case .days: key = count == 1 ? "atlas.oneDay" : "atlas.days"
+        case .stops: key = count == 1 ? "atlas.oneStop" : "atlas.stops"
+        case .photos: key = count == 1 ? "atlas.onePhoto" : "atlas.photos"
+        }
+        let value = String.localizedStringWithFormat(FootprintText.text(key), count)
+        // Keep each short number and its unit together, even beside a thumbnail.
+        return value.replacingOccurrences(of: " ", with: "\u{00a0}")
+    }
+}
+
 struct AtlasHome: View {
     let active: Bool
     let nextStop: String?
@@ -57,7 +73,11 @@ struct AtlasHome: View {
         if period != .day, let dates = period.interval(through: selected, calendar: .current) {
             return dates.start.formatted(.dateTime.month().day()) + " – " + selected.formatted(.dateTime.month().day())
         }
-        return selected == today ? t("today") : selected.formatted(.dateTime.year().month().day())
+        if selected == today { return t("today") }
+        if Calendar.current.isDate(selected, equalTo: today, toGranularity: .year) {
+            return selected.formatted(.dateTime.month().day())
+        }
+        return selected.formatted(.dateTime.year().month().day())
     }
     private var page: AtlasDay? {
         guard let snapshot, snapshot == recorder.journalSnapshot else { return nil }
@@ -70,7 +90,7 @@ struct AtlasHome: View {
         let day = page.map
         if page.ids.isEmpty { return t(period == .day ? "empty" : "atlas.emptyRange") }
         if period != .day {
-            let counts = String.localizedStringWithFormat(t("atlas.days"), page.memory.days.count)
+            let counts = AtlasTally.days.label(page.memory.days.count)
             if period == .month, let area = page.memory.areas.first {
                 return counts + " · " + area.id
             }
@@ -78,18 +98,18 @@ struct AtlasHome: View {
                let name = place.name {
                 return counts + " · " + name + " · " + FootprintText.arrivals(place.visits.count)
             }
-            return counts + " · " + String.localizedStringWithFormat(t("visitCount"), day.stops.count)
+            return counts + " · " + AtlasTally.stops.label(day.stops.count)
         }
         var parts: [String] = []
         if let stop = page.story.markers.last(where: { $0.kind == .visit && !$0.uncertain && $0.visit?.displayedMinutes != nil }) {
             parts.append(stop.title)
-            parts.append(stop.subtitle)
+            parts.append(stop.subtitle(includingFixes: false))
         } else if let event = page.story.highlight, case .travel(let mode) = event.kind {
             parts.append(mode == .movement ? t("atlas.route") : event.title)
         }
-        if parts.count < 2 && page.story.stopCount > 0 { parts.append(String(format: t("visitCount"), page.story.stopCount)) }
+        if parts.count < 2 && page.story.stopCount > 0 { parts.append(AtlasTally.stops.label(page.story.stopCount)) }
         if !page.story.gaps.isEmpty { parts.append(t("story.gapShort")) }
-        if page.photoCount > 0 { parts.append(String(format: t("photoCount"), page.photoCount)) }
+        if page.photoCount > 0 { parts.append(AtlasTally.photos.label(page.photoCount)) }
         return parts.isEmpty ? t("atlas.points") : parts.joined(separator: " · ")
     }
 

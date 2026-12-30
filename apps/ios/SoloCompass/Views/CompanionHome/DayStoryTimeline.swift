@@ -60,7 +60,13 @@ extension FootprintDayStory.Moment {
         }
     }
 
-    var subtitle: String {
+    var subtitle: String { subtitle(includingFixes: true) }
+
+    private func fixCount(_ count: Int) -> String {
+        count == 1 ? t("oneFix") : String.localizedStringWithFormat(t("fixes"), count)
+    }
+
+    func subtitle(includingFixes: Bool) -> String {
         let duration = end.map { max(0, Int($0.timeIntervalSince(start) / 60)) } ?? 0
         let minutes = duration > 0 ? String.localizedStringWithFormat(t("minutes"), duration) : t("short")
         let length = distance < 1_000 ? String.localizedStringWithFormat(t("meters"), Int(distance.rounded()))
@@ -68,7 +74,7 @@ extension FootprintDayStory.Moment {
         switch kind {
         case .gap: return minutes + " · " + String(format: t("apart"), length)
         case .travel: return minutes + " · " + length
-        case .nearby: return String.localizedStringWithFormat(t("fixes"), count)
+        case .nearby: return fixCount(count)
         case .sample: return t("unknown")
         case .visit:
             var parts: [String] = []
@@ -79,7 +85,7 @@ extension FootprintDayStory.Moment {
             if uncertain { parts.append(t("conflict")) }
             if end == nil { parts.append(t("open")) }
             else if !uncertain { parts.append(minutes) }
-            if count > 1 { parts.append(String.localizedStringWithFormat(t("fixes"), count - 1)) }
+            if includingFixes && count > 1 { parts.append(fixCount(count - 1)) }
             return parts.joined(separator: " · ")
         }
     }
