@@ -414,6 +414,9 @@ struct CompanionConversation: View {
         // Leave that layout before jumping to the tail, or its height correction
         // can undo the first swipe back into history. The iOS 17 binding stays live.
         if force, nativeSizingEnabled, positionAnchorID != "stream-bottom" {
+            // The outgoing scroll view may still be decelerating. Its final
+            // phase callback is no longer guaranteed after the remount.
+            scrolling.setInteraction(false)
             positionAnchorID = "stream-bottom"
         }
         scrolling.enqueue(kind: force ? .explicit : .following)

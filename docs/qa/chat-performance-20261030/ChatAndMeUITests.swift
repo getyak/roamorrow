@@ -87,13 +87,18 @@ final class ChatAndMeUITests: XCTestCase {
             [[UTType.utf8PlainText.identifier: marker]],
             options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)]
         )
-        // Report fixture interference separately without logging clipboard contents.
-        XCTAssertTrue(UIPasteboard.general.string == marker, "The simulator lost the local paste fixture")
+        // Reading .string synchronously can deadlock the test runner in UIKit's
+        // type conversion. Watch the generation and verify the actual pasted text below.
+        let pasteGeneration = UIPasteboard.general.changeCount
         composer.press(forDuration: 0.7)
         let paste = app.menuItems
             .matching(NSPredicate(format: "label IN %@", ["粘贴", "Paste"])).firstMatch
         XCTAssertTrue(paste.waitForExistence(timeout: 5))
         XCTAssertTrue(paste.isHittable)
+        guard UIPasteboard.general.changeCount == pasteGeneration else {
+            XCTFail("The simulator pasteboard changed before the edit action")
+            return
+        }
         paste.tap()
         let pasted = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in self.composer.value as? String == marker },
