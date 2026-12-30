@@ -14,7 +14,7 @@ args = parser.parse_args()
 repo = Path(__file__).resolve().parents[2]
 source = (repo / "apps/ios/SoloCompass/Views/CompanionHome/CompanionScrollObservation.swift").read_text()
 owner = source.index("private struct CompanionModernScrollExecution")
-initializer = re.search(r"@State private var position = ([^\n]+)", source[owner:]).group(1)
+initializer = re.search(r"_position = State\(initialValue: ([^\n]+)\)", source[owner:]).group(1)
 invocation = re.search(r"await execution\.perform(?:\([^\n]*\))? \{ target in", source[owner:]).group()
 start = source.index(invocation, owner) + len(invocation)
 task_start = source.index(".task(id: execution.key) {", owner) + len(".task(id: execution.key) {")
@@ -30,7 +30,9 @@ fixture = args.output / "PositionContract.swift"
 fixture.write_text("import SwiftUI\n" + reading + "\n" + context
                   + "\n@MainActor func apply(_ target: String, to position: inout ScrollPosition) {\n"
                   + adapter + "\n}\n"
-                  + "@MainActor func initialPosition() -> ScrollPosition { " + initializer + " }\n"
+                  + "@MainActor private func initialPosition(_ execution: CompanionScrollExecutionContext = "
+                  + ".init(scrolling: .init(reading: .init()), isActive: true, reduceMotion: true, trace: { _ in }))"
+                  + " -> ScrollPosition { " + initializer + " }\n"
                   + "@MainActor private func runModern(_ execution: CompanionScrollExecutionContext, position: inout ScrollPosition) async -> Int {\nvar moves = 0\n"
                   + prelude + "\n"
                   + invocation + "\nmoves += 1\n" + adapter + "\n}\nreturn moves\n}\n" + r'''
@@ -85,12 +87,21 @@ struct PositionContract {
                "legacy initial offset retains its original non-command behavior")
 
         let history = CompanionScrollState(reading: .init(anchorID: "message:saved", followsLatest: false))
-        var historyPosition = initialPosition()
+        var historyPosition = initialPosition(context(history))
+        expect(historyPosition.viewID(type: String.self) == "message:saved" && historyPosition.edge == nil,
+               "first active layout already targets saved history before any task runs")
+        expect(initialPosition(context(history, active: false)) == ScrollPosition(),
+               "a hidden timeline never prepositions its saved history")
+        expect(history.request.target == "message:saved", "initial layout leaves the explicit command available")
+        let dragging = CompanionScrollState(reading: .init(anchorID: "message:old", followsLatest: false))
+        dragging.setInteraction(true)
+        expect(initialPosition(context(dragging)) == ScrollPosition(),
+               "a drag cancels prepositioning as well as deferred restoration")
         let historyMoves = await runModern(context(history), position: &historyPosition)
         expect(historyMoves == 1 && historyPosition.viewID(type: String.self) == "message:saved" && historyPosition.edge == nil,
                "saved history retains its own target instead of the latest footer")
         let missing = CompanionScrollState(reading: .init(anchorID: nil, followsLatest: false))
-        var missingPosition = initialPosition()
+        var missingPosition = initialPosition(context(missing))
         let missingMoves = await runModern(context(missing), position: &missingPosition)
         expect(missingMoves == 0 && missingPosition.edge == nil,
                "history without a saved anchor is not promoted to latest")

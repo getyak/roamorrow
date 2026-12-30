@@ -214,6 +214,18 @@ private struct CompanionScrollExecutionContext {
 @available(iOS 18.0, *)
 @MainActor
 private enum CompanionActiveScrollPosition {
+    /// A rebuilt timeline needs its saved row before the first lazy layout.
+    /// A later task alone can leave the initial footer visible after tab return.
+    static func initial(_ execution: CompanionScrollExecutionContext) -> ScrollPosition {
+        var position = ScrollPosition()
+        let request = execution.scrolling.request
+        if execution.isActive, request.kind == .restoration, let target = request.target,
+           execution.scrolling.intent.permitsScroll(.restoration) {
+            position.scrollTo(id: target, anchor: .bottom)
+        }
+        return position
+    }
+
     static func binding(_ position: Binding<ScrollPosition>, isActive: Bool) -> Binding<ScrollPosition> {
         if isActive { return position }
         return .constant(ScrollPosition())
@@ -227,7 +239,12 @@ private struct CompanionModernScrollExecution: ViewModifier {
     // Visible IDs already have a passive, ignored checkpoint owner. The
     // default Never ID type disables automatic row-ID readback on this binding.
     // Explicit IDs still retain history or the footer across later layout.
-    @State private var position = ScrollPosition()
+    @State private var position: ScrollPosition
+
+    init(execution: CompanionScrollExecutionContext) {
+        self.execution = execution
+        _position = State(initialValue: CompanionActiveScrollPosition.initial(execution))
+    }
 
     func body(content: Content) -> some View {
         content.scrollPosition(CompanionActiveScrollPosition.binding($position, isActive: execution.isActive))
