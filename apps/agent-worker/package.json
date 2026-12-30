@@ -22,7 +22,7 @@
     "@modelcontextprotocol/client": "2.3.0",
     "@modelcontextprotocol/server": "2.5.0",
     "@deepseek-ai/dsh-upstream-skills": {
-      "tar": "8.1.8"
+      "tar": "8.2.3"
     },
     "fflate": "0.8.3"
   }
