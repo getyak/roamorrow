@@ -266,7 +266,7 @@ struct AtlasHome: View {
             }
             .accessibilityShowsLargeContentViewer { Label(recordingLabel, systemImage: recorder.recordingSymbol) }
             .accessibilityLabel(recordingLabel)
-            .accessibilityHint(t("recordSettings"))
+            .accessibilityHint(recorder.hasStarted || recorder.isEnabled ? t("recordSettings") : "")
             .accessibilityIdentifier("atlas.recording")
             Spacer(minLength: 0)
             Button(action: search) {
