@@ -1220,13 +1220,6 @@ private struct CompanionNearbyMap: View {
     }
 
     private var collapsedSummary: some View {
-        HStack(spacing: 8) {
-            summaryOpen
-            expandControl
-        }
-    }
-
-    private var summaryOpen: some View {
         Button(action: expand) {
             HStack(spacing: 10) {
                 Image(systemName: summarySymbol)
@@ -1238,6 +1231,11 @@ private struct CompanionNearbyMap: View {
                 Text(collapsedTitle).font(.headline).lineLimit(1)
                     .foregroundStyle(CompanionHomeStyle.ink)
                 if page == .browse { resultCount }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    .accessibilityHidden(true)
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
@@ -1277,16 +1275,6 @@ private struct CompanionNearbyMap: View {
                 .font(.subheadline.monospacedDigit()).foregroundStyle(CompanionHomeStyle.secondaryInk)
                 .lineLimit(1)
         }
-    }
-
-    private var expandControl: some View {
-        Button { expand() } label: {
-                Image(systemName: "chevron.up").font(.system(size: 17))
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(companionText("companion.panel.expand", "展开附近面板"))
-            .accessibilityIdentifier("companion.panel.expand")
     }
 
     private var collapsedTitle: String {

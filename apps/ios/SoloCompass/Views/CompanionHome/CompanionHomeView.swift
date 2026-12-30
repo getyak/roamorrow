@@ -875,13 +875,6 @@ struct CompanionHomeView: View {
 
     private var headerActions: some View {
         Menu {
-            Button(companionText("companion.identity.edit", "我的旅伴"), systemImage: "pencil") { openIdentity() }
-            if !desktop && isEditingConversation {
-                Button(companionText("companion.keyboard.hide", "收起键盘"), systemImage: "keyboard.chevron.compact.down") {
-                    dismissKeyboard(reason: "menu-hide")
-                }
-                .accessibilityIdentifier("companion.keyboard.menuDismiss")
-            }
             if surface == .now && !store.timelineProjection.events.isEmpty {
                 Button(companionText("guide.menu", "旅伴能做什么？"), systemImage: "sparkles") {
                     dismissKeyboard(reason: "guide")
@@ -894,6 +887,7 @@ struct CompanionHomeView: View {
             if let active = routeSession.active {
                 Button(active.placeName, systemImage: "figure.walk") { selectTab(.nearby); routeSession.reveal() }
             }
+            Divider()
             Button(companionText("companion.journey.open", "行程与约定"), systemImage: "calendar") { sheet = .journey }
             Button(calendarCoordinationText("title"), systemImage: "calendar.badge.clock") {
                 dismissKeyboard(reason: "calendar-coordination")

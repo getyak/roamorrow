@@ -371,13 +371,15 @@ struct MeSheet: View {
                 separator
             }
             EntitlementBanner()
-            separator
-            Button(action: openSettings) {
-                MeHubRow(symbol: "slider.horizontal.3", title: text("me.settings"),
-                         subtitle: text("me.settings.detail"))
+            if desktop {
+                separator
+                Button(action: openSettings) {
+                    MeHubRow(symbol: "slider.horizontal.3", title: text("me.settings"),
+                             subtitle: text("me.settings.detail"))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("me.settings")
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("me.settings")
         }
     }
 
