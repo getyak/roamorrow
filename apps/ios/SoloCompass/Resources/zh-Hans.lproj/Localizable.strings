@@ -2872,12 +2872,10 @@
 
 "companion.photo.cancel" = "取消图片文字提取";
 "companion.photo.draft_changed" = "草稿已更改，保留了当前文字；需要时可以重新选择图片。";
-"guide.guestTrip" = "自己安排行程，或登录后请旅伴帮忙。";
 "guide.planningWalk" = "正在安排两小时的散步路线…";
 "guide.planningCafe" = "正在找适合独处的咖啡馆…";
 "guide.planningFood" = "正在找早餐和饭后散步的去处…";
 "guide.startTitle" = "今天想怎么走？";
-"guide.explore" = "打开地图";
 "guide.challenge" = "给我一个十分钟的散步摄影挑战。";
 "guide.planningChallenge" = "正在构思散步挑战…";
 "guide.slowNearby" = "帮我在附近安排两小时的散步。";
@@ -2885,10 +2883,8 @@
 "guide.menu" = "旅伴能做什么？";
 "guide.back" = "换个想法";
 "guide.close" = "回到对话";
-"guide.nowTitle" = "在附近走走";
 "guide.tripTitle" = "第一站想去哪儿？";
 "guide.dailyTitle" = "旅行晨报";
-"guide.walk" = "可以先逛逛地图。登录后，旅伴还能为你设计一段散步。";
 "guide.tripDetail" = "填入目的地，或直接从附近出发。";
 "guide.dailyDetail" = "登录后可选择城市和时间，确认后再开启晨报。";
 "guide.city" = "城市或街区";
