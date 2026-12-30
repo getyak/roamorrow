@@ -18,7 +18,9 @@
   };
   const panel = get("panel");
   const status = (text) => {
-    get("status").textContent = text;
+    const message = get("status");
+    message.textContent = text;
+    if (text) message.scrollIntoView({ block: "nearest" });
   };
   const key = "roamorrow.walks.v1";
   const dayValue = (date) =>
@@ -109,7 +111,7 @@
       card.append(el("small", item.date), el("h3", item.walk.stops.join(" → ")));
       const actions = el("div", null, "actions");
       actions.append(
-        button(t("Open", "查看"), () => show(item.walk, item.date)),
+        button(t("Open", "查看"), () => show(item.walk, item.date, item.own === true)),
         button(
           t("Remove", "移除"),
           () => {
@@ -176,8 +178,15 @@
           if (!day.reportValidity()) return;
           try {
             const saved = load();
-            const item = { date: day.value, walk };
-            if (!saved.some((x) => JSON.stringify(x) === JSON.stringify(item))) saved.unshift(item);
+            // Edition state stays in this browser, outside the share payload.
+            const existing = saved.find(
+              (item) =>
+                item.date === day.value &&
+                item.walk.note === walk.note &&
+                JSON.stringify(item.walk.stops) === JSON.stringify(walk.stops),
+            );
+            if (!existing) saved.unshift({ date: day.value, walk, own });
+            else if (own) existing.own = true;
             localStorage.setItem(key, JSON.stringify(saved));
             status(t("Saved in My walks on this browser.", "已存到当前浏览器的「我的散步」。"));
           } catch {
