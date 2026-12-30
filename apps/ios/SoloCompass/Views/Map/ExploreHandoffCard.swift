@@ -201,13 +201,7 @@ struct ExploreHandoffCard: View {
     // MARK: - Auto-minimize
 
     /// How long the handoff card stays visible before self-dismissing.
-    /// Rationale: an Explore session typically runs 25–30 s (China branch
-    /// hits Amap synchronously then AI-synthesizes ~5–20 POIs). A 10 s
-    /// timer was empirically dismissing the card BEFORE the first
-    /// screenshot at t=35 s could catch it — the whole "result set as a
-    /// first-class artifact" pattern paid no rent. 30 s buys the user
-    /// enough time to read the summary, glance at the map cluster, and
-    /// choose a CTA without feeling harassed by a lingering surface.
+    /// Give the traveler time to compare the summary with the map.
     static let autoMinimizeSeconds: TimeInterval = 30
 
     /// Auto-fires `onDismiss` after `autoMinimizeSeconds` so the user

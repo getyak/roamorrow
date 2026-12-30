@@ -1,17 +1,48 @@
+import CoreLocation
 import SwiftData
 import SwiftUI
 
 // MARK: - RouteDetailView
 
-/// Pure-content route detail screen.
-///
-/// Layout (top → bottom):
-///   1. Hero: region + title + summary
-///   2. Mono baseline: duration · distance · pace · bestNow
-///   3. VerifiedBadge
-///   4. RecruitingModule (when companionEnabled && route.companion != nil)
-///   5. StopsList (tapping a stop navigates to ExperienceDetailView)
-///   6. Bottom dock: Save + Favorite CTAs
+/// A diagram is only meaningful with the complete, ordered set of stops.
+/// Never turn a missing point into a shortcut, or a single point into a line.
+struct RouteStopDiagram {
+    let coordinates: [CLLocationCoordinate2D]
+    let minimumDistance: Double
+
+    init?(_ locations: [CLLocationCoordinate2D?]) {
+        let valid = locations.compactMap { $0 }.filter(CLLocationCoordinate2DIsValid)
+        guard valid.count >= 2, valid.count == locations.count,
+              let east = valid.map(\.longitude).max(), let west = valid.map(\.longitude).min(),
+              east - west < 180 else { return nil }
+        let length = Self.knownMinimum(locations)
+        guard length.isFinite, length > 0 else { return nil }
+        minimumDistance = length
+        coordinates = valid
+    }
+
+    /// Even without a drawing, the known consecutive legs put a lower
+    /// bound on distance. Do not bridge a stop whose location is unknown.
+    static func knownMinimum(_ locations: [CLLocationCoordinate2D?]) -> Double {
+        zip(locations, locations.dropFirst()).reduce(0.0) { total, pair in
+            guard let a = pair.0, let b = pair.1,
+                  CLLocationCoordinate2DIsValid(a), CLLocationCoordinate2DIsValid(b) else { return total }
+            return total + CLLocation(latitude: a.latitude, longitude: a.longitude)
+                .distance(from: CLLocation(latitude: b.latitude, longitude: b.longitude))
+        }
+    }
+
+    /// A supplied estimate shorter than the straight-line legs is misleading.
+    static func distanceLabel(meters: Int, minimum: Double?) -> String? {
+        guard meters > 0, Double(meters) >= (minimum ?? 0).rounded() else { return nil }
+        if meters < 1000 {
+            return "\(meters.formatted()) " + companionMapText("companion.distance.meters", "米")
+        }
+        let amount = (Double(meters) / 1000).formatted(.number.precision(.fractionLength(0...1)))
+        return "\(amount) " + companionMapText("companion.distance.km", "公里")
+    }
+}
+
 public struct RouteDetailView: View {
     let route: Route
     /// Explicit stop-tap handler for hosts that own the navigation (the map
@@ -31,6 +62,7 @@ public struct RouteDetailView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var heartBurstTrigger = 0
     @State private var showCompletionMoment = false
     @State private var showApprovalQueue = false
@@ -115,16 +147,16 @@ public struct RouteDetailView: View {
         return counts.max(by: { $0.value < $1.value })?.key ?? .hidden
     }
 
-    // MARK: - Mono baseline string
-
-    private var monoBaseline: String {
-        let durStr = "\(liveRoute.estimatedDuration)"
-        let distStr = "\(liveRoute.distanceMeters) m"
-        let paceStr = liveRoute.pace.localizedLabel
-        let bestStr = liveRoute.bestNow
-            ? NSLocalizedString("route.detail.bestNow.yes", comment: "")
-            : NSLocalizedString("route.detail.bestNow.no", comment: "")
-        return "\(durStr) min · \(distStr) · \(paceStr) · \(bestStr)"
+    private func summaryLine(minimumDistance: Double) -> String {
+        var items: [String] = []
+        if liveRoute.estimatedDuration > 0 {
+            items.append(String(format: companionMapText("companion.invite.durationOnly", "%d 分钟"), liveRoute.estimatedDuration))
+        }
+        if let label = RouteStopDiagram.distanceLabel(meters: liveRoute.distanceMeters, minimum: minimumDistance) {
+            items.append(label)
+        }
+        items.append(liveRoute.pace.localizedLabel)
+        return items.joined(separator: "  ·  ")
     }
 
     // MARK: - Body
@@ -139,7 +171,7 @@ public struct RouteDetailView: View {
             .frame(maxWidth: 700, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
-        .background(CT.pageAdaptive)
+        .background(CompanionHomeStyle.paper)
         .safeAreaInset(edge: .bottom) { bottomDock }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { shareButton }
@@ -205,42 +237,85 @@ public struct RouteDetailView: View {
     // MARK: - Hero
 
     private var heroBlock: some View {
-        let category = primaryCategory
-        return VStack(alignment: .leading, spacing: 10) {
-            if !liveRoute.region.isEmpty {
-                Label(liveRoute.region, systemImage: category.symbol)
-                    .font(.subheadline.weight(.semibold))
+        let points = liveRoute.experienceIds.map { service.getExperience(id: $0)?.coordinate }
+        let diagram = RouteStopDiagram(points)
+        let minimumDistance = diagram?.minimumDistance ?? RouteStopDiagram.knownMinimum(points)
+        let region = liveRoute.region.trimmingCharacters(in: .whitespacesAndNewlines)
+        let summary = liveRoute.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 16) {
+                VStack(alignment: .leading, spacing: 8) {
+                    let origin = liveRoute.source == .aiGenerated
+                        ? companionMapText("route.detail.suggested", "旅伴建议") : ""
+                    let line = [region == liveRoute.title ? "" : region, origin]
+                        .filter { !$0.isEmpty }.joined(separator: " · ")
+                    if !line.isEmpty {
+                        Label(line, systemImage: "map")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(CompanionHomeStyle.accent)
+                    }
+                    Text(liveRoute.title)
+                        .font(.system(.largeTitle, design: .serif).weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let diagram, !typeSize.isAccessibilitySize {
+                    RouteSketch(diagram: diagram)
+                        .frame(width: 84, height: 84)
+                        .accessibilityHidden(true)
+                }
             }
-            Text(liveRoute.title)
-                .font(.system(.title, design: .serif, weight: .bold))
-                .accessibilityAddTraits(.isHeader)
-            if !liveRoute.summary.isEmpty {
-                Text(liveRoute.summary)
-                    .font(.subheadline)
+            if !summary.isEmpty, summary != liveRoute.title {
+                Text(summary)
+                    .font(.body).lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            Text(summaryLine(minimumDistance: minimumDistance))
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
+            Divider()
         }
-        .foregroundStyle(.white)
-        .padding(20)
-        .frame(maxWidth: .infinity, minHeight: 154, alignment: .bottomLeading)
-        .background {
-            CategoryVisual.gradient(for: category)
-                .overlay(.black.opacity(0.56))
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .padding(.horizontal, 16)
+        .foregroundStyle(CompanionHomeStyle.ink)
+        .padding(.horizontal, 20)
         .padding(.top, 8)
+        .padding(.bottom, 12)
+    }
+
+    /// A small print of the stop sequence. No tile requests or invented roads.
+    private struct RouteSketch: View {
+        let diagram: RouteStopDiagram
+
+        var body: some View {
+            Canvas { context, size in
+                let bounds = CGRect(origin: .zero, size: size)
+                let points = RouteNormalizer.stopPoints(in: bounds, coordinates: diagram.coordinates, inset: 0.17)
+                let ink = CompanionHomeStyle.accent
+                var path = Path()
+                path.addLines(points)
+                context.stroke(path, with: .color(ink), style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [3, 4]))
+                for (index, point) in points.enumerated() {
+                    let radius: CGFloat = index == 0 || index == points.count - 1 ? 5 : 3.5
+                    let mark = Path(ellipseIn: CGRect(x: point.x - radius, y: point.y - radius,
+                                                     width: radius * 2, height: radius * 2))
+                    context.fill(mark, with: .color(index == 0 ? ink : CompanionHomeStyle.paper))
+                    context.stroke(mark, with: .color(ink), lineWidth: 2)
+                }
+            }
+            .background(Circle().fill(CompanionHomeStyle.accent.opacity(0.06)))
+            .overlay(Circle().strokeBorder(CompanionHomeStyle.line, lineWidth: 1))
+        }
     }
 
     // MARK: - Content stack
 
     private var contentStack: some View {
         VStack(alignment: .leading, spacing: 16) {
-            metaRow
-
-            // VerifiedBadge
-            VerifiedBadge(route: liveRoute)
-                .padding(.horizontal, 20)
+            if liveRoute.verification.walkedByCount > 0 {
+                VerifiedBadge(route: liveRoute)
+                    .padding(.horizontal, 20)
+            }
 
             // RecruitingModule — only when companion feature is on and route has a companion slot
             if preferences.companionEnabled, let _ = liveRoute.companion {
@@ -276,58 +351,36 @@ public struct RouteDetailView: View {
                     stopDetailExperience = exp
                 }
             }
-                .background(CT.surfaceWhite)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(CT.borderSubtle, lineWidth: 0.5)
-                )
-                .padding(.horizontal, 16)
+            .padding(.horizontal, 20)
 
-            // Route analysis status — honest availability only (R2-06).
-            aiInsightUnavailable
-                .padding(.horizontal, 20)
-
-            // Route tags (.sc-tag-row) — accent-soft pills, only when the route has tags
-            if !liveRoute.tags.isEmpty {
-                tagRow
+            let tags = Self.displayTags(liveRoute.tags)
+            if !tags.isEmpty {
+                Label(tags.joined(separator: "  ·  "), systemImage: "tag")
+                    .font(.footnote)
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
                     .padding(.horizontal, 20)
+                    .accessibilityLabel(Text(NSLocalizedString("route.detail.tags.title", comment: "Route tags")))
+                    .accessibilityValue(tags.joined(separator: ", "))
             }
         }
-    }
-
-    // MARK: - Meta row (.sc-meta-row)
-
-    private var metaRow: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(monoBaseline)
-                .font(.subheadline.monospacedDigit())
-                .foregroundStyle(CT.textMutedAdaptive)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.vertical, 14)
-            Rectangle()
-                .fill(CT.borderAdaptive)
-                .frame(height: 0.5)
-        }
-        .padding(.horizontal, 20)
     }
 
     // MARK: - Compiled workday schedule
 
     private func compiledPlanCard(_ plan: CompiledWorkdayPlan) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
+            (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))) {
                 Image(systemName: "calendar.badge.clock")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(CT.accent)
+                    .foregroundStyle(CompanionHomeStyle.accent)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(NSLocalizedString("route.workday.schedule.title", comment: "Workday schedule title"))
-                        .ctDisplay(12, .bold)
+                        .font(.subheadline.bold())
                         .tracking(0.7)
                         .textCase(.uppercase)
                     Text("\(plan.localDate) · \(Self.minuteLabel(plan.startsAtMinute))–\(Self.minuteLabel(plan.endsAtMinute))")
-                        .ctMono(11)
-                        .foregroundStyle(CT.fgMuted)
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(CT.textMutedAdaptive)
                 }
                 Spacer(minLength: 4)
                 Text(NSLocalizedString(
@@ -336,51 +389,51 @@ public struct RouteDetailView: View {
                         : "route.workday.evidence.badge.partial",
                     comment: "Evidence status badge"
                 ))
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(plan.evidenceCoverage == "fresh" ? CT.verifiedGreen : CT.sunGoldDeep)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(plan.evidenceCoverage == "fresh" ? CT.successTextAdaptive : CT.warningTextAdaptive)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(
                     Capsule().fill(
-                        plan.evidenceCoverage == "fresh" ? CT.successSoft : CT.sunGoldSoft
+                        plan.evidenceCoverage == "fresh" ? CT.successSurfaceAdaptive : CT.warningSurfaceAdaptive
                     )
                 )
             }
 
             ForEach(plan.stops) { stop in
                 VStack(alignment: .leading, spacing: 5) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))) {
                         Text("\(Self.minuteLabel(stop.startMinute))–\(Self.minuteLabel(stop.endMinute))")
-                            .ctMono(11, .semibold)
-                            .foregroundStyle(CT.accent)
+                            .font(.subheadline.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(CompanionHomeStyle.accent)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(stop.title)
-                                .ctBody(13.5, .semibold)
-                                .foregroundStyle(CT.fgPrimary)
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(CT.textPrimaryAdaptive)
                             Text(Self.taskKindLabel(stop.taskKind))
-                                .ctBody(11)
-                                .foregroundStyle(CT.fgMuted)
+                                .font(.caption)
+                                .foregroundStyle(CT.textMutedAdaptive)
                         }
                         Spacer(minLength: 0)
                     }
                     if stop.travelFromPreviousMinutes > 0 || stop.waitMinutes > 0 {
                         Text(Self.stopMeta(stop))
-                            .ctBody(10.5)
-                            .foregroundStyle(CT.fgMuted)
+                            .font(.footnote)
+                            .foregroundStyle(CT.textMutedAdaptive)
                     }
                     if let fallback = plan.fallbacks.first(where: { $0.taskId == stop.taskId }) {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Image(systemName: "arrow.triangle.branch")
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(.caption.weight(.semibold))
                             Text(String(
                                 format: NSLocalizedString("route.workday.fallback", comment: "Fallback place and extra minutes"),
                                 fallback.title,
                                 fallback.extraTravelMinutes
                             ))
-                            .ctBody(11, .medium)
+                            .font(.footnote.weight(.medium))
                             .fixedSize(horizontal: false, vertical: true)
                         }
-                        .foregroundStyle(CT.accent)
+                        .foregroundStyle(CompanionHomeStyle.accent)
                     }
                 }
                 .padding(.vertical, 2)
@@ -396,17 +449,17 @@ public struct RouteDetailView: View {
                     ),
                     systemImage: "exclamationmark.triangle"
                 )
-                .ctBody(10.5)
-                .foregroundStyle(CT.sunGoldDeep)
+                .font(.footnote)
+                .foregroundStyle(CT.warningTextAdaptive)
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(14)
-        .background(CT.surfaceWhite)
+        .background(CT.cardAdaptive)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(CT.accentBorder, lineWidth: 0.5)
+                .strokeBorder(CT.borderAdaptive, lineWidth: 0.5)
         )
     }
 
@@ -435,46 +488,13 @@ public struct RouteDetailView: View {
         return parts.joined(separator: " · ")
     }
 
-    // MARK: - Route analysis availability (R2-06)
-    //
-    // Weather / crowd / season analysis does not exist for routes yet. The
-    // old card promised a Pro "Unlock" for it — paywalled copy for a feature
-    // with no implementation behind it. This card states the actual status:
-    // nothing is for sale here and no benefit is invented.
-    private var aiInsightUnavailable: some View {
-        Label {
-            Text(NSLocalizedString(
-                "route.detail.aiInsight.unavailable",
-                comment: "Weather/crowd/season analysis is not available for this route yet"
-            ))
-            .fixedSize(horizontal: false, vertical: true)
-        } icon: {
-            Image(systemName: "info.circle")
-        }
-        .font(.footnote)
-        .foregroundStyle(CT.textMutedAdaptive)
-        .accessibilityElement(children: .combine)
-    }
-
-    // MARK: - Tag row (.sc-tag-row)
-
-    private var tagRow: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(NSLocalizedString("route.detail.tags.title", comment: "Route tags section title"))
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(CT.textPrimaryAdaptive)
-                .accessibilityAddTraits(.isHeader)
-
-            FlowLayout(spacing: 6) {
-                ForEach(liveRoute.tags, id: \.self) { tag in
-                    Text(tag)
-                        .font(.footnote)
-                        .foregroundStyle(CT.actionTintAdaptive)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(CT.actionTintAdaptive.opacity(0.09), in: Capsule())
-                }
-            }
+    static func displayTags(_ raw: [String]) -> [String] {
+        var seen = Set<String>()
+        return raw.compactMap { tag in
+            let name = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { return nil }
+            let label = ExperienceCategory(rawValue: name.lowercased())?.localizedTitle ?? name
+            return seen.insert(label.lowercased()).inserted ? label : nil
         }
     }
 
@@ -627,7 +647,7 @@ public struct RouteDetailView: View {
     private var bottomDock: some View {
         let cta = primaryCTA
         return VStack(spacing: 0) {
-            Rectangle().fill(CT.borderAdaptive).frame(height: 0.5)
+            Rectangle().fill(CompanionHomeStyle.ink.opacity(0.12)).frame(height: 0.5)
             // Adaptive dock (review closure 4): the horizontal dock is the
             // quiet default; the single-line label reports its full ideal
             // width to ViewThatFits, so at large Dynamic Type (or a long CTA
@@ -653,7 +673,7 @@ public struct RouteDetailView: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity)
-            .background(.bar)
+            .background(CompanionHomeStyle.paper)
         }
     }
 
@@ -676,10 +696,10 @@ public struct RouteDetailView: View {
         } label: {
             Image(systemName: isFavorited ? "heart.fill" : "heart")
                 .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(isFavorited ? CompanionHomeStyle.reactionHeart : CT.textMutedAdaptive)
+                .foregroundStyle(isFavorited ? CompanionHomeStyle.reactionHeart : CompanionHomeStyle.secondaryInk)
                 .symbolEffect(.bounce, value: reduceMotion ? false : isFavorited)
                 .frame(width: 44, height: 44)
-                .background(Circle().fill(CT.cardAdaptive))
+                .background(Circle().fill(CompanionHomeStyle.incoming))
                 .overlay { HeartBurstView(trigger: heartBurstTrigger) }
         }
         .accessibilityLabel(Text(isFavorited
@@ -698,9 +718,9 @@ public struct RouteDetailView: View {
         } label: {
             Image(systemName: savedItineraryTitle != nil ? "calendar.badge.checkmark" : "calendar.badge.plus")
                 .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(savedItineraryTitle != nil ? CT.actionTintAdaptive : CT.textMutedAdaptive)
+                .foregroundStyle(savedItineraryTitle != nil ? CompanionHomeStyle.accent : CompanionHomeStyle.secondaryInk)
                 .frame(width: 44, height: 44)
-                .background(Circle().fill(CT.cardAdaptive))
+                .background(Circle().fill(CompanionHomeStyle.incoming))
         }
         .accessibilityLabel(Text(NSLocalizedString("route.detail.save", comment: "")))
         .accessibilityValue(Text(savedItineraryTitle.map {
@@ -732,11 +752,12 @@ public struct RouteDetailView: View {
                 }
             }
             .padding(.horizontal, 12)
+            .padding(.vertical, 8)
             .frame(maxWidth: .infinity)
             .frame(minHeight: HitTargetMetrics.minimum)
-            .foregroundStyle(cta.isDisabled ? CT.textMutedAdaptive : CT.cardAdaptive)
+            .foregroundStyle(cta.isDisabled ? CompanionHomeStyle.secondaryInk : CompanionHomeStyle.paper)
             .background(
-                RoundedRectangle(cornerRadius: 16).fill(cta.isDisabled ? CT.cardAdaptive : CT.actionTintAdaptive)
+                RoundedRectangle(cornerRadius: 16).fill(cta.isDisabled ? CompanionHomeStyle.incoming : CompanionHomeStyle.accent)
             )
         }
         .disabled(cta.isDisabled)

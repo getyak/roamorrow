@@ -73,8 +73,13 @@ enum FootprintPostcardTiles {
         var request = URLRequest(url: url, timeoutInterval: 5)
         request.setValue("Roamorrow/Postcard (https://roamorrow.com)", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await session.data(for: request)
-        guard let response = response as? HTTPURLResponse, response.url?.host == host,
-              (200..<300).contains(response.statusCode), data.count <= 2_000_000 else {
+        guard let response = response as? HTTPURLResponse, response.url?.host == host else {
+            throw URLError(.badServerResponse)
+        }
+        if (502...504).contains(response.statusCode), response.value(forHTTPHeaderField: "Retry-After") == nil {
+            throw URLError(.resourceUnavailable)
+        }
+        guard (200..<300).contains(response.statusCode), data.count <= 2_000_000 else {
             throw URLError(.badServerResponse)
         }
         return data

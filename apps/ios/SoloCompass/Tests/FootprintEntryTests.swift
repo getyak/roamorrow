@@ -238,6 +238,99 @@ final class FootprintEntryTests: XCTestCase {
         XCTAssertNil(FootprintStopSuggestion(places: ranked).leadingPlace)
     }
 
+    func testNightStayNeedsOneClosedVisitInsideTheRequestedLocalWindow() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        let midnight = try XCTUnwrap(calendar.date(from: DateComponents(year: 2025, month: 1, day: 5)))
+        let at = FootprintEntry.timestamp(midnight)
+        let hour: Int64 = 3_600_000
+        var stop = FootprintEntry(kind: .visit, at: at - 2 * hour, end: at + 8 * hour,
+                                  latitude: 35, longitude: 135, accuracy: 15)
+        let today = try XCTUnwrap(calendar.dateInterval(of: .day, for: midnight))
+        let yesterday = try XCTUnwrap(calendar.dateInterval(of: .day, for: midnight.addingTimeInterval(-3600)))
+        XCTAssertNil(FootprintNightStay.window(for: stop, within: yesterday, calendar: calendar))
+        XCTAssertEqual(FootprintNightStay.window(for: stop, within: today, calendar: calendar)?.duration, 6 * 3600)
+        XCTAssertNil(FootprintNightStay.window(for: stop, calendar: calendar, now: midnight))
+        stop.end = nil
+        XCTAssertNil(FootprintNightStay.window(for: stop, calendar: calendar))
+        stop.end = at + 4 * hour - 1
+        XCTAssertNil(FootprintNightStay.window(for: stop, calendar: calendar))
+        stop.end = at + 4 * hour
+        XCTAssertNotNil(FootprintNightStay.window(for: stop, calendar: calendar))
+        stop.accuracy = 90
+        XCTAssertNil(FootprintNightStay.window(for: stop, calendar: calendar))
+        stop.accuracy = 8
+        stop.deleted = true
+        XCTAssertNil(FootprintNightStay.window(for: stop, calendar: calendar))
+        stop.deleted = nil
+        stop.at = at + 6 * hour
+        stop.end = at + 19 * hour
+        XCTAssertNil(FootprintNightStay.window(for: stop, calendar: calendar))
+    }
+
+    func testNightStayUsesElapsedHoursAcrossDaylightSavingChange() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let at = try XCTUnwrap(calendar.date(from: DateComponents(year: 2025, month: 3, day: 9)))
+        let finish = try XCTUnwrap(calendar.date(bySettingHour: 4, minute: 30, second: 0, of: at))
+        var stop = FootprintEntry(kind: .visit, at: FootprintEntry.timestamp(at), end: FootprintEntry.timestamp(finish),
+                                  latitude: 41, longitude: -74, accuracy: 15)
+        XCTAssertNil(FootprintNightStay.window(for: stop, calendar: calendar))
+        stop.end = FootprintEntry.timestamp(at.addingTimeInterval(8 * 3600))
+        XCTAssertEqual(FootprintNightStay.window(for: stop, calendar: calendar)?.duration, 5 * 3600)
+    }
+
+    @MainActor
+    func testNightStopRequiresSeparateLodgingEvidenceAndProtectsCorrections() throws {
+        let tag = try XCTUnwrap(MapKitPOIService.osmTag(for: .hotel))
+        XCTAssertEqual(FootprintStopIcon.forPOI([tag.key: tag.value]), .lodging)
+        let date = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: 1_750_000_000))
+        let at = FootprintEntry.timestamp(date)
+        var stop = FootprintEntry(kind: .visit, at: at - 7_200_000, end: at + 28_800_000,
+                                  latitude: 35, longitude: 135, accuracy: 8)
+        let window = try XCTUnwrap(FootprintNightStay.window(for: stop))
+        var memory = FootprintStopMemory()
+        func result(_ entries: [FootprintEntry] = [], _ corrections: [String: FootprintActivity] = [:],
+                    privacy: FootprintPostcardPrivacy? = .init(places: [])) -> FootprintNightStay? {
+            FootprintNightStay.evaluate(stop, during: window, memory: memory, privacy: privacy,
+                                        entries: entries, corrections: corrections)
+        }
+        XCTAssertEqual(result(), .night)
+        XCTAssertNil(result(privacy: nil))
+        let area = try XCTUnwrap(FootprintPostcardPrivacy.Place(id: UUID(), coordinate: XCTUnwrap(stop.coordinate)))
+        XCTAssertNil(result(privacy: .init(places: [area])))
+        memory.remember(try XCTUnwrap(FootprintStopAnchor(entry: stop, name: "Inn", suggestedIcon: .lodging)))
+        XCTAssertEqual(result(), .lodging)
+        memory.setIcon(.work, for: stop)
+        XCTAssertNil(result())
+        memory.setIcon(nil, for: stop)
+        XCTAssertNil(result([], [stop.id.uuidString: .stop]))
+        let away = FootprintEntry(kind: .point, at: at + 5000, latitude: 35.1, longitude: 135, accuracy: 5)
+        XCTAssertNil(result([away]))
+        var other = away
+        other.kind = .visit
+        other.end = other.at + 100_000
+        XCTAssertNil(result([other]))
+        memory.skip(stop.id)
+        XCTAssertNil(result())
+        memory.remember(try XCTUnwrap(FootprintStopAnchor(entry: stop, privatePlace: .home)))
+        XCTAssertNil(result())
+        stop.nightStay = .lodging
+        let data = try JSONEncoder().encode(stop)
+        XCTAssertNil(try JSONDecoder().decode(FootprintEntry.self, from: data).nightStay)
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("lodging"))
+    }
+
+    func testOvernightPromptDoesNotChooseBetweenNearbyBusinesses() {
+        let inn = FootprintPlaceCandidate(id: "1", name: "Inn", address: nil, distance: 5, icon: .lodging)
+        let cafe = FootprintPlaceCandidate(id: "2", name: "Cafe", address: nil, distance: 2, icon: .coffee)
+        XCTAssertNil(FootprintStopSuggestion(places: [inn]).possibleLodging(accuracy: 10))
+        XCTAssertNil(FootprintStopSuggestion(nightStay: .night, places: [inn, cafe]).possibleLodging(accuracy: 10))
+        XCTAssertNil(FootprintStopSuggestion(nightStay: .night, places: [cafe]).possibleLodging(accuracy: 10))
+        XCTAssertNil(FootprintStopSuggestion(nightStay: .night, places: [inn]).possibleLodging(accuracy: 40))
+        XCTAssertEqual(FootprintStopSuggestion(nightStay: .night, places: [inn]).possibleLodging(accuracy: 10), inn)
+    }
+
     func testTrackPointsRefineCompletedStayOnlyWithTightTimeSpanningCluster() throws {
         let arrival: Int64 = 0
         let departure: Int64 = 1_200_000

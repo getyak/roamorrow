@@ -8,8 +8,8 @@ import os
 /// each cross-referenced across every available channel before synthesis.
 ///
 /// Pipeline:
-///   1. Collect POIs in a small radius from Overpass (OSM) + Apple MapKit,
-///      concurrently. Merge by coordinate cell.
+///   1. Prefer MapKit in mainland China. Elsewhere, combine OpenStreetMap
+///      and MapKit results by venue identity.
 ///   2. Fold Foursquare hard signals (rating/hours/price) INTO the matching
 ///      POIs via `FoursquareService.enrichMerge` — not a winner-takes-all merge.
 ///   3. Rank by signal richness and keep the top N. Fewer, deeper entries beat
@@ -41,13 +41,6 @@ public final class EnrichmentAgent {
     public static let defaultRadiusMeters = 800
 
     /// How many enriched POIs survive ranking and reach synthesis.
-    ///
-    /// Rubric fix: 6 was the old cap. In a dense Amap area (75 raw POIs in a
-    /// 5 km Futian query) that discarded 92% of the coverage before the user
-    /// ever saw anything — filter chip surfaced "All 6". 15 keeps the AI call
-    /// still cheap (well under `AIService.synthesisLimit=60`) while giving
-    /// the map cluster and the handoff summary "N places found" some room to
-    /// breathe. The AI cost delta is trivial vs the UX gain.
     public static let defaultTopN = 15
 
     /// Progressive radius ladder in meters: start tight, expand when sparse.
@@ -78,196 +71,97 @@ public final class EnrichmentAgent {
     private let foursquareService: FoursquareService
     private let geocodeService: any ReverseGeocoding
     private let aiService: AIService
-    /// Mainland-China POI source. Optional so existing tests / previews can
-    /// construct without it; when nil (or its key is absent) the China branch
-    /// transparently degrades to Overpass.
-    private let amapService: AmapPOIService?
 
     public init(
         overpassService: OverpassService,
         mapKitService: MapKitPOIService,
         foursquareService: FoursquareService,
         geocodeService: any ReverseGeocoding,
-        aiService: AIService,
-        amapService: AmapPOIService? = nil
+        aiService: AIService
     ) {
         self.overpassService = overpassService
         self.mapKitService = mapKitService
         self.foursquareService = foursquareService
         self.geocodeService = geocodeService
         self.aiService = aiService
-        self.amapService = amapService
     }
 
-    /// Authoritative base-POI collection with China-vs-overseas routing, gated
-    /// by the developer `DataSourceSettings.policy`.
-    ///
-    /// Under the default `.both` policy: inside mainland China
-    /// (`CoordinateConverter.isInsideChinaMainland`) the authoritative source is
-    /// Amap, because OSM coverage there is ~9× thinner than reality. Amap is
-    /// best-effort: a missing key or any failure falls back to Overpass so the
-    /// China branch never crashes (ADR §3.3). Overseas (and on fallback)
-    /// Overpass remains authoritative.
-    ///
-    /// The tester can pin the pipeline to a single provider (`.amapOnly` /
-    /// `.openMapOnly`); the disabled provider is then never queried and never
-    /// used as a fallback. MapKit is always folded in as a best-effort
-    /// enrichment via the same coordinate-cell merge, and is the final skeleton
-    /// fallback so the map is never blank.
-    ///
-    /// Returns WGS84 POIs regardless of source — Amap's GCJ-02 conversion is
-    /// confined to `AmapPOIService`, so callers downstream see only WGS84.
+    /// A nil result means that the provider failed. A successful empty
+    /// result remains distinct so the UI can report an empty search.
+    static func collectBase(
+        near coordinate: CLLocationCoordinate2D,
+        countryCode: String?,
+        alreadySearchedMeters: Int = 0,
+        mapKit: @MainActor @Sendable () async -> [POI]?,
+        overpass: @MainActor @Sendable () async -> [POI]?,
+        onProgress: ProgressHandler? = nil
+    ) async throws -> (pois: [POI], partial: Bool) {
+        func report(_ stage: CompileProgressEvent.Stage, _ rows: [POI]?) {
+            let detail = rows.map {
+                $0.isEmpty
+                    ? NSLocalizedString("recompile.feed.noPOIs", comment: "No places found nearby")
+                    : String(format: NSLocalizedString("recompile.feed.poiCount", comment: "N places found"), $0.count)
+            } ?? ""
+            onProgress?(stage, rows == nil ? .failure : .success, detail)
+        }
+
+        try Task.checkCancellation()
+        onProgress?(.mapKit, .running, "")
+        if CoordinateConverter.isInsideChinaMainland(coordinate, countryCode: countryCode) {
+            // Avoid a second location query when local search found places.
+            let places = await mapKit()
+            try Task.checkCancellation()
+            report(.mapKit, places)
+            // A wider search may repeat only inner-ring results. In that
+            // case ask Overpass for the newly exposed part of the map.
+            if let places, !places.isEmpty,
+               alreadySearchedMeters == 0 || !ringFilter(
+                   pois: places, center: coordinate, within: .infinity, beyond: Double(alreadySearchedMeters)
+               ).isEmpty {
+                return (places, false)
+            }
+            onProgress?(.overpass, .running, "")
+            let fallback = await overpass()
+            try Task.checkCancellation()
+            report(.overpass, fallback)
+            return (fallback ?? [], places == nil || fallback == nil)
+        }
+
+        onProgress?(.overpass, .running, "")
+        async let apple = mapKit()
+        let osm = await overpass()
+        let places = await apple
+        try Task.checkCancellation()
+        report(.overpass, osm)
+        report(.mapKit, places)
+        return (POIMerger.enrichMerge(base: osm ?? [], enrichment: places ?? []), osm == nil || places == nil)
+    }
+
     private func basePOIs(
         near coordinate: CLLocationCoordinate2D,
         radiusMeters: Int,
         category: ExperienceCategory?,
-        countryCode: String? = nil
-    ) async throws -> [OverpassService.POI] {
-        // MapKit runs concurrently with the primary source (Amap or Overpass) in
-        // every branch — serializing them would add the slower source's latency
-        // to every explore call (a regression for the overseas majority).
-        async let mapKitTask = mapKitPOIsBestEffort(
-            near: coordinate, radiusMeters: radiusMeters, category: category
+        countryCode: String?,
+        alreadySearchedMeters: Int = 0,
+        onProgress: ProgressHandler? = nil
+    ) async throws -> [POI] {
+        let result = try await Self.collectBase(
+            near: coordinate, countryCode: countryCode, alreadySearchedMeters: alreadySearchedMeters,
+            mapKit: { [mapKitService] in
+                try? await mapKitService.fetchPOIs(near: coordinate, radiusMeters: radiusMeters, category: category)
+            },
+            overpass: { [overpassService] in
+                try? await overpassService.fetchPOIs(near: coordinate, radiusMeters: radiusMeters, category: category)
+            },
+            onProgress: onProgress
         )
-
-        let policy = DataSourceSettings.policy
-        let inCN = CoordinateConverter.isInsideChinaMainland(coordinate, countryCode: countryCode)
-        let amapAvailable = policy.allowsAmap && amapService != nil
-        let openMapAvailable = policy.allowsOpenMap
-        Self.logger.info("🌐 mainland=\(inCN, privacy: .public) policy=\(policy.rawValue, privacy: .public) amap=\(amapAvailable, privacy: .public) openMap=\(openMapAvailable, privacy: .public)")
-
-        // Amap goes first inside China (authoritative there) OR whenever OpenMap
-        // is disabled and Amap is the only base we're allowed to use.
-        let amapFirst = amapAvailable && (inCN || !openMapAvailable)
-
-        if amapFirst, let amap = amapService {
-            let amapPois = await fetchAmapBase(
-                amap: amap, coordinate: coordinate, radiusMeters: radiusMeters, category: category, countryCode: countryCode
-            )
-            if !amapPois.isEmpty {
-                let mapKitPois = await mapKitTask
-                return FoursquareService.enrichMerge(base: amapPois, enrichment: mapKitPois)
-            }
-            // Amap yielded nothing. Fall back to OpenMap only if the policy still
-            // permits it — under `.amapOnly` we degrade straight to MapKit.
-            if !openMapAvailable {
-                return await mapKitTask
-            }
-            // else: fall through to the Overpass branch below.
-        }
-
-        // Overseas, China fallback, or `.openMapOnly`: Overpass is authoritative.
-        // Best-effort: if Overpass throws (timeout / 429 / decode), drop to
-        // MapKit-only results so the user still sees *something* on the map
-        // instead of an empty error state.
-        if openMapAvailable {
-            let overpassPois = await fetchOverpassBase(
-                coordinate: coordinate, radiusMeters: radiusMeters, category: category
-            )
-            let mapKitPois = await mapKitTask
-            if overpassPois.isEmpty {
-                // Overpass failed AND we want feedback: surface to Sentry so we
-                // can monitor Overpass mirror health from the dashboard.
-                SentryService.capture(
-                    message: "overpass.fetch.empty",
-                    level: .warning,
-                    context: [
-                        "radius_m": radiusMeters,
-                        "category": category?.rawValue ?? "nil",
-                        "mapkit_fallback_count": mapKitPois.count
-                    ]
-                )
-                // MapKit alone is the skeleton — name + coords, no rich tags.
-                return mapKitPois
-            }
-            return FoursquareService.enrichMerge(base: overpassPois, enrichment: mapKitPois)
-        }
-
-        // No configured base source produced anything usable (e.g. `.amapOnly`
-        // with an empty Amap result). MapKit skeletons keep the map populated.
-        return await mapKitTask
-    }
-
-    /// Best-effort Amap base fetch: returns its WGS84 POIs, or `[]` on failure /
-    /// empty. Emits the same observability breadcrumbs (`amap.fetch.failed` /
-    /// `amap.fetch.empty`) the inline routing used to, from EnrichmentAgent's
-    /// @MainActor so `SentryService` is reachable.
-    private func fetchAmapBase(
-        amap: AmapPOIService,
-        coordinate: CLLocationCoordinate2D,
-        radiusMeters: Int,
-        category: ExperienceCategory?,
-        countryCode: String?
-    ) async -> [OverpassService.POI] {
-        let outcome: (pois: [OverpassService.POI], error: String?)
-        do {
-            let pois = try await amap.fetchPOIs(
-                near: coordinate, radiusMeters: radiusMeters, category: category, countryCode: countryCode
-            )
-            lastRunWasPartial = lastRunWasPartial || amap.lastFetchWasPartial
-            outcome = (pois, nil)
-        } catch {
-            Self.logger.error("Amap fetch failed, falling back per policy: \(String(describing: error), privacy: .public)")
-            lastRunWasPartial = true
-            outcome = ([], String(describing: error))
-        }
-
-        if let errMsg = outcome.error {
-            SentryService.capture(
-                message: "amap.fetch.failed",
-                level: .warning,
-                context: [
-                    "radius_m": radiusMeters,
-                    "category": category?.rawValue ?? "nil",
-                    "error": errMsg
-                ]
-            )
-        }
-
-        if !outcome.pois.isEmpty {
-            // Transient enrichment channel (ADR §3.2 compliant): the count here
-            // is the surface area available to a future AIService prompt.
-            let enrichedCount = outcome.pois.filter { amap.transientEnrichments[$0.osmId] != nil }.count
-            Self.logger.info("✅ amap returned \(outcome.pois.count, privacy: .public) POIs (\(enrichedCount, privacy: .public) with transient rating/hours/tel/addr), using as base")
-            return outcome.pois
-        }
-
-        Self.logger.warning("⚠️ amap returned 0 POIs r=\(radiusMeters, privacy: .public)m. Check AmapPOIService logs for infocode.")
-        if outcome.error == nil {
-            // Only emit "empty" if we didn't already emit "failed" above.
-            SentryService.capture(
-                message: "amap.fetch.empty",
-                level: .info,
-                context: [
-                    "radius_m": radiusMeters,
-                    "category": category?.rawValue ?? "nil"
-                ]
-            )
-        }
-        return []
-    }
-
-    /// Best-effort Overpass base fetch: returns its POIs, or `[]` on any failure
-    /// so the caller can degrade to MapKit skeletons.
-    private func fetchOverpassBase(
-        coordinate: CLLocationCoordinate2D,
-        radiusMeters: Int,
-        category: ExperienceCategory?
-    ) async -> [OverpassService.POI] {
-        do {
-            return try await overpassService.fetchPOIs(
-                near: coordinate, radiusMeters: radiusMeters, category: category
-            )
-        } catch {
-            Self.logger.error("Overpass fetch failed, falling back to MapKit-only: \(String(describing: error), privacy: .public)")
-            return []
-        }
+        lastRunWasPartial = lastRunWasPartial || result.partial
+        return result.pois
     }
 
     /// Run the deep-dive enrichment for a coordinate. Returns synthesized
     /// Experiences (already enriched with real signals where available).
-    /// Throws only on a hard Overpass failure; MapKit / Foursquare / geocoding
-    /// are best-effort and degrade silently to whatever signal we did get.
+    /// Providers are best-effort. Cancellation stops the rest of the pipeline.
     public func enrich(
         at coordinate: CLLocationCoordinate2D,
         radiusMeters: Int = EnrichmentAgent.defaultRadiusMeters,
@@ -279,27 +173,11 @@ public final class EnrichmentAgent {
         onProgress: ProgressHandler? = nil
     ) async throws -> [Experience] {
         lastRunWasPartial = false
-        // Which base provider is authoritative here — reported to the feed so
-        // the user sees "Amap" in China vs "OpenStreetMap" overseas.
-        let inCN = CoordinateConverter.isInsideChinaMainland(coordinate, countryCode: countryCode)
-        let baseStage: CompileProgressEvent.Stage =
-            (inCN && amapService != nil && DataSourceSettings.policy.allowsAmap) ? .amap : .overpass
-
-        // 1. Base collection, routed by region: Amap inside mainland China
-        //    (authoritative there), Overpass overseas / on fallback. MapKit is
-        //    folded in best-effort. Returns WGS84 regardless of source.
-        onProgress?(baseStage, .running, "")
-        onProgress?(.mapKit, .running, "")
         var pois = try await basePOIs(
-            near: coordinate, radiusMeters: radiusMeters, category: category, countryCode: countryCode
+            near: coordinate, radiusMeters: radiusMeters, category: category,
+            countryCode: countryCode, onProgress: onProgress
         )
-        guard !pois.isEmpty else {
-            onProgress?(baseStage, .failure, NSLocalizedString("recompile.feed.noPOIs", comment: "No POIs found nearby"))
-            onProgress?(.mapKit, .failure, "")
-            return []
-        }
-        onProgress?(baseStage, .success, String(format: NSLocalizedString("recompile.feed.poiCount", comment: "N places found"), pois.count))
-        onProgress?(.mapKit, .success, "")
+        guard !pois.isEmpty else { return [] }
 
         // 2. Fold Foursquare hard signals into the matching base POIs. One
         //    region call (with fields) covers the whole small radius. Skipped
@@ -320,28 +198,19 @@ public final class EnrichmentAgent {
             onProgress?(.foursquare, .skipped, NSLocalizedString("recompile.feed.noKey", comment: "No API key configured"))
         }
 
-        // 3. Fold the ephemeral Amap enrichment channel (rating / hours /
-        //    phone / address per ADR §3.2) into each POI's tags map BEFORE
-        //    ranking — read-once-and-discard via `consumeEnrichments`. This
-        //    used to happen after step 4 (post-ranking), which meant the
-        //    rating signal existed but never influenced which POIs survived
-        //    the topN cut: Amap POIs were ranked essentially blind, so a
-        //    rated-4.8 izakaya and a nameless snack stall scored the same.
-        pois = foldAmapEnrichments(into: pois)
-
-        // 4. Rank by signal richness (now rating-aware), keep the deepest N.
+        // Rank the strongest candidates before spending a synthesis request.
         onProgress?(.ranking, .running, "")
         let ranked = Array(
             pois.sorted { Self.signalScore($0) > Self.signalScore($1) }.prefix(topN)
         )
         onProgress?(.ranking, .success, String(format: NSLocalizedString("recompile.feed.keptCount", comment: "kept top N"), ranked.count))
 
-        // 5. Backfill a street-level address on survivors missing one.
+        // Backfill street-level addresses for the shortlist.
         onProgress?(.address, .running, "")
         let enriched = await backfillAddresses(ranked)
         onProgress?(.address, .success, "")
 
-        // 6. Synthesize. The (already-relaxed) prompt cites the real signals.
+        // Synthesize from the available signals.
         onProgress?(.synthesis, .running, "")
         let synthesized = try await aiService.synthesizeExperiences(
             from: enriched, cityCode: cityCode, locale: locale
@@ -533,13 +402,15 @@ public final class EnrichmentAgent {
 
             guard !Task.isCancelled, isCurrent() else { return accumulated }
             // Fetch the full disk at this radius; then keep only the new annulus.
-            // `basePOIs` routes Amap (mainland China) vs Overpass (overseas).
             let category = categories.first  // single category per source call
             let allPois: [OverpassService.POI]
             do {
                 allPois = try await basePOIs(
-                    near: coordinate, radiusMeters: radius, category: category, countryCode: countryCode
+                    near: coordinate, radiusMeters: radius, category: category, countryCode: countryCode,
+                    alreadySearchedMeters: prevRadius
                 )
+            } catch is CancellationError {
+                return accumulated
             } catch {
                 Self.logger.error("Stage \(radius, privacy: .public)m base fetch failed: \(String(describing: error), privacy: .public)")
                 prevRadius = radius
@@ -594,15 +465,9 @@ public final class EnrichmentAgent {
 
             guard !novel.isEmpty else { continue }
 
-            // Fold Amap's transient rating/hours signals in BEFORE ranking —
-            // the progressive path previously never consumed them at all, so
-            // every mainland-China explore card was ranked and synthesized
-            // signal-blind (the root of the "乱七八糟" garbage cards).
-            let signalled = foldAmapEnrichments(into: novel)
-
             // Rank and synthesize only the novel POIs for this ring.
             let ranked = Array(
-                signalled.sorted { Self.signalScore($0) > Self.signalScore($1) }.prefix(Self.defaultTopN)
+                novel.sorted { Self.signalScore($0) > Self.signalScore($1) }.prefix(Self.defaultTopN)
             )
             let enriched = await backfillAddresses(ranked)
 
@@ -626,58 +491,6 @@ public final class EnrichmentAgent {
     }
 
     // MARK: - Helpers
-
-    /// Fold the transient Amap enrichment bag (rating / opentimeToday / phone /
-    /// address — ADR §3.2: in-memory only, read-once-and-discard) into the POI
-    /// tags map, keyed to the tag names AIService and `signalScore` already
-    /// read (`fsq_rating`, `opening_hours`, `phone`, `addr`). Must run BEFORE
-    /// ranking so a real rating influences which POIs survive the topN cut.
-    /// No-op when the Amap service is absent or holds nothing for these ids.
-    private func foldAmapEnrichments(
-        into pois: [OverpassService.POI]
-    ) -> [OverpassService.POI] {
-        guard let amap = amapService else { return pois }
-        let bag = amap.consumeEnrichments(for: pois.map(\.osmId))
-        guard !bag.isEmpty else { return pois }
-        Self.logger.info("🔗 fed \(bag.count, privacy: .public) transient amap enrichments into ranking + synthesis")
-        return pois.map { poi in
-            guard let e = bag[poi.osmId] else { return poi }
-            var tags = poi.tags
-            if let r = e.rating,
-               tags["fsq_rating"] == nil,
-               let raw = Double(r), let normalized = POIRating.normalized10(value: raw, scale: 5) {
-                tags["provider_rating"] = r
-                tags["provider_rating_scale"] = "5"
-                tags["provider_rating_source"] = "amap"
-                tags["fsq_rating"] = String(normalized)
-            }
-            if let h = e.opentimeToday,
-               tags["opening_hours"] == nil { tags["opening_hours"] = h }
-            if let p = e.phone,
-               tags["phone"] == nil { tags["phone"] = p }
-            if let a = e.address,
-               tags["addr"] == nil { tags["addr"] = a }
-            return OverpassService.POI(
-                osmId: poi.osmId, name: poi.name, nameEn: poi.nameEn,
-                lat: poi.lat, lon: poi.lon, tags: tags
-            )
-        }
-    }
-
-    private func mapKitPOIsBestEffort(
-        near coordinate: CLLocationCoordinate2D,
-        radiusMeters: Int,
-        category: ExperienceCategory?
-    ) async -> [OverpassService.POI] {
-        do {
-            return try await mapKitService.fetchPOIs(
-                near: coordinate, radiusMeters: radiusMeters, category: category
-            )
-        } catch {
-            Self.logger.error("MapKit fetch failed: \(String(describing: error), privacy: .public)")
-            return []
-        }
-    }
 
     /// Reverse-geocode each POI that still lacks an `addr` tag. Best-effort and
     /// rate-limited by the OS; failures leave the POI without an address rather

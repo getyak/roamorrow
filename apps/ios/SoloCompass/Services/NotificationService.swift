@@ -31,6 +31,7 @@ public final class NotificationService {
         /// change its time or drop it. `messageId` identifies the alert.
         case companionCheck(checkId: String, messageId: String?)
         case activeCompanionRoute
+        case street(URL)
         case activeFootprintJourney(sessionID: UUID)
         case dailyBrief(reportID: UUID)
     }
@@ -104,6 +105,9 @@ public final class NotificationService {
         guard let kind = segments.first?.lowercased() else { return false }
         let id = segments.dropFirst().joined(separator: "/")
         switch kind {
+        case "street" where FriendStreet.Card.parse(url) != nil:
+            pendingDeepLink = .street(url)
+            return true
         case "experience" where !id.isEmpty:
             pendingDeepLink = .experienceDetail(experienceId: id)
             return true
@@ -376,33 +380,33 @@ public final class NotificationService {
 
     // MARK: - Companion events
 
-    /// Surface a companion event pulled from the harness feed as a local
-    /// notification.
-    ///
-    /// Uses the shared `deliver` path, so the banner keeps the same
-    /// replace-then-add semantics as every other local notification. Returns
-    /// false when the traveler has not granted notification permission, so the
-    /// caller can leave the event unacknowledged and try again later.
+    /// Journey hints live on the active map. Explicit reminders use their own queue.
+    private(set) var walkingHint: CompanionFeedEvent?
+    private var hintGeneration: UInt64?
+
     @discardableResult
     func deliverCompanionEvent(_ event: CompanionFeedEvent) async -> Bool {
         guard isAuthorized else { return false }
-        let content = UNMutableNotificationContent()
-        // Even an older server may have composed its copy from a private
-        // stop label. Keep that text off the lock screen.
-        content.title = companionText("companion.event.title", "旅伴提醒")
-        content.body = event.kind == .walking
-            ? companionText("companion.event.walking", "走了一会儿，要找个地方歇歇吗？")
-            : companionText("companion.event.stay", "停留了一会儿，要看看附近有什么吗？")
-        content.sound = .default
-        content.threadIdentifier = "companion-events"
-        content.categoryIdentifier = SCNotificationCategory.companionEvent
-        content.userInfo = [
-            "kind": "companion_event",
-            "event_id": event.id,
-            "dedupe_key": event.dedupeIdentity,
-        ]
-        return await deliver(content, id: Self.companionEventIdentifier(event.dedupeIdentity), after: 1)
+        let recorder = FootprintRecorder.shared
+        guard event.canSuggestRest(during: recorder.walkSession, at: .now, calendar: .current),
+              recorder.isAccountReady, recorder.accountID == EmailAccountService.shared.identity?.userID,
+              recorder.cloudEnabled, ProactiveNudgeScheduler.shared.companionEventsEnabled else { return true }
+        hintGeneration = EmailAccountService.shared.identityGeneration
+        walkingHint = event
+        return true
     }
+
+    func showsWalkingHint(at now: Date) -> Bool {
+        guard isAuthorized, let walkingHint, hintGeneration == EmailAccountService.shared.identityGeneration,
+              ProactiveNudgeScheduler.shared.companionEventsEnabled else { return false }
+        let recorder = FootprintRecorder.shared
+        return recorder.isAccountReady && recorder.cloudEnabled &&
+            recorder.accountID == EmailAccountService.shared.identity?.userID &&
+            (recorder.authorization == .authorizedAlways || recorder.authorization == .authorizedWhenInUse) &&
+            walkingHint.canSuggestRest(during: recorder.walkSession, at: now, calendar: .current)
+    }
+
+    func dismissWalkingHint() { walkingHint = nil }
 
     /// One stable OS request per event, so a re-delivered event replaces its
     /// own banner instead of stacking a second one.

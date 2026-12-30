@@ -1,10 +1,6 @@
 import SwiftUI
 
-/// Provenance chip surfaced on Experience cards and detail hero. Reads
-/// `experience.sources` + id prefix and picks a provenance bucket so the
-/// user can tell an Amap POI apart from an OSM POI at a glance — solving
-/// the "every explored card looks identical" opacity that hid data
-/// quality differences between sources.
+/// Provenance chip for experience cards and detail headers.
 ///
 /// Rendering: a colored dot + short label in a low-contrast capsule so it
 /// reads as metadata (not a CTA). Sits at the trailing edge of card rows
@@ -14,9 +10,9 @@ public struct TrustBadge: View {
     public enum Level: Equatable {
         /// ≥2 distinct data sources agreed on this place. Strongest signal.
         case verified(sourceCount: Int)
-        /// AutoNavi (高德) is the authoritative base. Mainland-China coverage.
+        /// Attribution for saved places from older app versions.
         case amap
-        /// Apple's live point-of-interest search, without AI enrichment.
+        case foursquare
         case appleMaps
         /// OpenStreetMap contributor data.
         case osm
@@ -34,6 +30,7 @@ public struct TrustBadge: View {
                 )
             case .amap:        return NSLocalizedString("trustBadge.amap", comment: "AutoNavi (Amap)")
             case .appleMaps:   return NSLocalizedString("location.openIn.apple", comment: "Apple Maps")
+            case .foursquare:  return "Foursquare"
             case .osm:         return NSLocalizedString("trustBadge.osm", comment: "OpenStreetMap")
             case .userCreated: return NSLocalizedString("trustBadge.user", comment: "User-added")
             case .curated:     return NSLocalizedString("trustBadge.curated", comment: "Curated")
@@ -44,7 +41,7 @@ public struct TrustBadge: View {
             switch self {
             case .verified:    return CT.verifiedGreenDot
             case .amap:        return Color(red: 0x1D / 255, green: 0x6F / 255, blue: 0xCC / 255) // AutoNavi blue
-            case .osm, .appleMaps: return CT.sunGold
+            case .osm, .appleMaps, .foursquare: return CT.sunGold
             case .userCreated: return CT.fgSubtle
             case .curated:     return CT.fgMuted
             }
@@ -54,7 +51,7 @@ public struct TrustBadge: View {
             switch self {
             case .verified:    return CT.verifiedGreen
             case .amap:        return Color(red: 0x14 / 255, green: 0x50 / 255, blue: 0x9C / 255) // deeper AutoNavi
-            case .osm, .appleMaps: return CT.sunGoldDeep
+            case .osm, .appleMaps, .foursquare: return CT.sunGoldDeep
             case .userCreated: return CT.fgMuted
             case .curated:     return CT.fgMuted
             }
@@ -127,7 +124,10 @@ public extension Experience {
         if isUserCreated {
             return .userCreated
         }
-        if sources.contains(where: { $0.attribution == "Apple Maps" }) {
+        if sources.contains(where: { $0.attribution == "Foursquare Places" || $0.attribution == "Foursquare Places + AI" }) {
+            return .foursquare
+        }
+        if sources.contains(where: { $0.attribution == "Apple Maps" || $0.attribution == "Apple Maps + AI" }) {
             return .appleMaps
         }
         if isFromOpenStreetMap {

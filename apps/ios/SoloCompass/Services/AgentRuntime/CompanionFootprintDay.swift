@@ -136,7 +136,12 @@ enum CompanionFootprintDay {
             let seconds = departure.timeIntervalSince(arrival)
             let dwell = seconds < 60 ? localized("companion.footprints.underMinute", language: language)
                 : duration.string(from: floor(seconds / 60) * 60) ?? ""
-            return "\(time)–\(format.string(from: departure)) · \(name) · \(dwell)"
+            var row = "\(time)–\(format.string(from: departure)) · \(name) · \(dwell)"
+            if let night = stop.nightStay, query.timeZoneID == TimeZone.current.identifier {
+                let key = night == .lodging ? "companion.footprints.nightLodging" : "companion.footprints.night"
+                row += " · " + localized(key, language: language)
+            }
+            return row
         }
         let coverageKey = stops.count > limit
             ? (isRecent ? "companion.footprints.moreRecentStops" : "companion.footprints.moreStops")

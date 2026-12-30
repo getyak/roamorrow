@@ -14,6 +14,20 @@ final class AdaptiveActionContrastTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(contrast(CT.actionTintAdaptive, CT.sheetAdaptive, style: .dark), 4.5)
     }
 
+    func testExperienceDetailStatusAndCaveatsInBothAppearances() {
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            for (ink, background) in [
+                (CT.textPrimaryAdaptive, CT.warningSurfaceAdaptive),
+                (CT.warningTextAdaptive, CT.warningSurfaceAdaptive),
+                (CT.successTextAdaptive, CT.successSurfaceAdaptive),
+                (CT.textMutedAdaptive, CT.pageAdaptive),
+                (CT.pageAdaptive, CT.actionTintAdaptive)
+            ] {
+                XCTAssertGreaterThanOrEqual(contrast(ink, background, style: style), 4.5)
+            }
+        }
+    }
+
     func testFilledActionKeepsWhiteLabelContrast() {
         for style in [UIUserInterfaceStyle.light, .dark] {
             XCTAssertGreaterThanOrEqual(contrast(.white, CT.accent, style: style), 4.5)
