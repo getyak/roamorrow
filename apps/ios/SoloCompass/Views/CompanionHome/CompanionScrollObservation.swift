@@ -26,10 +26,13 @@ struct CompanionScrollAnchors: ViewModifier {
     let scrolling: CompanionScrollState
     let isActive: Bool
     let desktop: Bool
+    let hasMeasuredAnchor: Bool
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
-            content.defaultScrollAnchor(.bottom, for: .initialOffset)
+            // A measured history row has its own initial ScrollPosition. A competing
+            // bottom offset can win again during the first lazy height correction.
+            content.defaultScrollAnchor(hasMeasuredAnchor ? nil : .bottom, for: .initialOffset)
                 .defaultScrollAnchor(desktop ? .top : .bottom, for: .alignment)
                 .defaultScrollAnchor(isActive && scrolling.pinsLatestDuringLayout ? .bottom : nil, for: .sizeChanges)
         } else {
