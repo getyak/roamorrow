@@ -238,6 +238,7 @@ struct AtlasHome: View {
                 .font(.subheadline.weight(.medium))
                 .padding(.leading, recordingLive ? 7 : 14).padding(.trailing, 15)
                 .frame(minHeight: 44).background(.regularMaterial, in: Capsule())
+                .contentShape(Rectangle())
             }
             .accessibilityShowsLargeContentViewer { Label(recordingLabel, systemImage: recorder.recordingSymbol) }
             .accessibilityLabel(recordingLabel)
@@ -247,6 +248,7 @@ struct AtlasHome: View {
             Button(action: search) {
                 Image(systemName: "magnifyingglass").frame(width: 44, height: 44)
                     .background(.regularMaterial, in: Circle())
+                    .contentShape(Rectangle())
             }.accessibilityLabel(t("atlas.search")).accessibilityIdentifier("atlas.search")
             Menu {
                 if failed == selected {
@@ -274,6 +276,7 @@ struct AtlasHome: View {
             } label: {
                 Image(systemName: "ellipsis").font(.title3.weight(.medium)).frame(width: 44, height: 44)
                     .background(.regularMaterial, in: Circle())
+                    .contentShape(Rectangle())
             }.accessibilityLabel(t("atlas.menu")).accessibilityIdentifier("atlas.menu")
         }
     }
@@ -297,12 +300,14 @@ struct AtlasHome: View {
                         Label(t("today"), systemImage: "calendar")
                             .font(.subheadline.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 44)
                             .background(.regularMaterial, in: Capsule())
+                            .contentShape(Rectangle())
                     }.accessibilityIdentifier("atlas.today")
                 } else if period == .day, let nextStop {
                     Button(action: revealRoute) {
                         Label(t("atlas.nextStop") + " · " + nextStop, systemImage: "figure.walk")
                             .font(.subheadline.weight(.medium)).lineLimit(1).padding(.horizontal, 14)
                             .frame(minHeight: 44).background(.regularMaterial, in: Capsule())
+                            .contentShape(Rectangle())
                     }
                 } else if active, period == .day, NotificationService.shared.showsWalkingHint(at: .now) {
                     TimelineView(.periodic(from: .now, by: 10)) { tick in
@@ -316,7 +321,7 @@ struct AtlasHome: View {
                                         .font(.subheadline.weight(.medium)).padding(.leading, 12)
                                 }
                                 Button { NotificationService.shared.dismissWalkingHint() } label: {
-                                    Image(systemName: "xmark").frame(width: 44, height: 44)
+                                    Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle())
                                 }.accessibilityLabel(NSLocalizedString("common.close", comment: ""))
                             }.background(.regularMaterial, in: Capsule())
                         }
@@ -326,6 +331,7 @@ struct AtlasHome: View {
                         Label(t("atlas.recent") + " · " + latest.formatted(.dateTime.month().day()), systemImage: "clock")
                             .font(.subheadline.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 44)
                             .background(.regularMaterial, in: Capsule())
+                            .contentShape(Rectangle())
                     }.accessibilityIdentifier("atlas.recent")
                 } else if recorder.isEnabled && recorder.authorization == .authorizedWhenInUse
                     && recorder.backgroundContinuousEnabled
@@ -333,6 +339,7 @@ struct AtlasHome: View {
                     Button(t("always")) { recorder.requestAlways() }
                         .font(.footnote.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 44)
                         .background(.regularMaterial, in: Capsule())
+                        .contentShape(Rectangle())
                 }
                 Spacer()
                 if page?.bounds != nil {
@@ -341,6 +348,7 @@ struct AtlasHome: View {
                     } label: {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
                             .frame(width: 44, height: 44).background(.regularMaterial, in: Circle())
+                            .contentShape(Rectangle())
                     }.accessibilityLabel(t("showFullDay")).accessibilityIdentifier("atlas.fit")
                 }
             }

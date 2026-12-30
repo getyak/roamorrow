@@ -222,7 +222,11 @@ final class AccountOnboardingUITests: XCTestCase {
         enterAsGuest()
         let atlas = app.buttons["atlas.search"]
         XCTAssertTrue(app.staticTexts["atlas.example"].waitForExistence(timeout: 25))
-        atlas.tap()
+        XCTAssertTrue(atlas.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertGreaterThanOrEqual(atlas.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(atlas.frame.height, 44)
+        // Hit the material beside the glyph. No extra tap to focus the field.
+        atlas.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.5)).tap()
         let field = app.textFields["companion.map.searchField"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         typeMapQuery("park", into: field)
