@@ -134,7 +134,7 @@ final class V4NavigationUITests: XCTestCase {
         for name in ["nearby", "itinerary", "me", "nearby", "now"] {
             XCTAssertTrue(tab(name).waitForExistence(timeout: 5))
             tab(name).tap()
-            XCTAssertTrue(tab(name).isSelected)
+            XCTAssertTrue(tab(name).wait(for: \.isSelected, toEqual: true, timeout: 3))
             capture("v4-destination-\(name)")
         }
         XCTAssertEqual(draft.value as? String, marker)
