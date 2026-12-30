@@ -1,28 +1,94 @@
 import SwiftUI
 import Speech
 
+/// Transcription belongs to the visible conversation, not a transient row.
+/// A lazy stack can recreate a bubble while a recognition request is in flight.
+@MainActor @Observable
+final class CompanionAudioRetries {
+    struct Key: Hashable {
+        let messageID: UUID
+        let attachmentID: UUID
+    }
+
+    enum Status: Equatable {
+        case working
+        case updated
+        case failed(String)
+    }
+
+    private struct Work {
+        let task: Task<Void, Never>
+        let stop: () -> Void
+    }
+
+    private(set) var status: [Key: Status] = [:]
+    @ObservationIgnored private var work: [Key: Work] = [:]
+
+    @discardableResult
+    func start(_ key: Key, recognize: @escaping @MainActor () async throws -> CompanionRecognition,
+               stop: @escaping () -> Void, save: @escaping (CompanionRecognition) -> Bool) -> Task<Void, Never>? {
+        guard work[key] == nil else { return nil }
+        status[key] = .working
+        let task = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            do {
+                let result = try await recognize()
+                guard !Task.isCancelled, let self else { return }
+                work[key] = nil
+                status[key] = save(result) ? .updated
+                    : .failed(companionText("companion.voice.unsaved", "未能保存，已保留原来的文字。"))
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                work[key] = nil
+                status[key] = .failed((error as? CompanionVoiceFailure)?.errorDescription
+                    ?? companionText("companion.audio.originalKept", "录音已保留。"))
+            }
+        }
+        work[key] = Work(task: task, stop: stop)
+        return task
+    }
+
+    func cancel(_ key: Key) {
+        let current = work.removeValue(forKey: key)
+        current?.task.cancel()
+        current?.stop()
+        status[key] = nil
+    }
+
+    func discardRemovedMessages(in projection: CompanionTimeline.Projection) {
+        for key in status.keys {
+            guard case .message(let entry) = projection.event(forID: "message:\(key.messageID)"),
+                  entry.attachments?.contains(where: { $0.id == key.attachmentID && $0.kind == .audio }) == true
+            else { cancel(key); continue }
+        }
+    }
+
+    func cancelAll() {
+        for key in status.keys { cancel(key) }
+    }
+}
+
 /// Retrying changes the local transcript only. The user decides whether to
 /// start a new turn by editing the text in the composer.
 @MainActor
 struct CompanionAudioMessage: View {
+    let messageID: UUID
     let attachment: CompanionMediaAttachment
     let isActive: Bool
     var isPreparingReply = false
     let onTranscript: (CompanionRecognition, String?) -> Bool
     let onDraft: (String) -> Void
     let onOpen: () -> Void
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var transcriber = CompanionAudioTranscriber()
+    @Environment(CompanionAudioRetries.self) private var retries
     @State private var showsOptions = false
-    @State private var retry: Task<Void, Never>?
-    @State private var failure: String?
     @State private var expanded = false
-    @State private var revised = false
+    private var key: CompanionAudioRetries.Key { .init(messageID: messageID, attachmentID: attachment.id) }
     private var transcript: String? {
         attachment.extractedText.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
     }
 
     var body: some View {
+        let status = retries.status[key]
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 0) {
                 CompanionMediaTile(attachment: attachment, compact: true, onOpen: onOpen)
@@ -44,20 +110,20 @@ struct CompanionAudioMessage: View {
                     }.font(.footnote).buttonStyle(.plain).companionMessageControl()
                 }
             }
-            if retry != nil || (isPreparingReply && transcript == nil) {
+            if status == .working || (isPreparingReply && transcript == nil) {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
                     Text(companionText("companion.audio.converting", "正在转文字…"))
-                    if retry != nil {
-                        Button(companionText("companion.media.cancelTranscribe", "取消转写")) { cancel() }
+                    if status == .working {
+                        Button(companionText("companion.media.cancelTranscribe", "取消转写")) { retries.cancel(key) }
                             .buttonStyle(.plain).frame(minHeight: 44)
                     }
                 }.font(.footnote).foregroundStyle(CompanionHomeStyle.secondaryInk)
                     .companionMessageControl().accessibilityIdentifier("companion.audio.transcribing.\(attachment.id)")
             } else {
-                if let failure {
+                if case .failed(let failure) = status {
                     Text(failure).font(.footnote).foregroundStyle(CompanionHomeStyle.issue)
-                } else if revised {
+                } else if status == .updated {
                     Text(companionText("companion.voice.revised", "已更新文字，未重新发送。"))
                         .font(.footnote).foregroundStyle(CompanionHomeStyle.secondaryInk)
                 } else if transcript == nil {
@@ -90,29 +156,19 @@ struct CompanionAudioMessage: View {
             }
         }
         .sheet(isPresented: $showsOptions) { CompanionVoiceOptions(isRetry: true, select: recognize) }
-        .onDisappear { cancel() }
-        .onChange(of: isActive) { _, active in if !active { cancel() } }
-        .onChange(of: scenePhase) { _, phase in if phase == .background { cancel() } }
+        .onChange(of: status) { _, value in
+            if value == .updated { expanded = true }
+        }
     }
 
     private func recognize(_ mode: CompanionSpeechMode) {
-        guard isActive, !isPreparingReply, retry == nil else { return }
+        guard isActive, !isPreparingReply else { return }
+        let transcriber = CompanionAudioTranscriber()
         let expected = attachment.extractedText
-        failure = nil
-        retry = Task {
-            defer { if !Task.isCancelled { retry = nil } }
-            do {
-                let result = try await transcriber.recognizeMessage(attachment, using: mode, forAgent: false)
-                try Task.checkCancellation()
-                if onTranscript(result, expected) { revised = true; expanded = true }
-                else { failure = companionText("companion.voice.unsaved", "未能保存，已保留原来的文字。") }
-            } catch {
-                guard !Task.isCancelled else { return }
-                failure = (error as? CompanionVoiceFailure)?.errorDescription ?? companionText("companion.audio.originalKept", "录音已保留。")
-            }
-        }
+        retries.start(key, recognize: { [attachment] in
+            try await transcriber.recognizeMessage(attachment, using: mode, forAgent: false)
+        }, stop: { transcriber.cancel() }, save: { [onTranscript] result in onTranscript(result, expected) })
     }
-    private func cancel() { retry?.cancel(); retry = nil; transcriber.cancel() }
 }
 
 @MainActor

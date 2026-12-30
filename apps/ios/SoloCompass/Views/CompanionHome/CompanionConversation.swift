@@ -11,167 +11,132 @@ struct CompanionConversation: View {
     let guideProgress: String?
     let isActive: Bool
     let onSources: (CompanionHomeEntry) -> Void
+    let onResearch: (TravelResearchReference) -> Void
     let onPlace: (CompanionHomeEntry, String?) -> Void
     let onCommitments: () -> Void
+    let onEditInvite: (CompanionHomeInvite) -> Void
     let onMedia: (CompanionMediaAttachment) -> Void
     let onQuote: (CompanionQuotedMessage) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
     @Environment(\.timeZone) private var timeZone
-    // Only the iOS 17 binding publishes this value. Modern visible-ID readback
-    // records an ignored checkpoint without invalidating the whole lazy list.
-    @State private var legacyAnchorID: String?
+    // iOS 17 binds this value. On newer systems only a deliberate restore
+    // changes the measured row. Passive scrolling writes an ignored checkpoint.
+    @State private var positionAnchorID: String?
+    @State private var audioRetries = CompanionAudioRetries()
+    @Environment(\.scenePhase) private var scenePhase
     @State private var scrolling: CompanionScrollState
     /// The last reply the traveler was told about — the arrival tap fires once.
     @State private var announcedEntryID: String?
     init(store: CompanionHomeStore, desktop: Bool, guideProgress: String?, isActive: Bool,
          onSources: @escaping (CompanionHomeEntry) -> Void,
+         onResearch: @escaping (TravelResearchReference) -> Void,
          onPlace: @escaping (CompanionHomeEntry, String?) -> Void,
-         onCommitments: @escaping () -> Void, onMedia: @escaping (CompanionMediaAttachment) -> Void,
+         onCommitments: @escaping () -> Void, onEditInvite: @escaping (CompanionHomeInvite) -> Void,
+         onMedia: @escaping (CompanionMediaAttachment) -> Void,
          onQuote: @escaping (CompanionQuotedMessage) -> Void) {
         self.guideProgress = guideProgress
         self.store = store; self.desktop = desktop; self.isActive = isActive; self.onSources = onSources
         self.onPlace = onPlace; self.onCommitments = onCommitments; self.onMedia = onMedia
         self.onQuote = onQuote
-        _legacyAnchorID = State(initialValue: store.readingState.anchorID)
+        self.onResearch = onResearch
+        self.onEditInvite = onEditInvite
+        _positionAnchorID = State(initialValue: store.readingState.anchorID)
         _scrolling = State(initialValue: CompanionScrollState(reading: store.readingState))
     }
 
     var body: some View {
         let projection = store.timelineProjection
+        let history = projection.history(focusing: nativeSizingEnabled ? positionAnchorID : nil)
         let notice = store.notice
         let inlineNoticeID = projection.failedReplyID(for: notice?.replyID)
         let retryBusy = store.isWorking
-        let cardTurnIDs = nearbyCardTurnIDs()
+        let liveCardID = store.liveNearbyCard?.id
         #if targetEnvironment(macCatalyst)
         // Observe the active session outside the lazy transcript's content closures.
         let activeLocalAgent = store.activeLocalAgent
         let localApproval = store.localACP.approval
         #endif
+        func rows(_ ids: ArraySlice<String>) -> some View {
+            ForEach(ids, id: \.self) { id in
+                eventRow(id, projection: projection, inlineNoticeID: inlineNoticeID,
+                         retryBusy: retryBusy, liveCardID: liveCardID)
+            }
+        }
         return ZStack(alignment: .bottom) {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
-                    if !store.activeCommitments.isEmpty {
-                        Button(action: onCommitments) {
+                VStack(alignment: .leading, spacing: 10) {
+                    // Keep older rows lazy. The final messages and the footer
+                    // share a measured stack. An estimated footer can leave
+                    // the viewport empty when the keyboard or composer resizes.
+                    if !history.before.isEmpty || !store.activeCommitments.isEmpty {
+                        LazyVStack(alignment: .leading, spacing: 10) {
+                            if !store.activeCommitments.isEmpty {
+                                Button(action: onCommitments) {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: "text.badge.checkmark")
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(String(format: companionText("companion.commitments.count", "%d 件待办"), store.activeCommitments.count))
+                                                .companionMetadata().foregroundStyle(CompanionHomeStyle.secondaryInk)
+                                            Text(store.activeCommitments.first?.title ?? "").lineLimit(2)
+                                        }
+                                        Spacer(minLength: 0)
+                                        Image(systemName: "chevron.right").companionMetadata()
+                                    }.font(.subheadline).frame(minHeight: 44).contentShape(Rectangle())
+                                }.buttonStyle(.plain)
+                                    .accessibilityIdentifier("companion.commitments")
+                                    .id("stream-commitments")
+                            }
+                            rows(history.before)
+                        }
+                        .scrollTargetLayout()
+                    }
+                    if !history.focus.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            rows(history.focus)
+                        }
+                        .scrollTargetLayout()
+                    }
+                    if !history.after.isEmpty {
+                        LazyVStack(alignment: .leading, spacing: 10) {
+                            rows(history.after)
+                        }
+                        .scrollTargetLayout()
+                    }
+                    VStack(alignment: .leading, spacing: 10) {
+                        rows(projection.recentRowIDs)
+                        #if targetEnvironment(macCatalyst)
+                        activeReply(agent: activeLocalAgent, approval: localApproval)
+                        #else
+                        workingIndicator
+                        #endif
+                        if inlineNoticeID == nil, let notice, !notice.requiresSignIn {
                             HStack(spacing: 10) {
-                                Image(systemName: "text.badge.checkmark")
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(String(format: companionText("companion.commitments.count", "%d 件待办"), store.activeCommitments.count))
-                                        .companionMetadata().foregroundStyle(CompanionHomeStyle.secondaryInk)
-                                    Text(store.activeCommitments.first?.title ?? "").lineLimit(2)
-                                }
+                                Image(systemName: "info.circle")
+                                    .foregroundStyle(CompanionHomeStyle.issue)
+                                    .accessibilityHidden(true)
+                                Text(notice.message).font(.footnote)
                                 Spacer(minLength: 0)
-                                Image(systemName: "chevron.right").companionMetadata()
-                            }.font(.subheadline).frame(minHeight: 44).contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                            .accessibilityIdentifier("companion.commitments")
-                            .id("stream-commitments")
-                    }
-                    ForEach(projection.rowIDs, id: \.self) { id in
-                        VStack(alignment: .leading, spacing: 0) {
-                            if let event = projection.event(forID: id) {
-                                switch event {
-                                case .message(let entry):
-                                    if (desktop ? projection.timestampIDs : projection.dayStartIDs).contains(entry.id) {
-                                        timestamp(entry.createdAt)
+                                Button { store.clearError() } label: {
+                                    Image(systemName: "xmark").frame(width: 44, height: 44)
+                                }.accessibilityLabel(companionText("companion.dismiss_notice", "关闭提示"))
+                            }
+                            .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                            .padding(.leading, 12)
+                            .background(CompanionHomeStyle.composerSurface, in: .rect(cornerRadius: 14))
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                            .id("stream-error")
+                        }
+                        Color.clear.frame(height: 1).id("stream-bottom")
+                            .background {
+                                if #unavailable(iOS 18.0) {
+                                    GeometryReader { proxy in
+                                        Color.clear.preference(key: CompanionConversationBottom.self, value: proxy.frame(in: .global).maxY)
                                     }
-                                    CompanionMessageRow(entry: entry, position: store.visiblePosition(for: entry),
-                                        replyContext: projection.replyContexts[entry.id], isActive: isActive,
-                                        desktop: desktop,
-                                        replyNotice: inlineNoticeID == entry.id && notice?.requiresSignIn != true ? notice?.message : nil,
-                                        showsRetry: notice?.replyID != entry.id || notice?.allowsRetry != false,
-                                        retryBusy: retryBusy,
-                                        onRetry: { Task { await store.retry(id: entry.id) } },
-                                        onSources: { onSources(entry) },
-                                        onPlace: { id in onPlace(entry, id) },
-                                        onChooseSearchArea: { onPlace(entry, nil) },
-                                        onRetryLocation: { Task { await store.retryLocation(replyID: entry.id) } },
-                                        onMedia: onMedia, onQuote: onQuote,
-                                        onReaction: { part, emoji in store.toggleReaction(entryID: entry.id, partIndex: part, emoji: emoji) },
-                                        onTranscript: { attachmentID, result, expected in
-                                            store.setMessageTranscript(entryID: entry.id, attachmentID: attachmentID,
-                                                text: result.text, source: result.source, replacing: expected)
-                                        },
-                                        onVoiceDraft: { text in
-                                            guard store.isTranscriptAccountCurrent else { return }
-                                            store.composerDraft += (store.composerDraft.isEmpty ? "" : "\n") + text
-                                        })
-                                    if let input = entry.replyToID, entry.role == .companion,
-                                       entry.sourceTitles.contains(where: { $0.contains("draft_chat_trip") || $0.contains("edit_chat_trip") }) {
-                                        CompanionTripCard(store: store, message: input)
-                                    }
-                                    #if targetEnvironment(macCatalyst)
-                                    if let proposal = store.localRouteProposal(for: entry) {
-                                        CompanionLocalRouteCard(proposal: proposal, onPlace: { onPlace(entry, $0.id) })
-                                            .padding(.top, 8)
-                                    }
-                                    #endif
-                                    let preview = store.nearbyLocationPreview.flatMap { $0.turnID == entry.id ? $0 : nil }
-                                    if entry.role == .user, entry.status != .working, let request = entry.nearbyRequest,
-                                       (!request.state.isPending || store.entries.last(where: { $0.role == .user })?.id == entry.id),
-                                       request.state != .completed || preview != nil {
-                                        CompanionNearbyLocationRequestCard(request: request, preview: preview,
-                                            publicArea: store.selectedSearchArea, enabled: isActive && !store.isWorking,
-                                            onLocate: { Task { await store.provideNearbyLocation(turnID: entry.id) } },
-                                            onManual: { store.chooseNearbyManualArea(turnID: entry.id) },
-                                            onArea: { name in Task { await store.submitNearbyManualArea(name, turnID: entry.id) } },
-                                            onCancel: { _ = store.cancelNearbyRequest(turnID: entry.id) },
-                                            isExternalAgent: entry.agentLoop != nil,
-                                            hasAccess: entry.agentLoop == nil && store.locationAccess.isEnabled)
-                                            .padding(.top, 8)
-                                            .transition(.opacity)
-                                    }
-                                    if entry.role == .user, let card = store.nearbyCard(for: entry.id) {
-                                        CompanionNearbyRouteCard(card: card, canChoose: isActive && !store.isWorking,
-                                            canOpenMap: store.nearbyReply(for: entry.id) != nil,
-                                            onChoose: { placeID in
-                                                Task { await store.replanNearbyRoute(turnID: entry.id, placeID: placeID) }
-                                            }, onMap: { placeID in
-                                                if let reply = store.nearbyReply(for: entry.id) { onPlace(reply, placeID) }
-                                            }, locationAccess: entry.agentLoop == nil ? store.locationAccess : nil)
-                                            .padding(.top, 8)
-                                            .transition(.opacity)
-                                    }
-                                case .invite(let invite):
-                                    CompanionInviteCard(invite: invite)
                                 }
                             }
-                        }
-                        // A reply card fades in instead of popping into the transcript.
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.22),
-                                  value: carriesNearbyCard(id, in: projection, cardTurnIDs: cardTurnIDs))
-                        .id(id)
                     }
-                    #if targetEnvironment(macCatalyst)
-                    activeReply(agent: activeLocalAgent, approval: localApproval)
-                    #else
-                    workingIndicator
-                    #endif
-                    if inlineNoticeID == nil, let notice, !notice.requiresSignIn {
-                        HStack(spacing: 10) {
-                            Image(systemName: "info.circle")
-                                .foregroundStyle(CompanionHomeStyle.issue)
-                                .accessibilityHidden(true)
-                            Text(notice.message).font(.footnote)
-                            Spacer(minLength: 0)
-                            Button { store.clearError() } label: {
-                                Image(systemName: "xmark").frame(width: 44, height: 44)
-                            }.accessibilityLabel(companionText("companion.dismiss_notice", "关闭提示"))
-                        }
-                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
-                        .padding(.leading, 12)
-                        .background(CompanionHomeStyle.composerSurface, in: .rect(cornerRadius: 14))
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                        .id("stream-error")
-                    }
-                    Color.clear.frame(height: 1).id("stream-bottom")
-                        .background {
-                            if #unavailable(iOS 18.0) {
-                            GeometryReader { proxy in
-                                Color.clear.preference(key: CompanionConversationBottom.self, value: proxy.frame(in: .global).maxY)
-                            }
-                            }
-                        }
+                    .scrollTargetLayout()
                 }
                 .background {
                     if #unavailable(iOS 18.0) {
@@ -179,12 +144,12 @@ struct CompanionConversation: View {
                             onInteraction: observeInteraction).frame(width: 0, height: 0)
                     }
                 }
-                .scrollTargetLayout()
                 // The failure notice slides in rather than popping over the transcript.
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: store.notice?.message)
                 .padding(.top, desktop ? 10 : 20).padding(.bottom, 16)
                 .frame(maxWidth: desktop ? .infinity : 640, alignment: .leading).frame(maxWidth: .infinity)
             }
+            .environment(audioRetries)
             .accessibilityIdentifier("companion.stream")
             .background {
                 GeometryReader { proxy in
@@ -204,7 +169,7 @@ struct CompanionConversation: View {
             // the keyboard slides away — the iOS-native habit for a chat list.
             .scrollDismissesKeyboard(.interactively)
             .modifier(CompanionScrollAnchors(scrolling: scrolling, isActive: isActive, desktop: desktop))
-            .modifier(CompanionReadingPositionObserver(legacyID: $legacyAnchorID, isActive: isActive,
+            .modifier(CompanionReadingPositionObserver(legacyID: $positionAnchorID, isActive: isActive,
                 onVisibleIDs: observeVisibleIDs))
             .modifier(CompanionScrollInteractionObserver(isActive: isActive,
                 onVisibility: observeNearLatest, onViewportSize: { size in
@@ -219,10 +184,11 @@ struct CompanionConversation: View {
                 observeNearLatest(near)
             }
             .onChange(of: store.presentationRestoreToken) { _, _ in restoreReading() }
-            .onChange(of: legacyAnchorID) { _, _ in
+            .onChange(of: positionAnchorID) { _, _ in
                 if #unavailable(iOS 18.0) { saveReading() }
             }
             .onChange(of: projection.change) { old, new in
+                audioRetries.discardRemovedMessages(in: projection)
                 if new.reset { restoreReading(); return }
                 if new.contentRevision > old.contentRevision {
                     let userAction = new.userActionRevision > old.userActionRevision
@@ -246,7 +212,13 @@ struct CompanionConversation: View {
                 if isActive, approvalID != nil, scrolling.contentArrived(isUserAction: false) { requestLatest() }
             }
             #endif
-            .onChange(of: isActive) { _, active in if active { restoreReading() } }
+            .onChange(of: isActive) { _, active in
+                if active { restoreReading() } else { audioRetries.cancelAll() }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { audioRetries.cancelAll() }
+            }
+            .onDisappear { audioRetries.cancelAll() }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { notification in restoreAfterKeyboardLayout(source: "did-show", notification: notification) }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { notification in restoreAfterKeyboardLayout(source: "did-hide", notification: notification) }
             .modifier(CompanionScrollExecution(scrolling: scrolling,
@@ -259,6 +231,85 @@ struct CompanionConversation: View {
                 saveReading()
             }
         }
+    }
+
+    private func eventRow(_ id: String, projection: CompanionTimeline.Projection, inlineNoticeID: UUID?,
+                          retryBusy: Bool, liveCardID: UUID?) -> some View {
+        let notice = store.notice
+        return VStack(alignment: .leading, spacing: 0) {
+            if let event = projection.event(forID: id) {
+                switch event {
+                case .message(let entry):
+                    if (desktop ? projection.timestampIDs : projection.dayStartIDs).contains(entry.id) {
+                        timestamp(entry.createdAt)
+                    }
+                    CompanionMessageRow(entry: entry, position: store.visiblePosition(for: entry),
+                        replyContext: projection.replyContexts[entry.id], isActive: isActive,
+                        desktop: desktop,
+                        replyNotice: inlineNoticeID == entry.id && notice?.requiresSignIn != true ? notice?.message : nil,
+                        showsRetry: notice?.permitsRetry(for: entry.id) != false,
+                        retryBusy: retryBusy,
+                        onRetry: { Task { await store.retry(id: entry.id) } },
+                        onSources: { onSources(entry) }, onResearch: onResearch,
+                        onPlace: { id in onPlace(entry, id) },
+                        onChooseSearchArea: { onPlace(entry, nil) },
+                        onRetryLocation: { Task { await store.retryLocation(replyID: entry.id) } },
+                        onMedia: onMedia, onQuote: onQuote,
+                        onReaction: { part, emoji in store.toggleReaction(entryID: entry.id, partIndex: part, emoji: emoji) },
+                        onTranscript: { [store, id = entry.id] attachmentID, result, expected in
+                            guard store.isTranscriptAccountCurrent else { return false }
+                            return store.setMessageTranscript(entryID: id, attachmentID: attachmentID,
+                                text: result.text, source: result.source, replacing: expected)
+                        },
+                        onVoiceDraft: { text in
+                            guard store.isTranscriptAccountCurrent else { return }
+                            store.composerDraft += (store.composerDraft.isEmpty ? "" : "\n") + text
+                        })
+                    if let input = entry.replyToID, entry.role == .companion,
+                       entry.sourceTitles.contains(where: { $0.contains("draft_chat_trip") || $0.contains("edit_chat_trip") }) {
+                        CompanionTripCard(store: store, message: input)
+                    }
+                    #if targetEnvironment(macCatalyst)
+                    if let proposal = store.localRouteProposal(for: entry) {
+                        CompanionLocalRouteCard(proposal: proposal, onPlace: { onPlace(entry, $0.id) })
+                            .padding(.top, 8)
+                    }
+                    #endif
+                    let preview = store.nearbyLocationPreview.flatMap { $0.turnID == entry.id ? $0 : nil }
+                    if entry.role == .user, entry.status != .working, let request = entry.nearbyRequest,
+                       (!request.state.isPending || projection.latestUserID == entry.id),
+                       request.state != .completed || preview != nil {
+                        CompanionNearbyLocationRequestCard(request: request, preview: preview,
+                            publicArea: store.selectedSearchArea, enabled: isActive && !store.isWorking,
+                            onLocate: { Task { await store.provideNearbyLocation(turnID: entry.id) } },
+                            onManual: { store.chooseNearbyManualArea(turnID: entry.id) },
+                            onArea: { name in Task { await store.submitNearbyManualArea(name, turnID: entry.id) } },
+                            onCancel: { _ = store.cancelNearbyRequest(turnID: entry.id) },
+                            isExternalAgent: entry.agentLoop != nil,
+                            hasAccess: entry.agentLoop == nil && store.locationAccess.isEnabled)
+                            .padding(.top, 8)
+                            .transition(.opacity)
+                    }
+                    if entry.role == .user, let card = store.nearbyCard(for: entry.id) {
+                        CompanionNearbyRouteCard(card: card, canChoose: isActive && !store.isWorking,
+                            canOpenMap: projection.hasNearbyReply(for: entry.id),
+                            onChoose: { placeID in
+                                Task { await store.replanNearbyRoute(turnID: entry.id, placeID: placeID) }
+                            }, onMap: { placeID in
+                                if let reply = store.nearbyReply(for: entry.id) { onPlace(reply, placeID) }
+                            }, locationAccess: entry.agentLoop == nil ? store.locationAccess : nil)
+                            .padding(.top, 8)
+                            .transition(.opacity)
+                    }
+                case .invite(let invite):
+                    CompanionInviteCard(invite: invite) { onEditInvite(invite) }
+                }
+            }
+        }
+        // A reply card fades in instead of popping into the transcript.
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.22),
+                  value: carriesNearbyCard(id, in: projection, liveCardID: liveCardID))
+        .id(id)
     }
 
     #if targetEnvironment(macCatalyst)
@@ -301,22 +352,10 @@ struct CompanionConversation: View {
         Haptics.impact(.light)
     }
 
-    /// Whether the row currently carries a nearby reply card.
     private func carriesNearbyCard(_ id: String, in projection: CompanionTimeline.Projection,
-                                   cardTurnIDs: Set<UUID>) -> Bool {
-        guard let event = projection.event(forID: id),
-              case .message(let entry) = event else { return false }
-        return cardTurnIDs.contains(entry.id)
-    }
-
-    /// The turns that currently carry a nearby reply card.
-    private func nearbyCardTurnIDs() -> Set<UUID> {
-        var ids: Set<UUID> = []
-        if let live = store.liveNearbyCard { ids.insert(live.id) }
-        for entry in store.entries {
-            if entry.nearbyRouteCard != nil, let turn = entry.replyToID { ids.insert(turn) }
-        }
-        return ids
+                                   liveCardID: UUID?) -> Bool {
+        guard case .message(let entry) = projection.event(forID: id), entry.role == .user else { return false }
+        return liveCardID == entry.id || projection.hasNearbyReply(for: entry.id)
     }
 
     private func saveReading(visibleAnchor: String? = nil) {
@@ -324,14 +363,14 @@ struct CompanionConversation: View {
         guard isActive else { return }
         let visible: String?
         if #available(iOS 18.0, *) { visible = visibleAnchor ?? store.readingState.anchorID }
-        else { visible = legacyAnchorID }
+        else { visible = positionAnchorID }
         let anchor = scrolling.intent.anchorForSaving(visible: visible, saved: store.readingState.anchorID)
         guard scrolling.intent.followsLatest || anchor != "stream-bottom" else { return }
         store.noteReadingPosition(anchorID: anchor, followsLatest: scrolling.intent.followsLatest, hasUnread: scrolling.intent.hasUnread)
     }
 
     private func restoreReading() {
-        legacyAnchorID = store.readingState.anchorID
+        positionAnchorID = store.readingState.anchorID
         scrolling.restore(reading: store.readingState)
         traceScroll("restore-presentation")
     }

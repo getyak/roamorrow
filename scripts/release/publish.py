@@ -40,12 +40,12 @@ def next_version(tags):
     return '.'.join(map(str, (*latest[:2], latest[2] + 1)))
 
 
-def prepare_env(app_config, origin):
+def prepare_env(origin):
     values = dict.fromkeys(('DEEPSEEK_API_KEY', 'SENTRY_DSN', 'FOURSQUARE_API_KEY',
                             'OPENWEATHER_API_KEY', 'SOLO_API_BASE_URL', 'SUPABASE_URL',
                             'SUPABASE_ANON_KEY'), '')
     values.update(SOLO_FIRST_PARTY_AUTH='true', SOLO_HARNESS_BASE_URL=origin,
-                  AMAP_API_KEY=app_config.get('AMAP_API_KEY', ''), DEVELOPMENT_TEAM='6RG2F8YY59')
+                  DEVELOPMENT_TEAM='6RG2F8YY59')
     if any('\n' in value or '\r' in value for value in values.values()):
         raise ValueError('Nonliteral application configuration')
     return ''.join(key + '=' + value + '\n' for key, value in values.items())
@@ -70,7 +70,7 @@ def check_source(source, revision):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--credentials', default=str(Path.home() / '.config/roamorrow/release/publisher.json'))
-    parser.add_argument('--app-env', required=True, help='Existing project .env; only the public Amap SDK key is read')
+    parser.add_argument('--app-env', help=argparse.SUPPRESS)  # Accepted for older launchers, never read.
     parser.add_argument('--backend-origin', required=True, help='Reviewed first-party HTTPS backend running the same source revision')
     parser.add_argument('--artifact-dir', help='Reuse an existing registered local-release artifact')
     parser.add_argument('--upload', action='store_true')
@@ -105,9 +105,7 @@ def main():
     apple = Apple(args.credentials)
     apple.app()  # Real read-only ownership check before any build or upload.
     values = apple.values
-    app_config = dict(line.split('=', 1) for line in Path(args.app_env).read_text().splitlines()
-                      if '=' in line and not line.startswith('#'))
-    expected_env = prepare_env(app_config, origin)
+    expected_env = prepare_env(origin)
     out = Path(args.artifact_dir or command(['dev-storage-guard', 'new-artifact', 'roamorrow-local-testflight'])).resolve()
     out.mkdir(exist_ok=True, mode=0o700)
     if not out.name.startswith('ai-test-roamorrow-local-testflight.') or out.stat().st_uid != os.getuid():

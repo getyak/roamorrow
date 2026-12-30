@@ -3,7 +3,7 @@ import SwiftUI
 /// Local questions, not synthetic chat history. Only a paper-plane action submits a turn.
 struct CompanionWelcomeView: View {
     enum Action {
-        case ask(String, progress: String), brief(String), checks, journal, signIn, close
+        case ask(String, progress: String), brief, checks, journal, explore, trips, signIn, close
     }
     private enum Step { case start, now, trip, daily }
     let height: CGFloat
@@ -21,7 +21,7 @@ struct CompanionWelcomeView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 14) {
                 if canClose || step != .start {
                     HStack {
                         if step != .start {
@@ -39,38 +39,28 @@ struct CompanionWelcomeView: View {
                     }
                     .font(.subheadline.weight(.medium))
                 }
-                if step == .start && height > (canClose ? 518 : 462) && !typeSize.isAccessibilitySize {
-                    CompanionRoutePortrait().frame(maxWidth: .infinity)
+                if step == .start && !typeSize.isAccessibilitySize && height > (canClose ? 466 : 414)
+                    && preferences.agentIdentity.portrait == .moss {
+                    Image("CompanionRiver")
+                        .resizable().scaledToFit()
+                        .frame(maxHeight: min(136, height * 0.22))
+                        .frame(maxWidth: .infinity)
+                        .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(question).font(.system(.title, design: .rounded, weight: .bold))
+                    Text(question).font(.system(.title, design: .serif, weight: .semibold))
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityFocused($readingQuestion)
-                    Text(detail).font(.body).foregroundStyle(CompanionHomeStyle.secondaryInk)
-                        .lineSpacing(3)
+                    if let detail {
+                        Text(detail).font(.body).foregroundStyle(CompanionHomeStyle.secondaryInk)
+                            .lineSpacing(3)
+                    }
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 4)
                 if step == .trip && signedIn { destination }
-                if step == .daily {
-                    Label(dailyBriefText(DailyWalkIdea.key(for: Date.now)), systemImage: "sparkles")
-                        .font(.subheadline).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
-                        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 16))
-                        .accessibilityIdentifier("companion.guide.sample")
-                }
                 VStack(spacing: 0) { options }
-                    .padding(.horizontal, 14)
-                    .background(CompanionHomeStyle.composerSurface, in: .rect(cornerRadius: 22))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 22).strokeBorder(CompanionHomeStyle.line, lineWidth: 1)
-                            .allowsHitTesting(false)
-                    }
-                if step == .start {
-                    Text(companionText("guide.hint", "也可以直接在下面问我。"))
-                        .font(.footnote).foregroundStyle(CompanionHomeStyle.secondaryInk)
-                        .frame(maxWidth: .infinity)
-                }
+                    .padding(.horizontal, 4)
             }
             .frame(maxWidth: 448, alignment: .leading)
             .frame(maxWidth: .infinity, minHeight: max(0, height - 32), alignment: .center)
@@ -90,25 +80,21 @@ struct CompanionWelcomeView: View {
 
     private var question: String {
         switch step {
-        case .start:
-            return String(format: companionText("guide.hello", "你好，我是%@。"), preferences.agentIdentity.displayName)
-        case .now: return companionText("guide.nowTitle", "试试用一种颜色散步。")
+        case .start: return companionText("guide.startTitle", "今天想怎么走？")
+        case .now: return companionText("guide.nowTitle", "在附近走走")
         case .trip: return companionText("guide.tripTitle", "第一站想去哪儿？")
-        case .daily: return companionText("guide.dailyTitle", "几点看你的旅行简报？")
+        case .daily: return companionText("guide.dailyTitle", "旅行晨报")
         }
     }
 
-    private var detail: String {
+    private var detail: String? {
         switch step {
-        case .start:
-            return companionText("guide.intro", "我是你的 AI 旅伴。可以陪你逛附近、排一段行程，也可以每天帮你留意值得去的地方。今天想怎么过？")
-        case .now:
-            return companionText("guide.walk", "挑一个喜欢的颜色，沿路找三次。比如一扇绿门、一辆绿车、树影里的绿。回来的路上，看看哪一个变了。")
+        case .start: return nil
+        case .now: return companionText("guide.walk", "可以先逛逛地图。登录后，旅伴还能为你设计一段散步。")
         case .trip:
-            if !signedIn { return companionText("guide.guestTrip", "登录后告诉我城市，我会帮你选两站，串成一段散步路线。") }
-            return companionText("guide.tripDetail", "输入城市或街区，再选一种玩法。还没想好？可以先试试京都。")
-        case .daily:
-            return companionText("guide.dailyDetail", "每天送你一个散步点子。选个时间预览，确认后就能在应用里看简报。")
+            return signedIn ? companionText("guide.tripDetail", "填入目的地，或直接从附近出发。")
+                : companionText("guide.guestTrip", "自己安排行程，或登录后请旅伴帮忙。")
+        case .daily: return companionText("guide.dailyDetail", "登录后可选择城市和时间，确认后再开启晨报。")
         }
     }
 
@@ -129,40 +115,48 @@ struct CompanionWelcomeView: View {
         .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 16))
     }
 
-    private var divider: some View { Divider().padding(.leading, 48) }
-    private var place: String {
-        let name = city.trimmingCharacters(in: .whitespacesAndNewlines)
-        return name.isEmpty ? companionText("guide.kyoto", "京都") : name
-    }
+    private var divider: some View { Divider().padding(.leading, 38) }
 
     @ViewBuilder private var options: some View {
         switch step {
         case .start:
-            option("now", "figure.walk", companionText("guide.now", "有点空，想出去走走")) { select(.now) }
+            if signedIn {
+                ask("walk", "figure.walk", companionText("guide.challenge", "给我一个十分钟的散步摄影挑战。"))
+                divider
+                ask("coffee", "cup.and.saucer", companionText("guide.coffee", "找一家适合独处的附近咖啡馆。"))
+            } else {
+                option("now", "figure.walk", companionText("guide.now", "在附近走走")) { select(.now) }
+            }
             divider
-            option("trip", "map", companionText("guide.trip", "要去一个新地方")) { select(.trip) }
+            option("trip", "map", companionText("guide.trip", "规划一段行程")) { select(.trip) }
             divider
             option("checks", "clock.badge.checkmark", checkText("guide")) { action(.checks) }
             divider
-            option("daily", "sunrise", companionText("guide.daily", "想每天收到出门灵感")) { select(.daily) }
+            option("daily", "sunrise", companionText("guide.daily", "订阅旅行晨报")) {
+                if EmailAccountService.shared.identity != nil { action(.brief) }
+                else { select(.daily) }
+            }
         case .now:
-            if signedIn {
-                ask("photo", "camera", companionText("guide.photo", "我有 10 分钟，给我一个用手机拍三张照片的小挑战。"))
-                divider
-                ask("coffee", "cup.and.saucer", companionText("guide.coffee", "帮我找附近适合一个人坐的咖啡馆。"))
-            } else { signIn }
+            option("explore", "map", companionText("guide.explore", "打开地图")) { action(.explore) }
+            divider
+            signIn
         case .trip:
             if signedIn {
-                ask("slow", "figure.walk", String(format: companionText("guide.slow", "我在%@有两小时。帮我选两个值得慢慢逛的地方，先去哪儿？"), place))
+                let place = city.trimmingCharacters(in: .whitespacesAndNewlines)
+                ask("slow", "figure.walk", place.isEmpty
+                    ? companionText("guide.slowNearby", "帮我在附近安排两小时的散步。")
+                    : String(format: companionText("guide.slow", "帮我在%@安排两小时的散步。"), place))
                 divider
-                ask("food", "fork.knife", String(format: companionText("guide.food", "第一次去%@，想从当地早餐开始。吃什么，吃完去哪儿走走？"), place))
-            } else { signIn }
+                ask("food", "fork.knife", place.isEmpty
+                    ? companionText("guide.foodNearby", "在附近吃顿早餐，接着去哪儿走走？")
+                    : String(format: companionText("guide.food", "去%@吃什么早餐，吃完去哪儿走走？"), place))
+            } else {
+                option("trips", "calendar", companionText("companion.tab.itinerary", "行程")) { action(.trips) }
+                divider
+                signIn
+            }
         case .daily:
-            if EmailAccountService.shared.identity != nil {
-                option("early", "sunrise", companionText("guide.early", "早上 7:30 · 出门前")) { action(.brief("07:30")) }
-                divider
-                option("late", "sun.max", companionText("guide.late", "上午 9:00 · 慢慢来")) { action(.brief("09:00")) }
-            } else { signIn }
+            signIn
             divider
             option("journal", "book.closed", companionText("guide.journal", "记录沿途足迹")) { action(.journal) }
         }
@@ -179,7 +173,7 @@ struct CompanionWelcomeView: View {
             case "slow": progress = companionText("guide.planningWalk", "正在安排两小时的散步路线…")
             case "food": progress = companionText("guide.planningFood", "正在找早餐和饭后散步的去处…")
             case "coffee": progress = companionText("guide.planningCafe", "正在找适合独处的咖啡馆…")
-            default: progress = companionText("guide.planningPhoto", "正在设计三张照片的小挑战…")
+            default: progress = companionText("guide.planningChallenge", "正在构思散步挑战…")
             }
             action(.ask(text, progress: progress))
         }
@@ -192,7 +186,7 @@ struct CompanionWelcomeView: View {
             HStack(spacing: 12) {
                 Image(systemName: icon).font(.body.weight(.medium))
                     .foregroundStyle(CompanionHomeStyle.accent)
-                    .frame(width: 36, height: 36).background(CompanionHomeStyle.incoming, in: Circle())
+                    .frame(width: 26, height: 26)
                     .accessibilityHidden(true)
                 Text(verbatim: text).font(.body.weight(.medium)).multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
@@ -200,7 +194,7 @@ struct CompanionWelcomeView: View {
                     .font(.footnote.weight(.semibold)).foregroundStyle(CompanionHomeStyle.secondaryInk)
                     .accessibilityHidden(true)
             }
-            .padding(.vertical, 12).contentShape(Rectangle())
+            .padding(.vertical, 10).frame(minHeight: 52).contentShape(Rectangle())
         }
         .buttonStyle(.plain).hoverEffect(.highlight)
         .accessibilityIdentifier("companion.guide." + id)

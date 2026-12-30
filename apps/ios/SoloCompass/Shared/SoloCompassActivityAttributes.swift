@@ -24,7 +24,7 @@ public struct SoloCompassActivityAttributes: Codable {
     public enum Kind: String, Codable, Hashable, Sendable {
         case route          // 路线进行中 — following a route, next stop + walking ETA + progress
         case countdown      // 出发倒计时 — companion group nearing its meet time
-        case recording      // 录制语音 signal — capturing a voice signal, live waveform + duration
+        case recording      // 录制语音 signal — capturing a voice signal, waveform + start time
         case compile        // AI 编排中 — synthesizing today's page from the day's signals
         case soloAgentHint  // Solo Agent 建议 — a proactive one-line hint (Phase 2 P2.2 #220)
         case timeCapsule    // 时空胶囊 — an unopened capsule is nearby, invite to open (Phase 2 P2.2 #220)
@@ -118,9 +118,7 @@ public struct SoloCompassActivityState: Codable, Hashable, Sendable {
 
     // MARK: countdown — 出发倒计时
 
-    /// The absolute instant the group sets off. The widget renders a live
-    /// `Text(timerInterval:)` against this, so the OS ticks the countdown for
-    /// us without the app pushing every second.
+    /// Localized once as the group meeting time.
     public var departureDate: Date?
     /// Meet-point short name, e.g. "昭阿努翁雕像".
     public var meetPointName: String
@@ -133,8 +131,7 @@ public struct SoloCompassActivityState: Codable, Hashable, Sendable {
 
     // MARK: recording — 录制语音 signal
 
-    /// The instant recording began. Drives the live duration via
-    /// `Text(timerInterval:)`.
+    /// The instant recording began.
     public var recordingStartDate: Date?
     /// Latest normalized amplitude 0–1 from `VoiceService.amplitude`, sampled
     /// for the waveform. A short rolling window keeps the bars lively without

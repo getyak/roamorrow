@@ -3,12 +3,7 @@ import CoreLocation
 
 // MARK: - POIMerger
 
-/// Source-neutral POI merging primitives — extracted from `FoursquareService`
-/// per audit M3. The original `FoursquareService.merge` / `enrichMerge`
-/// remain as thin wrappers so existing call sites (MapViewModel + 5 sites in
-/// EnrichmentAgent + 7 tests) keep compiling, but the actual logic lives
-/// here in a service-neutral spot — merging Overpass with MapKit, or Amap
-/// with Foursquare, no longer feels like "borrow Foursquare's helper."
+/// Merge POIs while preserving the primary provider’s identity.
 ///
 /// Spatial proximity supplies candidates; normalized names and branch evidence
 /// establish identity. Merge preserves the first source; enrichMerge only copies
@@ -94,10 +89,9 @@ public enum POIMerger {
     public static func sameVenue(_ a: POI, _ b: POI) -> Bool {
         // Stable IDs from the same provider establish identity before fuzzy
         // matching. A shared brand, mall address or hotline cannot join two IDs.
-        if let source = a.tags["source"], source == b.tags["source"],
-           let key = ["amap": "amap_id", "foursquare": "fsq_id"][source],
-           let idA = a.tags[key], !idA.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           let idB = b.tags[key], !idB.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if a.tags["source"] == "foursquare", b.tags["source"] == "foursquare",
+           let idA = a.tags["fsq_id"], !idA.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let idB = b.tags["fsq_id"], !idB.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return idA == idB
         }
         let meters = distance(a, b)

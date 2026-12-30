@@ -3,20 +3,12 @@ import CoreLocation
 
 // MARK: - StopsList
 
-/// Ordered list of stops for a route.
-///
-/// Each row shows a 36×36 category disc, title + romanized subtitle, and
-/// the walking distance from the previous stop (or "Start" for the first).
-/// Rows are connected by a 1 pt vertical line drawn left of each disc.
+/// Leg distances use only consecutive known coordinates. A missing record
+/// keeps its place in the sequence and never joins the stops on either side.
 public struct StopsList: View {
     let route: Route
     let onTapStop: (Experience) -> Void
-
     @Environment(ExperienceService.self) private var service
-
-    private var stops: [Experience] {
-        route.experienceIds.compactMap { service.getExperience(id: $0) }
-    }
 
     public init(route: Route, onTapStop: @escaping (Experience) -> Void) {
         self.route = route
@@ -24,155 +16,112 @@ public struct StopsList: View {
     }
 
     public var body: some View {
+        let stops = route.experienceIds.map { service.getExperience(id: $0) }
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(stops.enumerated()), id: \.offset) { index, experience in
-                let leg = distanceLabel(index: index)
-                // Real Button (R2-05): VoiceOver can focus and activate each
-                // stop row. The label carries the number, title, leg info and
-                // a ≥44pt tappable region; `StopRow` keeps its quiet visuals.
-                Button {
-                    onTapStop(experience)
-                } label: {
-                    StopRow(
-                        index: index,
-                        experience: experience,
-                        distanceText: leg,
-                        isLast: index == stops.count - 1
-                    )
-                    .frame(minHeight: HitTargetMetrics.minimum, alignment: .top)
-                    .contentShape(Rectangle())
+            ForEach(stops.indices, id: \.self) { index in
+                let last = index == stops.count - 1
+                if let experience = stops[index] {
+                    let leg = Self.distanceLabel(index: index, stops: stops)
+                    Button {
+                        onTapStop(experience)
+                    } label: {
+                        StopRow(index: index, experience: experience, distanceText: leg, isLast: last)
+                            .frame(minHeight: HitTargetMetrics.minimum, alignment: .top)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(Self.rowAccessibilityLabel(index: index,
+                        experience: experience, distanceText: leg)))
+                    .accessibilityHint(Text(NSLocalizedString("stops.row.hint", comment: "Opens stop details")))
+                    .accessibilityIdentifier("route.stop.\(index)")
+                } else {
+                    StopRow(index: index, experience: nil, distanceText: "", isLast: last)
+                        .accessibilityElement(children: .combine)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(Self.rowAccessibilityLabel(
-                    index: index,
-                    experience: experience,
-                    distanceText: leg
-                )))
-                .accessibilityHint(Text(NSLocalizedString(
-                    "stops.row.hint",
-                    comment: "Hint: opens the stop's experience detail"
-                )))
-                .accessibilityAddTraits(.isButton)
             }
         }
     }
 
-    /// Number + title + place + leg distance in one VoiceOver label so the row
-    /// announces everything the visual row shows.
+    static func names(_ experience: Experience) -> [String] {
+        let title = experience.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = experience.shortName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return [title] }
+        if title.isEmpty || title.localizedCaseInsensitiveCompare(name) == .orderedSame { return [name] }
+        return [name, title]
+    }
+
     static func rowAccessibilityLabel(index: Int, experience: Experience, distanceText: String) -> String {
-        let number = String(format: "%02d", index + 1)
-        var parts = [number, experience.title]
-        if let romanized = experience.location.placeNameRomanized, !romanized.isEmpty {
-            parts.append(romanized)
-        }
-        parts.append(distanceText)
-        return parts.joined(separator: ", ")
+        let parts = [String(format: "%02d", index + 1)] + names(experience) + [distanceText]
+        return parts.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
-    private func distanceLabel(index: Int) -> String {
-        guard index > 0 else {
-            return NSLocalizedString("stops.start", comment: "First stop label")
-        }
-        let prev = stops[index - 1]
-        let curr = stops[index]
-        guard let a = prev.coordinate, let b = curr.coordinate else { return "—" }
-        let meters = CLLocation(latitude: a.latitude, longitude: a.longitude)
-            .distance(from: CLLocation(latitude: b.latitude, longitude: b.longitude))
-        return formatDistance(meters)
-    }
-
-    private func formatDistance(_ meters: Double) -> String {
-        if meters < 1000 {
-            return String(format: "%dm", Int(meters.rounded()))
-        } else {
-            return String(format: "%.1fkm", meters / 1000)
-        }
+    static func distanceLabel(index: Int, stops: [Experience?]) -> String {
+        guard stops.indices.contains(index), let destination = stops[index] else { return "" }
+        guard index > 0 else { return NSLocalizedString("stops.start", comment: "First stop label") }
+        guard let amount = CompanionPlacePresentation.distanceAmount(to: destination.coordinate,
+            from: stops[index - 1]?.coordinate) else { return "" }
+        let format = companionMapText("route.detail.leg", "距上一站直线约 %@")
+        return String(format: format, amount)
     }
 }
 
-// MARK: - StopRow
-
 private struct StopRow: View {
     let index: Int
-    let experience: Experience
+    let experience: Experience?
     let distanceText: String
     let isLast: Bool
-
-    @ScaledMetric(relativeTo: .footnote) private var discSize: CGFloat = 30
+    @ScaledMetric(relativeTo: .footnote) private var numberSize: CGFloat = 30
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            connectorColumn
-            textColumn
-            Spacer(minLength: 0)
-            chevron
-        }
-        .padding(.top, index == 0 ? 6 : 12)
-        .padding(.bottom, 12)
-        .padding(.horizontal, 16)
-        .overlay(alignment: .top) {
-            if index > 0 {
-                Rectangle()
-                    .fill(CT.borderSubtle)
-                    .frame(height: 0.5)
-                    .padding(.horizontal, 16)
-            }
-        }
-    }
-
-    /// Left-column: disc + vertical line below it (omitted for the last stop).
-    private var connectorColumn: some View {
-        VStack(spacing: 0) {
-            categoryDisc
-            if !isLast {
-                Rectangle()
-                    .fill(CT.borderDefault)
-                    .frame(width: 1.5, height: 12)
-            }
-        }
-        .frame(width: discSize)
-    }
-
-    private var categoryDisc: some View {
-        ZStack {
-            Circle()
-                .fill(experience.category.color)
-                .frame(width: discSize, height: discSize)
+        HStack(alignment: .top, spacing: 14) {
             Text(String(format: "%02d", index + 1))
-                .ctMono(11, .semibold)
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-        }
-    }
-
-    // MARK: Right column: title + romanized name + distance
-
-    private var textColumn: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(experience.title)
-                .ctBody(14.5, .semibold)
-                .foregroundStyle(CT.fgPrimary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if let romanized = experience.location.placeNameRomanized {
-                Text(romanized)
-                    .ctBody(11.5)
-                    .foregroundStyle(CT.fgMuted)
+                .font(.footnote.monospacedDigit().weight(.semibold))
+                .foregroundStyle(index == 0 ? CompanionHomeStyle.paper : CompanionHomeStyle.accent)
+                .frame(width: numberSize, height: numberSize)
+                .background(index == 0 ? CompanionHomeStyle.accent : CompanionHomeStyle.incoming, in: Circle())
+                .padding(.top, 8)
+            VStack(alignment: .leading, spacing: 5) {
+                if let experience {
+                    let names = StopsList.names(experience)
+                    Text(names[0])
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(CompanionHomeStyle.ink)
+                    if names.count > 1 {
+                        Text(names[1]).font(.subheadline)
+                            .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    }
+                    if !distanceText.isEmpty {
+                        Text(distanceText).font(.footnote.monospacedDigit())
+                            .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    }
+                } else {
+                    Text(companionMapText("route.detail.stopMissing", "这一站的资料暂不可用"))
+                        .font(.body)
+                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                }
             }
-
-            Text(distanceText)
-                .font(.system(size: 12).monospacedDigit())
-                .foregroundStyle(CT.fgMuted)
-                .padding(.top, 2)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 12)
+            .padding(.bottom, 17)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if experience != nil, !typeSize.isAccessibilitySize {
+                Image(systemName: "chevron.forward")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    .padding(.top, 16)
+                    .accessibilityHidden(true)
+            }
         }
-    }
-
-    private var chevron: some View {
-        Image(systemName: "chevron.right")
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(CT.fgSubtle)
-            .padding(.top, 4)
+        .background(alignment: .leading) {
+            Rectangle()
+                .fill(CompanionHomeStyle.accent.opacity(0.28))
+                .frame(width: 1.5)
+                .padding(.top, index == 0 ? 8 + numberSize / 2 : 0)
+                .frame(width: numberSize, height: isLast ? 8 + numberSize / 2 : nil)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .opacity(index == 0 && isLast ? 0 : 1)
+        }
     }
 }
 

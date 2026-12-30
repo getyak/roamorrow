@@ -2,7 +2,7 @@
 
 Effective / 生效日期: 2026-10-16
 
-Provider disclosure updated / 服务商说明更新: 2026-12-10
+Provider disclosure updated / 服务商说明更新: 2026-12-28
 
 Operator / 运营者: Xinwei Xiong (cubxxw), maintainer of Roamorrow / Getyak · Roamorrow / Getyak 项目维护者
 
@@ -34,7 +34,7 @@ We use this information to deliver the requested features, maintain and secure t
 
 ### 2. Service providers and other recipients
 
-Depending on your selected feature and configuration, recipients include Apple (maps, speech, sign-in and purchases), Mapbox (web maps), OpenStreetMap/Overpass (exploration), OpenWeather (weather requests), AutoNavi/Amap and Foursquare (available place lookup integrations), CARTO (web raster map tiles), Wikimedia/Wikidata (requested imagery or reference data), Tavily (requested web searches), Supabase (authentication, storage, sync and conversations), DeepSeek/OpenAI or your selected custom AI service, Sentry (diagnostics), PostHog (web analytics), and Telegram for bot interactions. The bot uses OpenAI for voice transcription. A Pro proxy may route the requested AI processing through the configured provider.
+Depending on your selected feature and configuration, recipients include Apple (maps, speech, sign-in and purchases), Mapbox (web maps), OpenStreetMap/Overpass (exploration), OpenWeather (weather requests), Foursquare (optional place lookup), AutoNavi/Amap (place lookup in earlier app versions only), CARTO (web raster map tiles), Wikimedia/Wikidata (requested imagery or reference data), Tavily (requested web searches), Supabase (authentication, storage, sync and conversations), DeepSeek/OpenAI or your selected custom AI service, Sentry (diagnostics), PostHog (web analytics), and Telegram for bot interactions. The bot uses OpenAI for voice transcription. A Pro proxy may route the requested AI processing through the configured provider.
 
 When Daily Brief café suggestions are enabled, the service sends your selected public destination to Private.coffee’s Overpass service. When that service is unavailable, supported Swiss destinations can be sent to the Swiss OpenStreetMap Association’s Overpass service. OpenAI receives the candidate café names and street addresses from OpenStreetMap. [Private.coffee privacy policy](https://overpass.private.coffee/index.html#privacy-policy) · [Swiss OpenStreetMap Association terms and privacy](https://sosm.ch/about/terms-of-service/)
 
@@ -94,7 +94,7 @@ We will date policy revisions and make material changes available with an approp
 
 ### 2. 服务商及其他接收者
 
-根据所用功能与配置，接收者包括 Apple（地图、语音、登录和购买）、Mapbox（网页地图）、OpenStreetMap/Overpass（探索）、OpenWeather（天气请求）、高德 AutoNavi/Amap 与 Foursquare（可用的地点查询集成）、CARTO（网页栅格地图瓦片）、Wikimedia/Wikidata（所请求的图片或参考数据）、Tavily（所请求的网页搜索）、Supabase（认证、存储、同步和对话）、DeepSeek/OpenAI 或你选择的自定义 AI 服务、Sentry（诊断）、PostHog（网页分析），以及机器人使用的 Telegram。机器人语音转录使用 OpenAI；Pro 代理可将请求交给配置的 AI 服务商。
+根据所用功能与配置，接收者包括 Apple（地图、语音、登录和购买）、Mapbox（网页地图）、OpenStreetMap/Overpass（探索）、OpenWeather（天气请求）、Foursquare（可选的地点查询）、高德 AutoNavi/Amap（仅旧版本的地点查询）、CARTO（网页栅格地图瓦片）、Wikimedia/Wikidata（所请求的图片或参考数据）、Tavily（所请求的网页搜索）、Supabase（认证、存储、同步和对话）、DeepSeek/OpenAI 或你选择的自定义 AI 服务、Sentry（诊断）、PostHog（网页分析），以及机器人使用的 Telegram。机器人语音转录使用 OpenAI；Pro 代理可将请求交给配置的 AI 服务商。
 
 启用每日简报的咖啡馆推荐后，服务会把你选择的公开目的地发送给 Private.coffee 的 Overpass 服务。该服务不可用时，受支持的瑞士目的地可发送给瑞士 OpenStreetMap 协会的 Overpass 服务。OpenAI 会收到来自 OpenStreetMap 的候选咖啡馆名称及街道地址。 [Private.coffee 隐私政策](https://overpass.private.coffee/index.html#privacy-policy) · [瑞士 OpenStreetMap 协会的条款与隐私说明](https://sosm.ch/about/terms-of-service/)
 

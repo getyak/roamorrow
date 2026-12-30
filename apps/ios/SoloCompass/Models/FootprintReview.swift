@@ -27,6 +27,12 @@ struct FootprintReview: Sendable {
         var id: UUID { entry.id }
         var departure: Date? { entry.end.flatMap { $0 > entry.at ? FootprintReview.date($0) : nil } }
         var durationSeconds: Int? { departure.map { Int($0.timeIntervalSince(entry.date)) } }
+        func contains(_ photo: FootprintEntry) -> Bool {
+            guard let end = entry.end, end > entry.at, (entry.at...end).contains(photo.at),
+                  photo.kind == .photo, photo.deleted != true, entry.deleted != true else { return false }
+            return (entry.distance(to: photo) ?? .infinity) <= 75
+        }
+
         var secondsInWindow: Int? { intervalInWindow.map { Int($0.duration) } }
     }
 
@@ -62,36 +68,19 @@ struct FootprintReview: Sendable {
             return Int(intervals.reduce(0) { $0 + $1.duration })
         }
 
-        /// Both the journal and the merged stay intervals are chronological.
-        /// Walk backwards once so the sheet can stop at the 16 newest matches.
         func relatedPhotos(in photos: [FootprintEntry]) -> [FootprintEntry] {
-            var windows: [ClosedRange<Int64>] = []
-            for visit in visits.reversed() {
-                let start = visit.entry.at
-                guard let end = visit.entry.end, end > start else { continue }
-                if let previous = windows.last, previous.upperBound >= start {
-                    windows[windows.count - 1] = previous.lowerBound...max(previous.upperBound, end)
-                } else {
-                    windows.append(start...end)
-                }
-            }
-            var matches: [FootprintEntry] = []
-            for photo in photos.reversed() {
-                while let window = windows.last, window.lowerBound > photo.at { windows.removeLast() }
-                guard let window = windows.last else { break }
-                guard photo.at <= window.upperBound, (latest.entry.distance(to: photo) ?? .infinity) <= 75 else { continue }
-                matches.append(photo)
-                if matches.count == 16 { break }
-            }
-            return matches
+            PhotoIndex(places: [self], photos: photos).byPlace[mapID] ?? []
         }
 
         func matches(_ entry: FootprintEntry) -> Bool {
+            if let known = latest.entry.localPlaceID, let other = entry.localPlaceID {
+                return known == other
+            }
             let candidateName = FootprintReview.name(of: entry)
             if let name {
                 if let candidateName {
                     return name.localizedCaseInsensitiveCompare(candidateName) == .orderedSame
-                        && (latest.entry.distance(to: entry) ?? .infinity) <= 100
+                        && (latest.entry.distance(to: entry) ?? .infinity) <= 30
                 }
                 // A visit with no saved name can join only on a close, directly named observation.
                 return visits.contains {
@@ -99,6 +88,37 @@ struct FootprintReview: Sendable {
                 }
             }
             return candidateName == nil && (latest.entry.distance(to: entry) ?? .infinity) <= 50
+        }
+    }
+
+    /// Merge chronological streams. Overlapping visits to one place can
+    /// support a place card, but only a unique visit can own a photograph.
+    struct PhotoIndex: Sendable {
+        private(set) var byPlace: [UUID: [FootprintEntry]] = [:]
+        private(set) var byVisit: [UUID: [FootprintEntry]] = [:]
+        private(set) var owner: [UUID: UUID] = [:]
+
+        init(places: [Place] = [], photos: [FootprintEntry] = []) {
+            let visits = places.flatMap { place in place.visits.map { (visit: $0, id: place.mapID) } }
+                .sorted { $0.visit.entry.at < $1.visit.entry.at }
+            var cursor = 0
+            var active: [(visit: Visit, id: UUID)] = []
+            for photo in photos {
+                if Task.isCancelled { break }
+                while cursor < visits.count, visits[cursor].visit.entry.at <= photo.at {
+                    active.append(visits[cursor])
+                    cursor += 1
+                }
+                active.removeAll { ($0.visit.entry.end ?? .min) < photo.at }
+                let matches = active.filter { $0.visit.contains(photo) }
+                guard let match = matches.first, matches.allSatisfy({ $0.id == match.id }) else { continue }
+                byPlace[match.id, default: []].append(photo)
+                if matches.count == 1 {
+                    owner[photo.id] = match.visit.id
+                    byVisit[match.visit.id, default: []].append(photo)
+                }
+            }
+            byPlace = byPlace.mapValues { Array($0.suffix(16).reversed()) }
         }
     }
 
@@ -114,20 +134,31 @@ struct FootprintReview: Sendable {
     let recentPlaces: [Place]
     let longestPlaces: [Place]
 
+    private let interrupted: Set<UUID>
     private let points: [FootprintEntry]
     private let visits: [FootprintEntry]
 
     init(entries: [FootprintEntry], now: Date, calendar: Calendar = .current) {
         let window = Window(now: now, calendar: calendar)
         self.window = window
-        let rows = entries.filter { $0.deleted != true && $0.date <= now }.sorted {
+        let ordered = entries.filter { $0.date <= now }.sorted {
             $0.at != $1.at ? $0.at < $1.at : $0.id.uuidString < $1.id.uuidString
         }
+        // A tombstone is a hard break even when both remaining fixes look close.
+        var hidden = false
+        var interrupted = Set<UUID>()
+        for entry in ordered where entry.kind == .point {
+            if entry.deleted == true || entry.coordinate == nil { hidden = true; continue }
+            if hidden { interrupted.insert(entry.id) }
+            hidden = false
+        }
+        self.interrupted = interrupted
+        let rows = ordered.filter { $0.deleted != true }
         points = rows.filter { $0.kind == .point && $0.coordinate != nil }
         visits = rows.filter { $0.kind == .visit }
         yesterdayVisits = visits.compactMap { Self.visit($0, from: window.yesterday, to: window.today) }
         yesterdayGaps = zip(points, points.dropFirst()).compactMap { before, after in
-            guard before.at < after.at, after.date > window.yesterday, before.date < window.today,
+            guard !interrupted.contains(after.id), before.at < after.at, after.date > window.yesterday, before.date < window.today,
                   after.breaksRoute(from: before) else { return nil }
             return Gap(start: before.date, end: after.date)
         }
@@ -176,11 +207,15 @@ struct FootprintReview: Sendable {
         let ordered = visits.sorted {
             $0.entry.at != $1.entry.at ? $0.entry.at > $1.entry.at : $0.id.uuidString > $1.id.uuidString
         }
-        let namedVisits = ordered.filter { name(of: $0.entry) != nil }
-        let unnamedVisits = ordered.filter { name(of: $0.entry) == nil }
+        // Establish identities first. An ambiguous, unconfirmed visit must never
+        // become a bridge between two confirmed stores (including batch renames).
+        let confirmed = ordered.filter { $0.entry.localPlaceID != nil }
+        let unconfirmed = ordered.filter { $0.entry.localPlaceID == nil }
+        let namedVisits = unconfirmed.filter { name(of: $0.entry) != nil }
+        let unnamedVisits = unconfirmed.filter { name(of: $0.entry) == nil }
         var places: [Place] = []
         var placeIndices: [PlaceCell: [Int]] = [:]
-        for visit in namedVisits + unnamedVisits {
+        for visit in confirmed + namedVisits + unnamedVisits {
             if Task.isCancelled { break }
             let cell = visit.entry.coordinate.map(PlaceCell.init)
             let matches = (cell?.neighbors.flatMap { placeIndices[$0] ?? [] } ?? [])
@@ -210,7 +245,7 @@ struct FootprintReview: Sendable {
 
         // A nearby point supports an estimate only when both sides belong to the same route.
         let nearby: FootprintEntry?
-        if let before, let after, !after.breaksRoute(from: before) {
+        if let before, let after, !interrupted.contains(after.id), !after.breaksRoute(from: before) {
             let nearest = target - before.at <= after.at - target ? before : after
             nearby = abs(nearest.at - target) <= 120_000 ? nearest : nil
         } else {

@@ -19,7 +19,13 @@ final class JourneySignalUploader {
 
     private let client: CompanionEventServing
     private let authorization: @MainActor () -> Access?
-    private let activity: @MainActor () -> FootprintJourneyClassifier.State?
+    struct Observation {
+        let activity: FootprintJourneyClassifier.State
+        let at: Date
+    }
+
+    private let observation: @MainActor (Date) -> Observation?
+    private var lastObserved: Date?
     private var pending: [CompanionJourneySignal] = []
     private var access: Access?
     private var consentID = UUID()
@@ -29,12 +35,14 @@ final class JourneySignalUploader {
 
     init(client: CompanionEventServing, defaults: UserDefaults,
          authorization: @escaping @MainActor () -> Access?,
-         activity: @escaping @MainActor () -> FootprintJourneyClassifier.State? = {
-             FootprintRecorder.shared.walkSession?.activity
+         observation: @escaping @MainActor (Date) -> Observation? = { _ in
+             guard let walk = FootprintRecorder.shared.walkSession,
+                   let state = walk.activity, let at = walk.lastObservedAt else { return nil }
+             return Observation(activity: state, at: at)
          }) {
         self.client = client
         self.authorization = authorization
-        self.activity = activity
+        self.observation = observation
         // A prior build persisted coordinates and private stop labels. They
         // must never be restored, even if the same account opts in again.
         defaults.removeObject(forKey: "com.solocompass.companionEvents.pendingSignals.v1")
@@ -47,6 +55,7 @@ final class JourneySignalUploader {
         consentStart = .distantFuture
         pending.removeAll()
         segment = nil
+        lastObserved = nil
         lastReport = nil
     }
 
@@ -67,14 +76,24 @@ final class JourneySignalUploader {
             consentStart = now
         }
 
-        let next = activity()
+        // A timer tick is not evidence of movement. Bound both periodic
+        // and final reports by the last fix supporting that exact stage.
+        let sample = observation(now)
+        let next = sample?.activity
         if segment != next {
-            if let segment { record(segment, until: min(next?.startedAt ?? now, now)) }
+            if let segment, let lastObserved, lastObserved > (lastReport ?? .distantPast) {
+                record(segment, until: min(next?.startedAt ?? now, lastObserved))
+            }
             segment = next
+            lastObserved = nil
             lastReport = now
-        } else if let segment, let lastReport, now.timeIntervalSince(lastReport) >= Self.segmentReportInterval {
-            record(segment, until: now)
-            self.lastReport = now
+        }
+        guard let sample, sample.at <= now, sample.at >= sample.activity.startedAt,
+              sample.at > (lastObserved ?? .distantPast) else { return }
+        lastObserved = sample.at
+        if let lastReport, sample.at.timeIntervalSince(lastReport) >= Self.segmentReportInterval {
+            record(sample.activity, until: sample.at)
+            self.lastReport = sample.at
         }
     }
 
@@ -308,26 +327,24 @@ final class CompanionEventCoordinator {
             reportPullFailure(error)
             return
         }
-        guard isCurrent(), notifier.isAuthorized else {
-            // Without notification permission there is nothing to show, so
-            // nothing is acknowledged either: the page stays unacked and the
-            // cursor stays where it is. The events composed before the
-            // traveler allows notifications are delivered later, not lost.
-            return
-        }
+        guard isCurrent() else { return }
         var complete = true
         for event in events {
-            guard isCurrent(), notifier.isAuthorized else { return }
-            guard !event.id.isEmpty else { continue }
-            if acked.contains(event.dedupeIdentity) { continue }
-            guard await notifier.deliverCompanionEvent(event) else {
-                complete = false
-                continue
-            }
-            // The event was shown: it is remembered before the ack, so a
-            // failing ack cannot make the next pull show it a second time.
             guard isCurrent() else { return }
-            remember(event.dedupeIdentity)
+            guard !event.id.isEmpty else { continue }
+            if !acked.contains(event.dedupeIdentity) {
+                // Expired advice is terminal even without notification permission.
+                // A fresh event may still be useful on a near-immediate retry.
+                if event.isFresh(at: .now) {
+                    guard notifier.isAuthorized, await notifier.deliverCompanionEvent(event) else {
+                        complete = false
+                        continue
+                    }
+                }
+                guard isCurrent() else { return }
+                remember(event.dedupeIdentity)
+            }
+            // A failed ack is retried without repeating the visible suggestion.
             do { try await client.acknowledge(id: event.id) }
             catch {
                 complete = false
@@ -335,7 +352,7 @@ final class CompanionEventCoordinator {
             }
         }
         if isCurrent(), complete, let nextCursor {
-            // Only a fully delivered page moves the cursor, and it moves to the
+            // Only a fully handled page moves the cursor, and it moves to the
             // server's own position — never to the device clock.
             cursor = nextCursor
             persistCursor()
