@@ -13,53 +13,49 @@ import UIKit
 final class IslandDemoDriver {
     static let shared = IslandDemoDriver()
 
-    struct Beat {
-        let stage: FootprintWalkActivityStage
-        let distanceMeters: Double
-        let neighborhood: String?
-        let stop: FootprintWalkStopPresentation?
-        let seconds: Double
+    // Keep both previews short enough for a background run from the Home Screen.
+    enum Preview {
+        case outdoors, travel
+
+        var stages: [FootprintWalkActivityStage] {
+            switch self {
+            case .outdoors: [.walking, .park, .cafe, .running, .hiking, .cycling]
+            case .travel: [.stroll, .stop, .transit, .boat, .flight, .unknown]
+            }
+        }
     }
-
-    /// One neighbourhood for the whole walk: the activity carries it for the
-    /// journey's lifetime, so it must not contradict a later stage.
-    private static let neighborhood = "Chiang Mai"
-
-    static let beats: [Beat] = [
-        .init(stage: .walking, distanceMeters: 175, neighborhood: neighborhood,
-              stop: nil, seconds: 4.5),
-        .init(stage: .park, distanceMeters: 425, neighborhood: neighborhood,
-              stop: nil, seconds: 4.5),
-        .init(stage: .cafe, distanceMeters: 700, neighborhood: neighborhood,
-              stop: .init(name: "Ristr8to", isConfirmed: true, isCafe: true), seconds: 4.5),
-        .init(stage: .running, distanceMeters: 1900, neighborhood: neighborhood,
-              stop: nil, seconds: 4.5),
-        .init(stage: .hiking, distanceMeters: 3600, neighborhood: neighborhood,
-              stop: nil, seconds: 4.5),
-        .init(stage: .cycling, distanceMeters: 7200, neighborhood: neighborhood,
-              stop: nil, seconds: 4.5),
-    ]
 
     private(set) var isRunning = false
     private(set) var currentStage: FootprintWalkActivityStage?
-    private(set) var remainingBeats = 0
-
     @ObservationIgnored private var run: Task<Void, Never>?
     @ObservationIgnored private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
-    @ObservationIgnored private static let walkID = UUID()
+    @ObservationIgnored private var walkID: UUID?
 
-    func toggle() {
-        if isRunning { stop() } else { start() }
-    }
-
-    func start() {
-        guard !isRunning, LiveActivityService.shared.isEnabled else { return }
+    func start(_ preview: Preview) {
+        let service = LiveActivityService.shared
+        guard !isRunning, service.isEnabled else { return }
+        let id = UUID()
+        let stages = preview.stages
+        // The service refuses to replace a real walk. Only end this preview's ID.
+        guard let first = stages.first, service.startFootprintWalk(
+            id: id, startedAt: .now, stage: first, distanceMeters: 175
+        ) else { return }
+        walkID = id
         isRunning = true
-        currentStage = nil
-        remainingBeats = Self.beats.count
+        currentStage = first
         beginBackgroundGrace()
         run = Task { @MainActor [weak self] in
-            await self?.play()
+            for (index, stage) in stages.enumerated() {
+                guard !Task.isCancelled else { return }
+                if index > 0 {
+                    self?.currentStage = stage
+                    await service.updateFootprintWalk(id: id, stage: stage,
+                        distanceMeters: Double(index + 1) * 175, stageStartedAt: .now)
+                }
+                try? await Task.sleep(for: .milliseconds(4500))
+            }
+            guard !Task.isCancelled, self?.walkID == id else { return }
+            self?.stop()
         }
     }
 
@@ -69,58 +65,18 @@ final class IslandDemoDriver {
         endBackgroundGrace()
         isRunning = false
         currentStage = nil
-        remainingBeats = 0
+        guard let id = walkID else { return }
+        walkID = nil
         Task { @MainActor in
-            await LiveActivityService.shared.endFootprintWalk(id: Self.walkID)
+            await LiveActivityService.shared.endFootprintWalk(id: id)
         }
     }
 
-    private func play() async {
-        await LiveActivityService.shared.end()
-        await LiveActivityService.shared.removeOrphanedFootprintWalks(keeping: nil)
-        let startedAt = Date()
-        for beat in Self.beats {
-            guard !Task.isCancelled else { return }
-            currentStage = beat.stage
-            if beat.stage == .walking {
-                let started = LiveActivityService.shared.startFootprintWalk(
-                    id: Self.walkID, startedAt: startedAt, stage: beat.stage,
-                    distanceMeters: beat.distanceMeters, neighborhoodName: beat.neighborhood
-                )
-                guard started else { break }
-            } else {
-                await LiveActivityService.shared.updateFootprintWalk(
-                    id: Self.walkID, stage: beat.stage, distanceMeters: beat.distanceMeters,
-                    stageStartedAt: Date(), stop: beat.stop
-                )
-            }
-            remainingBeats = max(remainingBeats - 1, 0)
-            try? await Task.sleep(nanoseconds: UInt64(beat.seconds * 1_000_000_000))
-        }
-        guard !Task.isCancelled else { return }
-        await LiveActivityService.shared.endFootprintWalk(id: Self.walkID)
-        endBackgroundGrace()
-        isRunning = false
-        currentStage = nil
-    }
-
-    /// Keeps the sequence alive long enough to watch it from the Home Screen.
-    /// When the system reclaims the time, the last stage stays on the island
-    /// (until its freshness window) instead of blinking away.
     private func beginBackgroundGrace() {
         endBackgroundGrace()
         backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "island-demo") { [weak self] in
-            Task { @MainActor in self?.expireBackgroundGrace() }
+            Task { @MainActor in self?.stop() }
         }
-    }
-
-    private func expireBackgroundGrace() {
-        run?.cancel()
-        run = nil
-        endBackgroundGrace()
-        isRunning = false
-        currentStage = nil
-        remainingBeats = 0
     }
 
     private func endBackgroundGrace() {

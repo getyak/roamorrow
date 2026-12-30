@@ -26,11 +26,11 @@ final class RecompileProgressStoreTests: XCTestCase {
     func testEmitAppendsInOrder() {
         let store = RecompileProgressStore()
         store.begin(placeName: "Test")
-        store.emit(.amap, .running)
-        store.emit(.amap, .success, "12 places found")
+        store.emit(.mapKit, .running)
+        store.emit(.mapKit, .success, "12 places found")
         store.emit(.foursquare, .skipped, "No API key")
 
-        XCTAssertEqual(store.events.map(\.stage), [.start, .amap, .amap, .foursquare])
+        XCTAssertEqual(store.events.map(\.stage), [.start, .mapKit, .mapKit, .foursquare])
         XCTAssertEqual(store.events.last?.status, .skipped)
         XCTAssertEqual(store.events.last?.detail, "No API key")
     }
@@ -67,7 +67,7 @@ final class RecompileProgressStoreTests: XCTestCase {
     func testBeginResetsPriorFeed() {
         let store = RecompileProgressStore()
         store.begin(placeName: "First")
-        store.emit(.amap, .success)
+        store.emit(.mapKit, .success)
         store.finish(upgraded: true)
 
         store.begin(placeName: "Second")

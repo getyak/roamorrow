@@ -18,9 +18,6 @@ public struct HeartBurstView: View {
         let delay: Double
     }
 
-    @State private var animated = false
-    @State private var resetTask: Task<Void, Never>?
-
     private static let baseColors: [Color] = [
         .red, .pink, .red, Color(red: 1, green: 0.4, blue: 0.6),
         .red, .pink, .red, Color(red: 1, green: 0.4, blue: 0.6),
@@ -71,41 +68,24 @@ public struct HeartBurstView: View {
                     Image(systemName: "heart.fill")
                         .font(.system(size: p.size))
                         .foregroundStyle(p.color)
-                        .opacity(animated ? 0 : 0.9)
-                        .scaleEffect(animated ? 0.2 : 1.0)
-                        .offset(
-                            x: animated ? cos(p.angle) * p.distance : 0,
-                            y: animated ? sin(p.angle) * p.distance : 0
-                        )
-                        .animation(
-                            .spring(response: 0.45, dampingFraction: 0.65).delay(p.delay),
-                            value: animated
-                        )
+                        // Both endpoints are transparent, including when a reused row
+                        // first appears with a previous nonzero trigger.
+                        .keyframeAnimator(initialValue: 0.0, trigger: trigger) { heart, progress in
+                            heart
+                                .opacity(min(1, progress * 12) * (1 - progress))
+                                .scaleEffect(1 - 0.8 * progress)
+                                .offset(x: cos(p.angle) * p.distance * progress,
+                                        y: sin(p.angle) * p.distance * progress)
+                        } keyframes: { _ in
+                            MoveKeyframe(0.0)
+                            LinearKeyframe(0.0, duration: p.delay)
+                            CubicKeyframe(1.0, duration: 0.52)
+                        }
                         .accessibilityHidden(true)
                 }
             }
         }
         .allowsHitTesting(false)
-        .onChange(of: trigger) { _, _ in
-            guard trigger > 0, !reduceMotion else { return }
-            fire()
-        }
-        .onDisappear {
-            resetTask?.cancel()
-        }
-    }
-
-    private func fire() {
-        resetTask?.cancel()
-        animated = false
-        withAnimation(.spring(response: 0.45, dampingFraction: 0.65)) {
-            animated = true
-        }
-        resetTask = Task {
-            try? await Task.sleep(for: .milliseconds(650))
-            guard !Task.isCancelled else { return }
-            animated = false
-        }
     }
 }
 

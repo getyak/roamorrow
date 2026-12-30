@@ -43,7 +43,7 @@ final class MapFoodAccuracyTests: XCTestCase {
         check(abs(roundTrip.latitude - cn.latitude) < 0.00001 && abs(roundTrip.longitude - cn.longitude) < 0.00001, "Haodian conversion round trips within one metre")
         check(CoordinateConverter.gcj02ToWgs84(cn, countryCode: "KR").latitude == cn.latitude, "explicit foreign country never transforms")
         check(!CoordinateConverter.isInsideChinaMainland(.init(latitude: .nan, longitude: 113)), "invalid coordinates fail closed")
-        check(POIRating.normalized10(value: 4.5, scale: 5) == 9, "Amap 4.5/5 becomes 9/10")
+        check(POIRating.normalized10(value: 4.5, scale: 5) == 9, "Rating 4.5/5 becomes 9/10")
         check(POIRating.normalized10(value: 9, scale: 10) == 9, "Foursquare 9/10 remains 9/10")
         for value in [Double.nan, .infinity, -1, 0, 6] {
             check(POIRating.normalized10(value: value, scale: 5) == nil, "invalid rating rejected: \(value)")
@@ -59,16 +59,16 @@ final class MapFoodAccuracyTests: XCTestCase {
 
     func testAuthoritativeProviderIdsPreventBranchRatingTransfer() {
         let base = POI(osmId: 100, name: "郝店面馆", nameEn: nil, lat: 31.78001, lon: 113.75001,
-                       tags: ["source":"amap", "amap_id":"A100", "addr":"Mall", "phone":"4000000"])
+                       tags: ["source":"foursquare", "fsq_id":"A100", "addr":"Mall", "phone":"4000000"])
         let other = POI(osmId: 101, name: "郝店面馆", nameEn: nil, lat: 31.78002, lon: 113.75001,
-                        tags: ["source":"amap", "amap_id":"A101", "addr":"Mall", "phone":"4000000", "fsq_rating":"9.6"])
+                        tags: ["source":"foursquare", "fsq_id":"A101", "addr":"Mall", "phone":"4000000", "fsq_rating":"9.6"])
         let merged = POIMerger.enrichMerge(base: [base], enrichment: [other])
         XCTAssertEqual(merged.count, 2)
         XCTAssertNil(merged[0].tags["fsq_rating"])
         let renamed = POI(osmId: 100, name: "New name", nameEn: nil, lat: 31.78002, lon: 113.75001,
-                          tags: ["source":"amap", "amap_id":"A100", "phone":"new number"])
+                          tags: ["source":"foursquare", "fsq_id":"A100", "phone":"new number"])
         XCTAssertEqual(POIMerger.merge(primary: [base], secondary: [renamed]).count, 1)
-        for source in ["mapkit", "amap"] {
+        for source in ["mapkit", "foursquare"] {
             let a = POI(osmId: 200, name: "Town Cafe", nameEn: nil, lat: 31.78004, lon: 113.75, tags: ["source":source])
             let b = POI(osmId: 201, name: "Town Cafe", nameEn: nil, lat: 31.78006, lon: 113.75, tags: ["source":source])
             XCTAssertEqual(POIMerger.merge(primary: [a], secondary: [b]).count, 1, "Synthetic IDs allow proximity matching")
@@ -191,62 +191,81 @@ final class MapFoodAccuracyTests: XCTestCase {
         XCTAssertEqual(place["tags"] as? [String: String], ["amenity": "cafe", "fsq_price": "2", "fsq_popularity": "0.7"])
     }
 
-    func testPartialPaginationIsRetainedAndRetried() async throws {
-        let rows: [[String: Any]] = (0..<25).map { index in
-            ["id": "accuracy-\(index)", "name": "Test restaurant \(index)",
-             "location": "113.759462,31.787312", "typecode": "050100"]
-        }
-        let success = try JSONSerialization.data(withJSONObject: ["status": "1", "pois": rows])
-        AccuracyAmapProtocol.handler = { request in
-            let page = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "page_num" }?.value
-            return page == "1" ? success : Data(#"{"status":"0","infocode":"10003","info":"DAILY_QUERY_OVER_LIMIT"}"#.utf8)
-        }
-        AccuracyAmapProtocol.requestCount = 0
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [AccuracyAmapProtocol.self]
-        let session = URLSession(configuration: configuration)
-        defer { session.invalidateAndCancel(); AccuracyAmapProtocol.handler = nil }
-        let service = AmapPOIService(session: session, maxResults: 50, keyProvider: { "test" })
-        let center = CoordinateConverter.gcj02ToWgs84(.init(latitude: 31.787312, longitude: 113.759462))
-        let first = try await service.fetchPOIs(near: center)
-        XCTAssertEqual(first.count, 25)
-        XCTAssertTrue(service.lastFetchWasPartial)
-        _ = try await service.fetchPOIs(near: center)
-        XCTAssertEqual(AccuracyAmapProtocol.requestCount, 4, "partial pages must not masquerade as a complete cache")
+    func testMainlandSearchStopsAfterAppleFindsPlaces() async throws {
+        let center = CLLocationCoordinate2D(latitude: 22.5431, longitude: 114.0579)
+        let place = POI(osmId: 1, name: "Cafe", nameEn: nil, lat: center.latitude,
+                        lon: center.longitude, tags: ["source": "mapkit"])
+        let result = try await EnrichmentAgent.collectBase(
+            near: center, countryCode: "CN", mapKit: { [place] },
+            overpass: { XCTFail("Unexpected second location request"); return [] }
+        )
+        XCTAssertEqual(result.pois, [place])
+        XCTAssertFalse(result.partial)
+        let card = AIService.skeletonExperience(from: place, cityCode: "SZX")
+        XCTAssertEqual(card.trustBadgeLevel, .appleMaps)
+        XCTAssertNil(card.sources.first?.url)
     }
 
-    func testCacheRestoresConsumedTransientSignals() async throws {
-        AccuracyAmapProtocol.handler = { _ in
-            Data(#"{"status":"1","pois":[{"id":"cached","name":"Test cafe","location":"113.759462,31.787312","typecode":"050500","business":{"rating":"4.5"}}]}"#.utf8)
+    func testMainlandEmptyAndUnavailableMapKitFallBackToOpenStreetMap() async throws {
+        let center = CLLocationCoordinate2D(latitude: 22.5431, longitude: 114.0579)
+        let fallback = POI(osmId: 2, name: "Park", nameEn: nil, lat: center.latitude, lon: center.longitude, tags: [:])
+        for response in [[], nil] as [[POI]?] {
+            var stages: [CompileProgressEvent.Stage] = []
+            let result = try await EnrichmentAgent.collectBase(
+                near: center, countryCode: nil, mapKit: { response }, overpass: { [fallback] },
+                onProgress: { stage, status, _ in
+                    if status == .running { stages.append(stage) }
+                }
+            )
+            XCTAssertEqual(stages, [.mapKit, .overpass])
+            XCTAssertEqual(result.pois, [fallback])
+            XCTAssertEqual(result.partial, response == nil)
         }
-        AccuracyAmapProtocol.requestCount = 0
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [AccuracyAmapProtocol.self]
-        let session = URLSession(configuration: configuration)
-        defer { session.invalidateAndCancel(); AccuracyAmapProtocol.handler = nil }
-        let service = AmapPOIService(session: session, keyProvider: { "test" })
-        let center = CoordinateConverter.gcj02ToWgs84(.init(latitude: 31.787312, longitude: 113.759462))
-        let pois = try await service.fetchPOIs(near: center)
-        XCTAssertEqual(service.consumeEnrichments(for: pois.map(\.osmId)).count, 1)
-        _ = try await service.fetchPOIs(near: center)
-        XCTAssertEqual(service.consumeEnrichments(for: pois.map(\.osmId)).count, 1)
-        XCTAssertEqual(AccuracyAmapProtocol.requestCount, 1)
     }
 
-}
-
-
-private final class AccuracyAmapProtocol: URLProtocol {
-    nonisolated(unsafe) static var handler: ((URLRequest) -> Data)?
-    nonisolated(unsafe) static var requestCount = 0
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func startLoading() {
-        Self.requestCount += 1
-        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Self.handler?(request) ?? Data())
-        client?.urlProtocolDidFinishLoading(self)
+    func testMainlandExpansionFallsBackWhenAppleOnlyRepeatsInnerPlaces() async throws {
+        let center = CLLocationCoordinate2D(latitude: 22.5431, longitude: 114.0579)
+        let inner = POI(osmId: 1, name: "Cafe", nameEn: nil, lat: center.latitude, lon: center.longitude, tags: [:])
+        let outer = POI(osmId: 2, name: "Park", nameEn: nil, lat: 22.5631, lon: center.longitude, tags: [:])
+        let result = try await EnrichmentAgent.collectBase(
+            near: center, countryCode: "CN", alreadySearchedMeters: 1500,
+            mapKit: { [inner] }, overpass: { [outer] }
+        )
+        XCTAssertEqual(result.pois, [outer])
+        XCTAssertFalse(result.partial)
     }
-    override func stopLoading() {}
+
+    func testBothProvidersFailWithoutInventingPlaces() async throws {
+        let result = try await EnrichmentAgent.collectBase(
+            near: .init(latitude: 22.5431, longitude: 114.0579), countryCode: "CN",
+            mapKit: { nil }, overpass: { nil }
+        )
+        XCTAssertTrue(result.pois.isEmpty)
+        XCTAssertTrue(result.partial)
+    }
+
+    func testOverseasSearchMergesMatchingPlacesWithoutLosingOSMIdentity() async throws {
+        let center = CLLocationCoordinate2D(latitude: 51.5, longitude: -0.1)
+        let osm = POI(osmId: 3, name: "Museum", nameEn: nil, lat: 51.5, lon: -0.1, tags: [:])
+        let apple = POI(osmId: 4, name: "Museum", nameEn: nil, lat: 51.5, lon: -0.1,
+                        tags: ["source": "mapkit", "phone": "123"])
+        let result = try await EnrichmentAgent.collectBase(
+            near: center, countryCode: "GB", mapKit: { [apple] }, overpass: { [osm] }
+        )
+        XCTAssertEqual(result.pois.map(\.osmId), [osm.osmId])
+        XCTAssertEqual(result.pois.first?.tags["phone"], "123")
+        XCTAssertFalse(result.partial)
+    }
+
+    func testSyntheticPlaceIdentifiersNeverBecomeOSMLinks() throws {
+        for provider in ["mapkit", "foursquare", "amap"] {
+            let source = InformationSource.place(provider: provider, id: 1, synthesized: true, now: Date())
+            XCTAssertNil(source.url)
+            XCTAssertTrue(DiscoveryRefreshPolicy.isAutomaticSource(source))
+            let saved = try JSONDecoder().decode(InformationSource.self, from: JSONEncoder().encode(source))
+            XCTAssertEqual(saved, source)
+        }
+        let osm = InformationSource.place(provider: nil, id: 123, osmType: "way", now: Date())
+        XCTAssertEqual(osm.url?.absoluteString, "https://www.openstreetmap.org/way/123")
+    }
 }

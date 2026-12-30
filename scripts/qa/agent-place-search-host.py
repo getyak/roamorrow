@@ -44,7 +44,7 @@ optional_members = [
 ]
 extracted = "\n".join(block(router, member) for member in members)
 extracted += "\n" + "\n".join(block(router, member) for member in optional_members if member in router)
-origin = "\n".join(block(model, member) for member in ["    var agentSearchOrigin:", "    var publicAgentSearchOrigin:"])
+origin = "\n".join(block(model, member) for member in ["    var agentSearchOrigin:", "    var publicAgentSearchOrigin:", "    var explicitCompanionMapSearchOrigin:"])
 router_properties = router[router.index("    lazy var searchNearbyPlaces:"):router.index("\n\n    public convenience init(")]
 runtime_models = (APP / "Services/AgentRuntime/AgentRuntimeModels.swift").read_text()
 origin_model = block(runtime_models, "struct AgentToolOriginSnapshot:")
@@ -117,6 +117,7 @@ enum Authorization { case notDetermined, denied, authorizedWhenInUse, authorized
     var selectedCity: String? = nil
     var cityPickedExplicitlyThisSession = false
     var lastVisibleMapCenter: CLLocationCoordinate2D? = nil
+    var companionSelectedViewport: CLLocationCoordinate2D?
     var workspaceViewportUnverified = false
     var customCoordinates: CLLocationCoordinate2D? = nil
     var availableCities: [(code: String, name: String, center: CLLocationCoordinate2D)] = []
@@ -159,7 +160,8 @@ wrapper = r'''
     private static let maxCardExperiences = 6
     private static let maxAutoExpandStages = 6
     private func requireMapVM(tool: String) throws -> MapViewModel { vm }
-    private func autoExpandUntilResults(vm: MapViewModel, isCurrent: @escaping @MainActor () -> Bool = { true }) async throws -> (stagesExpanded: Int, exhausted: Bool) { (0, false) }
+    private func autoExpandUntilResults(vm: MapViewModel, isCurrent: @escaping @MainActor () -> Bool,
+                                        fixedCenter: CLLocationCoordinate2D? = nil) async throws -> (stagesExpanded: Int, exhausted: Bool) { (0, false) }
 '''
 cases = r'''
     func search(_ args: String) async throws -> [String: Any] {
@@ -200,6 +202,10 @@ cases = r'''
             "source": "mapkit", "condition_source": "Synthetic opening notice", "open_now": "yes"
         ])
         let skeleton = AIService.skeletonExperience(from: poi, cityCode: "tokyo")
+        let generated = InformationSource.place(provider: "mapkit", id: poi.osmId, synthesized: true, now: Date())
+        check(generated.url == nil && generated.attribution == "Apple Maps + AI",
+              "AI descriptions retain MapKit attribution and never link to an OSM node")
+        check(DiscoveryRefreshPolicy.isAutomaticSource(generated), "MapKit synthesis remains refreshable")
         check(skeleton.sources.first?.attribution == "Apple Maps", "MapKit result retains Apple Maps provenance")
         check(skeleton.sources.first?.url == nil, "MapKit synthetic id never generates fake OSM node URL")
         check(skeleton.confidence.reason == "Apple Maps entry, no AI enrichment", "MapKit confidence names actual unassessed source")
@@ -212,6 +218,7 @@ cases = r'''
             MapKitPOIService.reset()
             let vm = MapViewModel()
             vm.lastVisibleMapCenter = tokyo
+            vm.companionSelectedViewport = tokyo
             return (vm, VoiceAgentToolRouter(vm: vm))
         }
         do {

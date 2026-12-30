@@ -25,11 +25,8 @@ final class ChatAndMeUITests: XCTestCase {
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launchEnvironment["FF_CONTINUOUS_COMPANION"] = "1"
         app.launch()
-        let atlas = app.buttons["atlas.menu"]
-        XCTAssertTrue(atlas.waitForExistence(timeout: 25))
-        atlas.tap()
         let chatTab = app.buttons["companion.surface.now"].firstMatch
-        XCTAssertTrue(chatTab.waitForExistence(timeout: 10))
+        XCTAssertTrue(chatTab.waitForExistence(timeout: 25))
         chatTab.tap()
         if !restoreLatest {
             XCTAssertTrue(tab("now").waitForExistence(timeout: 30))
@@ -126,14 +123,20 @@ final class ChatAndMeUITests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.exists)
         XCTAssertNotEqual(composer.value as? String, marker)
         print("GET338 bridge-inclusive send-to-visible seconds: \(Date().timeIntervalSince(started))")
-        app.typeText("[native draft] next message")
-        XCTAssertEqual(composer.value as? String, "[native draft] next message")
+        let nextDraft = "[native draft] next message"
+        app.typeText(nextDraft)
+        // Do not dismiss the keyboard while the simulator is still delivering keystrokes.
+        let complete = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in self.composer.value as? String == nextDraft }, object: composer
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [complete], timeout: 15), .completed,
+                       "The full next draft must appear before leaving the conversation")
         let dismissKeyboard = app.buttons["companion.keyboard.dismiss"].firstMatch
         if dismissKeyboard.isHittable { dismissKeyboard.tap() }
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         tab("me").tap()
         tab("now").tap()
-        XCTAssertEqual(composer.value as? String, "[native draft] next message")
+        XCTAssertEqual(composer.value as? String, nextDraft)
         capture("sent-with-next-draft")
     }
 
@@ -185,6 +188,7 @@ final class ChatAndMeUITests: XCTestCase {
         tab("me").tap()
         XCTAssertTrue(element("me.profile.edit").waitForExistence(timeout: 8))
         XCTAssertTrue(element("me.archive").exists)
+        XCTAssertFalse(element("me.travel.counts").exists)
         capture("me-light-empty")
         let explore = app.buttons["me.explore"].firstMatch
         for _ in 0..<4 where !explore.isHittable { app.swipeUp() }

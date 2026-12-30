@@ -378,6 +378,41 @@ final class CompanionChatPerformanceTests: XCTestCase {
         XCTAssertFalse(store.readingState.followsLatest)
     }
 
+    func testAccountSyncPersistsUnreadOnlyForNewRowsWhileReadingHistory() throws {
+        let url = location()
+        let store = CompanionHomeStore(url: url)
+        let home = try XCTUnwrap(UUID(uuidString: store.conversationID))
+        let first = UUID()
+        func receive(_ id: UUID) -> Bool {
+            let cursor = store.accountCursor
+            let message = CompanionAccountPage.Message(id: id, role: "user", text: "Synced",
+                createdAt: .now, conversation: home, replyTo: nil)
+            let page = CompanionAccountPage(home: home, cursor: cursor + 1, more: false, messages: [message], active: 0)
+            return store.applyAccountPage(page, after: cursor, expectedConversation: store.conversationID)
+        }
+        XCTAssertTrue(receive(first))
+        XCTAssertFalse(store.readingState.hasUnread)
+        let anchor = "message:\(first)"
+        store.noteReadingPosition(anchorID: anchor, followsLatest: false, hasUnread: false)
+        XCTAssertTrue(receive(first))
+        XCTAssertFalse(store.readingState.hasUnread, "A repeated page advances only the cursor")
+        XCTAssertTrue(receive(UUID()))
+        let reopened = CompanionHomeStore(url: url)
+        XCTAssertEqual(reopened.readingState, .init(anchorID: anchor, followsLatest: false, hasUnread: true))
+        XCTAssertEqual(reopened.entries.count, 2)
+
+        store.noteReadingPosition(anchorID: anchor, followsLatest: false, hasUnread: false)
+        let previous = store.readingState
+        let cursor = store.accountCursor
+        // In this test's temporary folder, block the atomic file replacement.
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        XCTAssertFalse(receive(UUID()))
+        XCTAssertEqual(store.entries.count, 2)
+        XCTAssertEqual(store.accountCursor, cursor)
+        XCTAssertEqual(store.readingState, previous)
+    }
+
     func testCoalescedStatusUpdatesRetainTheUnseenUserSend() {
         let initial = CompanionTimeline.Projection()
         var user = CompanionHomeEntry(role: .user, text: "Quick send")
@@ -401,6 +436,26 @@ final class CompanionChatPerformanceTests: XCTestCase {
         state.setInteraction(false)
         XCTAssertFalse(probe.wasMarked, "Pan/deceleration policy must not republish an unchanged latest/unread control")
         XCTAssertTrue(state.presentation.showsLatest)
+    }
+
+    func testHistoryRestoreRetainsLatestControlAcrossInitialBottomReadback() {
+        let reading = CompanionConversationReadingState(anchorID: "message:history", followsLatest: false)
+        let state = CompanionScrollState(reading: reading)
+        state.setNearLatest(true)
+        XCTAssertTrue(state.presentation.showsLatest)
+        XCTAssertFalse(state.intent.followsLatest)
+        XCTAssertFalse(state.pinsLatestDuringLayout)
+        state.setNearLatest(false)
+        state.setInteraction(true)
+        state.setNearLatest(true)
+        state.setInteraction(false)
+        XCTAssertFalse(state.presentation.showsLatest)
+        XCTAssertTrue(state.intent.followsLatest)
+        state.restore(reading: reading)
+        state.setNearLatest(true)
+        XCTAssertTrue(state.presentation.showsLatest)
+        state.revealLatest()
+        XCTAssertFalse(state.presentation.showsLatest)
     }
 
     func testScrollCommandAndViewportChannelsDoNotInvalidatePresentation() {

@@ -48,6 +48,45 @@ final class AutomaticMemoryTests: XCTestCase {
         XCTAssertEqual(day.isolatedPoints.count, 2)
     }
 
+    func testBlueIndicatorPreferenceNeverChangesSamplingOrGrantsBackgroundAccess() {
+        let permissions: [CLAuthorizationStatus] = [.notDetermined, .restricted, .denied, .authorizedWhenInUse, .authorizedAlways]
+        for permission in permissions {
+            for automatic in [false, true] {
+                for journey in [false, true] {
+                    let quiet = FootprintBackgroundPolicy(authorization: permission, automatic: automatic,
+                                                          journey: journey, showIndicator: false)
+                    let visible = FootprintBackgroundPolicy(authorization: permission, automatic: automatic,
+                                                            journey: journey, showIndicator: true)
+                    let expected = PassiveSampling.permits(foreground: false, journey: journey,
+                                                          background: automatic, permission: permission)
+                    XCTAssertEqual(quiet.allowsUpdates, expected)
+                    XCTAssertEqual(visible.allowsUpdates, expected)
+                    XCTAssertEqual(quiet.monitorsVisits, automatic && permission == .authorizedAlways)
+                    XCTAssertEqual(visible.monitorsVisits, quiet.monitorsVisits)
+                    XCTAssertFalse(quiet.requestsIndicator)
+                    XCTAssertEqual(visible.requestsIndicator, expected && permission == .authorizedAlways)
+                }
+            }
+        }
+    }
+
+    func testQuietRecordingSurvivesExplicitJourneyAndPermissionDowngrade() {
+        func policy(_ authorization: CLAuthorizationStatus, _ journey: Bool) -> FootprintBackgroundPolicy {
+            FootprintBackgroundPolicy(authorization: authorization, automatic: true, journey: journey, showIndicator: false)
+        }
+        for journey in [false, true, false] {
+            let always = policy(.authorizedAlways, journey)
+            XCTAssertTrue(always.allowsUpdates)
+            XCTAssertTrue(always.monitorsVisits)
+            XCTAssertFalse(always.requestsIndicator)
+        }
+        XCTAssertFalse(policy(.authorizedWhenInUse, false).allowsUpdates)
+        XCTAssertTrue(policy(.authorizedWhenInUse, true).allowsUpdates)
+        XCTAssertFalse(policy(.authorizedWhenInUse, true).monitorsVisits)
+        XCTAssertFalse(policy(.denied, true).allowsUpdates)
+        XCTAssertFalse(policy(.denied, true).monitorsVisits)
+    }
+
     func testAlwaysAuthorizationCannotOverrideBackgroundOptOut() {
         XCTAssertFalse(
             PassiveSampling.permits(foreground: false, journey: false, background: false, permission: .authorizedAlways)
@@ -129,7 +168,7 @@ final class AtlasNavigationTests: XCTestCase {
     func testPageFitsEarlyRouteEvenWhenLastPointIsIsolated() throws {
         let entries = [
             FootprintEntry(kind: .point, at: 0, latitude: 35, longitude: 135),
-            FootprintEntry(kind: .point, at: 300_000, latitude: 35.02, longitude: 135.02),
+            FootprintEntry(kind: .point, at: 120_000, latitude: 35.02, longitude: 135.02),
             FootprintEntry(kind: .visit, at: 650_000, latitude: 35.08, longitude: 134.92),
             FootprintEntry(kind: .point, at: 1_500_000, latitude: 35.12, longitude: 135.04),
         ]
@@ -145,6 +184,28 @@ final class AtlasNavigationTests: XCTestCase {
         }
         let request = AtlasRequest(view: view, size: size, online: false, retry: 0)
         XCTAssertEqual(page.map.drawing(in: request.rect).trails.first?.coordinates.count, 2)
+    }
+
+    func testPageFitsSeparatedObservationsWithoutInventingAnEarlyRoute() {
+        let entries = [
+            FootprintEntry(kind: .point, at: 0, latitude: 35, longitude: 135),
+            FootprintEntry(kind: .point, at: 300_000, latitude: 35.02, longitude: 135.02),
+            FootprintEntry(kind: .visit, at: 650_000, latitude: 35.08, longitude: 134.92),
+            FootprintEntry(kind: .point, at: 1_500_000, latitude: 35.12, longitude: 135.04),
+        ]
+        let page = AtlasDay(FootprintMapDay(entries: entries))
+        XCTAssertTrue(page.map.routes.isEmpty)
+        XCTAssertNil(page.map.routeEndpoint)
+        XCTAssertEqual(page.map.isolatedPoints.count, 3)
+        let size = CGSize(width: 393, height: 852)
+        let view = page.viewport(size: size, top: 125, bottom: 213)
+        let request = AtlasRequest(view: view, size: size, online: false, retry: 0)
+        XCTAssertTrue(page.map.drawing(in: request.rect).trails.isEmpty)
+        for point in entries.compactMap(\.coordinate) {
+            let position = view.position(MKMapPoint(point), in: size)
+            XCTAssertTrue((0...size.width).contains(position.x))
+            XCTAssertTrue((125...639).contains(position.y))
+        }
     }
 
     func testCrossingDateLineFitsNearbyPointsWithoutWorldZoom() {
@@ -224,6 +285,95 @@ final class AtlasNavigationTests: XCTestCase {
         await store.write(Data([7]), tile: second, scope: "one", generation: 0)
         let cleared = await store.read(second, scope: "one")
         XCTAssertNil(cleared)
+    }
+
+    private actor FetchCounts {
+        var attempts: [AtlasTiles.Tile: Int] = [:]
+        func record(_ tile: AtlasTiles.Tile) -> Int {
+            attempts[tile, default: 0] += 1
+            return attempts[tile, default: 0]
+        }
+    }
+
+    func testSlowTileRecoversWithoutRefetchingOtherStreets() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sample = try Data(contentsOf: XCTUnwrap(Bundle.main.url(forResource: "KamoRiver", withExtension: "mvt")))
+        let center = MKMapPoint(x: MKMapSize.world.width / 2, y: MKMapSize.world.height / 2)
+        let view = FootprintPostcardViewport(center: center, span: 3_000)
+        let request = AtlasRequest(view: view, size: CGSize(width: 400, height: 800), online: true, retry: 0)
+        let tiles = FootprintPostcardTiles.covering(view, aspect: 2)
+        let slow = try XCTUnwrap(tiles.first)
+        let counts = FetchCounts()
+        let loader = AtlasTiles(scope: "test", store: AtlasTileStore(root: root), index: { "test" }) { tile, _ in
+            let attempt = await counts.record(tile)
+            if tile == slow, attempt == 1 { throw URLError(.timedOut) }
+            return sample
+        }
+        let result = try await loader.load(request)
+        XCTAssertFalse(result.isEmpty)
+        let attempts = await counts.attempts
+        XCTAssertGreaterThan(tiles.count, 1)
+        for tile in tiles { XCTAssertEqual(attempts[tile], tile == slow ? 2 : 1) }
+    }
+
+    func testReadyStreetsArePaintedBeforeLastTileCompletes() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sample = try Data(contentsOf: XCTUnwrap(Bundle.main.url(forResource: "KamoRiver", withExtension: "mvt")))
+        let center = MKMapPoint(x: MKMapSize.world.width / 2, y: MKMapSize.world.height / 2)
+        let view = FootprintPostcardViewport(center: center, span: 3_000)
+        let request = AtlasRequest(view: view, size: CGSize(width: 400, height: 800), online: true, retry: 0)
+        let tiles = FootprintPostcardTiles.covering(view, aspect: 2)
+        let slow = try XCTUnwrap(tiles.first)
+        let (previews, feed) = AsyncStream<Int>.makeStream()
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let ready = try FootprintPostcardTiles.decode(sample, tile: slow).count * (tiles.count - 1)
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(5))
+            release.finish()
+        }
+        defer { timeout.cancel() }
+        let loader = AtlasTiles(scope: "test", store: AtlasTileStore(root: root), index: { "test" }) { tile, _ in
+            if tile == slow { for await _ in gate { break } }
+            return sample
+        }
+        let result = try await loader.load(request) { layers in
+            feed.yield(layers.count)
+            if layers.count == ready { release.finish() }
+        }
+        feed.finish()
+        var sizes: [Int] = []
+        for await count in previews { sizes.append(count) }
+        XCTAssertEqual(sizes, [result.count / 4, result.count * 3 / 4])
+    }
+
+    func testTileRetryStopsOnPersistentFailureOfflineOrRevokedAccess() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let tile = AtlasTiles.Tile(zoom: 14, x: 52, y: 412)
+        let view = FootprintPostcardViewport(center: MKMapPoint(x: tile.rect.midX, y: tile.rect.midY), span: 3_000)
+        let request = AtlasRequest(view: view, size: CGSize(width: 400, height: 800), online: true, retry: 0)
+        for code in [URLError.timedOut, .notConnectedToInternet, .badServerResponse, .networkConnectionLost] {
+            let counts = FetchCounts()
+            let store = AtlasTileStore(root: root)
+            let loader = AtlasTiles(scope: "test", store: store, index: { "test" }) { key, _ in
+                _ = await counts.record(key)
+                if code == .networkConnectionLost { await store.clear(scope: "test") }
+                throw URLError(code)
+            }
+            do {
+                _ = try await loader.load(request)
+                XCTFail("Missing tile should remain retryable")
+            } catch is CancellationError {
+                XCTAssertEqual(code, .networkConnectionLost, "Only the cleared scope should be cancelled")
+            } catch let error as URLError {
+                XCTAssertNotEqual(code, .networkConnectionLost)
+                XCTAssertEqual(error.code, .cannotLoadFromNetwork)
+            }
+            let attempts = await counts.attempts
+            XCTAssertEqual(attempts[tile], code == .timedOut ? 2 : 1)
+        }
     }
 
     func testWarmLaunchWorksOfflineAndLocalModeCannotReuseNetworkTiles() async throws {

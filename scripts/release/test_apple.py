@@ -52,13 +52,15 @@ class LocalPublisherTests(unittest.TestCase):
                 probe_backend(origin, revision)
 
     def test_distributable_config_uses_only_roamorrow_model_access(self):
-        env = prepare_env({'AMAP_API_KEY': 'sdk-fixture', 'DEEPSEEK_API_KEY': 'private-fixture',
-                           'SUPABASE_ANON_KEY': 'legacy-fixture'}, 'https://api.example.test')
+        env = prepare_env('https://api.example.test')
         self.assertIn('SOLO_FIRST_PARTY_AUTH=true\n', env)
         self.assertIn('SOLO_HARNESS_BASE_URL=https://api.example.test\n', env)
         self.assertIn('DEEPSEEK_API_KEY=\n', env)
-        self.assertNotIn('private-fixture', env)
-        self.assertNotIn('legacy-fixture', env)
+        self.assertIn('SUPABASE_ANON_KEY=\n', env)
+        self.assertEqual({line for line in env.splitlines() if not line.endswith('=')}, {
+            'SOLO_FIRST_PARTY_AUTH=true', 'SOLO_HARNESS_BASE_URL=https://api.example.test',
+            'DEVELOPMENT_TEAM=6RG2F8YY59',
+        })
 
     def test_exact_marketing_version_is_required_even_when_build_number_matches(self):
         api = Apple.__new__(Apple)

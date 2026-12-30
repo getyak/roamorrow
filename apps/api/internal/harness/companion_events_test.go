@@ -76,3 +76,31 @@ func TestCompanionSignalRetainsOnlyTimeZoneFromLegacyPayload(t *testing.T) {
 		t.Fatal("invalid time zone must not be persisted as user-supplied text")
 	}
 }
+
+func TestCurrentCompanionIntervalCannotCombineMorningAndAfternoon(t *testing.T) {
+	now := time.Date(2026, 12, 12, 14, 0, 0, 0, time.UTC)
+	walk := func(start, end time.Duration) companionStoredSignal {
+		until := now.Add(end)
+		return companionStoredSignal{kind: "walking", startedAt: now.Add(start), endedAt: &until}
+	}
+	a := walk(-6*time.Hour, -6*time.Hour+5*time.Minute)
+	b := walk(-5*time.Minute, 0)
+	if latest, ok := currentCompanionInterval([]companionStoredSignal{b, a}, now); !ok || signalDuration(latest, now) != 300 {
+		t.Fatal("two unrelated five minute walks qualified")
+	}
+	for _, signal := range []companionStoredSignal{a, walk(-20*time.Minute, -121*time.Second), walk(-20*time.Minute, time.Second), {kind: "walking", startedAt: now.Add(-time.Hour)}} {
+		if _, ok := currentCompanionInterval([]companionStoredSignal{signal}, now); ok {
+			t.Fatal("stale or unobserved interval qualified")
+		}
+	}
+	long := walk(-12*time.Minute, 0)
+	short := walk(-12*time.Minute, -5*time.Minute)
+	if latest, ok := currentCompanionInterval([]companionStoredSignal{long, short}, now); !ok || signalDuration(latest, now) != 720 {
+		t.Fatal("repeated uploads must use the most recent observation")
+	}
+	stopped := walk(-time.Minute, 0)
+	stopped.kind = "staying"
+	if latest, ok := currentCompanionInterval([]companionStoredSignal{long, stopped}, now); !ok || latest.kind != "staying" {
+		t.Fatal("an ended walk superseded a newer stay")
+	}
+}

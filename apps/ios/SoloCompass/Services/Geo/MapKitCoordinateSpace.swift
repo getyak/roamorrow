@@ -238,7 +238,7 @@ final class MapKitCoordinateSpace {
         inFlight.removeAll(); profiles.removeAll(); retryAfter.removeAll(); routingHints.removeAll()
         revision &+= 1
     }
-    /// Amap's adapter has already normalized these points to WGS84. Its
+    /// Previously saved mainland points are already in WGS84. Their
     /// mainland provenance can route reclaimed land missing from coarse coast
     /// geometry; it cannot establish a render datum or override foreign land.
     func registerMainlandProviderCoordinate(_ canonical: CLLocationCoordinate2D) {
@@ -370,7 +370,7 @@ final class MapKitCoordinateSpace {
         return item
     }
 
-    /// Versioned external references, never reverse-derived from MapKit or Amap.
+    /// Versioned external references, independent of map providers.
     static func anchors(for region: Region) -> [Anchor] {
         switch region {
         case .mainland:

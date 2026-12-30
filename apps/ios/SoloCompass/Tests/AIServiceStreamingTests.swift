@@ -223,6 +223,28 @@ final class AIServiceStreamingTests: XCTestCase {
         XCTAssertEqual(plan.counts.cancellations, 1, "Cancellation must reach URLSession instead of leaving a paid request alive")
     }
 
+    func testCancellingAfterFirstDeltaStopsAnIdleStream() async throws {
+        let frame = #"data: {"choices":[{"delta":{"content":"A"}}]}"# + "\n\n"
+        let plan = Plan(body: frame, holdOpen: true)
+        let transport = Transport(plan)
+        defer { transport.close() }
+        let received = expectation(description: "The first delta reached the consumer")
+        let consumer = Task {
+            for try await event in transport.events() {
+                if case .contentDelta("A") = event { received.fulfill() }
+            }
+        }
+        defer { consumer.cancel() }
+        await fulfillment(of: [received], timeout: 5)
+        consumer.cancel()
+        for _ in 0..<100 {
+            if plan.counts.cancellations > 0 { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(plan.counts.requests, 1)
+        XCTAssertEqual(plan.counts.cancellations, 1)
+    }
+
     func testMetricsDistinguishCompletedAndInterruptedOutputWithoutRecordingText() async throws {
         for complete in [true, false] {
             let body = "data: {\"choices\":[{\"delta\":{\"content\":\"Tokyo\"},\"finish_reason\":null}]}\n\n" + (complete ? "data: [DONE]\n\n" : "")

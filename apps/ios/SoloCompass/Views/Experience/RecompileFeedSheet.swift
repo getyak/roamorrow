@@ -185,7 +185,6 @@ private struct FeedRow: View {
         let key: String
         switch stage {
         case .start:      key = "recompile.stage.start"
-        case .amap:       key = "recompile.stage.amap"
         case .mapKit:     key = "recompile.stage.mapKit"
         case .overpass:   key = "recompile.stage.overpass"
         case .foursquare: key = "recompile.stage.foursquare"

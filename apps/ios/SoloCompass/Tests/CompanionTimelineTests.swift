@@ -2,6 +2,103 @@ import XCTest
 @testable import SoloCompass
 
 final class CompanionTimelineTests: XCTestCase {
+    func testMeasuredTailKeepsEveryHistoryTargetExactlyOnce() {
+        let limit = CompanionTimeline.Projection.measuredRowCount
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let messages = (0..<5_000).map {
+            CompanionHomeEntry(role: .companion, text: String($0), createdAt: start.addingTimeInterval(Double($0)))
+        }
+        let invite = CompanionHomeInvite(placeID: "one", placeName: "Bookshop", date: start.addingTimeInterval(10_000),
+                                         createdAt: start.addingTimeInterval(4_996.5), durationMinutes: 30, people: [], note: "")
+        for count in [0, 1, limit - 1, limit, limit + 1, 11, 12, 13, 4_999, 5_000] {
+            let projection = CompanionTimeline.Projection(entries: Array(messages.prefix(count)), invites: count > 13 ? [invite] : [])
+            let history = projection.historyRowIDs
+            let recent = projection.recentRowIDs
+            XCTAssertEqual(Array(history) + Array(recent), projection.rowIDs)
+            XCTAssertEqual(recent.count, min(limit, projection.rowIDs.count))
+            for id in [history.first, history.last, recent.first, "stream-bottom", "message:missing", nil] {
+                let parts = projection.history(focusing: id)
+                let fullHistory = Array(parts.before) + Array(parts.focus) + Array(parts.after)
+                XCTAssertEqual(fullHistory, Array(history))
+                if let id, history.contains(id) {
+                    XCTAssertEqual(Array(parts.focus), [id])
+                } else {
+                    XCTAssertTrue(parts.focus.isEmpty)
+                }
+            }
+            if let older = history.last, let newer = recent.first {
+                XCTAssertEqual(projection.readingAnchor(visibleIDs: [newer, older], retaining: nil), newer)
+                XCTAssertEqual(projection.readingAnchor(visibleIDs: [newer, older], retaining: older), older)
+                XCTAssertNotNil(projection.event(forID: older))
+                XCTAssertNotNil(projection.event(forID: newer))
+            }
+            if count > 13 { XCTAssertTrue(recent.contains("invite:\(invite.id)")) }
+        }
+    }
+
+    func testPassiveRepliesKeepExistingRecentRowsInTheirParentUntilTheNextTurn() {
+        let limit = CompanionTimeline.Projection.measuredRowCount
+        var entries = (0..<24).map { CompanionHomeEntry(role: .user, text: String($0)) }
+        let original = CompanionTimeline.Projection(entries: entries)
+        var projection = original
+        for index in 0..<limit {
+            entries.append(CompanionHomeEntry(role: .companion, text: String(index)))
+            projection = .init(entries: entries, previous: projection)
+            XCTAssertEqual(original.historyRowIDs, projection.historyRowIDs)
+            XCTAssertEqual(original.recentRowIDs.first, projection.recentRowIDs.first)
+        }
+        entries[24].text = "edited"
+        projection = .init(entries: entries, previous: projection)
+        XCTAssertEqual(original.historyRowIDs, projection.historyRowIDs)
+        var burst = entries
+        burst.append(CompanionHomeEntry(role: .companion, text: "overflow"))
+        XCTAssertEqual(CompanionTimeline.Projection(entries: burst, previous: projection).recentRowIDs.count, limit)
+        entries.append(CompanionHomeEntry(role: .user, text: "another turn"))
+        XCTAssertEqual(CompanionTimeline.Projection(entries: entries, previous: projection).recentRowIDs.count, limit)
+    }
+
+    func testSyncedUserMessagePreservesTheLocalReadingPositionAndRecentRows() {
+        let limit = CompanionTimeline.Projection.measuredRowCount
+        var entries = (0...limit).map { CompanionHomeEntry(role: .companion, text: String($0)) }
+        let original = CompanionTimeline.Projection(entries: entries, revision: 1)
+        entries.append(.init(role: .user, text: "other device", importedFromAccount: true, status: .delivered))
+        let synced = CompanionTimeline.Projection(entries: entries, previous: original, revision: 2)
+        XCTAssertEqual(synced.change.contentRevision, 2)
+        XCTAssertFalse(synced.change.hasUserAction)
+        XCTAssertEqual(synced.change.userActionRevision, original.change.userActionRevision)
+        XCTAssertEqual(synced.historyRowIDs, original.historyRowIDs)
+        XCTAssertEqual(synced.recentRowIDs.first, original.recentRowIDs.first)
+
+        entries.append(.init(role: .user, text: "local"))
+        let sent = CompanionTimeline.Projection(entries: entries, previous: synced, revision: 3)
+        XCTAssertTrue(sent.change.hasUserAction)
+        XCTAssertEqual(sent.change.userActionRevision, 3)
+        XCTAssertEqual(sent.recentRowIDs.count, limit)
+    }
+
+    func testRouteReplyIndexMatchesStoredOrderAndBelongsToOneProjection() {
+        let turn = CompanionHomeEntry(role: .user, text: "Go", createdAt: .distantFuture)
+        let another = CompanionHomeEntry(role: .user, text: "Again", createdAt: .distantPast)
+        let plain = CompanionHomeEntry(role: .companion, text: "Text only", replyToID: turn.id)
+        var first = CompanionHomeEntry(role: .companion, text: "First saved reply", createdAt: .distantFuture,
+            nearbyRouteCard: .init(id: turn.id), replyToID: turn.id)
+        let second = CompanionHomeEntry(role: .companion, text: "Earlier date", createdAt: .distantPast,
+            nearbyRouteCard: .init(id: turn.id), replyToID: turn.id)
+        let old = CompanionTimeline.Projection(entries: [turn, plain, first, second, another])
+        XCTAssertEqual(old.latestUserID, another.id)
+        XCTAssertEqual(old.nearbyReply(for: turn.id), first)
+        XCTAssertTrue(old.hasNearbyReply(for: turn.id))
+        XCTAssertNil(old.nearbyReply(for: another.id))
+        first.nearbyRouteCard = nil
+        let updated = CompanionTimeline.Projection(entries: [turn, first, second], previous: old, revision: 1)
+        XCTAssertEqual(updated.nearbyReply(for: turn.id), second)
+        XCTAssertEqual(updated.latestUserID, turn.id)
+        let cleared = CompanionTimeline.Projection(entries: [], previous: updated, revision: 2)
+        XCTAssertFalse(cleared.hasNearbyReply(for: turn.id))
+        XCTAssertNil(cleared.latestUserID)
+        XCTAssertEqual(old.nearbyReply(for: turn.id)?.id, first.id)
+    }
+
     func testFailureDetailsStayOnTheFailedOutgoingTurnOnly() {
         let first = CompanionHomeEntry(role: .user, text: "First", status: .failed)
         let next = CompanionHomeEntry(role: .user, text: "Second", status: .queued)
