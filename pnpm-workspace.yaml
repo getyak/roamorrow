@@ -18,7 +18,7 @@ update:
 
 overrides:
   "brace-expansion@2": "2.1.7"
-  "brace-expansion@>=3 <6": "5.0.12"
+  "brace-expansion@>=3 <5.1.6": "5.1.6"
   "form-data@": "4.0.6"
   postcss: "8.5.35"
   "fast-uri@3": "3.1.9"
@@ -32,7 +32,7 @@ overrides:
   "semver@>=7 <7.8.6": "7.8.6"
   "glob@>=9 <14.0.2": "14.0.2"
   # Keep all copies above the patched floors enforced in scripts/security.
-  "minimatch@>=9 <11.0.10": "11.0.10"
+  "minimatch@>=9 <11.0.30": "11.0.30"
   "cross-spawn@^7": "7.1.1"
   "terser@^5": "5.51.3"
 

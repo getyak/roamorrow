@@ -152,14 +152,20 @@ final class ChatAndMeUITests: XCTestCase {
         // The observed history position must survive a presentation flush and
         // explicit restore, even though modern readback does not publish UI state.
         tab("me").tap()
+        XCTAssertTrue(tab("me").wait(for: \.isSelected, toEqual: true, timeout: 3))
         tab("now").tap()
-        XCTAssertTrue(stream.isHittable)
-        XCTAssertFalse(last.isHittable)
-        capture("history-after-tab-return")
+        XCTAssertTrue(tab("now").wait(for: \.isSelected, toEqual: true, timeout: 3))
+        // The timeline is rebuilt on return. Its initial bottom layout can
+        // precede the saved-position task by one or more accessibility snapshots.
         let latest = app.buttons["companion.stream.latest"].firstMatch
+        XCTAssertTrue(latest.wait(for: \.isHittable, toEqual: true, timeout: 3))
+        XCTAssertTrue(last.wait(for: \.isHittable, toEqual: false, timeout: 3))
+        capture("history-after-tab-return")
+        XCTAssertTrue(stream.isHittable)
         XCTAssertTrue(latest.isHittable)
+        XCTAssertFalse(last.isHittable)
         latest.tap()
-        XCTAssertTrue(last.isHittable)
+        XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 3))
     }
 
     func testLongHistoryNativeScrollingMetrics() {
