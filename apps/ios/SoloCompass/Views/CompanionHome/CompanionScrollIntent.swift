@@ -131,7 +131,11 @@ final class CompanionScrollState {
         var showsLatest: Bool
         var hasUnread: Bool
         init(_ intent: CompanionScrollIntent) {
-            showsLatest = intent.hasUnread || (!intent.followsLatest && !intent.nearLatest)
+            // Restoring history can briefly report the initial bottom offset.
+            // Keep the way back until a jump or a completed gesture resumes
+            // following. Beginning a drag at the bottom still shows no control.
+            let readingHistory = !intent.followsLatest && (!intent.isInteracting || !intent.nearLatest)
+            showsLatest = intent.hasUnread || readingHistory
             hasUnread = intent.hasUnread
         }
     }

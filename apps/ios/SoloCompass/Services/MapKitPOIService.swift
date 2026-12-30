@@ -276,6 +276,8 @@ public final class MapKitPOIService {
             return ("amenity", "bar")
         case .library:
             return ("amenity", "library")
+        case .hotel:
+            return ("tourism", "hotel")
         case .museum:
             return ("tourism", "museum")
         case .nationalPark, .park:

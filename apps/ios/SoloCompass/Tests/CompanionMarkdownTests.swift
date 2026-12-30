@@ -180,7 +180,7 @@ final class CompanionMarkdownTests: XCTestCase {
     private func row(_ text: String, user: Bool, desktop: Bool) -> some View {
         let entry = CompanionHomeEntry(role: user ? .user : .companion, text: text,
             createdAt: Date(timeIntervalSince1970: 0), status: .delivered)
-        return CompanionMessageRow(entry: entry, desktop: desktop, onRetry: {}, onSources: {},
+        return CompanionMessageRow(entry: entry, desktop: desktop, onRetry: {}, onSources: {}, onResearch: { _ in },
             onPlace: { _ in }, onMedia: { _ in }, onQuote: { _ in }, onReaction: { _, _ in },
             onTranscript: { _, _, _ in false }, onVoiceDraft: { _ in })
     }

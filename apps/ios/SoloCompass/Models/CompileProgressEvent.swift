@@ -15,7 +15,6 @@ public struct CompileProgressEvent: Identifiable, Equatable, Sendable {
     /// pick an icon and a human label; the `detail` string carries specifics.
     public enum Stage: String, Sendable {
         case start            // "Deep cross-compile started"
-        case amap             // Amap POIs (mainland China authoritative)
         case mapKit           // Apple MapKit POIs
         case overpass         // OpenStreetMap / Overpass
         case foursquare       // Foursquare hard signals (rating/hours/price)

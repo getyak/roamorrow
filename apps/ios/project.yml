@@ -55,7 +55,8 @@ targets:
           - en
           - zh-Hans
         NSSupportsLiveActivities: true
-        UILaunchScreen: {}
+        UILaunchScreen:
+          UIColorName: RoamorrowPaper
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
@@ -67,7 +68,7 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         CFBundleIconName: AppIcon
         ITSAppUsesNonExemptEncryption: false
-        NSMotionUsageDescription: "Roamorrow uses motion only during a journey you start to distinguish walking, stops, and rides."
+        NSMotionUsageDescription: "Roamorrow uses motion during journeys you start or when you enable activity assistance for automatic recording to identify walks, runs and rides."
         NSLocationWhenInUseUsageDescription: "Roamorrow uses your location to find nearby places and plan routes from your current location."
         NSLocationAlwaysAndWhenInUseUsageDescription: "Roamorrow uses background location to record your routes and stops when you turn on Footprints, and to notify you near saved experiences."
         UIBackgroundModes:
@@ -81,7 +82,6 @@ targets:
         LSApplicationQueriesSchemes:
           - roamorrow-host
           - comgooglemaps
-          - iosamap
         # solocompass:// scheme — share-sheet / paste-link entry routed by
         # SoloCompassApp.body.onOpenURL → NotificationService.handleURL.
         # Recognized paths: experience/<id> · route/<id> · chat/<id> · friends.

@@ -805,6 +805,13 @@ import Observation
         try JSONEncoder().encode(Fixture(entries: entries)).write(to: url)
         let store = CompanionHomeStore(url: url)
         require(store.entries.count == 5_000, "real Store loads 5,000 fixture messages")
+        // Exercise the lookup the native transcript makes once per outgoing
+        // row. A missing card must not require a scan of all 5,000 entries.
+        let turnIDs = store.entries.filter { $0.role == .user }.map(\.id)
+        let lookupStart = ContinuousClock.now
+        let resolvedCount = turnIDs.reduce(0) { count, id in count + (store.nearbyCard(for: id) == nil ? 0 : 1) }
+        let lookupDuration = lookupStart.duration(to: .now).components
+        require(turnIDs.count == 2_500 && resolvedCount == 0, "ordinary turns have no nearby cards")
         let before = try Data(contentsOf: url)
         var durations: [Double] = []
         for index in 0..<20 {
@@ -816,6 +823,8 @@ import Observation
         var metrics: [String: Any] = [
             "scope": "optimized macOS host; real Store, synthetic 5000-message history, controlled transport; not native frame rate",
             "messages": store.entries.count,
+            "route_card_lookups": turnIDs.count,
+            "route_card_lookup_total_ms": Double(lookupDuration.seconds) * 1_000 + Double(lookupDuration.attoseconds) / 1e15,
             "snapshot_bytes": before.count,
             "typing_ms_median": durations.sorted()[durations.count / 2],
             "typing_ms_max": durations.max() ?? 0

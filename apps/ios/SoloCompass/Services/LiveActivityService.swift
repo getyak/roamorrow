@@ -90,8 +90,7 @@ public final class LiveActivityService {
 
     // MARK: - Countdown — 出发倒计时
 
-    /// Begin a companion-group departure countdown. The widget renders a live
-    /// timer against `departureDate`, so the OS ticks the seconds for us.
+    /// Show the fixed local meeting time on the group activity.
     @discardableResult
     public func startCountdown(
         groupTitle: String,
@@ -114,7 +113,7 @@ public final class LiveActivityService {
 
     /// Begin a voice-recording activity. Call `updateRecording(amplitude:)` from
     /// the capture loop (e.g. observing `VoiceService.amplitude`) to feed the
-    /// waveform; the duration ticks itself from `startDate`.
+    /// waveform. The widget shows the fixed start time.
     @discardableResult
     public func startRecording(
         startDate: Date = Date(),

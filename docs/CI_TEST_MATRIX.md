@@ -142,11 +142,18 @@ Phase 2 + Phase 3 code-scope files should hit ≥ 60% line coverage
 via the tests above. Below floor blocks the PR — file a coverage
 follow-up before merging.
 
+## Simulator activity coverage
+
+The iOS unit test step signs the simulator host ad hoc so ActivityKit can
+create a token-backed reminder with the app’s Debug entitlements.
+`LiveActivityServiceTests` exercises pinning, rescheduling, replacement and
+dismissal. This uses no distribution certificate or provisioning profile.
+
 ## Non-covered by design
 
 - Real StoreKit purchase flow (unit tests can't hit
   `Product.purchase()`).
 - Real MusicKit playlist creation.
 - Real UNUserNotificationCenter delivery (only scheduling assertions).
-- Live Activity `Activity.request()` — needs the widget extension
-  entitlement, tested manually via `docs/BETA_TEST_CHECKLIST.md`.
+- Live Activity push delivery and lock-screen presentation still need manual
+  verification on a physical device.

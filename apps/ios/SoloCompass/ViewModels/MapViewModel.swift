@@ -20,7 +20,7 @@ public final class MapViewModel {
     public static let defaultCenter = CLLocationCoordinate2D(latitude: 18.7877, longitude: 98.9938)
 
     // Camera spans. Street-level (~1.3km) when we have a GPS fix so the
-    // traveler can read the shops underfoot, matching Apple/高德 Maps'
+    // traveler can read the shops underfoot, matching Apple Maps'
     // locate-me zoom; wider city-level (~5.5km) when only a city is picked
     // with no fix, so the city outline stays legible. The previous single
     // 0.09 span (~10km, big-district scale) read as "too coarse".
@@ -61,11 +61,7 @@ public final class MapViewModel {
         mapKitService: MapKitPOIService(),
         foursquareService: foursquareService,
         geocodeService: geocodeService,
-        aiService: aiService,
-        // Mainland-China POI source. Inside China it becomes the authoritative
-        // base (OSM is ~9× sparser there); an absent key degrades to Overpass.
-        // Fetch width is the developer-tunable `DataSourceSettings.poiFetchLimit`.
-        amapService: AmapPOIService(maxResults: DataSourceSettings.poiFetchLimit)
+        aiService: aiService
     )
     /// Optional so existing tests / previews can construct without a
     /// real StoreKit-aware service. Production wires this from the
@@ -93,6 +89,15 @@ public final class MapViewModel {
     /// many new pins it dropped. `nil` until a search runs. Lets the empty-state
     /// button turn into "Found N places" feedback instead of silently reloading.
     public var lastWebSearchResult: POISearchOutcome?
+
+    /// An unsubmitted edit is private to the field. Only attach a completed
+    /// query while its result set still owns the visible map.
+    func companionAreaQuery(matching text: String) -> String? {
+        guard messageResultIDs != nil, let outcome = lastWebSearchResult,
+              outcome.matches(text), outcome.query.count <= 500 else { return nil }
+        return outcome.query
+    }
+
     @ObservationIgnored var searchPOIsOverride: ((String, CLLocationCoordinate2D) async throws -> [OverpassService.POI])?
     /// Cities already hydrated from the backend this session, so a repeated
     /// `selectCity` (e.g. GPS re-follow) fires at most one network read per city.
@@ -970,9 +975,7 @@ public final class MapViewModel {
         // and slug like the other cities.
         "VTE": CLLocationCoordinate2D(latitude: 17.9757, longitude: 102.6331),
         "vientiane": CLLocationCoordinate2D(latitude: 17.9757, longitude: 102.6331),
-        // Shenzhen (mainland China) — Futian CBD. Pinned so a cold start in
-        // China lands on a real center and routes through the Amap explore
-        // branch. WGS84 (converted to GCJ-02 inside AmapPOIService).
+        // Shenzhen, Futian CBD (WGS84).
         "SZX": CLLocationCoordinate2D(latitude: 22.5431, longitude: 114.0579),
         "shenzhen": CLLocationCoordinate2D(latitude: 22.5431, longitude: 114.0579),
         // User-story rubric fixtures (`Tests/fixtures/user_stories.json`) drive
@@ -3209,12 +3212,6 @@ public final class MapViewModel {
         isCurrent: @escaping @MainActor () -> Bool = { true }
     ) async {
         guard !Task.isCancelled, isCurrent() else { return }
-        // DIAG: trace why amap is/isn't reached — entry, gates, flag.
-        // All gates short-circuit before EnrichmentAgent.basePOIs ever runs,
-        // so without this log a user reporting "no amap data" can't tell
-        // whether the call was even attempted.
-        logger.debug("🧭 exploreNearby entry: r=\(radiusMeters, privacy: .public) cat=\(category?.rawValue ?? "nil", privacy: .public) isExploring=\(self.isExploring, privacy: .public) isProUser=\(self.isProUser, privacy: .public) consent=\(self.preferences.hasAcceptedExploreConsent, privacy: .public) deepDive=\(FeatureFlags.deepDiveEnrichment, privacy: .public)")
-
         guard !isExploring else {
             logger.debug("🧭 exploreNearby: skipped — already exploring")
             return

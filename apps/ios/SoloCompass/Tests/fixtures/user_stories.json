@@ -31,7 +31,7 @@
     "aesthetic_rubric": {
       "visual_craft": "暖琥珀 hero + heatmap 23:00 低峰绿带",
       "information_density": "3s 内: 店名/距离/营业到几点/一人友好",
-      "ai_content_quality": "why-it-matters 命名真实 POI, sources 含高德+Claude",
+      "ai_content_quality": "why-it-matters 命名真实 POI, sources 标出实际使用的地点来源",
       "emotional_resonance": "不用「治愈」「温暖」营销词,用具体动作",
       "solo_fit_signals": "staff-pressure-low 明确亮出"
     },

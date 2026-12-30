@@ -51,9 +51,11 @@ struct MeTravelCounts: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
             : AnyLayout(HStackLayout(alignment: .center, spacing: 20))
         layout {
-            metric(saved, key: "me.stats.saved")
-            if !stacked { Divider().frame(height: 36).accessibilityHidden(true) }
-            metric(explored, key: "me.stats.explored")
+            if saved > 0 { metric(saved, key: "me.stats.saved") }
+            if !stacked && saved > 0 && explored > 0 {
+                Divider().frame(height: 36).accessibilityHidden(true)
+            }
+            if explored > 0 { metric(explored, key: "me.stats.explored") }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 4)

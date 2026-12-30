@@ -12,9 +12,9 @@ import Observation
 ///
 /// Data attribution: © OpenStreetMap contributors (ODbL). Surfaces must show this.
 @Observable
-public final class OverpassService {
+public final class OverpassService: Sendable {
     /// A single OSM POI we care about — name + coordinate + raw tags.
-    public struct POI: Codable, Hashable, Identifiable {
+    public struct POI: Codable, Hashable, Identifiable, Sendable {
         public let osmId: Int64
         public let name: String
         public let nameEn: String?
@@ -56,7 +56,7 @@ public final class OverpassService {
         }
     }
 
-    public private(set) var isFetching: Bool = false
+    @MainActor public private(set) var isFetching: Bool = false
 
     private let session: URLSession
     private let endpoint = URL(string: "https://overpass-api.de/api/interpreter")

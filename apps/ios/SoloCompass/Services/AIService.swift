@@ -587,101 +587,107 @@ public final class AIService {
                     let request = try await modelRequestBuilder()
                     try Task.checkCancellation()
                     let (bytes, response) = try await self.session.bytes(for: request.request)
-                    // Also stop a response body rejected at its headers, or one
-                    // held open after [DONE]. Do not leave its data task alive.
-                    defer { bytes.task.cancel() }
-                    guard let http = response as? HTTPURLResponse else {
-                        throw AgentStreamingError.invalidResponse
-                    }
-                    try await Self.validateRelayResponse(http.statusCode, for: request, relay: self.relay)
-                    guard (200..<300).contains(http.statusCode) else {
-                        if http.statusCode == 406 { throw AgentStreamingError.unsupportedStreaming }
-                        if http.statusCode == 400 || http.statusCode == 422 {
-                            let body = try await Self.readAgentBody(bytes, limit: 16_384)
-                            if Self.explicitlyRejectsStreaming(body) { throw AgentStreamingError.unsupportedStreaming }
+                    // A quiet stream can be suspended waiting for another line.
+                    // Cancel the active transfer immediately, even before that await returns.
+                    let transfer = bytes.task
+                    defer { transfer.cancel() }
+                    try await withTaskCancellationHandler {
+                        try Task.checkCancellation()
+                        guard let http = response as? HTTPURLResponse else {
+                            throw AgentStreamingError.invalidResponse
                         }
-                        throw AIError.requestFailed(status: http.statusCode, body: "streaming error")
-                    }
+                        try await Self.validateRelayResponse(http.statusCode, for: request, relay: self.relay)
+                        guard (200..<300).contains(http.statusCode) else {
+                            if http.statusCode == 406 { throw AgentStreamingError.unsupportedStreaming }
+                            if http.statusCode == 400 || http.statusCode == 422 {
+                                let body = try await Self.readAgentBody(bytes, limit: 16_384)
+                                if Self.explicitlyRejectsStreaming(body) { throw AgentStreamingError.unsupportedStreaming }
+                            }
+                            throw AIError.requestFailed(status: http.statusCode, body: "streaming error")
+                        }
 
-                    let mimeType = http.value(forHTTPHeaderField: "Content-Type")?
-                        .split(separator: ";", maxSplits: 1).first?
-                        .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                    if mimeType == "application/json" {
-                        let body = try await Self.readAgentBody(bytes, limit: 1_048_576)
-                        try Self.requireRelayOwner(for: request, relay: self.relay)
-                        guard let json = try JSONSerialization.jsonObject(with: body) as? [String: Any],
-                              let choices = json["choices"] as? [[String: Any]],
-                              let finish = choices.first?["finish_reason"] as? String,
-                              finish == "stop" || finish == "tool_calls" else {
-                            throw AgentStreamingError.incompleteResponse
-                        }
-                        let reply = try Self.parseAgentResponse(body)
-                        guard reply.content?.isEmpty == false || !reply.toolCalls.isEmpty else {
-                            throw AgentStreamingError.invalidResponse
-                        }
-                        firstOutputMs = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
-                        if let text = reply.content, !text.isEmpty { continuation.yield(.contentDelta(text)) }
-                        for call in reply.toolCalls {
-                            continuation.yield(.toolCall(id: call.id, name: call.name, args: call.argumentsJSON))
-                        }
-                    } else {
-                        // Some compatible SSE servers omit Content-Type; keep
-                        // accepting actual data frames, without treating HTML or
-                        // an empty successful response as an assistant message.
-                        guard mimeType == nil || mimeType == "text/event-stream" else {
-                            throw AgentStreamingError.invalidResponse
-                        }
-                        var toolCalls: [Int: (id: String, name: String, args: String)] = [:]
-                        var hasText = false
-                        var sawDone = false
-                        var finishReason: String?
-                        for try await line in bytes.lines {
-                            try Task.checkCancellation()
+                        let mimeType = http.value(forHTTPHeaderField: "Content-Type")?
+                            .split(separator: ";", maxSplits: 1).first?
+                            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        if mimeType == "application/json" {
+                            let body = try await Self.readAgentBody(bytes, limit: 1_048_576)
                             try Self.requireRelayOwner(for: request, relay: self.relay)
-                            guard line.hasPrefix("data:") else { continue }
-                            let payload = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
-                            if payload == "[DONE]" { sawDone = true; break }
-                            guard let data = payload.data(using: .utf8),
-                                  let chunk = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                                  let choices = chunk["choices"] as? [[String: Any]] else {
+                            guard let json = try JSONSerialization.jsonObject(with: body) as? [String: Any],
+                                  let choices = json["choices"] as? [[String: Any]],
+                                  let finish = choices.first?["finish_reason"] as? String,
+                                  finish == "stop" || finish == "tool_calls" else {
+                                throw AgentStreamingError.incompleteResponse
+                            }
+                            let reply = try Self.parseAgentResponse(body)
+                            guard reply.content?.isEmpty == false || !reply.toolCalls.isEmpty else {
                                 throw AgentStreamingError.invalidResponse
                             }
-                            // Usage-only terminal chunks legitimately have no choices.
-                            guard let choice = choices.first else { continue }
-                            if let reason = choice["finish_reason"] as? String { finishReason = reason }
-                            guard let delta = choice["delta"] as? [String: Any] else { continue }
-                            if let text = delta["content"] as? String, !text.isEmpty {
-                                if firstOutputMs == nil { firstOutputMs = Int((ProcessInfo.processInfo.systemUptime - started) * 1000) }
-                                hasText = true
-                                continuation.yield(.contentDelta(text))
+                            firstOutputMs = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
+                            if let text = reply.content, !text.isEmpty { continuation.yield(.contentDelta(text)) }
+                            for call in reply.toolCalls {
+                                continuation.yield(.toolCall(id: call.id, name: call.name, args: call.argumentsJSON))
                             }
-                            if let fragments = delta["tool_calls"] as? [[String: Any]], !fragments.isEmpty {
-                                if firstOutputMs == nil { firstOutputMs = Int((ProcessInfo.processInfo.systemUptime - started) * 1000) }
-                                for fragment in fragments {
-                                    guard let index = fragment["index"] as? Int else { throw AgentStreamingError.invalidResponse }
-                                    var call = toolCalls[index] ?? (id: "", name: "", args: "")
-                                    if let id = fragment["id"] as? String, !id.isEmpty { call.id = id }
-                                    let function = fragment["function"] as? [String: Any]
-                                    if let name = function?["name"] as? String, !name.isEmpty { call.name = name }
-                                    call.args += function?["arguments"] as? String ?? ""
-                                    toolCalls[index] = call
+                        } else {
+                            // Some compatible SSE servers omit Content-Type; keep
+                            // accepting actual data frames, without treating HTML or
+                            // an empty successful response as an assistant message.
+                            guard mimeType == nil || mimeType == "text/event-stream" else {
+                                throw AgentStreamingError.invalidResponse
+                            }
+                            var toolCalls: [Int: (id: String, name: String, args: String)] = [:]
+                            var hasText = false
+                            var sawDone = false
+                            var finishReason: String?
+                            for try await line in bytes.lines {
+                                try Task.checkCancellation()
+                                try Self.requireRelayOwner(for: request, relay: self.relay)
+                                guard line.hasPrefix("data:") else { continue }
+                                let payload = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+                                if payload == "[DONE]" { sawDone = true; break }
+                                guard let data = payload.data(using: .utf8),
+                                      let chunk = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                                      let choices = chunk["choices"] as? [[String: Any]] else {
+                                    throw AgentStreamingError.invalidResponse
                                 }
+                                // Usage-only terminal chunks legitimately have no choices.
+                                guard let choice = choices.first else { continue }
+                                if let reason = choice["finish_reason"] as? String { finishReason = reason }
+                                guard let delta = choice["delta"] as? [String: Any] else { continue }
+                                if let text = delta["content"] as? String, !text.isEmpty {
+                                    if firstOutputMs == nil { firstOutputMs = Int((ProcessInfo.processInfo.systemUptime - started) * 1000) }
+                                    hasText = true
+                                    continuation.yield(.contentDelta(text))
+                                }
+                                if let fragments = delta["tool_calls"] as? [[String: Any]], !fragments.isEmpty {
+                                    if firstOutputMs == nil { firstOutputMs = Int((ProcessInfo.processInfo.systemUptime - started) * 1000) }
+                                    for fragment in fragments {
+                                        guard let index = fragment["index"] as? Int else { throw AgentStreamingError.invalidResponse }
+                                        var call = toolCalls[index] ?? (id: "", name: "", args: "")
+                                        if let id = fragment["id"] as? String, !id.isEmpty { call.id = id }
+                                        let function = fragment["function"] as? [String: Any]
+                                        if let name = function?["name"] as? String, !name.isEmpty { call.name = name }
+                                        call.args += function?["arguments"] as? String ?? ""
+                                        toolCalls[index] = call
+                                    }
+                                }
+                            }
+                            try Task.checkCancellation()
+                            try Self.requireRelayOwner(for: request, relay: self.relay)
+                            guard (sawDone || finishReason != nil),
+                                  finishReason == nil || finishReason == "stop" || finishReason == "tool_calls",
+                                  hasText || !toolCalls.isEmpty else { throw AgentStreamingError.incompleteResponse }
+                            for index in toolCalls.keys.sorted() {
+                                guard let call = toolCalls[index], !call.id.isEmpty, !call.name.isEmpty else {
+                                    throw AgentStreamingError.incompleteResponse
+                                }
+                                continuation.yield(.toolCall(id: call.id, name: call.name, args: call.args))
                             }
                         }
                         try Task.checkCancellation()
                         try Self.requireRelayOwner(for: request, relay: self.relay)
-                        guard (sawDone || finishReason != nil),
-                              finishReason == nil || finishReason == "stop" || finishReason == "tool_calls",
-                              hasText || !toolCalls.isEmpty else { throw AgentStreamingError.incompleteResponse }
-                        for index in toolCalls.keys.sorted() {
-                            guard let call = toolCalls[index], !call.id.isEmpty, !call.name.isEmpty else {
-                                throw AgentStreamingError.incompleteResponse
-                            }
-                            continuation.yield(.toolCall(id: call.id, name: call.name, args: call.args))
-                        }
+                    } onCancel: {
+                        transfer.cancel()
                     }
-                    try Task.checkCancellation()
-                    try Self.requireRelayOwner(for: request, relay: self.relay)
                     completed = true
                     continuation.yield(.done)
                     continuation.finish()
@@ -1536,22 +1542,7 @@ public final class AIService {
                     howTo: howTo,
                     realInconveniences: [],
                     soloScore: SoloScore(overall: overall, breakdown: breakdown, hint: item.soloHint, basedOnCount: 0),
-                    sources: [
-                        // type=.amap surfaces AutoNavi provenance in
-                        // ExperienceDetailView's source-strength chip so users
-                        // on the mainland can see amap actually contributed
-                        // (previously the chip just showed "user").
-                        InformationSource(
-                            type: poi.tags["source"] == "amap" ? .amap : .user,
-                            url: poi.tags["source"] == "amap"
-                                ? nil
-                                : URL(string: "https://www.openstreetmap.org/node/\(poi.osmId)"),
-                            attribution: poi.tags["source"] == "amap"
-                                ? "© AutoNavi (Amap) + AI"
-                                : "© OpenStreetMap contributors + AI",
-                            verifiedAt: now
-                        )
-                    ],
+                    sources: [.place(provider: poi.tags["source"], id: poi.osmId, synthesized: true, now: now)],
                     confidence: Confidence(
                         level: 1,
                         lastVerifiedAt: now,
@@ -1719,7 +1710,7 @@ public final class AIService {
              "lat": $0.lat, "lon": $0.lon, "tags": $0.tags]
         }
         let factsData = (try? JSONSerialization.data(withJSONObject: facts, options: [.sortedKeys])) ?? Data()
-        let canonical = "synthesis-facts-v3|" + factsData.base64EncodedString()
+        let canonical = "synthesis-facts-v4|" + factsData.base64EncodedString()
             + "|" + cityCode
             + "|" + locale.identifier
             + "|" + modelName
@@ -1747,8 +1738,7 @@ public final class AIService {
         experiences: [Experience],
         modelName: String
     ) async {
-        // Keep source-restricted live fields out of disk caches. Amap's
-        // process-local POI cache already handles repeated requests.
+        // Never re-cache restricted data from previously saved places.
         guard !experiences.contains(where: { $0.sources.contains { $0.type == .amap } }) else { return }
         await MainActor.run { [weak self] in
             guard let self, let context = self.modelContext else { return }
@@ -2158,37 +2148,14 @@ public final class AIService {
                 howTo: howTo,
                 realInconveniences: [],
                 soloScore: SoloScore(overall: overall, breakdown: breakdown, hint: item.soloHint, basedOnCount: basedOnCount),
-                sources: [
-                    // Slice A / rubric fix: honor `poi.tags["source"]=="amap"` on
-                    // the direct-DeepSeek path the same way the Edge Function
-                    // path does (see line 1201). Without this, mainland-CN Amap
-                    // POIs were mislabeled as `.user` + OSM attribution — the
-                    // TrustBadge would draw the AutoNavi chip only when hand-
-                    // fed an .amap source, which the direct path never emitted.
-                    {
-                        let isAmap = poi.tags["source"] == "amap"
-                        return InformationSource(
-                            type: isAmap ? .amap : .user,
-                            url: isAmap
-                                ? nil
-                                : URL(string: "https://www.openstreetmap.org/node/\(poi.osmId)"),
-                            attribution: isAmap
-                                ? "© AutoNavi (Amap) + AI"
-                                : (basedOnCount > 0
-                                    ? "© OpenStreetMap contributors + Foursquare/Apple Maps + AI"
-                                    : "© OpenStreetMap contributors + AI"),
-                            verifiedAt: now
-                        )
-                    }()
-                ],
+                sources: [.place(provider: poi.tags["source"], id: poi.osmId, synthesized: true,
+                                 hasSignals: basedOnCount > 0, now: now)],
                 confidence: Confidence(
                     // Real provider signals bump confidence one notch above the
                     // pure-OSM baseline so the UI's confidence chip reflects it.
                     level: basedOnCount > 0 ? 2 : 1,
                     lastVerifiedAt: now,
-                    reason: basedOnCount > 0
-                        ? "AI-synthesized from OpenStreetMap + Foursquare/Apple Maps signals"
-                        : "AI-synthesized from OpenStreetMap, unverified",
+                    reason: Self.synthesisReason(provider: poi.tags["source"], hasSignals: basedOnCount > 0),
                     signals: .init(aiScrapeAgeDays: 0, passiveGpsHits30d: 0, activeReports30d: 0, trustedVerifications: 0)
                 ),
                 nearbyExperienceIds: [],
@@ -2234,14 +2201,31 @@ public final class AIService {
         return Array(mapped.prefix(3))
     }
 
-    /// Build a minimal Experience from raw OSM data, used when AI is unavailable.
+    static func synthesisReason(provider: String?, hasSignals: Bool) -> String {
+        switch provider {
+        case "mapkit": return "AI-synthesized from Apple Maps"
+        case "foursquare": return "AI-synthesized from Foursquare"
+        default:
+            return hasSignals
+                ? "AI-synthesized from OpenStreetMap + Foursquare/Apple Maps signals"
+                : "AI-synthesized from OpenStreetMap, unverified"
+        }
+    }
+
+    /// Build a minimal experience from a place when AI is unavailable.
     /// Preserves coordinate + name + category; everything else is conservative defaults.
     static func skeletonExperience(from poi: OverpassService.POI, cityCode: String,
                                    id: String? = nil, osmType: String = "node", now: Date = Date()) -> Experience {
         let category = OverpassService.category(for: poi.tags)
         let displayName = poi.nameEn ?? poi.name
-        let isAmapPOI = poi.tags["source"] == "amap"
-        let isMapKitPOI = poi.tags["source"] == "mapkit"
+        let source = InformationSource.place(provider: poi.tags["source"], id: poi.osmId, osmType: osmType, now: now)
+        let tagline: String
+        let provider: String
+        switch poi.tags["source"] {
+        case "mapkit": (tagline, provider) = ("explore.skeleton.oneLiner.mapkit", "Apple Maps")
+        case "foursquare": (tagline, provider) = ("explore.skeleton.oneLiner.foursquare", "Foursquare")
+        default: (tagline, provider) = ("explore.skeleton.oneLiner", "OpenStreetMap")
+        }
         let breakdown = SoloScore.Breakdown(
             seatingFriendly: 0, soloPatronRatio: 0, staffPressure: 0,
             soloPortioning: 0, ambianceFit: 0, safety: 0
@@ -2249,17 +2233,8 @@ public final class AIService {
         return Experience(
             id: id ?? "exp_osm_\(poi.osmId)",
             title: displayName,
-            // The canonical POI container also carries Amap/MapKit results;
-            // its synthetic osmId does not establish OpenStreetMap provenance.
-            oneLiner: NSLocalizedString(
-                isAmapPOI ? "explore.skeleton.oneLiner.amap"
-                    : isMapKitPOI ? "explore.skeleton.oneLiner.mapkit" : "explore.skeleton.oneLiner",
-                comment: "Generic POI tagline"
-            ),
-            whyItMatters: NSLocalizedString(
-                isAmapPOI ? "explore.skeleton.why.amap" : "explore.skeleton.why",
-                comment: "Generic POI rationale"
-            ),
+            oneLiner: NSLocalizedString(tagline, comment: "Generic POI tagline"),
+            whyItMatters: NSLocalizedString("explore.skeleton.why", comment: "Generic POI rationale"),
             category: category,
             location: enrichedLocation(from: poi, cityCode: cityCode),
             bestTimes: [],
@@ -2267,26 +2242,11 @@ public final class AIService {
             howTo: [],
             realInconveniences: [],
             soloScore: SoloScore(overall: 0, breakdown: breakdown, hint: NSLocalizedString("soloScore.unassessed", comment: "No assessment available"), basedOnCount: 0),
-            sources: [
-                // Same provenance-honesty fix as the AI-enriched path — the
-                // skeleton fallback used to also mislabel Amap POIs as .user.
-                InformationSource(
-                    type: isAmapPOI ? .amap : .user,
-                    url: isAmapPOI || isMapKitPOI
-                        ? nil
-                        : URL(string: "https://www.openstreetmap.org/\(osmType)/\(poi.osmId)"),
-                    attribution: isAmapPOI
-                        ? "© AutoNavi (Amap)"
-                        : isMapKitPOI ? "Apple Maps" : "© OpenStreetMap contributors",
-                    verifiedAt: now
-                )
-            ],
+            sources: [source],
             confidence: Confidence(
                 level: 1,
                 lastVerifiedAt: now,
-                reason: isAmapPOI
-                    ? "Amap entry, no AI enrichment"
-                    : isMapKitPOI ? "Apple Maps entry, no AI enrichment" : "OpenStreetMap entry, no AI enrichment",
+                reason: "\(provider) entry, no AI enrichment",
                 signals: .init(aiScrapeAgeDays: 0, passiveGpsHits30d: 0, activeReports30d: 0, trustedVerifications: 0)
             ),
             nearbyExperienceIds: [],

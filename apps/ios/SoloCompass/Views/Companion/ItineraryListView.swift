@@ -8,6 +8,7 @@ public struct ItineraryListView: View {
 
     private let store: ItineraryStore
     private var onClose: (() -> Void)? = nil
+    private var onJourney: (() -> Void)?
     private var sourceCityCode: String? = nil
 
     @State private var itineraries: [Itinerary] = []
@@ -20,6 +21,7 @@ public struct ItineraryListView: View {
     @State private var pendingSavedTripID: String?
     @State private var openedTripID: String?
     @State private var tripStore: TripWorkspace?
+    @State private var failedScope: TravelScope?
     @State private var sampleFailed = false
     @State private var tripToDelete: TripRecord?
     @State private var tripDeletionFailed = false
@@ -35,6 +37,11 @@ public struct ItineraryListView: View {
         self.store = ItineraryStore()
         self.sourceCityCode = sourceCityCode
         self.onClose = onClose
+    }
+
+    init(sourceCityCode: String?, onJourney: @escaping () -> Void) {
+        self.init(sourceCityCode: sourceCityCode)
+        self.onJourney = onJourney
     }
 
     /// Testable/preview init accepting an injected store.
@@ -54,10 +61,15 @@ public struct ItineraryListView: View {
                         canPlan: workspace != nil,
                         onPlan: startPlanning,
                         onManual: { showingCreateForm = true },
-                        onImport: { showingImport = true }
+                        onImport: { showingImport = true },
+                        retry: workspaceRetry
                     )
                 } else {
                     List {
+                        if let retry = workspaceRetry {
+                            TripWorkspaceRetry(retry: retry)
+                                .listRowBackground(CompanionHomeStyle.desktopComposerSurface)
+                        }
                         if let workspace {
                             ForEach(workspace.importedTrips) { trip in
                                 NavigationLink {
@@ -109,13 +121,18 @@ public struct ItineraryListView: View {
                                 .disabled(lastDeleted != nil)
                             }
                         }
-                        NavigationLink { TravelResearchLibrary() } label: { researchLibraryLabel }
-                        NavigationLink { TripDetailView(preview: TripExamples.preview) } label: {
-                            Label(tripText("example.open", "Explore a sample itinerary"), systemImage: "map")
+                        Section {
+                            NavigationLink { TravelResearchLibrary() } label: { researchLibraryLabel }
+                            NavigationLink { TripDetailView(preview: TripExamples.preview) } label: {
+                                Label(tripText("example.open", "Explore a sample itinerary"), systemImage: "map")
+                            }
+                            .accessibilityIdentifier("trip.example.open")
                         }
-                        .accessibilityIdentifier("trip.example.open")
+                        .font(.subheadline)
+                        .foregroundStyle(CompanionHomeStyle.accent)
+                        .listRowBackground(CompanionHomeStyle.desktopComposerSurface)
                     }
-                    .listStyle(.plain)
+                    .listStyle(.insetGrouped)
                     .scrollContentBackground(.hidden)
                     .background(CompanionHomeStyle.paper)
                     .animation(reduceMotion ? nil : .easeInOut, value: itineraries.count)
@@ -133,6 +150,14 @@ public struct ItineraryListView: View {
                         Button(NSLocalizedString("common.done", comment: "Done"), action: onClose)
                     }
                 }
+                if onClose == nil, let onJourney {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(action: onJourney) {
+                            Label(companionText("companion.journey.open", "行程与约定"), systemImage: "checklist")
+                        }
+                        .accessibilityIdentifier("companion.journey.open")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button { showingImport = true } label: {
@@ -146,6 +171,7 @@ public struct ItineraryListView: View {
                             Label(tripText("agent.open", "Plan with Roamorrow"), systemImage: "sparkles")
                         }
                         .disabled(workspace == nil)
+                        .accessibilityIdentifier("trip.agent.open")
                         Button {
                             showingCreateForm = true
                         } label: {
@@ -199,7 +225,8 @@ public struct ItineraryListView: View {
             }
         }
         .task(id: TripWorkspace.currentScope) {
-            tripStore = try? TripWorkspace.open(scope: TripWorkspace.currentScope)
+            guard !Task.isCancelled else { return }
+            openWorkspace()
             #if DEBUG
             if !Task.isCancelled, workspace?.scope.owner == "device",
                ProcessInfo.processInfo.arguments.contains("-roamorrow-trip-examples") {
@@ -261,6 +288,22 @@ public struct ItineraryListView: View {
         .alert(tripText("examples.error", "Couldn’t load sample trips"), isPresented: $sampleFailed) {
             Button(tripText("done", "Done"), role: .cancel) { }
         }
+    }
+
+    private func openWorkspace() {
+        let scope = TripWorkspace.currentScope
+        do {
+            tripStore = try TripWorkspace.open(scope: scope)
+            failedScope = nil
+        } catch {
+            tripStore = nil
+            failedScope = scope
+        }
+    }
+
+    private var workspaceRetry: (() -> Void)? {
+        guard failedScope == TripWorkspace.currentScope, workspace == nil else { return nil }
+        return openWorkspace
     }
 
     private var workspace: TripWorkspace? {
@@ -538,7 +581,7 @@ private struct ItineraryRow: View {
                 Text(itinerary.title)
                     .font(.headline)
                     .foregroundStyle(CompanionHomeStyle.ink)
-                Text("\(cityName) · \(count)")
+                Text(itinerary.experienceIds.isEmpty ? cityName : "\(cityName) · \(count)")
                     .font(.subheadline)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
@@ -578,13 +621,35 @@ private var researchLibraryLabel: some View {
     Label(travelText("travel.library", "研究与草稿"), systemImage: "text.book.closed")
 }
 
+private struct TripWorkspaceRetry: View {
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(tripText("workspace.unavailable", "Can’t open saved trips on this device."), systemImage: "lock")
+                .font(.body)
+                .foregroundStyle(CompanionHomeStyle.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(action: retry) {
+                Text(NSLocalizedString("common.retry", comment: "Try again"))
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(CompanionHomeStyle.accent)
+            .accessibilityIdentifier("trip.workspace.retry")
+        }
+    }
+}
+
 private struct EmptyItineraryView: View {
     let canPlan: Bool
     let onPlan: (TripAgentScenario) -> Void
     let onManual: () -> Void
     let onImport: () -> Void
+    var retry: (() -> Void)? = nil
 
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     var body: some View {
         Group {
@@ -615,7 +680,7 @@ private struct EmptyItineraryView: View {
                 .background(CompanionHomeStyle.desktopCanvas.ignoresSafeArea())
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 16) {
                         planningActions
                         sampleRow
                         library
@@ -645,55 +710,39 @@ private struct EmptyItineraryView: View {
     }
 
     @ViewBuilder private var planningActions: some View {
-        Button {
-            onPlan(.nearby)
-        } label: {
-            HStack(spacing: 16) {
-                VStack(alignment: .leading, spacing: 7) {
-                    Label(tripText("agent.open", "Plan with Roamorrow"), systemImage: "sparkles")
-                        .font(.system(.title3, design: .serif, weight: .semibold))
-                    Text(tripText("agent.emptyHint", "Sketch a day out with places from our catalog."))
-                        .font(.subheadline)
-                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+        if let retry { TripWorkspaceRetry(retry: retry) }
+        if canPlan {
+            VStack(alignment: .leading, spacing: 12) {
+                if !typeSize.isAccessibilitySize, verticalSizeClass != .compact {
+                    Image("TripRail")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: 408)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityHidden(true)
                 }
-                Spacer(minLength: 0)
-                Image(systemName: "arrow.forward")
-                    .font(.subheadline.weight(.semibold))
-                    .accessibilityHidden(true)
+                Text(tripText("agent.open", "Plan with Roamorrow"))
+                    .font(.system(.title2, design: .serif, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                VStack(spacing: 0) {
+                    ForEach(TripAgentScenario.allCases) { scenario in
+                        if scenario != TripAgentScenario.allCases.first {
+                            Divider().padding(.leading, 44)
+                        }
+                        Button { onPlan(scenario) } label: { scenarioRow(scenario) }
+                            .buttonStyle(.plain)
+                            .accessibilityHint(scenario.subtitle)
+                            .accessibilityIdentifier("trip.scenario.\(scenario.id)")
+                    }
+                }
             }
-            .padding(16)
-            .frame(maxWidth: .infinity, minHeight: 96, alignment: .leading)
-            .background(CompanionHomeStyle.outgoing, in: .rect(cornerRadius: 19))
-            .contentShape(.rect(cornerRadius: 19))
         }
-        .buttonStyle(.plain)
-        .multilineTextAlignment(.leading)
-        .disabled(!canPlan)
-        .accessibilityIdentifier("trip.agent.open")
 
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 12) { importButton; manualButton }
             VStack(spacing: 8) { importButton; manualButton }
         }
         .buttonStyle(.plain)
-
-        VStack(alignment: .leading, spacing: 8) {
-            Text(tripText("agent.scenarios", "Ideas to start with"))
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
-            VStack(spacing: 0) {
-                ForEach(TripAgentScenario.allCases) { scenario in
-                    if scenario.id != TripAgentScenario.allCases.first?.id {
-                        Divider().padding(.leading, 56)
-                    }
-                    Button { onPlan(scenario) } label: { scenarioRow(scenario) }
-                        .buttonStyle(.plain)
-                        .disabled(!canPlan)
-                        .accessibilityIdentifier("trip.scenario.\(scenario.id)")
-                }
-            }
-            .background(CompanionHomeStyle.composerSurface, in: .rect(cornerRadius: 16))
-        }
     }
 
     private var sampleRow: some View {
@@ -719,10 +768,9 @@ private struct EmptyItineraryView: View {
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).accessibilityHidden(true)
             }
-            .padding(10)
+            .padding(.vertical, 6)
             .frame(minHeight: 63)
-            .background(CompanionHomeStyle.incoming, in: .rect(cornerRadius: 15))
-            .contentShape(.rect(cornerRadius: 15))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("trip.example.open")
@@ -779,19 +827,17 @@ private struct EmptyItineraryView: View {
                 .frame(minWidth: 34, minHeight: 38)
                 .foregroundStyle(CompanionHomeStyle.accent)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(scenario.title).font(.subheadline.weight(.semibold))
-                Text(scenario.subtitle).font(.caption).foregroundStyle(CompanionHomeStyle.secondaryInk)
-            }
+            Text(scenario.title)
+                .font(.body.weight(.medium))
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             Image(systemName: "chevron.right")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(CompanionHomeStyle.secondaryInk)
                 .accessibilityHidden(true)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 11)
-        .frame(minHeight: 55)
+        .padding(.vertical, 6)
+        .frame(minHeight: 52)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
@@ -808,11 +854,13 @@ private struct EmptyItineraryView: View {
         Button(action: onManual) {
             creationLabel(tripText("agent.manual", "Create manually"), symbol: "square.and.pencil")
         }
+        .accessibilityIdentifier("trip.manual.empty")
     }
 
     private func creationLabel(_ title: String, symbol: String) -> some View {
         Label(title, systemImage: symbol)
             .font(.subheadline.weight(.semibold))
+            .fixedSize(horizontal: false, vertical: true)
             .foregroundStyle(CompanionHomeStyle.accent)
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
