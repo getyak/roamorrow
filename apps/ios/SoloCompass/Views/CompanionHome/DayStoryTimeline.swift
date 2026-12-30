@@ -84,7 +84,10 @@ extension FootprintDayStory.Moment {
             }
             if uncertain { parts.append(t("conflict")) }
             if end == nil { parts.append(t("open")) }
-            else if !uncertain { parts.append(minutes) }
+            else if !uncertain {
+                let compact = !includingFixes && duration > 0
+                parts.append(compact ? minutes.replacingOccurrences(of: " ", with: "\u{00a0}") : minutes)
+            }
             if includingFixes && count > 1 { parts.append(fixCount(count - 1)) }
             return parts.joined(separator: " · ")
         }

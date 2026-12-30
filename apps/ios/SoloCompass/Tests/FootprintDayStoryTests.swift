@@ -24,12 +24,12 @@ final class FootprintDayStoryTests: XCTestCase {
             location: CLLocationCoordinate2D(latitude: 35, longitude: 135), count: 2
         )
         let brief = String.localizedStringWithFormat(FootprintText.text("story.minutes"), 19)
-        XCTAssertEqual(stop.subtitle(includingFixes: false), brief)
+        XCTAssertEqual(stop.subtitle(includingFixes: false), brief.replacingOccurrences(of: " ", with: "\u{00a0}"))
         XCTAssertEqual(stop.subtitle, brief + " · " + FootprintText.text("story.oneFix"))
         stop.count = 3
         let fixes = String.localizedStringWithFormat(FootprintText.text("story.fixes"), 2)
         XCTAssertEqual(stop.subtitle, brief + " · " + fixes)
-        XCTAssertEqual(stop.subtitle(includingFixes: false), brief)
+        XCTAssertEqual(stop.subtitle(includingFixes: false), brief.replacingOccurrences(of: " ", with: "\u{00a0}"))
     }
 
     func testGapAndRestartNoiseAreSeparateFromDistanceAndVisits() throws {

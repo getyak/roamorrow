@@ -3,7 +3,7 @@ import MapKit
 import SwiftUI
 
 enum AtlasTally {
-    case days, stops, photos
+    case days, stops, photos, visits
 
     func label(_ count: Int) -> String {
         let key: String
@@ -11,8 +11,12 @@ enum AtlasTally {
         case .days: key = count == 1 ? "atlas.oneDay" : "atlas.days"
         case .stops: key = count == 1 ? "atlas.oneStop" : "atlas.stops"
         case .photos: key = count == 1 ? "atlas.onePhoto" : "atlas.photos"
+        case .visits: return Self.compact(FootprintText.arrivals(count))
         }
-        let value = String.localizedStringWithFormat(FootprintText.text(key), count)
+        return Self.compact(String.localizedStringWithFormat(FootprintText.text(key), count))
+    }
+
+    private static func compact(_ value: String) -> String {
         // Keep each short number and its unit together, even beside a thumbnail.
         return value.replacingOccurrences(of: " ", with: "\u{00a0}")
     }
@@ -96,7 +100,7 @@ struct AtlasHome: View {
             }
             if let place = page.memory.places.filter({ $0.name != nil }).max(by: { $0.visits.count < $1.visits.count }),
                let name = place.name {
-                return counts + " · " + name + " · " + FootprintText.arrivals(place.visits.count)
+                return counts + " · " + name + " · " + AtlasTally.visits.label(place.visits.count)
             }
             return counts + " · " + AtlasTally.stops.label(day.stops.count)
         }

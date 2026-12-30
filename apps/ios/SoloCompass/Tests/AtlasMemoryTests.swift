@@ -17,7 +17,14 @@ final class AtlasMemoryTests: XCTestCase {
                            String.localizedStringWithFormat(FootprintText.text("atlas.one" + key), 1))
             let many = kind.label(52)
             XCTAssertFalse(many.contains(" "))
-            XCTAssertTrue(many.contains("52"))
+            let plural = FootprintText.text("atlas." + key.lowercased() + "s")
+            XCTAssertEqual(many.replacingOccurrences(of: "\u{00a0}", with: " "),
+                           String.localizedStringWithFormat(plural, 52))
+        }
+        for count in [1, 3] {
+            let visits = AtlasTally.visits.label(count)
+            XCTAssertFalse(visits.contains(" "))
+            XCTAssertEqual(visits.replacingOccurrences(of: "\u{00a0}", with: " "), FootprintText.arrivals(count))
         }
     }
 
