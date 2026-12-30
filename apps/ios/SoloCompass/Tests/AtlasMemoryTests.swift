@@ -9,6 +9,25 @@ final class AtlasMemoryTests: XCTestCase {
         return value
     }
 
+    func testCompactTalliesKeepTheNumberAndUnitTogether() {
+        for (kind, key) in [(AtlasTally.days, "Day"), (.stops, "Stop"), (.photos, "Photo")] {
+            let one = kind.label(1)
+            XCTAssertFalse(one.contains(" "))
+            XCTAssertEqual(one.replacingOccurrences(of: "\u{00a0}", with: " "),
+                           String.localizedStringWithFormat(FootprintText.text("atlas.one" + key), 1))
+            let many = kind.label(52)
+            XCTAssertFalse(many.contains(" "))
+            let plural = FootprintText.text("atlas." + key.lowercased() + "s")
+            XCTAssertEqual(many.replacingOccurrences(of: "\u{00a0}", with: " "),
+                           String.localizedStringWithFormat(plural, 52))
+        }
+        for count in [1, 3] {
+            let visits = AtlasTally.visits.label(count)
+            XCTAssertFalse(visits.contains(" "))
+            XCTAssertEqual(visits.replacingOccurrences(of: "\u{00a0}", with: " "), FootprintText.arrivals(count))
+        }
+    }
+
     func testCalendarRangeAndDST() throws {
         var local = calendar
         local.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))

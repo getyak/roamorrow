@@ -18,6 +18,20 @@ final class FootprintDayStoryTests: XCTestCase {
                           interval: DateInterval(start: start, duration: 86_400), corrections: [:], allowGaps: gaps)
     }
 
+    func testStopSummaryLeavesFixEvidenceInDetails() {
+        var stop = FootprintDayStory.Moment(
+            anchor: UUID(), kind: .visit, start: start, end: start.addingTimeInterval(19 * 60),
+            location: CLLocationCoordinate2D(latitude: 35, longitude: 135), count: 2
+        )
+        let brief = String.localizedStringWithFormat(FootprintText.text("story.minutes"), 19)
+        XCTAssertEqual(stop.subtitle(includingFixes: false), brief.replacingOccurrences(of: " ", with: "\u{00a0}"))
+        XCTAssertEqual(stop.subtitle, brief + " · " + FootprintText.text("story.oneFix"))
+        stop.count = 3
+        let fixes = String.localizedStringWithFormat(FootprintText.text("story.fixes"), 2)
+        XCTAssertEqual(stop.subtitle, brief + " · " + fixes)
+        XCTAssertEqual(stop.subtitle(includingFixes: false), brief.replacingOccurrences(of: " ", with: "\u{00a0}"))
+    }
+
     func testGapAndRestartNoiseAreSeparateFromDistanceAndVisits() throws {
         let first = (0...8).map { point(20 * $0, Double($0 * 22)) }
         let second = [point(2272, 2176), point(2292, 2200)]

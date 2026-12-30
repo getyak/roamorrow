@@ -4733,6 +4733,7 @@
 "footprints.story.meters" = "%d 米";
 "footprints.story.km" = "%.1f 公里";
 "footprints.story.apart" = "直线相距 %@";
+"footprints.story.oneFix" = "1 次定位";
 "footprints.story.fixes" = "%d 次定位";
 "footprints.story.unknown" = "暂时无法判断活动";
 "footprints.story.conflict" = "时间待确认";
@@ -4754,7 +4755,12 @@
 "footprints.atlas.week" = "近 7 天";
 "footprints.atlas.month" = "近 30 天";
 "footprints.atlas.emptyRange" = "这段时间还没有足迹";
+"footprints.atlas.oneDay" = "%d 天有记录";
 "footprints.atlas.days" = "%d 天有记录";
+"footprints.atlas.oneStop" = "%d 次停留";
+"footprints.atlas.stops" = "%d 次停留";
+"footprints.atlas.onePhoto" = "%d 张照片";
+"footprints.atlas.photos" = "%d 张照片";
 "footprints.atlas.recent" = "最近回忆";
 "footprints.atlas.returnVisit" = "回到这次停留";
 "footprints.atlas.overview" = "全部回忆";
