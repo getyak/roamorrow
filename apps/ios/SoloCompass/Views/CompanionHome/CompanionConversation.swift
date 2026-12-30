@@ -168,7 +168,8 @@ struct CompanionConversation: View {
             // Interactive dismissal keeps the transcript under the finger while
             // the keyboard slides away — the iOS-native habit for a chat list.
             .scrollDismissesKeyboard(.interactively)
-            .modifier(CompanionScrollAnchors(scrolling: scrolling, isActive: isActive, desktop: desktop))
+            .modifier(CompanionScrollAnchors(scrolling: scrolling, isActive: isActive, desktop: desktop,
+                hasMeasuredAnchor: !history.focus.isEmpty))
             .modifier(CompanionReadingPositionObserver(legacyID: $positionAnchorID, isActive: isActive,
                 onVisibleIDs: observeVisibleIDs))
             .modifier(CompanionScrollInteractionObserver(isActive: isActive,
@@ -218,11 +219,15 @@ struct CompanionConversation: View {
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { audioRetries.cancelAll() }
             }
-            .onDisappear { audioRetries.cancelAll() }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { notification in restoreAfterKeyboardLayout(source: "did-show", notification: notification) }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { notification in restoreAfterKeyboardLayout(source: "did-hide", notification: notification) }
             .modifier(CompanionScrollExecution(scrolling: scrolling,
                 isActive: isActive, reduceMotion: reduceMotion, trace: traceScroll))
+            // Rebuild only the scroll container when switching measured layouts.
+            // Modern passive visibility updates never change this identity, and
+            // the legacy live scroll binding must not cause a remount on drag.
+            .id(nativeSizingEnabled ? positionAnchorID : nil)
+            .onDisappear { audioRetries.cancelAll() }
             // A sibling keeps the control's accessibility frame separate
             // from the scroll view when returning from the map.
             CompanionScrollLatestControl(scrolling: scrolling, isActive: isActive) {
@@ -405,6 +410,15 @@ struct CompanionConversation: View {
 
     private func requestLatest(force: Bool = false) {
         guard isActive else { return }
+        // Restoring history splits the lazy rows around a measured message.
+        // Leave that layout before jumping to the tail, or its height correction
+        // can undo the first swipe back into history. The iOS 17 binding stays live.
+        if force, nativeSizingEnabled, positionAnchorID != "stream-bottom" {
+            // The outgoing scroll view may still be decelerating. Its final
+            // phase callback is no longer guaranteed after the remount.
+            scrolling.setInteraction(false)
+            positionAnchorID = "stream-bottom"
+        }
         scrolling.enqueue(kind: force ? .explicit : .following)
         traceScroll(force ? "request-explicit" : "request-following")
     }

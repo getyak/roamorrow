@@ -87,13 +87,18 @@ final class ChatAndMeUITests: XCTestCase {
             [[UTType.utf8PlainText.identifier: marker]],
             options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)]
         )
+        // Reading .string synchronously can deadlock the test runner in UIKit's
+        // type conversion. Watch the generation and verify the actual pasted text below.
+        let pasteGeneration = UIPasteboard.general.changeCount
         composer.press(forDuration: 0.7)
         let paste = app.menuItems
             .matching(NSPredicate(format: "label IN %@", ["粘贴", "Paste"])).firstMatch
         XCTAssertTrue(paste.waitForExistence(timeout: 5))
         XCTAssertTrue(paste.isHittable)
-        // Report fixture interference separately without logging clipboard contents.
-        XCTAssertTrue(UIPasteboard.general.string == marker, "The simulator lost the local paste fixture")
+        guard UIPasteboard.general.changeCount == pasteGeneration else {
+            XCTFail("The simulator pasteboard changed before the edit action")
+            return
+        }
         paste.tap()
         let pasted = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in self.composer.value as? String == marker },
@@ -118,9 +123,14 @@ final class ChatAndMeUITests: XCTestCase {
         let started = Date()
         app.buttons["companion.send"].tap()
         let sent = app.staticTexts[marker].firstMatch
-        XCTAssertTrue(sent.waitForExistence(timeout: 5))
-        XCTAssertTrue(sent.isHittable)
-        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        // The eager tail exposes the new cell before scroll-to-bottom settles.
+        // Require all three conditions together within the original five seconds.
+        let visible = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in sent.exists && sent.isHittable && self.app.keyboards.firstMatch.exists },
+            object: sent
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 5), .completed,
+                       "The sent message must be visible with the keyboard open")
         XCTAssertNotEqual(composer.value as? String, marker)
         print("GET338 bridge-inclusive send-to-visible seconds: \(Date().timeIntervalSince(started))")
         let nextDraft = "[native draft] next message"
@@ -164,6 +174,13 @@ final class ChatAndMeUITests: XCTestCase {
         XCTAssertTrue(stream.isHittable)
         XCTAssertTrue(latest.isHittable)
         XCTAssertFalse(last.isHittable)
+        latest.tap()
+        XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 3))
+
+        // Returning from a measured history row must not swallow the next swipe.
+        stream.swipeDown(velocity: .fast)
+        XCTAssertFalse(last.isHittable)
+        XCTAssertTrue(latest.wait(for: \.isHittable, toEqual: true, timeout: 3))
         latest.tap()
         XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 3))
     }

@@ -222,7 +222,11 @@ final class AccountOnboardingUITests: XCTestCase {
         enterAsGuest()
         let atlas = app.buttons["atlas.search"]
         XCTAssertTrue(app.staticTexts["atlas.example"].waitForExistence(timeout: 25))
-        atlas.tap()
+        XCTAssertTrue(atlas.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertGreaterThanOrEqual(atlas.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(atlas.frame.height, 44)
+        // Hit the material beside the glyph. No extra tap to focus the field.
+        atlas.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.5)).tap()
         let field = app.textFields["companion.map.searchField"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         typeMapQuery("park", into: field)
@@ -402,7 +406,16 @@ final class AccountOnboardingUITests: XCTestCase {
         XCTAssertTrue(trips.waitForExistence(timeout: 10))
         trips.tap()
         let open = app.buttons["companion.journey.open"].firstMatch
-        XCTAssertTrue(open.waitForExistence(timeout: 10))
+        // The toolbar may publish the leading button before navigation has
+        // laid it out. Querying isHittable with an invalid activation point
+        // aborts XCTest instead of waiting for the next accessibility snapshot.
+        let toolbarReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard self.app.buttons["trip.create"].exists, open.exists, open.isEnabled else { return false }
+            let frame = open.frame
+            return !frame.isEmpty && !frame.isInfinite
+                && self.app.frame.contains(CGPoint(x: frame.midX, y: frame.midY))
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [toolbarReady], timeout: 15), .completed)
         XCTAssertTrue(open.wait(for: \.isHittable, toEqual: true, timeout: 6))
         open.tap()
         let close = app.buttons["companion.journey.close"]
