@@ -170,7 +170,7 @@ struct TripStopEditor: View {
                     .focused($queryFocused).accessibilityIdentifier("trip.edit.query")
                     .submitLabel(.search).onSubmit(find)
                     .onChange(of: query) { _, _ in clearSearch() }
-                Button(action: find) { Image(systemName: "magnifyingglass").frame(width: 42, height: 40) }
+                Button(action: find) { Image(systemName: "magnifyingglass").frame(width: 44, height: 44) }
                     .buttonStyle(.borderless).accessibilityIdentifier("trip.edit.find")
                     .accessibilityLabel(tripText("edit.find", "Search Maps"))
             }
@@ -210,7 +210,7 @@ struct TripStopEditor: View {
                             Text(item.placemark.title ?? "").font(.caption).foregroundStyle(.secondary)
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }.buttonStyle(.borderless).disabled(resolving).accessibilityIdentifier("trip.match.\(index)")
-                    Button { inspect = item } label: { Image(systemName: "info.circle").frame(width: 40, height: 40) }
+                    Button { inspect = item } label: { Image(systemName: "info.circle").frame(width: 44, height: 44) }
                         .buttonStyle(.borderless).accessibilityLabel(tripText("edit.inspect", "View in Maps"))
                 }
             }
