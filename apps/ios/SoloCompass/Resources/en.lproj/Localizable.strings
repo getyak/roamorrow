@@ -2963,7 +2963,6 @@
 "companion.filter.selected" = "Selected. Tap again to clear";
 "companion.filter.notSelected" = "Not selected";
 "companion.filter.clear" = "Clear filters";
-"companion.panel.expand" = "Expand nearby panel";
 "companion.panel.collapse" = "Collapse panel";
 "companion.panel.prompt" = "Where would you like to go…";
 "companion.panel.filters" = "Show filters";

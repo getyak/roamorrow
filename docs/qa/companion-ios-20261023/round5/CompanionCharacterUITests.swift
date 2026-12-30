@@ -145,7 +145,7 @@ final class CompanionCharacterUITests: XCTestCase {
         b("companion.surface.nearby").tap()
         XCTAssertTrue(b("companion.nearby.locate").waitForExistence(timeout: 8))
         b("companion.nearby.locate").tap()
-        let expand = b("companion.panel.expand")
+        let expand = b("companion.panel.open")
         if expand.waitForExistence(timeout: 2) { expand.tap() }
         XCTAssertTrue(app.staticTexts["定位未开启，仍可移动地图查看。可在系统设置中更改权限。"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.maps.firstMatch.exists)

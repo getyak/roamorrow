@@ -2974,7 +2974,6 @@
 "companion.filter.selected" = "已选中，再点清除";
 "companion.filter.notSelected" = "未选中";
 "companion.filter.clear" = "清除筛选";
-"companion.panel.expand" = "展开附近面板";
 "companion.panel.collapse" = "收起面板";
 "companion.panel.prompt" = "想去哪里…";
 "companion.panel.filters" = "展开筛选";
