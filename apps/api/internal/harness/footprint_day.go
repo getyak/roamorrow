@@ -31,6 +31,12 @@ type footprintDayQuery struct {
 }
 
 type footprintDayVisit struct {
+	ArrivalLocal         time.Time   `json:"arrival_local"`
+	DepartureLocal       *time.Time  `json:"departure_local,omitempty"`
+	DepartureStatus      string      `json:"departure_status"`
+	PlaceEvidence        string      `json:"place_evidence"`
+	AccuracyMeters       *float64    `json:"accuracy_meters,omitempty"`
+	OverlapsPriorVisit   bool        `json:"overlaps_prior_visit"`
 	Arrival              time.Time   `json:"arrival"`
 	Departure            *time.Time  `json:"departure,omitempty"`
 	City                 string      `json:"city,omitempty"`
@@ -123,17 +129,29 @@ func queryFootprintDayVisits(ctx context.Context, db footprintDayQuerier, owner 
 		}
 		cursorAt, cursorID = &at, id
 	}
-	rows, err := db.QueryContext(ctx, `SELECT id::text, captured_at, (payload->>'end')::bigint,
+	location, err := time.LoadLocation(input.TimeZone)
+	if err != nil {
+		return nil, nil, nil, errors.New("invalid footprint time zone")
+	}
+	// Check overlap before applying the cursor. A closed stay on the
+	// preceding page can span a later arrival. Open stays have no known end.
+	rows, err := db.QueryContext(ctx, `WITH scoped AS (
+		SELECT id, captured_at, payload, received_at,
+		max((payload->>'end')::bigint) OVER (ORDER BY captured_at,id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS prior_end
+		FROM harness.footprints
+		WHERE user_id=$1 AND kind='visit' AND captured_at<$3 AND NOT (payload ? 'deleted')
+		AND (captured_at >= $2 OR (payload->>'end')::bigint > $4)
+		AND ($9::timestamptz IS NULL OR received_at <= $9)
+	)
+		SELECT id::text, captured_at, (payload->>'end')::bigint,
 		COALESCE(payload->>'city', ''), COALESCE(payload->>'district', ''),
 		CASE WHEN $8 THEN COALESCE(payload->>'label', '') ELSE '' END,
 		CASE WHEN $8 THEN (payload->>'longitude')::double precision END,
 		CASE WHEN $8 THEN (payload->>'latitude')::double precision END,
-		max(received_at) OVER ()
-		FROM harness.footprints
-		WHERE user_id=$1 AND kind='visit' AND captured_at<$3 AND NOT (payload ? 'deleted')
-		AND (captured_at >= $2 OR (payload->>'end')::bigint > $4)
-		AND ($5::timestamptz IS NULL OR (captured_at,id)>($5,$6::uuid))
-		AND ($9::timestamptz IS NULL OR received_at <= $9)
+		CASE WHEN $8 THEN (payload->>'accuracy')::double precision END,
+		COALESCE(prior_end > (payload->>'at')::bigint,false), max(received_at) OVER ()
+		FROM scoped
+		WHERE ($5::timestamptz IS NULL OR (captured_at,id)>($5,$6::uuid))
 		ORDER BY captured_at,id LIMIT $7`,
 		owner, start, end, start.UnixMilli(), cursorAt, cursorID, input.Limit+1, detailed, input.receivedThrough)
 	if err != nil {
@@ -156,7 +174,7 @@ func queryFootprintDayVisits(ctx context.Context, db footprintDayQuerier, owner 
 		var departure sql.NullInt64
 		var longitude, latitude sql.NullFloat64
 		var received time.Time
-		if rows.Scan(&id, &item.Arrival, &departure, &item.City, &item.District, &item.Label, &longitude, &latitude, &received) != nil {
+		if rows.Scan(&id, &item.Arrival, &departure, &item.City, &item.District, &item.Label, &longitude, &latitude, &item.AccuracyMeters, &item.OverlapsPriorVisit, &received) != nil {
 			return nil, nil, nil, errors.New("footprint day unavailable")
 		}
 		item.Arrival = item.Arrival.UTC()
@@ -164,15 +182,28 @@ func queryFootprintDayVisits(ctx context.Context, db footprintDayQuerier, owner 
 		if longitude.Valid && latitude.Valid {
 			item.Coordinates = &[2]float64{longitude.Float64, latitude.Float64}
 		}
-		if departure.Valid {
+		item.ArrivalLocal = item.Arrival.In(location)
+		item.DepartureStatus = "unknown"
+		// Classify only fields the requesting scope can see.
+		switch {
+		case strings.TrimSpace(item.Label) != "":
+			item.PlaceEvidence = "saved_label"
+		case strings.TrimSpace(item.City) != "" || strings.TrimSpace(item.District) != "":
+			item.PlaceEvidence = "area_only"
+		case item.Coordinates != nil:
+			item.PlaceEvidence = "coordinates_only"
+		default:
+			item.PlaceEvidence = "unknown"
+		}
+		if departure.Valid && departure.Int64 >= item.Arrival.UnixMilli() {
 			left := time.UnixMilli(departure.Int64).UTC()
-			item.Departure = &left
-			if detailed {
-				duration := (left.UnixMilli() - item.Arrival.UnixMilli()) / 1000
-				dayArrival, dayDeparture := max(start.UnixMilli(), item.Arrival.UnixMilli()), min(end.UnixMilli(), left.UnixMilli())
-				dayDuration := (dayDeparture - dayArrival) / 1000
-				item.DurationSeconds, item.DurationInDaySeconds = &duration, &dayDuration
-			}
+			local := left.In(location)
+			item.Departure, item.DepartureLocal = &left, &local
+			item.DepartureStatus = "estimated"
+			duration := (left.UnixMilli() - item.Arrival.UnixMilli()) / 1000
+			dayArrival, dayDeparture := max(start.UnixMilli(), item.Arrival.UnixMilli()), min(end.UnixMilli(), left.UnixMilli())
+			dayDuration := (dayDeparture - dayArrival) / 1000
+			item.DurationSeconds, item.DurationInDaySeconds = &duration, &dayDuration
 		}
 		lastID, lastArrival = id, item.Arrival
 		receivedUTC := received.UTC()

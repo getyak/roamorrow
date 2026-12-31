@@ -300,7 +300,7 @@ func TestFootprintOAuthLiveChain(t *testing.T) {
 	const otherSegment = "20240000-0000-4000-8000-000000000002"
 	records := []footprint{{ID: "20240000-0000-4000-8000-000000000010", Kind: "visit",
 		At: at.Add(-45 * time.Minute).UnixMilli(), End: &departure, Latitude: &lat, Longitude: &lon,
-		Label: "Example Coffee · Riverside", City: "上海", Version: 1}}
+		Accuracy: &accuracy, Label: "Example Coffee · Riverside", City: "上海", Version: 1}}
 	for i, elapsed := range []time.Duration{0, 6, 12, 13} {
 		point := footprint{ID: fmt.Sprintf("20240000-0000-4000-8000-%012d", i+11), Kind: "point",
 			At: at.Add(elapsed * time.Minute).UnixMilli(), Latitude: &lat, Longitude: &lon, Accuracy: &accuracy,
@@ -325,6 +325,12 @@ func TestFootprintOAuthLiveChain(t *testing.T) {
 	if strings.Contains(summaryBody, records[0].Label) || strings.Contains(summaryBody, "coordinates") {
 		t.Fatal("existing summary exposed precise fields")
 	}
+	summaryVisit := jsonMap(mcp(access, summaryCall, 200))["result"].(map[string]any)["structuredContent"].(map[string]any)["visits"].([]any)[0].(map[string]any)
+	if summaryVisit["duration_seconds"] != float64(1800) || summaryVisit["duration_in_day_seconds"] != float64(900) ||
+		summaryVisit["arrival_local"] != "2024-04-19T23:45:00+08:00" || summaryVisit["departure_local"] != "2024-04-20T00:15:00+08:00" ||
+		summaryVisit["place_evidence"] != "area_only" || summaryVisit["accuracy_meters"] != nil {
+		t.Fatal("summary needs local times and durations without precise place evidence")
+	}
 	result = readReplay(replayAccess, true)
 	visits := result["visits"].([]any)
 	if len(visits) != 1 {
@@ -335,6 +341,28 @@ func TestFootprintOAuthLiveChain(t *testing.T) {
 	if visit["label"] != records[0].Label || visit["duration_seconds"] != float64(1800) ||
 		visit["duration_in_day_seconds"] != float64(900) || pin[0] != lon || pin[1] != lat {
 		t.Fatal("named visit must provide a map pin and compute the full and in-day durations")
+	}
+	if visit["place_evidence"] != "saved_label" || visit["accuracy_meters"] != accuracy || visit["departure_status"] != "estimated" {
+		t.Fatal("detailed visit lost the name source or location precision")
+	}
+	counts := result["day_counts"].(map[string]any)
+	if counts["track_points"] != float64(4) || counts["visits"] != float64(1) || result["upload_state"] != "unknown" {
+		t.Fatal("overview must distinguish synced records from evidence of device upload")
+	}
+	t.Cleanup(func() {
+		_, _ = db.Exec("DELETE FROM harness.footprint_day_receipt_transitions WHERE user_id=$1 AND day_start=$2", owner, at.Add(-30*time.Minute))
+	})
+	for i, state := range []string{"synced", "pending"} {
+		_, err := db.Exec(`INSERT INTO harness.footprint_day_receipt_transitions
+            (user_id,device_id,day_start,day_end,state,observed_at,observed_through,received_at)
+            VALUES ($1,$2,$3,$4,$5,$4,$4,$6)`, owner, records[i].ID, at.Add(-30*time.Minute), at.Add(23*time.Hour+30*time.Minute), state, now.Add(-time.Second))
+		if err != nil {
+			t.Fatal(err)
+		}
+		reported := readReplay(replayAccess, true)
+		if reported["upload_state"] != state || reported["upload_scope"] != "reporting_devices_only" || reported["upload_report_received_at"] == nil || reported["coverage"] != "partial" {
+			t.Fatal("a pending device takes precedence and a synced queue never proves capture coverage")
+		}
 	}
 	possible := result["possible_stops"].([]any)
 	if len(possible) != 1 || possible[0].(map[string]any)["observation_span_seconds"] != float64(720) {
@@ -386,6 +414,20 @@ func TestFootprintOAuthLiveChain(t *testing.T) {
 	upload("account-owner", []footprint{overlap})
 	if len(readReplay(replayAccess, true)["possible_stops"].([]any)) != 0 {
 		t.Fatal("a nearby completed visit supersedes the overlapping possible stop")
+	}
+	openVisit := footprint{ID: "20240000-0000-4000-8000-000000000021", Kind: "visit",
+		At: instant + 1000, Latitude: &lat, Longitude: &lon, Version: 1}
+	upload("account-owner", []footprint{openVisit})
+	first := replayRequest(gin.H{"limit": 2})
+	totals := first["day_counts"].(map[string]any)
+	if totals["visits"] != float64(3) || totals["visits_without_departure"] != float64(1) || totals["visits_without_label"] != float64(2) || first["visit_next_cursor"] == nil {
+		t.Fatal("day counts must include visits beyond the page")
+	}
+	next := replayRequest(gin.H{"section": "visits", "cursor": first["visit_next_cursor"]})
+	open := next["visits"].([]any)[0].(map[string]any)
+	if open["departure_status"] != "unknown" || open["duration_seconds"] != nil || open["departure_local"] != nil ||
+		open["place_evidence"] != "coordinates_only" || open["overlaps_prior_visit"] != true {
+		t.Fatal("an unnamed, overlapping arrival on the next page is not a timed venue visit")
 	}
 	mcp(refresh, ping, 401)
 	ownerStatus := jsonMap(status(request("GET", "/v1/footprints/status", "", "", "account-owner"), 200))

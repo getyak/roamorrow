@@ -172,6 +172,41 @@ class RuntimeConfigTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             receipt_module.verify_archive(ipa, legacy, 'a' * 40)
 
+    def test_public_first_party_probe_checks_footprint_mcp_port(self):
+        origin = 'https://api.example.test:8443'
+        resource = {'resource': origin + '/mcp/footprints', 'authorization_servers': [origin]}
+        issuer = {'issuer': origin, 'registration_endpoint': origin + '/oauth/footprints/register',
+                  'authorization_endpoint': origin + '/oauth/footprints/authorize',
+                  'token_endpoint': origin + '/oauth/footprints/token'}
+        routes = {
+            '/readyz': {'status': 'ready', 'revision': 'a'*40},
+            '/v1/travel/plans': {},
+            '/auth/v1/settings': {'account_provider': 'roamorrow'},
+            '/v1/harness/capabilities': {'database': True, 'email_auth': True, 'deepseek': True},
+            '/.well-known/oauth-protected-resource/mcp/footprints': resource,
+            '/.well-known/oauth-authorization-server': issuer,
+            '/v1/travel/public-source': {'contractVersion': 1, 'status': 'ok', 'data': {'contentBlocks': ['ok']}},
+        }
+        class Opener:
+            def open(inner, request, timeout):
+                self.assertTrue(request.full_url.startswith(origin + '/'))
+                path = request.full_url[len(origin):]
+                response = io.BytesIO(json.dumps(routes[path]).encode())
+                response.code = 401 if path.endswith('/plans') else 200
+                return response
+
+        def run():
+            return self.probe.run_probe(origin, 'a'*40, Opener(), first_party_auth=True)
+
+        self.assertTrue(run()['ready'])
+        for document in (resource, issuer):
+            for key, value in list(document.items()):
+                with self.subTest(field=key):
+                    document[key] = json.loads(json.dumps(value).replace(':8443', ':10001'))
+                    with self.assertRaises(RuntimeError):
+                        run()
+                    document[key] = value
+
     def test_public_probe_requires_body_and_exact_revision(self):
         class Response(io.BytesIO):
             def __init__(self,code,data):super().__init__(json.dumps(data).encode());self.code=code

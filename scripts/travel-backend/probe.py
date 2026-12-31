@@ -23,6 +23,24 @@ def validated_origin(raw, loopback=False):
     return raw.rstrip('/')
 
 
+def check_footprint_discovery(origin, request):
+    # Check metadata against the requested origin, including its port.
+    # Never follow an advertised URL to decide whether it is trustworthy.
+    resource = request('/.well-known/oauth-protected-resource/mcp/footprints')
+    if (resource.get('resource') != origin + '/mcp/footprints'
+            or resource.get('authorization_servers') != [origin]):
+        raise RuntimeError('Footprint MCP resource does not match the release origin')
+    metadata = request('/.well-known/oauth-authorization-server')
+    expected = {
+        'issuer': origin,
+        'registration_endpoint': origin + '/oauth/footprints/register',
+        'authorization_endpoint': origin + '/oauth/footprints/authorize',
+        'token_endpoint': origin + '/oauth/footprints/token',
+    }
+    if any(metadata.get(key) != value for key, value in expected.items()):
+        raise RuntimeError('Footprint MCP authorization does not match the release origin')
+
+
 def run_probe(origin, revision, opener=None, first_party_auth=False, account_project_fingerprint=None):
     opener=opener or urllib.request.build_opener(NoRedirect())
     def request(path, body=None, expected=200):
@@ -46,6 +64,8 @@ def run_probe(origin, revision, opener=None, first_party_auth=False, account_pro
         model_available = capabilities.get('model_provider') == 'openai_agents' or capabilities.get('deepseek') is True
         if settings.get('account_provider') != 'roamorrow' or not all(capabilities.get(key) for key in ('database', 'email_auth')) or not model_available:
             raise RuntimeError('First-party auth or the Companion model is unavailable')
+        if origin.startswith('https://'):
+            check_footprint_discovery(origin, request)
     if account_project_fingerprint:
         capabilities = request('/v1/harness/capabilities')
         if (capabilities.get('account_project_fingerprint') != account_project_fingerprint
