@@ -130,13 +130,24 @@ final class V4NavigationUITests: XCTestCase {
             draft.tap()
         }
         XCTAssertEqual(draft.value as? String, marker)
-        dismissKeyboard()
+        // Editing replaces the dock. Wait for each control to accept a single tap.
+        let dismiss = app.buttons["companion.keyboard.dismiss"].firstMatch
+        XCTAssertTrue(dismiss.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        dismiss.tap()
+        XCTAssertTrue(dismiss.waitForNonExistence(timeout: 8), "The composer must leave editing before navigation")
         for name in ["nearby", "itinerary", "me", "nearby", "now"] {
-            XCTAssertTrue(tab(name).waitForExistence(timeout: 5))
-            tab(name).tap()
-            XCTAssertTrue(tab(name).wait(for: \.isSelected, toEqual: true, timeout: 3))
+            let destination = tab(name)
+            XCTAssertTrue(destination.wait(for: \.isHittable, toEqual: true, timeout: 8), "\(name) is not ready")
+            destination.tap()
+            XCTAssertTrue(destination.wait(for: \.isSelected, toEqual: true, timeout: 8), "\(name) did not activate on the first tap")
+            if name == "nearby" {
+                // The dock can be selected before the map has finished presenting its controls.
+                let city = app.buttons["companion.nearby.city"].firstMatch
+                XCTAssertTrue(city.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            }
             capture("v4-destination-\(name)")
         }
+        XCTAssertTrue(draft.waitForExistence(timeout: 5))
         XCTAssertEqual(draft.value as? String, marker)
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "v4-four-tabs-draft-restored"
