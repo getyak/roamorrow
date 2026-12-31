@@ -18,7 +18,7 @@ const floors = {
   zod: "4.6.6",
   undici: "7.30.1",
   "fast-uri": "3.1.9",
-  glob: "14.0.2",
+  glob: "15.0.14",
   minimatch: "11.0.30",
   "cross-spawn": "7.1.1",
   "postcss-selector-parser": "7.1.8",
