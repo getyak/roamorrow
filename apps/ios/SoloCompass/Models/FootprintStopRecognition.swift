@@ -261,6 +261,43 @@ enum FootprintNightStay: Equatable, Sendable {
     }
 }
 
+/// Only an explicit selection is persisted. Suggestions never become visit facts.
+enum VisitPurpose: String, Codable, CaseIterable, Sendable {
+    case coffee, meal, walk, culture, shopping, transit, work, meeting, rest, other
+
+    var title: String { FootprintText.text("recognition.purpose." + rawValue) }
+
+    static func suggestion(for icon: FootprintStopIcon?) -> Self? {
+        switch icon {
+        case .coffee: .coffee
+        case .food, .bakery: .meal
+        case .outdoors: .walk
+        case .landmark: .culture
+        case .shopping: .shopping
+        case .transit: .transit
+        default: nil
+        }
+    }
+}
+
+struct VisitAdvice: Equatable, Sendable {
+    var nearby: [FootprintPlaceCandidate] = []
+    var choice: String?
+    var purpose: VisitPurpose?
+
+    // The model may abstain or select existing evidence. It cannot supply
+    // venue names, distances, arbitrary copy or a private activity.
+    mutating func consider(_ reply: String, places: [FootprintPlaceCandidate]) {
+        struct Pick: Decodable { let index: Int; let purpose: VisitPurpose? }
+        guard let pick = try? JSONDecoder().decode(Pick.self, from: Data(reply.utf8)),
+              places.indices.contains(pick.index) else { return }
+        let place = places[pick.index]
+        guard pick.purpose == nil || pick.purpose == VisitPurpose.suggestion(for: place.icon) else { return }
+        choice = place.id
+        purpose = pick.purpose
+    }
+}
+
 struct FootprintStopSuggestion: Equatable, Sendable {
     var nightStay: FootprintNightStay?
     func possibleLodging(accuracy: Double?) -> FootprintPlaceCandidate? {

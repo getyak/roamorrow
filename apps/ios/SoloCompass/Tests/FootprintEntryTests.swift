@@ -6,6 +6,40 @@ import XCTest
 @testable import SoloCompass
 
 final class FootprintEntryTests: XCTestCase {
+    func testPurposeRequiresExplicitVisitEvidence() throws {
+        var entry = FootprintEntry(kind: .visit, at: 100, label: "Cafe")
+        XCTAssertNil(try JSONDecoder().decode(FootprintEntry.self, from: JSONEncoder().encode(entry)).confirmedPurpose)
+        entry.confirmedPurpose = .meeting
+        let data = try JSONEncoder().encode(entry)
+        XCTAssertEqual(try JSONDecoder().decode(FootprintEntry.self, from: data).confirmedPurpose, .meeting)
+        XCTAssertNil(VisitPurpose.suggestion(for: .work))
+        XCTAssertNil(VisitPurpose.suggestion(for: .home))
+        XCTAssertNil(VisitPurpose.suggestion(for: .pin))
+    }
+
+    func testAdviceRejectsImaginaryChoicesAndUnsupportedPurpose() {
+        let places = [FootprintPlaceCandidate(id: "a", name: "Park", address: nil, distance: 30, icon: .outdoors)]
+        var advice = VisitAdvice()
+        for raw in [#"{"index":-1}"#, #"{"index":1}"#, #"{"index":0,"purpose":"work"}"#, "garbage"] {
+            advice.consider(raw, places: places)
+            XCTAssertNil(advice.choice)
+        }
+        advice.consider(#"{"index":0,"purpose":"walk"}"#, places: places)
+        XCTAssertEqual(advice.choice, "a")
+        XCTAssertEqual(advice.purpose, .walk)
+    }
+
+    func testRecordingSyncSuggestionRespectsSavedChoicesAndDoesNotEnablePassiveUpload() {
+        XCTAssertTrue(FootprintRecorder.suggestRecordingSync(managedPhone: true, sync: nil, read: nil))
+        XCTAssertFalse(FootprintRecorder.suggestRecordingSync(managedPhone: false, sync: nil, read: nil))
+        for read in [true, false] {
+            XCTAssertFalse(FootprintRecorder.suggestRecordingSync(managedPhone: true, sync: nil, read: read))
+            XCTAssertFalse(FootprintRecorder.suggestRecordingSync(managedPhone: true, sync: false, read: read))
+            XCTAssertTrue(FootprintRecorder.suggestRecordingSync(managedPhone: false, sync: true, read: read))
+        }
+        XCTAssertFalse(FootprintRecorder.journalSyncMode(connected: true, isMac: false, sync: nil, read: nil).sync)
+    }
+
     func testJournalDefaultsAndSavedChoices() {
         let cases: [(Bool, Bool, Bool?, Bool?, Bool, Bool)] = [
             // Account, Mac, stored sync and read choices, expected sync and read-only.

@@ -53,6 +53,21 @@ struct FootprintConnectionView: View {
             } else {
                 connectionSection
 
+                if recorder.isAccountReady && !Secrets.usesLocalOnlyRuntime {
+                    Section {
+                        Toggle(t("footprints.cloud"), isOn: Binding(
+                            get: { recorder.cloudEnabled },
+                            set: { recorder.setCloud($0) }
+                        ))
+                        .accessibilityIdentifier("footprints.mcp.sync")
+                        if let state = recorder.syncIndicator {
+                            Label(t("footprints." + state.labelKey), systemImage: state.symbol)
+                        }
+                    } footer: {
+                        Text(t(recorder.cloudEnabled ? "footprints.cloudDetail" : "mcp.syncOff"))
+                    }
+                }
+
                 if currentStatus?.agentAccess == true {
                     Section {
                         Button(t("footprints.revoke"), role: .destructive) { confirmation = .legacy }
