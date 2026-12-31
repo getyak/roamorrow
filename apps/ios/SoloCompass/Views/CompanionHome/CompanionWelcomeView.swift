@@ -5,7 +5,7 @@ struct CompanionWelcomeView: View {
     enum Action {
         case ask(String, progress: String), brief, checks, journal, explore, trips, signIn, close
     }
-    private enum Step { case start, now, trip, daily }
+    private enum Step { case start, trip, daily }
     let height: CGFloat
     let canClose: Bool
     let signedIn: Bool
@@ -81,7 +81,6 @@ struct CompanionWelcomeView: View {
     private var question: String {
         switch step {
         case .start: return companionText("guide.startTitle", "今天想怎么走？")
-        case .now: return companionText("guide.nowTitle", "在附近走走")
         case .trip: return companionText("guide.tripTitle", "第一站想去哪儿？")
         case .daily: return companionText("guide.dailyTitle", "旅行晨报")
         }
@@ -90,10 +89,7 @@ struct CompanionWelcomeView: View {
     private var detail: String? {
         switch step {
         case .start: return nil
-        case .now: return companionText("guide.walk", "可以先逛逛地图。登录后，旅伴还能为你设计一段散步。")
-        case .trip:
-            return signedIn ? companionText("guide.tripDetail", "填入目的地，或直接从附近出发。")
-                : companionText("guide.guestTrip", "自己安排行程，或登录后请旅伴帮忙。")
+        case .trip: return companionText("guide.tripDetail", "填入目的地，或直接从附近出发。")
         case .daily: return companionText("guide.dailyDetail", "登录后可选择城市和时间，确认后再开启晨报。")
         }
     }
@@ -125,10 +121,12 @@ struct CompanionWelcomeView: View {
                 divider
                 ask("coffee", "cup.and.saucer", companionText("guide.coffee", "找一家适合独处的附近咖啡馆。"))
             } else {
-                option("now", "figure.walk", companionText("guide.now", "在附近走走")) { select(.now) }
+                option("now", "figure.walk", companionText("guide.now", "在附近走走")) { action(.explore) }
             }
             divider
-            option("trip", "map", companionText("guide.trip", "规划一段行程")) { select(.trip) }
+            option("trip", "map", companionText("guide.trip", "规划一段行程")) {
+                if signedIn { select(.trip) } else { action(.trips) }
+            }
             divider
             option("checks", "clock.badge.checkmark", checkText("guide")) { action(.checks) }
             divider
@@ -136,25 +134,15 @@ struct CompanionWelcomeView: View {
                 if EmailAccountService.shared.identity != nil { action(.brief) }
                 else { select(.daily) }
             }
-        case .now:
-            option("explore", "map", companionText("guide.explore", "打开地图")) { action(.explore) }
-            divider
-            signIn
         case .trip:
-            if signedIn {
-                let place = city.trimmingCharacters(in: .whitespacesAndNewlines)
-                ask("slow", "figure.walk", place.isEmpty
-                    ? companionText("guide.slowNearby", "帮我在附近安排两小时的散步。")
-                    : String(format: companionText("guide.slow", "帮我在%@安排两小时的散步。"), place))
-                divider
-                ask("food", "fork.knife", place.isEmpty
-                    ? companionText("guide.foodNearby", "在附近吃顿早餐，接着去哪儿走走？")
-                    : String(format: companionText("guide.food", "去%@吃什么早餐，吃完去哪儿走走？"), place))
-            } else {
-                option("trips", "calendar", companionText("companion.tab.itinerary", "行程")) { action(.trips) }
-                divider
-                signIn
-            }
+            let place = city.trimmingCharacters(in: .whitespacesAndNewlines)
+            ask("slow", "figure.walk", place.isEmpty
+                ? companionText("guide.slowNearby", "帮我在附近安排两小时的散步。")
+                : String(format: companionText("guide.slow", "帮我在%@安排两小时的散步。"), place))
+            divider
+            ask("food", "fork.knife", place.isEmpty
+                ? companionText("guide.foodNearby", "在附近吃顿早餐，接着去哪儿走走？")
+                : String(format: companionText("guide.food", "去%@吃什么早餐，吃完去哪儿走走？"), place))
         case .daily:
             signIn
             divider

@@ -2861,12 +2861,10 @@
 
 "companion.photo.cancel" = "Cancel image text extraction";
 "companion.photo.draft_changed" = "Your draft changed, so your current words were kept. Choose the image again if needed.";
-"guide.guestTrip" = "Build an itinerary yourself or sign in to plan with your companion.";
 "guide.planningWalk" = "Putting together your two-hour walk…";
 "guide.planningCafe" = "Looking for a café for one…";
 "guide.planningFood" = "Planning a breakfast stop and a walk…";
 "guide.startTitle" = "Where to today?";
-"guide.explore" = "Explore the map";
 "guide.challenge" = "Give me a ten-minute photo walk challenge.";
 "guide.planningChallenge" = "Designing your photo walk…";
 "guide.slowNearby" = "Plan a two-hour walk nearby.";
@@ -2874,10 +2872,8 @@
 "guide.menu" = "What can you do?";
 "guide.back" = "Other ideas";
 "guide.close" = "Back to chat";
-"guide.nowTitle" = "A walk nearby";
 "guide.tripTitle" = "Where are you headed?";
 "guide.dailyTitle" = "Travel brief";
-"guide.walk" = "Explore the map, or sign in to have your companion plan a walk.";
 "guide.tripDetail" = "Enter a destination or start nearby.";
 "guide.dailyDetail" = "Sign in to choose a city and a time. Your brief starts when you confirm.";
 "guide.city" = "City or neighborhood";
@@ -2967,7 +2963,6 @@
 "companion.filter.selected" = "Selected. Tap again to clear";
 "companion.filter.notSelected" = "Not selected";
 "companion.filter.clear" = "Clear filters";
-"companion.panel.expand" = "Expand nearby panel";
 "companion.panel.collapse" = "Collapse panel";
 "companion.panel.prompt" = "Where would you like to go…";
 "companion.panel.filters" = "Show filters";

@@ -285,7 +285,7 @@ final class CompanionTravelIMUITests: XCTestCase {
 
     func test97RestoreOnlyQAFavorite() {
         tap("companion.surface.nearby"); tap("companion.nearby.city"); tap("companion.city.option.cmi")
-        tap("companion.panel.expand")
+        tap("companion.panel.open")
         if b("companion.panel.filters").exists { tap("companion.panel.filters") }
         let place = b("companion.nearby.place.exp_cmi_bookstore_work")
         XCTAssertTrue(place.waitForExistence(timeout: 8)); place.tap()

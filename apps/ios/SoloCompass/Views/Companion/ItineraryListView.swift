@@ -160,11 +160,20 @@ public struct ItineraryListView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        Button { showingImport = true } label: {
-                            Label(tripText("import.action", "Import itinerary"), systemImage: "doc.text")
+                        // The empty state already shows import and manual creation
+                        // inline, so the menu only repeats them once a trip exists.
+                        if !isEmpty {
+                            Button { showingImport = true } label: {
+                                Label(tripText("import.action", "Import itinerary"), systemImage: "doc.text")
+                            }
+                            .disabled(workspace == nil)
+                            .accessibilityIdentifier("trip.import.menu")
+                            Button {
+                                showingCreateForm = true
+                            } label: {
+                                Label(tripText("agent.manual", "Create manually"), systemImage: "square.and.pencil")
+                            }
                         }
-                        .disabled(workspace == nil)
-                        .accessibilityIdentifier("trip.import.menu")
                         Button {
                             startPlanning(.nearby)
                         } label: {
@@ -172,11 +181,6 @@ public struct ItineraryListView: View {
                         }
                         .disabled(workspace == nil)
                         .accessibilityIdentifier("trip.agent.open")
-                        Button {
-                            showingCreateForm = true
-                        } label: {
-                            Label(tripText("agent.manual", "Create manually"), systemImage: "square.and.pencil")
-                        }
                         Button {
                             showingMuse = true
                         } label: {

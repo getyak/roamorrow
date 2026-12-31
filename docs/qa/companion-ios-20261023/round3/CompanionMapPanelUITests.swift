@@ -50,7 +50,7 @@ final class CompanionMapPanelUITests: XCTestCase {
         b.tap()
     }
     private func expand() {
-        if button("companion.panel.expand").exists { tap("companion.panel.expand") }
+        if button("companion.panel.open").exists { tap("companion.panel.open") }
         let panel = app.scrollViews["companion.panel.content"].firstMatch
         let settled = NSPredicate { _, _ in panel.exists && panel.frame.height > 200 && self.button("companion.panel.collapse").isHittable }
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: nil)], timeout: 8), .completed)
@@ -107,8 +107,8 @@ final class CompanionMapPanelUITests: XCTestCase {
 
     func test01CollapsedMapPanelIsAvailable() {
         nearby()
-        XCTAssertTrue(button("companion.panel.expand").waitForExistence(timeout: 8))
-        XCTAssertGreaterThanOrEqual(button("companion.panel.expand").frame.height, 44)
+        XCTAssertTrue(button("companion.panel.open").waitForExistence(timeout: 8))
+        XCTAssertGreaterThanOrEqual(button("companion.panel.open").frame.height, 44)
         XCTAssertGreaterThanOrEqual(button("companion.nearby.filter.coffee").frame.height, 44)
         capture("01-collapsed-glass-filters")
         tap("companion.nearby.filter.coffee")
@@ -119,7 +119,7 @@ final class CompanionMapPanelUITests: XCTestCase {
         expand()
         capture("03-panel-expanded")
         tap("companion.panel.collapse")
-        XCTAssertTrue(button("companion.panel.expand").exists)
+        XCTAssertTrue(button("companion.panel.open").exists)
     }
 
     func test02DraftCityFavoriteAndTenSurfaceSwitches() {
@@ -181,7 +181,7 @@ final class CompanionMapPanelUITests: XCTestCase {
         }
         XCTAssertTrue(button("companion.route.arrived").exists)
         tap("companion.panel.collapse")
-        XCTAssertTrue(button("companion.panel.expand").exists)
+        XCTAssertTrue(button("companion.panel.open").exists)
         XCUIDevice.shared.press(.home)
         let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
@@ -210,7 +210,7 @@ final class CompanionMapPanelUITests: XCTestCase {
                       "Cold native URL launch must reopen the actual persisted route.")
         capture("09-route-deep-link-restored")
         tap("companion.route.arrived")
-        XCTAssertTrue(button("companion.panel.expand").waitForExistence(timeout: 8))
+        XCTAssertTrue(button("companion.panel.open").waitForExistence(timeout: 8))
         XCTAssertFalse(button("companion.route.arrived").exists)
         XCUIDevice.shared.press(.home)
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
@@ -307,7 +307,7 @@ final class CompanionMapPanelUITests: XCTestCase {
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launch()
         nearby()
-        XCTAssertTrue(button("companion.panel.expand").waitForExistence(timeout: 8))
+        XCTAssertTrue(button("companion.panel.open").waitForExistence(timeout: 8))
         XCTAssertTrue(button("companion.nearby.city").isHittable)
         expand()
         XCTAssertTrue(button("companion.panel.collapse").waitForExistence(timeout: 8))
@@ -334,13 +334,13 @@ final class CompanionMapPanelUITests: XCTestCase {
         XCTAssertTrue(button("companion.panel.collapse").waitForExistence(timeout: 5))
         capture("22-native-swipe-expanded")
         dragGrip(240)
-        XCTAssertTrue(button("companion.panel.expand").waitForExistence(timeout: 5))
+        XCTAssertTrue(button("companion.panel.open").waitForExistence(timeout: 5))
         tap("companion.nearby.filter.coffee")
         XCTAssertTrue(button("companion.nearby.filter.coffee").isSelected)
         expand()
         let mapStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.32))
         mapStart.press(forDuration: 0.1, thenDragTo: mapStart.withOffset(CGVector(dx: 70, dy: 35)), withVelocity: .slow, thenHoldForDuration: 0.3)
-        XCTAssertTrue(button("companion.panel.expand").waitForExistence(timeout: 6))
+        XCTAssertTrue(button("companion.panel.open").waitForExistence(timeout: 6))
         XCTAssertTrue(button("companion.nearby.filter.coffee").isSelected)
         app.maps.firstMatch.pinch(withScale: 1.2, velocity: 1)
         let pin = button("companion.nearby.pin.exp_cmi_nimman_coffee")

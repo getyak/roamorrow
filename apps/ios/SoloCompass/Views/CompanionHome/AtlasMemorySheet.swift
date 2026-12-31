@@ -60,13 +60,14 @@ struct AtlasMemorySheet: View {
             .navigationTitle(photo != nil ? FootprintText.text("photo") : t("memories"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if selection != AtlasSelection() {
+                // A photo opened from a visit already shows the labeled
+                // return action in the content, so the toolbar keeps one path.
+                if selection != AtlasSelection(), !(photo != nil && moment != nil) {
                     ToolbarItem(placement: .topBarLeading) {
                         Button {
-                            if photo != nil && moment != nil { selection.photo = nil }
-                            else { selection = AtlasSelection() }
+                            selection = AtlasSelection()
                         } label: { Image(systemName: "chevron.backward") }
-                        .accessibilityLabel(photo != nil && moment != nil ? t("returnVisit") : t("overview"))
+                        .accessibilityLabel(t("overview"))
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
