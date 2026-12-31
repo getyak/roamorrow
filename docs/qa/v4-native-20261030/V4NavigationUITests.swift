@@ -345,11 +345,20 @@ final class V4NavigationUITests: XCTestCase {
         XCTAssertTrue(app.buttons["companion.nearby.locate"].isHittable)
         capture("polish-map-restored")
         let filters = app.buttons["companion.panel.filters"].firstMatch
+        let collapsedPanel = app.buttons["companion.panel.open"].firstMatch
+        XCTAssertTrue(collapsedPanel.waitForExistence(timeout: 8))
+        XCTAssertEqual(app.buttons.matching(identifier: "companion.panel.open").count, 1)
+        XCTAssertGreaterThanOrEqual(collapsedPanel.frame.height, 44)
+        collapsedPanel.tap()
+        let collapse = app.buttons["companion.panel.collapse"].firstMatch
+        XCTAssertTrue(collapse.waitForExistence(timeout: 8))
+        XCTAssertTrue(collapsedPanel.waitForNonExistence(timeout: 5))
+        collapse.tap()
+        XCTAssertTrue(collapsedPanel.waitForExistence(timeout: 8))
         filters.tap()
         let coffee = app.buttons["companion.nearby.filter.coffee"].firstMatch
         XCTAssertTrue(coffee.waitForExistence(timeout: 5))
-        app.buttons["companion.panel.collapse"].tap()
-        let collapsedPanel = app.buttons["companion.panel.open"].firstMatch
+        collapse.tap()
         let collapsed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             collapsedPanel.exists && collapsedPanel.isHittable && !coffee.exists && filters.exists && filters.isHittable
         }, object: collapsedPanel)

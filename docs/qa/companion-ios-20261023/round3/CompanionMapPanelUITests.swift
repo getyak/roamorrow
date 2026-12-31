@@ -14,7 +14,16 @@ final class CompanionMapPanelUITests: XCTestCase {
         app.launchArguments = ["-devSkipOnboarding", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launchEnvironment = ["FF_CONTINUOUS_COMPANION": "1"]
         app.launch()
+        // The illustrated home exposes the conversation before the street-map tab.
+        let conversation = button("companion.surface.now")
+        XCTAssertTrue(conversation.waitForExistence(timeout: 25))
+        if !button("companion.surface.nearby").exists { conversation.tap() }
         XCTAssertTrue(button("companion.surface.nearby").waitForExistence(timeout: 25))
+        let later = button("footprints.setup.later")
+        if later.waitForExistence(timeout: 5) {
+            later.tap()
+            XCTAssertTrue(later.waitForNonExistence(timeout: 10))
+        }
     }
     override func tearDownWithError() throws {
         capture("final-native-screen")
@@ -109,8 +118,11 @@ final class CompanionMapPanelUITests: XCTestCase {
         nearby()
         XCTAssertTrue(button("companion.panel.open").waitForExistence(timeout: 8))
         XCTAssertGreaterThanOrEqual(button("companion.panel.open").frame.height, 44)
-        XCTAssertGreaterThanOrEqual(button("companion.nearby.filter.coffee").frame.height, 44)
+        XCTAssertFalse(button("companion.nearby.filter.coffee").exists)
         capture("01-collapsed-glass-filters")
+        tap("companion.panel.filters")
+        XCTAssertTrue(button("companion.nearby.filter.coffee").waitForExistence(timeout: 8))
+        XCTAssertGreaterThanOrEqual(button("companion.nearby.filter.coffee").frame.height, 44)
         tap("companion.nearby.filter.coffee")
         XCTAssertTrue(button("companion.nearby.filter.coffee").isSelected)
         capture("02-one-category-selected")
