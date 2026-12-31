@@ -22,6 +22,15 @@ roughMaps Paper cut-outs treatment.
 
 ## Sign in and sync
 
+On the first recording setup for a signed-in managed iPhone, sync is
+preselected when the device has no saved sync or download preference.
+**Start recording and sync** applies the choice and drains the existing
+upload queue. Turn off the switch to keep recording locally. Dismissing
+setup does not upload local data. Existing settings, guest journals,
+private servers and Mac installs retain their choices. Connected apps
+also shows the phone's sync status and a separate switch for sync.
+Granting an agent access remains a separate decision.
+
 Email verification uses the same screen for first-time and returning accounts.
 The app returns to the previous screen as soon as the verified session is
 saved. When eligible local history exists, the email form explains that the
@@ -112,6 +121,15 @@ A day with records reports partial coverage because the server cannot tell
 what the phone missed.
 
 ### Ground a personal recommendation
+
+On the first summary page and in the timeline overview, `visit_summary`
+counts all matching records and unknown departures. `union_seconds` is the
+elapsed time covered by closed visit estimates, counted once within that
+local day. `overcount_seconds` reports the extra time from adding the same
+intervals without accounting for overlap. Compute both totals in milliseconds
+before truncating to seconds. A long stay that overlaps a visit elsewhere
+can describe conflicting observations. Neither the total nor the overlap
+establishes where the traveler spent that time.
 
 Start with the least detailed tool that can answer the question. Both
 tools mark an unknown departure with `departure_status: "unknown"` and omit

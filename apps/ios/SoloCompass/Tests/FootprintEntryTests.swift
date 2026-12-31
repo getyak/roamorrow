@@ -6,6 +6,17 @@ import XCTest
 @testable import SoloCompass
 
 final class FootprintEntryTests: XCTestCase {
+    func testRecordingSyncSuggestionRespectsSavedChoicesAndDoesNotEnablePassiveUpload() {
+        XCTAssertTrue(FootprintRecorder.suggestRecordingSync(managedPhone: true, sync: nil, read: nil))
+        XCTAssertFalse(FootprintRecorder.suggestRecordingSync(managedPhone: false, sync: nil, read: nil))
+        for read in [true, false] {
+            XCTAssertFalse(FootprintRecorder.suggestRecordingSync(managedPhone: true, sync: nil, read: read))
+            XCTAssertFalse(FootprintRecorder.suggestRecordingSync(managedPhone: true, sync: false, read: read))
+            XCTAssertTrue(FootprintRecorder.suggestRecordingSync(managedPhone: false, sync: true, read: read))
+        }
+        XCTAssertFalse(FootprintRecorder.journalSyncMode(connected: true, isMac: false, sync: nil, read: nil).sync)
+    }
+
     func testJournalDefaultsAndSavedChoices() {
         let cases: [(Bool, Bool, Bool?, Bool?, Bool, Bool)] = [
             // Account, Mac, stored sync and read choices, expected sync and read-only.

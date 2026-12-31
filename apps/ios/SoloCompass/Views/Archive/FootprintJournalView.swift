@@ -635,6 +635,51 @@ private struct RecordingIntroduction: View {
     }
 }
 
+/// A draft has no effect until Start. It belongs to the account that saw
+/// the disclosure, including when an OS permission sheet interrupts setup.
+@MainActor
+private struct RecordingSyncDraft {
+    private var generation: UInt64?
+    private var choice: Bool?
+
+    private var selection: Bool? {
+        generation == EmailAccountService.shared.identityGeneration ? choice : nil
+    }
+
+    func enabled(_ recorder: FootprintRecorder) -> Bool {
+        recorder.isAccountReady && !Secrets.usesLocalOnlyRuntime &&
+            (selection ?? recorder.recordingSyncSuggestion)
+    }
+
+    mutating func choose(_ value: Bool) {
+        generation = EmailAccountService.shared.identityGeneration
+        choice = value
+    }
+
+    func apply(_ recorder: FootprintRecorder, requested: Bool) {
+        guard recorder.isAccountReady, requested == enabled(recorder) else { return }
+        if selection != nil || (requested && !recorder.cloudEnabled) {
+            recorder.setCloud(requested, keepReading: recorder.automaticallyReadsCloud)
+        }
+    }
+}
+
+@MainActor
+private struct RecordingSyncToggle: View {
+    let recorder: FootprintRecorder
+    @Binding var draft: RecordingSyncDraft
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { draft.enabled(recorder) }, set: { draft.choose($0) })) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(FootprintText.text("cloud"))
+                Text(FootprintText.text("cloudDetail")).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityIdentifier("footprints.setup.sync")
+    }
+}
+
 @MainActor
 struct FootprintRecordingWelcome: View {
     let recorder: FootprintRecorder
@@ -644,6 +689,9 @@ struct FootprintRecordingWelcome: View {
     @State private var favorites = false
     @State private var reminders = false
     @State private var starting = false
+    @State private var syncDraft = RecordingSyncDraft()
+
+    private var willSync: Bool { syncDraft.enabled(recorder) }
 
     var body: some View {
         ScrollView {
@@ -656,21 +704,15 @@ struct FootprintRecordingWelcome: View {
                         .accessibilityIdentifier("footprints.setup.favorites")
                     if recorder.isAccountReady && !Secrets.usesLocalOnlyRuntime {
                         Divider()
-                        Toggle(isOn: Binding(get: { recorder.cloudEnabled }, set: { recorder.setCloud($0) })) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(FootprintText.text("cloud"))
-                                Text(FootprintText.text("cloudDetail")).font(.footnote).foregroundStyle(.secondary)
-                            }
-                        }
-                        .accessibilityIdentifier("footprints.setup.sync")
-                        FootprintCloudReadingToggle(recorder: recorder)
+                        RecordingSyncToggle(recorder: recorder, draft: $syncDraft)
+                        if !willSync { FootprintCloudReadingToggle(recorder: recorder) }
                         Divider()
                         Toggle(isOn: $reminders) {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(NSLocalizedString("settings.companionEvents", comment:""))
                                 Text(NSLocalizedString("settings.companionEvents.detail", comment:"")).font(.footnote).foregroundStyle(.secondary)
                             }
-                        }.disabled(!recorder.cloudEnabled)
+                        }.disabled(!willSync)
                             .accessibilityIdentifier("settings.companionEvents")
                     }
                 }
@@ -691,7 +733,8 @@ struct FootprintRecordingWelcome: View {
                     starting = true
                     let generation = EmailAccountService.shared.identityGeneration
                     let includeFavorites = favorites
-                    let remind = reminders && recorder.isAccountReady && recorder.cloudEnabled
+                    let sync = willSync
+                    let remind = reminders && sync
                     Task { @MainActor in
                         defer { starting = false }
                         if remind { await notifications.requestAuthorization() }
@@ -701,13 +744,14 @@ struct FootprintRecordingWelcome: View {
                         }
                         guard generation == EmailAccountService.shared.identityGeneration else { return }
                         if recorder.isAccountReady {
-                            ProactiveNudgeScheduler.shared.setCompanionEventsEnabled(remind && notifications.isAuthorized)
+                            syncDraft.apply(recorder, requested: sync)
+                            ProactiveNudgeScheduler.shared.setCompanionEventsEnabled(remind && recorder.cloudEnabled && notifications.isAuthorized)
                         }
                         recorder.enable(favorites: includeFavorites)
                         dismiss()
                     }
                 } label: {
-                    Text(FootprintText.text("enable"))
+                    Text(FootprintText.text(willSync ? "enableAndSync" : "enable"))
                         .fontWeight(.semibold)
                         .frame(maxWidth: .infinity)
                         .foregroundStyle(CompanionHomeStyle.paper)
@@ -727,6 +771,10 @@ struct FootprintRecordingWelcome: View {
         .interactiveDismissDisabled(starting)
         .presentationDragIndicator(.visible)
         .onAppear { recorder.deferSetup() }
+        .onChange(of: EmailAccountService.shared.identityGeneration) {
+            syncDraft = RecordingSyncDraft()
+            reminders = false
+        }
     }
 }
 
@@ -790,6 +838,7 @@ struct FootprintJournalView: View {
     @State private var framedDay = false
     @State private var selectedID: UUID?
     @State private var favorites = false
+    @State private var setupSync = RecordingSyncDraft()
     @State private var showingCalendar = false
     @State private var showingSettings = false
     @State private var selectedPhoto: FootprintEntry?
@@ -889,8 +938,11 @@ struct FootprintJournalView: View {
                             Text(t("deviceSetup")).font(.headline)
                             Text(t("deviceSetupDetail")).font(.subheadline).foregroundStyle(.secondary)
                             Toggle(t("favorites"), isOn: $favorites)
+                            if recorder.isAccountReady && !Secrets.usesLocalOnlyRuntime {
+                                RecordingSyncToggle(recorder: recorder, draft: $setupSync)
+                            }
                             HStack {
-                                Button(t("enable")) { recorder.enable(favorites: favorites) }
+                                Button(t(setupSync.enabled(recorder) ? "enableAndSync" : "enable")) { startRecording() }
                                     .buttonStyle(.borderedProminent)
                                 Button(t("later")) { recorder.deferSetup() }.frame(minHeight: 44)
                             }
@@ -1564,6 +1616,11 @@ struct FootprintJournalView: View {
         .presentationDetents([.medium, .large])
     }
 
+    private func startRecording() {
+        setupSync.apply(recorder, requested: setupSync.enabled(recorder))
+        recorder.enable(favorites: favorites)
+    }
+
     private var setup: some View {
         VStack(alignment: .leading, spacing: 21) {
             if !ProcessInfo.processInfo.isMac, recorder.canStartWalk || recorder.authorization == .notDetermined {
@@ -1578,7 +1635,10 @@ struct FootprintJournalView: View {
                 }
                 .padding(14)
 
-                if !recorder.hasAccount {
+                if recorder.isAccountReady && !Secrets.usesLocalOnlyRuntime {
+                    Divider().padding(.leading, 14)
+                    RecordingSyncToggle(recorder: recorder, draft: $setupSync).padding(14)
+                } else if !recorder.hasAccount {
                     Divider().padding(.leading, 14)
                     NavigationLink {
                         AccountSetupView(isSettings: true)
@@ -1593,10 +1653,9 @@ struct FootprintJournalView: View {
             .background(CompanionHomeStyle.desktopComposerSurface, in: .rect(cornerRadius: 20))
 
             VStack(spacing: 9) {
-                Button {
-                    recorder.enable(favorites: favorites)
-                } label: {
-                    Text(t("enable")).fontWeight(.semibold).frame(maxWidth: .infinity)
+                Button(action: startRecording) {
+                    Text(t(setupSync.enabled(recorder) ? "enableAndSync" : "enable"))
+                        .fontWeight(.semibold).frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)

@@ -1813,6 +1813,22 @@ final class FootprintRecorder: NSObject {
         return (upload, !upload && (read ?? true))
     }
 
+    // A suggestion for the explicit Start action only. Refresh, login, replay,
+    // guest import and background recording must never apply this default.
+    nonisolated static func suggestRecordingSync(managedPhone: Bool, sync: Bool?, read: Bool?) -> Bool {
+        sync ?? (managedPhone && read == nil)
+    }
+
+    var recordingSyncSuggestion: Bool {
+        guard isAccountReady, !Secrets.usesLocalOnlyRuntime else { return false }
+        let defaults = UserDefaults.standard
+        return Self.suggestRecordingSync(
+            managedPhone: !ProcessInfo.processInfo.isMac && EmailAccountService.sessionOrigin == nil,
+            sync: defaults.object(forKey: pref + ".cloud") as? Bool,
+            read: defaults.object(forKey: pref + ".cloudRead") as? Bool
+        )
+    }
+
     func setCloudReading(_ enabled: Bool) {
         guard !Secrets.usesLocalOnlyRuntime, isAccountReady, !cloudEnabled else { return }
         UserDefaults.standard.set(enabled, forKey: pref + ".cloudRead")
@@ -1832,18 +1848,18 @@ final class FootprintRecorder: NSObject {
         guard CFPreferencesAppSynchronize(applicationID) else { throw EmailAccountService.Failure.storage }
     }
 
-    func setCloud(_ enabled: Bool) {
+    func setCloud(_ enabled: Bool, keepReading: Bool = false) {
         guard !Secrets.usesLocalOnlyRuntime, accountID == boundOwner, !scope.isEmpty else { return }
         cloudEnabled = enabled && hasAccount
-        automaticallyReadsCloud = false
+        automaticallyReadsCloud = !cloudEnabled && keepReading && hasAccount
         UserDefaults.standard.set(cloudEnabled, forKey: pref + ".cloud")
         PersonalSync.shared.changed()
-        if !cloudEnabled { UserDefaults.standard.set(false, forKey: pref + ".cloudRead") }
+        if !cloudEnabled { UserDefaults.standard.set(automaticallyReadsCloud, forKey: pref + ".cloudRead") }
         retryAfter = nil
-        if cloudEnabled {
+        if !cloudEnabled { cancelSync() }
+        if canReadCloud {
             syncNow()
         } else {
-            cancelSync()
             syncFailed = false
         }
     }

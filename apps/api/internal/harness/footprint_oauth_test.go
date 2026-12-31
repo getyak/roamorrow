@@ -429,6 +429,23 @@ func TestFootprintOAuthLiveChain(t *testing.T) {
 		open["place_evidence"] != "coordinates_only" || open["overlaps_prior_visit"] != true {
 		t.Fatal("an unnamed, overlapping arrival on the next page is not a timed venue visit")
 	}
+	// Overlapping observations from different devices must not inflate the day.
+	// The nested interval and the extension land beyond the first page.
+	addVisit := func(id string, arrival, departure time.Duration) {
+		end := at.Add(departure).UnixMilli()
+		upload("account-owner", []footprint{{ID: id, Kind: "visit", At: at.Add(arrival).UnixMilli(), End: &end, Latitude: &farLat, Longitude: &lon, Version: 1}})
+	}
+	addVisit("20240000-0000-4000-8000-000000000022", 7*time.Minute, 10*time.Minute)
+	addVisit("20240000-0000-4000-8000-000000000023", 18*time.Minute, 25*time.Minute)
+	limitedSummary := strings.Replace(summaryCall, `"date":`, `"limit":1,"date":`, 1)
+	overview := jsonMap(mcp(access, limitedSummary, 200))["result"].(map[string]any)["structuredContent"].(map[string]any)
+	for _, page := range []map[string]any{overview, replayRequest(gin.H{"limit": 1})} {
+		stats, ok := page["visit_summary"].(map[string]any)
+		if !ok || stats["records"] != float64(5) || stats["unknown_departures"] != float64(1) ||
+			stats["union_seconds"] != float64((15+19)*60) || stats["overcount_seconds"] != float64(5*60) {
+			t.Fatalf("want day-wide non-additive duration across midnight and pages, got %v", stats)
+		}
+	}
 	mcp(refresh, ping, 401)
 	ownerStatus := jsonMap(status(request("GET", "/v1/footprints/status", "", "", "account-owner"), 200))
 	otherStatus := jsonMap(status(request("GET", "/v1/footprints/status", "", "", "account-alternate"), 200))

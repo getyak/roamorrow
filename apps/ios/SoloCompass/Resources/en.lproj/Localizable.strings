@@ -3420,6 +3420,8 @@
 "footprints.setupTitle" = "Keep a journal of your day";
 "footprints.setupDetail" = "With Always location access, Roamorrow can collect routes and stops and build memories on this device even when closed. Background tracking uses battery and may have gaps. Pause at any time.";
 "footprints.favorites" = "Add favorite photos";
+"footprints.enableAndSync" = "Start recording and sync";
+"mcp.syncOff" = "Your agent can only read synced records. Turn on sync to upload past and future locations and Favorites previews with their times and locations to your account. Agent access is authorized separately.";
 "footprints.cloud" = "Sync across devices";
 "footprints.cloudDetail" = "Sync saves location records and the previews, capture times and locations of photos from Favorites to your private Roamorrow account. Photos imported from other albums stay on this device. Agent access requires separate permission.";
 "footprints.signIn" = "Sign in or create an account";

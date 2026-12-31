@@ -30,6 +30,17 @@ type footprintDayQuery struct {
 	receivedThrough *time.Time
 }
 
+// Elapsed time across all closed intervals, clipped to the requested day.
+// Intersecting records can refer to different places. Preserve every source
+// observation and never attribute their combined duration to a venue.
+type footprintVisitSummary struct {
+	Records           int64 `json:"records"`
+	UnknownDepartures int64 `json:"unknown_departures"`
+	UnionSeconds      int64 `json:"union_seconds"`
+	OvercountSeconds  int64 `json:"overcount_seconds"`
+	latestReceived    *time.Time
+}
+
 type footprintDayVisit struct {
 	ArrivalLocal         time.Time   `json:"arrival_local"`
 	DepartureLocal       *time.Time  `json:"departure_local,omitempty"`
@@ -97,7 +108,7 @@ func (s *Server) readFootprintDay(ctx context.Context, db *sql.DB, owner string,
 	if err != nil {
 		return nil, err
 	}
-	items, latestReceived, nextCursor, err := queryFootprintDayVisits(ctx, db, owner, input, start, end, false)
+	items, stats, nextCursor, err := queryFootprintDayVisits(ctx, db, owner, input, start, end, false)
 	if err != nil {
 		return nil, err
 	}
@@ -106,8 +117,12 @@ func (s *Server) readFootprintDay(ctx context.Context, db *sql.DB, owner string,
 		coverage = "partial"
 	}
 	// A server receipt does not prove that the phone recorded or uploaded an entire day.
-	return gin.H{"date": input.Date, "time_zone": input.TimeZone, "visits": items,
-		"coverage": coverage, "latest_received_at": latestReceived, "next_cursor": nextCursor}, nil
+	result := gin.H{"date": input.Date, "time_zone": input.TimeZone, "visits": items,
+		"coverage": coverage, "latest_received_at": stats.latestReceived, "next_cursor": nextCursor}
+	if input.Cursor == "" {
+		result["visit_summary"] = stats
+	}
+	return result, nil
 }
 
 type footprintDayQuerier interface {
@@ -115,7 +130,7 @@ type footprintDayQuerier interface {
 }
 
 func queryFootprintDayVisits(ctx context.Context, db footprintDayQuerier, owner string, input footprintDayQuery,
-	start, end time.Time, detailed bool) ([]footprintDayVisit, *time.Time, *string, error) {
+	start, end time.Time, detailed bool) ([]footprintDayVisit, *footprintVisitSummary, *string, error) {
 	if input.Limit == 0 {
 		input.Limit = 50
 	}
@@ -137,11 +152,20 @@ func queryFootprintDayVisits(ctx context.Context, db footprintDayQuerier, owner 
 	// preceding page can span a later arrival. Open stays have no known end.
 	rows, err := db.QueryContext(ctx, `WITH scoped AS (
 		SELECT id, captured_at, payload, received_at,
+		GREATEST((payload->>'at')::bigint,$4) AS day_arrival,
+		CASE WHEN payload->>'end' IS NOT NULL THEN LEAST((payload->>'end')::bigint,$10::bigint) END AS day_departure,
 		max((payload->>'end')::bigint) OVER (ORDER BY captured_at,id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS prior_end
 		FROM harness.footprints
 		WHERE user_id=$1 AND kind='visit' AND captured_at<$3 AND NOT (payload ? 'deleted')
 		AND (captured_at >= $2 OR (payload->>'end')::bigint > $4)
 		AND ($9::timestamptz IS NULL OR received_at <= $9)
+	), counted AS (
+		SELECT *, count(*) OVER () AS records,
+			count(*) FILTER (WHERE day_departure IS NULL) OVER () AS unknown_departures,
+			COALESCE(sum(day_departure - day_arrival) OVER (),0) AS raw_ms,
+			sum(GREATEST(0, day_departure - GREATEST(day_arrival, prior_end))) OVER () AS union_ms,
+			max(received_at) OVER () AS latest
+		FROM scoped
 	)
 		SELECT id::text, captured_at, (payload->>'end')::bigint,
 		COALESCE(payload->>'city', ''), COALESCE(payload->>'district', ''),
@@ -149,11 +173,12 @@ func queryFootprintDayVisits(ctx context.Context, db footprintDayQuerier, owner 
 		CASE WHEN $8 THEN (payload->>'longitude')::double precision END,
 		CASE WHEN $8 THEN (payload->>'latitude')::double precision END,
 		CASE WHEN $8 THEN (payload->>'accuracy')::double precision END,
-		COALESCE(prior_end > (payload->>'at')::bigint,false), max(received_at) OVER ()
-		FROM scoped
+		COALESCE(prior_end > (payload->>'at')::bigint,false), latest,
+		records, unknown_departures, trunc(union_ms/1000)::bigint, trunc((raw_ms-union_ms)/1000)::bigint
+		FROM counted
 		WHERE ($5::timestamptz IS NULL OR (captured_at,id)>($5,$6::uuid))
 		ORDER BY captured_at,id LIMIT $7`,
-		owner, start, end, start.UnixMilli(), cursorAt, cursorID, input.Limit+1, detailed, input.receivedThrough)
+		owner, start, end, start.UnixMilli(), cursorAt, cursorID, input.Limit+1, detailed, input.receivedThrough, end.UnixMilli())
 	if err != nil {
 		return nil, nil, nil, errors.New("footprint day unavailable")
 	}
@@ -161,7 +186,7 @@ func queryFootprintDayVisits(ctx context.Context, db footprintDayQuerier, owner 
 	items := make([]footprintDayVisit, 0, input.Limit)
 	var lastArrival time.Time
 	var lastID string
-	var latestReceived *time.Time
+	stats := &footprintVisitSummary{}
 	var nextCursor *string
 	for rows.Next() {
 		if len(items) == input.Limit {
@@ -174,7 +199,8 @@ func queryFootprintDayVisits(ctx context.Context, db footprintDayQuerier, owner 
 		var departure sql.NullInt64
 		var longitude, latitude sql.NullFloat64
 		var received time.Time
-		if rows.Scan(&id, &item.Arrival, &departure, &item.City, &item.District, &item.Label, &longitude, &latitude, &item.AccuracyMeters, &item.OverlapsPriorVisit, &received) != nil {
+		if rows.Scan(&id, &item.Arrival, &departure, &item.City, &item.District, &item.Label, &longitude, &latitude, &item.AccuracyMeters, &item.OverlapsPriorVisit, &received,
+			&stats.Records, &stats.UnknownDepartures, &stats.UnionSeconds, &stats.OvercountSeconds) != nil {
 			return nil, nil, nil, errors.New("footprint day unavailable")
 		}
 		item.Arrival = item.Arrival.UTC()
@@ -207,13 +233,13 @@ func queryFootprintDayVisits(ctx context.Context, db footprintDayQuerier, owner 
 		}
 		lastID, lastArrival = id, item.Arrival
 		receivedUTC := received.UTC()
-		latestReceived = &receivedUTC
+		stats.latestReceived = &receivedUTC
 		items = append(items, item)
 	}
 	if rows.Err() != nil {
 		return nil, nil, nil, errors.New("footprint day unavailable")
 	}
-	return items, latestReceived, nextCursor, nil
+	return items, stats, nextCursor, nil
 }
 
 func (s *Server) restoreFootprints(c *gin.Context) {

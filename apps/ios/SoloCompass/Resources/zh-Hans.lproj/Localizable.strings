@@ -3431,6 +3431,8 @@
 "footprints.setupTitle" = "把走过的地方记下来";
 "footprints.setupDetail" = "允许始终定位后，即使没有打开 App，也能在本机自动整理路线和停留，生成每天的回忆。后台定位会消耗电量，记录可能有缺口，可随时暂停。";
 "footprints.favorites" = "添加爱心照片";
+"footprints.enableAndSync" = "开始记录并同步";
+"mcp.syncOff" = "Agent 只能读取已同步的足迹。开启后，会将这台设备过去和以后的足迹、爱心照片缩略图及拍摄时间和位置上传到你的账号。Agent 访问需单独授权。";
 "footprints.cloud" = "跨设备同步";
 "footprints.cloudDetail" = "同步会把足迹记录和爱心照片的缩略图、拍摄时间及位置保存到你的 Roamorrow 私有账号。自选相簿导入的照片只保存在本机。Agent 需要单独授权。";
 "footprints.signIn" = "登录或注册账号";
