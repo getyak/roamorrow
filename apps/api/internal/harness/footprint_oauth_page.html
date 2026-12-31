@@ -68,7 +68,7 @@
         <label class="option">
           <input type="checkbox" name="share_day_replay" value="yes">
           <span><strong>{{if .Chinese}}同时允许读取精确轨迹和停留名称{{else}}Also share precise routes and stop names{{end}}</strong>
-            <small>{{if .Chinese}}此应用可按日期读取已同步的定位点和你填写的停留名称，包括可能标记为家的地点。{{else}}The requesting app can read your synced location points and any stop names you entered, including places you may have named home.{{end}}</small></span>
+            <small>{{if .Chinese}}此应用可按日期读取已同步的定位点、你填写的停留名称和确认的活动目的，包括可能标记为家的地点。{{else}}The requesting app can read your synced location points, confirmed activities and stop names you entered, including places you may have named home.{{end}}</small></span>
         </label>
         <button class="primary" name="action" value="allow">{{if .Chinese}}授权并返回应用{{else}}Authorize and return{{end}}</button>
         <div class="actions">

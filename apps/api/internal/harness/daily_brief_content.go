@@ -104,7 +104,7 @@ func (s *Server) buildDailyBrief(ctx context.Context, db *sql.DB, owner, localDa
 				return dailyBriefFootprintEvidence{}, err
 			}
 			defer tx.Rollback()
-			items, lastVisit, cursor, err := queryFootprintDayVisits(ctx, tx, owner, query, start, end, false)
+			items, stats, cursor, err := queryFootprintDayVisits(ctx, tx, owner, query, start, end, false)
 			if err != nil {
 				return dailyBriefFootprintEvidence{}, err
 			}
@@ -112,7 +112,7 @@ func (s *Server) buildDailyBrief(ctx context.Context, db *sql.DB, owner, localDa
 			if err != nil {
 				return dailyBriefFootprintEvidence{}, err
 			}
-			observed := lastVisit
+			observed := stats.latestReceived
 			if lastReceipt != nil && (observed == nil || lastReceipt.After(*observed)) {
 				observed = lastReceipt
 			}

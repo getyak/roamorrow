@@ -41,3 +41,23 @@ func TestFootprintOAuthDocumentKeepsSameOriginFormRequests(t *testing.T) {
 		t.Fatalf("browser POSTs must preserve their same-origin header without forwarding a referrer across origins, got %q", got)
 	}
 }
+
+func TestFootprintObservationGapAcrossPages(t *testing.T) {
+	a := footprintTimelinePoint{at: time.Unix(1000, 0), segment: "a", position: [2]float64{121, 31}}
+	b := a
+	b.at = a.at.Add(4 * time.Minute)
+	b.position[1] += 0.002
+	_, gaps := footprintRoute([]footprintTimelinePoint{b}, &a)
+	if len(gaps) != 1 || gaps[0].Reason != "sampling_gap" {
+		t.Fatal("a four-minute displaced gap cannot be joined across pages")
+	}
+	uncertain := 65.0
+	a.accuracy, b.accuracy = &uncertain, &uncertain
+	if footprintRouteBreak(a, b) != "" {
+		t.Fatal("displacement within the accuracy threshold is ambiguous")
+	}
+	b.at = a.at.Add(11 * time.Minute)
+	if footprintRouteBreak(a, b) != "sampling_gap" {
+		t.Fatal("retain the ten-minute route break")
+	}
+}

@@ -102,7 +102,11 @@ func (s *Server) receiveFootprintDayReceipt(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-func queryFootprintDayReceipt(ctx context.Context, tx *sql.Tx, owner string, start, end, cutoff time.Time) (string, *time.Time, error) {
+type footprintReceiptReader interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func queryFootprintDayReceipt(ctx context.Context, tx footprintReceiptReader, owner string, start, end, cutoff time.Time) (string, *time.Time, error) {
 	var pending bool
 	var received sql.NullTime
 	err := tx.QueryRowContext(ctx, `SELECT COALESCE(bool_or(state='pending'), false), max(received_at)
