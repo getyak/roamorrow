@@ -300,7 +300,7 @@ func TestFootprintOAuthLiveChain(t *testing.T) {
 	const otherSegment = "20240000-0000-4000-8000-000000000002"
 	records := []footprint{{ID: "20240000-0000-4000-8000-000000000010", Kind: "visit",
 		At: at.Add(-45 * time.Minute).UnixMilli(), End: &departure, Latitude: &lat, Longitude: &lon,
-		Accuracy: &accuracy, Label: "Example Coffee · Riverside", City: "上海", Version: 1}}
+		Accuracy: &accuracy, Label: "Example Coffee · Riverside", ConfirmedPurpose: "meeting", City: "上海", Version: 1}}
 	for i, elapsed := range []time.Duration{0, 6, 12, 13} {
 		point := footprint{ID: fmt.Sprintf("20240000-0000-4000-8000-%012d", i+11), Kind: "point",
 			At: at.Add(elapsed * time.Minute).UnixMilli(), Latitude: &lat, Longitude: &lon, Accuracy: &accuracy,
@@ -322,7 +322,7 @@ func TestFootprintOAuthLiveChain(t *testing.T) {
 	}
 	summaryCall := strings.Replace(replay, "get_footprint_timeline", "get_footprint_day", 1)
 	summaryBody := mcp(access, summaryCall, 200).Body.String()
-	if strings.Contains(summaryBody, records[0].Label) || strings.Contains(summaryBody, "coordinates") {
+	if strings.Contains(summaryBody, "confirmed_purpose") || strings.Contains(summaryBody, "meeting") || strings.Contains(summaryBody, records[0].Label) || strings.Contains(summaryBody, "coordinates") {
 		t.Fatal("existing summary exposed precise fields")
 	}
 	summaryVisit := jsonMap(mcp(access, summaryCall, 200))["result"].(map[string]any)["structuredContent"].(map[string]any)["visits"].([]any)[0].(map[string]any)
@@ -338,9 +338,16 @@ func TestFootprintOAuthLiveChain(t *testing.T) {
 	}
 	visit := visits[0].(map[string]any)
 	pin := visit["coordinates"].([]any)
-	if visit["label"] != records[0].Label || visit["duration_seconds"] != float64(1800) ||
+	if visit["confirmed_purpose"] != "meeting" || visit["label"] != records[0].Label || visit["duration_seconds"] != float64(1800) ||
 		visit["duration_in_day_seconds"] != float64(900) || pin[0] != lon || pin[1] != lat {
 		t.Fatal("named visit must provide a map pin and compute the full and in-day durations")
+	}
+	for _, value := range []string{"probably coffee", "HOME", "  "} {
+		invalid := records[0]
+		invalid.ConfirmedPurpose = value
+		if invalid.valid(time.Now()) {
+			t.Fatal("unknown activity must not become confirmed evidence")
+		}
 	}
 	if visit["place_evidence"] != "saved_label" || visit["accuracy_meters"] != accuracy || visit["departure_status"] != "estimated" {
 		t.Fatal("detailed visit lost the name source or location precision")

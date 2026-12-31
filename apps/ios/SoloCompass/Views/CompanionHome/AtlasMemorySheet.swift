@@ -8,6 +8,7 @@ struct AtlasMemorySheet: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var sharing = false
+    @State private var editingStop: FootprintEntry?
     @State private var detent: PresentationDetent = .medium
     private func t(_ key: String) -> String { FootprintText.text("atlas." + key) }
     private var memory: AtlasMemory { page.memory }
@@ -76,6 +77,7 @@ struct AtlasMemorySheet: View {
                 }
             }
         }
+        .sheet(item: $editingStop) { FootprintStopEditor(entry: $0) }
         .sheet(isPresented: $sharing) {
             if let snapshot = FootprintRecorder.shared.journalSnapshot {
                 WalkRecommendationEditor(page: page, initial: selection.visit, journal: snapshot)
@@ -99,6 +101,10 @@ struct AtlasMemorySheet: View {
             Label(moment.title, systemImage: moment.symbol).font(.title2.bold())
             Text(moment.start.formatted() + " · " + moment.subtitle).font(.subheadline)
             Text(moment.evidence).foregroundStyle(.secondary).font(.footnote)
+            if let entry = moment.visit, !moment.uncertain {
+                FootprintStopSuggestionCard(entry: entry, detail: true) { editingStop = entry }
+                    .id(entry.id)
+            }
             thumbnails(memory.visitPhotos(moment.anchor, on: selection.day))
             if let place = memory.place(for: moment.anchor), place.visits.count > 1 {
                 Text(FootprintText.arrivals(place.visits.count)).font(.headline)

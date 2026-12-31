@@ -25,24 +25,35 @@ var oldestFootprintPhoto = time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
 var footprintUUID = regexp.MustCompile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 type footprint struct {
-	ID            string   `json:"id"`
-	Kind          string   `json:"kind"`
-	At            int64    `json:"at"`
-	End           *int64   `json:"end,omitempty"`
-	Latitude      *float64 `json:"latitude,omitempty"`
-	Longitude     *float64 `json:"longitude,omitempty"`
-	Accuracy      *float64 `json:"accuracy,omitempty"`
-	Segment       string   `json:"segment,omitempty"`
-	Label         string   `json:"label,omitempty"`
-	City          string   `json:"city,omitempty"`
-	District      string   `json:"district,omitempty"`
-	Preview       []byte   `json:"preview,omitempty"`
-	Deleted       bool     `json:"deleted,omitempty"`
-	ManualRemoval bool     `json:"manualRemoval,omitempty"`
-	Version       int64    `json:"version"`
+	ID               string   `json:"id"`
+	Kind             string   `json:"kind"`
+	At               int64    `json:"at"`
+	End              *int64   `json:"end,omitempty"`
+	Latitude         *float64 `json:"latitude,omitempty"`
+	Longitude        *float64 `json:"longitude,omitempty"`
+	Accuracy         *float64 `json:"accuracy,omitempty"`
+	Segment          string   `json:"segment,omitempty"`
+	Label            string   `json:"label,omitempty"`
+	ConfirmedPurpose string   `json:"confirmedPurpose,omitempty"`
+	City             string   `json:"city,omitempty"`
+	District         string   `json:"district,omitempty"`
+	Preview          []byte   `json:"preview,omitempty"`
+	Deleted          bool     `json:"deleted,omitempty"`
+	ManualRemoval    bool     `json:"manualRemoval,omitempty"`
+	Version          int64    `json:"version"`
 }
 
 func (p footprint) valid(now time.Time) bool {
+	if p.ConfirmedPurpose != "" {
+		if p.Kind != "visit" || p.Deleted || strings.TrimSpace(p.Label) == "" {
+			return false
+		}
+		switch p.ConfirmedPurpose {
+		case "coffee", "meal", "walk", "culture", "shopping", "transit", "work", "meeting", "rest", "other":
+		default:
+			return false
+		}
+	}
 	if p.ManualRemoval && (p.Kind != "photo" || !p.Deleted) {
 		return false
 	}

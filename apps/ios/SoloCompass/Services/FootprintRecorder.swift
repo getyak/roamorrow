@@ -86,6 +86,7 @@ struct FootprintEntry: Codable, Identifiable, Equatable, Sendable {
     var version: Int64 = FootprintEntry.timestamp(Date())
     var city: String?
     var district: String?
+    var confirmedPurpose: VisitPurpose?
     /// Device-only activity estimate. Never included in the synced entry.
     var journeyActivity: FootprintActivity? = nil
     var stopIcon: FootprintStopIcon? = nil
@@ -95,7 +96,7 @@ struct FootprintEntry: Codable, Identifiable, Equatable, Sendable {
     var localPlaceID: UUID? = nil
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, at, end, latitude, longitude, accuracy, label, segment, preview, deleted, manualRemoval, version, city, district
+        case id, kind, at, end, latitude, longitude, accuracy, label, segment, preview, deleted, manualRemoval, version, city, district, confirmedPurpose
     }
 
     enum Kind: String, Codable { case point, visit, photo }
@@ -2853,7 +2854,7 @@ final class FootprintRecorder: NSObject {
     }
 
     func confirmStop(_ item: FootprintEntry, name: String, remember: Bool, isCafe: Bool = false,
-                     suggestedIcon: FootprintStopIcon? = nil, placeVisitIDs: [UUID] = [],
+                     suggestedIcon: FootprintStopIcon? = nil, placeVisitIDs: [UUID] = [], requireCurrent: Bool = false,
                      journal: FootprintJournalIdentity) -> Bool {
         let name = Self.footprintLabel(name.trimmingCharacters(in: .whitespacesAndNewlines))
         guard journalSnapshot?.journal == journal, let disk, var memory = stopMemory else { return false }
@@ -2861,6 +2862,7 @@ final class FootprintRecorder: NSObject {
         guard var visit = stored ?? activeStop.flatMap({ $0.id == item.id ? $0 : nil }),
               !memory.protects(visit) else { return false }
 
+        if requireCurrent && (visit.version != item.version || !allowsPublicLookup(visit)) { return false }
         let otherIDs = Set(placeVisitIDs).subtracting([item.id])
         var otherVisits: [FootprintEntry] = []
         for id in otherIDs {
@@ -2884,6 +2886,7 @@ final class FootprintRecorder: NSObject {
         let version = FootprintEntry.timestamp(Date())
         func renamed(_ entry: FootprintEntry) -> FootprintEntry {
             var updated = entry
+            if updated.label != label { updated.confirmedPurpose = nil }
             updated.label = label
             updated.version = max(entry.version + 1, version)
             return updated
@@ -2901,6 +2904,18 @@ final class FootprintRecorder: NSObject {
         return true
     }
 
+    func setPurpose(_ purpose: VisitPurpose?, for item: FootprintEntry, journal: FootprintJournalIdentity) -> Bool {
+        guard journalSnapshot?.journal == journal, let disk, let memory = stopMemory,
+              var visit = try? disk.visit(id: item.id), visit.version == item.version,
+              let label = item.label, !label.isEmpty, allowsPublicLookup(visit),
+              visit.label == label || (visit.label == nil && memory.matchingPublicPlace(for: visit)?.name == label)
+        else { return false }
+        visit.label = label
+        visit.confirmedPurpose = purpose
+        visit.version = max(visit.version + 1, FootprintEntry.timestamp(Date()))
+        return commitStopMemory(memory, visit: visit)
+    }
+
     func setPrivatePlace(_ role: FootprintPrivatePlace?, for item: FootprintEntry,
                          journal: FootprintJournalIdentity) -> Bool {
         guard journalSnapshot?.journal == journal, let disk, var memory = stopMemory,
@@ -2915,7 +2930,14 @@ final class FootprintRecorder: NSObject {
             guard let anchor = memory.matchingPrivatePlace(for: visit) else { return true }
             memory.anchors.removeAll { $0.id == anchor.id }
         }
-        guard commitStopMemory(memory) else { return false }
+        var cleared: FootprintEntry?
+        if role != nil, visit.confirmedPurpose != nil {
+            var copy = visit
+            copy.confirmedPurpose = nil
+            copy.version = max(visit.version + 1, FootprintEntry.timestamp(Date()))
+            cleared = copy
+        }
+        guard commitStopMemory(memory, visit: cleared) else { return false }
         if let activeStop, memory.protects(activeStop) {
             activeStopSuggestion = nil
             activeStopLookup?.cancel()
@@ -3087,6 +3109,76 @@ final class FootprintRecorder: NSObject {
         return suggestion
     }
 
+    /// Only runs in the visible stop detail. Text search also works in
+    /// regions where the general MapKit POI request is unavailable.
+    func visitAdvice(for entry: FootprintEntry, journal: FootprintJournalIdentity,
+                     suggestion: FootprintStopSuggestion,
+                     onPlaces: (FootprintStopSuggestion, VisitAdvice) -> Void) async -> (FootprintStopSuggestion, VisitAdvice)? {
+        func current() -> Bool {
+            foreground && journalSnapshot?.journal == journal && !Task.isCancelled &&
+                stopMemory?.skipped.contains(entry.id) == false && allowsPublicLookup(entry)
+        }
+        guard current(), suggestion.privatePlace == nil, suggestion.nightStay == nil,
+              entry.nightStay == nil, FootprintNightStay.window(for: entry) == nil,
+              let coordinate = entry.coordinate, let accuracy = entry.accuracy, (1...120).contains(accuracy)
+        else { return nil }
+        let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        var result = suggestion
+        var advice = VisitAdvice()
+        let maps = MapKitPOIService()
+        var choices = suggestion.places
+        let queries = ["cafe", "park"] + (choices.isEmpty && entry.label == nil ? ["dining", "sights"] : [])
+        for query in queries {
+            guard current() else { return nil }
+            let radius = query == "cafe" || query == "park" ? 1200 : 180
+            let term = FootprintText.text("recognition.query." + query)
+            let results = (try? await maps.search(query: term, near: coordinate, radiusMeters: radius)) ?? []
+            let mapped = results.compactMap { poi -> FootprintPlaceCandidate? in
+                let distance = location.distance(from: CLLocation(latitude: poi.lat, longitude: poi.lon))
+                guard distance.isFinite, distance <= Double(radius),
+                      let icon = FootprintStopIcon.forPOI(poi.tags) else { return nil }
+                return FootprintPlaceCandidate(id: "mapkit:" + String(poi.id), name: poi.name,
+                    address: poi.tags["addr"], distance: distance, isCafe: icon == .coffee,
+                    latitude: poi.lat, longitude: poi.lon, icon: icon)
+            }
+            choices += mapped
+            if radius == 1200, let nearby = mapped.filter({
+                $0.icon == (query == "cafe" ? .coffee : .outdoors) && $0.name != entry.label &&
+                    $0.distance > max(30, accuracy + 25)
+            }).min(by: { $0.distance < $1.distance }) { advice.nearby.append(nearby) }
+        }
+        guard current() else { return nil }
+        if entry.label == nil, accuracy <= 65 {
+            result.places = FootprintStopSuggestion.ranked(choices, accuracy: accuracy)
+        }
+        onPlaces(result, advice)
+        guard result.places.count > 1, let snapshot = journalSnapshot,
+              (try? await TravelerHarnessClient().profile().ai_context_consent) == true,
+              current(), journalSnapshot == snapshot else { return current() ? (result, advice) : nil }
+        let evidence = result.places.enumerated().map { i, place in
+            let category = place.icon?.rawValue ?? "unknown"
+            let intent = VisitPurpose.suggestion(for: place.icon)?.rawValue ?? "null"
+            return "\(i) \(category) \(Int(place.distance.rounded()))m possible=\(intent)"
+        }.joined(separator: "\n")
+        let prompt = """
+        Rank stop candidates from distance, uncertainty and duration. A visit does not prove intent.
+        Reply only JSON {"index":-1,"purpose":null}. Use -1 when indistinguishable.
+        Otherwise select a zero-based index and its possible purpose or null.
+        """
+        let context = "accuracy=\(Int(accuracy))m minutes=\(entry.displayedMinutes.map(String.init) ?? "unknown")\n" + evidence
+        let reply = try? await AIService().sendAgentMessage(messages: [
+            .init(role: .system, content: prompt), .init(role: .user, content: context)
+        ], tools: [], isCurrent: { [weak self] in
+            self?.journalSnapshot == snapshot && self?.foreground == true && self?.allowsPublicLookup(entry) == true &&
+                self?.stopMemory?.skipped.contains(entry.id) == false
+        })
+        guard current(), journalSnapshot == snapshot else { return nil }
+        if let raw = reply?.content {
+            advice.consider(AIService.stripMarkdownFences(raw), places: result.places)
+        }
+        return (result, advice)
+    }
+
     private func suggestedPrivatePlace(for item: FootprintEntry, memory: FootprintStopMemory) async
         -> FootprintPrivatePlace? {
         guard (item.displayedMinutes ?? 0) >= 180 else { return nil }
@@ -3249,7 +3341,8 @@ final class FootprintRecorder: NSObject {
                                    accuracy: refined?.accuracy ?? accuracy,
                                    label: same ? previous?.label : nil,
                                    version: max(FootprintEntry.timestamp(Date()), same ? (previous?.version ?? 0) + 1 : 0),
-                                   city: same ? previous?.city : nil, district: same ? previous?.district : nil)
+                                   city: same ? previous?.city : nil, district: same ? previous?.district : nil,
+                                   confirmedPurpose: same ? previous?.confirmedPurpose : nil)
         if entry.label == nil, entry.displayedMinutes != nil, allowsPublicLookup(entry) {
             entry.label = stopMemory?.matchingPublicPlace(for: entry)?.name
         }
@@ -3617,7 +3710,7 @@ final class FootprintRecorder: NSObject {
     }
 
     private func upload(_ batch: [FootprintEntry]) async throws -> Data {
-        var includesCity = false
+        var includesOptionalFields = false
         let records = batch.map { entry in
             var record = entry
             if record.kind == .visit {
@@ -3625,19 +3718,21 @@ final class FootprintRecorder: NSObject {
                 if record.city == nil, let coordinate = record.coordinate {
                     record.city = Self.knownCity(near: coordinate, accuracy: record.accuracy)
                 }
-                includesCity = includesCity || record.city != nil || record.district != nil
+                includesOptionalFields = includesOptionalFields || record.city != nil ||
+                    record.district != nil || record.confirmedPurpose != nil
             }
             return record
         }
         do {
             let body = try JSONEncoder().encode(["records": records])
             return try await request("sync", method: "POST", body: body)
-        } catch let error as URLError where error.code == .cannotParseResponse && includesCity {
+        } catch let error as URLError where error.code == .cannotParseResponse && includesOptionalFields {
             // An older backend's strict decoder rejects new optional fields.
             let compatibleRecords = records.map { entry in
                 var record = entry
                 record.city = nil
                 record.district = nil
+                record.confirmedPurpose = nil
                 return record
             }
             let body = try JSONEncoder().encode(["records": compatibleRecords])

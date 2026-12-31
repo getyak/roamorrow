@@ -54,6 +54,7 @@ type footprintDayVisit struct {
 	District             string      `json:"district,omitempty"`
 	TimeQuality          string      `json:"time_quality"`
 	Label                string      `json:"label,omitempty"`
+	ConfirmedPurpose     string      `json:"confirmed_purpose,omitempty"`
 	Coordinates          *[2]float64 `json:"coordinates,omitempty"`
 	DurationSeconds      *int64      `json:"duration_seconds,omitempty"`
 	DurationInDaySeconds *int64      `json:"duration_in_day_seconds,omitempty"`
@@ -170,6 +171,7 @@ func queryFootprintDayVisits(ctx context.Context, db footprintDayQuerier, owner 
 		SELECT id::text, captured_at, (payload->>'end')::bigint,
 		COALESCE(payload->>'city', ''), COALESCE(payload->>'district', ''),
 		CASE WHEN $8 THEN COALESCE(payload->>'label', '') ELSE '' END,
+		CASE WHEN $8 THEN COALESCE(payload->>'confirmedPurpose', '') ELSE '' END,
 		CASE WHEN $8 THEN (payload->>'longitude')::double precision END,
 		CASE WHEN $8 THEN (payload->>'latitude')::double precision END,
 		CASE WHEN $8 THEN (payload->>'accuracy')::double precision END,
@@ -199,7 +201,7 @@ func queryFootprintDayVisits(ctx context.Context, db footprintDayQuerier, owner 
 		var departure sql.NullInt64
 		var longitude, latitude sql.NullFloat64
 		var received time.Time
-		if rows.Scan(&id, &item.Arrival, &departure, &item.City, &item.District, &item.Label, &longitude, &latitude, &item.AccuracyMeters, &item.OverlapsPriorVisit, &received,
+		if rows.Scan(&id, &item.Arrival, &departure, &item.City, &item.District, &item.Label, &item.ConfirmedPurpose, &longitude, &latitude, &item.AccuracyMeters, &item.OverlapsPriorVisit, &received,
 			&stats.Records, &stats.UnknownDepartures, &stats.UnionSeconds, &stats.OvercountSeconds) != nil {
 			return nil, nil, nil, errors.New("footprint day unavailable")
 		}
