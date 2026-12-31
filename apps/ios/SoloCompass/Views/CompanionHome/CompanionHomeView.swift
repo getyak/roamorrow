@@ -585,7 +585,7 @@ struct CompanionHomeView: View {
                 if desktop || surface == .now {
                     if showingGuide || (store.timelineProjection.events.isEmpty && store.activeCommitments.isEmpty && store.notice == nil && !store.isWorking) {
                         CompanionWelcomeView(height: viewport.size.height, canClose: showingGuide,
-                            signedIn: canChat, action: handleGuide)
+                            canChat: canChat, action: handleGuide)
                             .disabled(!navigationReady || sheet != nil || store.isWorking)
                     } else {
                         CompanionConversation(store: store, desktop: desktop, guideProgress: guideProgress?.text,

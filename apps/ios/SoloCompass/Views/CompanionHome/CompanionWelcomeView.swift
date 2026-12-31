@@ -5,17 +5,28 @@ struct CompanionWelcomeView: View {
     enum Action {
         case ask(String, progress: String), brief, checks, journal, explore, trips, signIn, close
     }
-    private enum Step { case start, trip, daily }
+    enum Step { case start, trip, daily }
+
+    struct GuideState {
+        var step: Step = .start
+        var city = ""
+
+        mutating func lostChatAccess() {
+            city = ""
+            if step == .trip { step = .start }
+        }
+    }
+
     let height: CGFloat
     let canClose: Bool
-    let signedIn: Bool
+    let canChat: Bool
     let action: (Action) -> Void
 
     @Environment(UserPreferences.self) private var preferences
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var step: Step = .start
-    @State private var city = ""
+    @State private var guide = GuideState()
+    private var step: Step { guide.step }
     @FocusState private var editingCity: Bool
     @AccessibilityFocusState private var readingQuestion: Bool
 
@@ -58,7 +69,7 @@ struct CompanionWelcomeView: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 4)
-                if step == .trip && signedIn { destination }
+                if step == .trip && canChat { destination }
                 VStack(spacing: 0) { options }
                     .padding(.horizontal, 4)
             }
@@ -71,11 +82,17 @@ struct CompanionWelcomeView: View {
         .scrollDismissesKeyboard(.interactively)
         .accessibilityIdentifier("companion.guide")
         .onChange(of: step) { _, _ in readingQuestion = true }
+        .onChange(of: canChat) { _, available in
+            // On Mac a guest can leave the local assistant without changing accounts.
+            guard !available else { return }
+            editingCity = false
+            guide.lostChatAccess()
+        }
     }
 
     private func select(_ next: Step) {
         editingCity = false
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { step = next }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { guide.step = next }
     }
 
     private var question: String {
@@ -97,12 +114,12 @@ struct CompanionWelcomeView: View {
     private var destination: some View {
         HStack {
             Image(systemName: "mappin.and.ellipse").foregroundStyle(CompanionHomeStyle.accent).accessibilityHidden(true)
-            TextField(companionText("guide.city", "城市或街区"), text: $city)
+            TextField(companionText("guide.city", "城市或街区"), text: $guide.city)
                 .focused($editingCity).textContentType(.addressCity).submitLabel(.done)
                 .onSubmit { editingCity = false }
                 .accessibilityIdentifier("companion.guide.city")
-            if !city.isEmpty {
-                Button { city = "" } label: {
+            if !guide.city.isEmpty {
+                Button { guide.city = "" } label: {
                     Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
                 }.accessibilityLabel(companionText("guide.clear", "清空地点"))
             }
@@ -116,7 +133,7 @@ struct CompanionWelcomeView: View {
     @ViewBuilder private var options: some View {
         switch step {
         case .start:
-            if signedIn {
+            if canChat {
                 ask("walk", "figure.walk", companionText("guide.challenge", "给我一个十分钟的散步摄影挑战。"))
                 divider
                 ask("coffee", "cup.and.saucer", companionText("guide.coffee", "找一家适合独处的附近咖啡馆。"))
@@ -125,7 +142,7 @@ struct CompanionWelcomeView: View {
             }
             divider
             option("trip", "map", companionText("guide.trip", "规划一段行程")) {
-                if signedIn { select(.trip) } else { action(.trips) }
+                if canChat { select(.trip) } else { action(.trips) }
             }
             divider
             option("checks", "clock.badge.checkmark", checkText("guide")) { action(.checks) }
@@ -135,7 +152,7 @@ struct CompanionWelcomeView: View {
                 else { select(.daily) }
             }
         case .trip:
-            let place = city.trimmingCharacters(in: .whitespacesAndNewlines)
+            let place = guide.city.trimmingCharacters(in: .whitespacesAndNewlines)
             ask("slow", "figure.walk", place.isEmpty
                 ? companionText("guide.slowNearby", "帮我在附近安排两小时的散步。")
                 : String(format: companionText("guide.slow", "帮我在%@安排两小时的散步。"), place))

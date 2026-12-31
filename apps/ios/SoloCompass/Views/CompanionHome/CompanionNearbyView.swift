@@ -1243,6 +1243,7 @@ private struct CompanionNearbyMap: View {
         .buttonStyle(.plain)
         .accessibilityLabel(summaryAction)
         .accessibilityValue(summaryValue)
+        .accessibilityHint(companionText("companion.panel.openHint", "展开地图面板"))
         .accessibilityIdentifier("companion.panel.open")
     }
 

@@ -5,6 +5,20 @@ import XCTest
 
 @MainActor
 final class CompanionHomeV4ContinuityTests: XCTestCase {
+    func testLeavingLocalAssistantRestoresGuestTripChoices() {
+        var guide = CompanionWelcomeView.GuideState(step: .trip, city: "Kyoto")
+        guide.lostChatAccess()
+        XCTAssertEqual(guide.step, .start)
+        XCTAssertTrue(guide.city.isEmpty)
+    }
+
+    func testLeavingLocalAssistantPreservesTheDailyGuide() {
+        var guide = CompanionWelcomeView.GuideState(step: .daily, city: "Kyoto")
+        guide.lostChatAccess()
+        XCTAssertEqual(guide.step, .daily)
+        XCTAssertTrue(guide.city.isEmpty)
+    }
+
     func testDesktopReturnAndKeypadReturnSendCommittedText() {
         for key: UIKeyboardHIDUsage in [.keyboardReturnOrEnter, .keypadEnter] {
             XCTAssertEqual(CompanionDesktopReturnAction.resolve(key, modifiers: [], hasMarkedText: false), .send)
