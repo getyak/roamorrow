@@ -61,6 +61,8 @@ final class AutomaticMemoryTests: XCTestCase {
                                                           background: automatic, permission: permission)
                     XCTAssertEqual(quiet.allowsUpdates, expected)
                     XCTAssertEqual(visible.allowsUpdates, expected)
+                    XCTAssertEqual(quiet.pausesAutomatically, !expected)
+                    XCTAssertEqual(visible.pausesAutomatically, !expected)
                     XCTAssertEqual(quiet.monitorsVisits, automatic && permission == .authorizedAlways)
                     XCTAssertEqual(visible.monitorsVisits, quiet.monitorsVisits)
                     XCTAssertFalse(quiet.requestsIndicator)

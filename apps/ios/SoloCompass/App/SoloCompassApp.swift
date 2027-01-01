@@ -108,6 +108,13 @@ struct SoloCompassApp: App {
         // actions ("我已出发 / 查看路线", "接受 / 查看申请") attach to the banners.
         SCNotificationCategory.registerAll()
         _ = CompanionTravelSignals.shared
+
+        #if DEBUG
+        _qaStreetWalk = State(initialValue: ProcessInfo.processInfo.arguments.contains("-uiTestStreetWalk")
+            ? FootprintStreetWalkDraft.qaFixture() : nil)
+        #else
+        _qaStreetWalk = State(initialValue: nil)
+        #endif
     }
 
     @State private var locationService = LocationService.shared
@@ -162,6 +169,7 @@ struct SoloCompassApp: App {
 
     @State private var dismissingOnboarding = false
     @State private var firstLaunchCover: FirstLaunchCover?
+    @State private var qaStreetWalk: FootprintStreetWalkDraft?
 
     private static func initialCover(completed: Bool) -> FirstLaunchCover? {
         #if DEBUG
@@ -188,7 +196,9 @@ struct SoloCompassApp: App {
             // Keep a stable presenter. Mounting the map behind the account
             // cover exposed its controls to VoiceOver on iPad.
             ZStack {
-                if firstLaunchCover == nil && TermsConsentSheet.hasAccepted {
+                if let qaStreetWalk {
+                    FootprintStreetWalkView(draft: qaStreetWalk)
+                } else if firstLaunchCover == nil && TermsConsentSheet.hasAccepted {
                     CompanionHomeView(surface: $companionSurface, navigationReady:
                         preferences.hasCompletedOnboarding && didPrepareRoutes)
                 } else {
@@ -266,6 +276,9 @@ struct SoloCompassApp: App {
                         if !preferences.hasAcceptedExploreConsent {
                             preferences.acceptExploreConsent()
                         }
+                    }
+                    if ProcessInfo.processInfo.arguments.contains("-uiTestFootprintFilmQAExport") {
+                        Task { await FootprintFilmQAExport.runIfRequested() }
                     }
                     #endif
                     runBootstrapIfConsented()
