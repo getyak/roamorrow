@@ -354,27 +354,38 @@ final class FootprintFilmViewModelTests: XCTestCase {
         model.shutdown(); cancelModel.shutdown(); failModel.shutdown()
     }
 
-    func testLateExportAfterSnapshotChangeIsDiscardedAndDeleted() async {
+    func testLateExportAfterSnapshotChangeIsDiscardedAndDeleted() async throws {
         let fixture = makeFixture()
         let journal = FakeJournal(snapshot: fixture.snapshot, privacy: fixture.privacy)
-        let output = try! fakeOutput()
-        let runner: FootprintFilmExportRunner = { _, _ in
-            // A late completion that ignores cancellation must still be discarded
-            // and cleaned up when it arrives after invalidation.
-            _ = try? await Task.sleep(nanoseconds: 80_000_000)
+        let output = try fakeOutput()
+        defer { try? FileManager.default.removeItem(at: output.directory) }
+        // Hold the result until the journal changes, even if the task is cancelled.
+        let started = expectation(description: "Export started")
+        let (release, gate) = AsyncStream<Void>.makeStream()
+        let delayedOutput = Task {
+            for await _ in release {}
             return output
+        }
+        defer { gate.finish() }
+        let runner: FootprintFilmExportRunner = { _, _ in
+            started.fulfill()
+            return await delayedOutput.value
         }
         let model = FootprintFilmViewModel(draft: makeDraft(fixture: fixture), recorder: journal,
                                            exportRunner: runner, photoSaver: neverPhotoSaver)
         model.reduceMotion = true
         model.startIfNeeded()
         model.beginShare()
+        await fulfillment(of: [started], timeout: 3)
+        XCTAssertTrue(model.isExporting)
         let other = FootprintJournalSnapshot(
             journal: FootprintJournalIdentity(scope: "switched", generation: 3), accessRevision: 1)
         journal.journalSnapshot = other
         model.handleSnapshotChange(other)
         XCTAssertEqual(model.phase, .changed)
-        try? await Task.sleep(nanoseconds: 160_000_000)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: output.url.path))
+        gate.finish()
+        await waitUntil { !FileManager.default.fileExists(atPath: output.directory.path) }
         XCTAssertNil(model.shareRequest, "a late export callback must not open the share sheet")
         XCTAssertFalse(model.isExporting)
         XCTAssertFalse(FileManager.default.fileExists(atPath: output.url.path))
