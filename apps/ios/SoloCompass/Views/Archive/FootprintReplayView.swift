@@ -8,6 +8,8 @@ struct FootprintReplayView: View {
         let date: Date
         let day: FootprintMapDay
         let snapshot: FootprintJournalSnapshot
+        let story: FootprintDayStory
+        let allowedEntryIDs: Set<UUID>?
     }
 
     private enum Sheet: Identifiable {
@@ -33,6 +35,8 @@ struct FootprintReplayView: View {
     @State private var showsDayMap = false
     @State private var selectedID: String?
     @State private var sheet: Sheet?
+    @State private var film: FootprintFilmDraft?
+    @State private var filmInvalidated = false
 
     let draft: Draft
 
@@ -77,7 +81,16 @@ struct FootprintReplayView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(FootprintText.text("done")) { dismiss() }
                 }
-                ToolbarItem(placement: .primaryAction) {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button(FootprintText.text("film.entry"), systemImage: "play.rectangle") {
+                        playing = false
+                        film = FootprintFilmDraft.make(date: draft.date, day: draft.day, story: draft.story,
+                                                       snapshot: draft.snapshot, allowedEntryIDs: draft.allowedEntryIDs,
+                                                       inHistory: false, recorder: recorder)
+                    }
+                    .labelStyle(.iconOnly)
+                    .accessibilityIdentifier("footprints.replay.film")
+                    .disabled(recorder.journalSnapshot != draft.snapshot)
                     Button(FootprintText.text("postcard.create"), systemImage: "square.and.arrow.up") {
                         playing = false
                         sheet = .postcard(.init(date: draft.date, day: draft.day, snapshot: draft.snapshot))
@@ -113,7 +126,12 @@ struct FootprintReplayView: View {
         .task(id: playing) { if playing { await play() } }
         .onChange(of: scenePhase) { _, phase in if phase != .active { playing = false } }
         .onChange(of: recorder.journalSnapshot) { _, snapshot in
-            if snapshot != draft.snapshot { dismiss() }
+            if snapshot != draft.snapshot {
+                if film == nil { dismiss() } else { filmInvalidated = true }
+            }
+        }
+        .fullScreenCover(item: $film, onDismiss: { if filmInvalidated { dismiss() } }) { draft in
+            FootprintFilmSheet(draft: draft)
         }
     }
 

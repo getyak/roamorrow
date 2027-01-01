@@ -115,5 +115,7 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Roamorrow adds the day film you just created to your photo library when you choose Save to Photos.</string>
 </dict>
 </plist>

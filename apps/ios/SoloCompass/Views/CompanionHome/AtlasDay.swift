@@ -44,18 +44,29 @@ struct AtlasDay: Sendable {
         }
     }
 
-    /// Account for controls in points, and center the route in the uncovered part of the screen.
-    func viewport(size: CGSize, top: CGFloat, bottom: CGFloat) -> FootprintPostcardViewport {
+    /// Account for controls in points, and center the requested scale in the uncovered part of the screen.
+    func viewport(size: CGSize, top: CGFloat, bottom: CGFloat,
+                  scale: AtlasMapScale = .footprint,
+                  streetCoordinate: CLLocationCoordinate2D? = nil) -> FootprintPostcardViewport {
         guard let bounds, size.width > 0, size.height > 0,
             bounds.midX.isFinite, bounds.midY.isFinite
         else { return AtlasRequest.sample }
-        let latitude = MKMapPoint(x: bounds.midX, y: bounds.midY).coordinate.latitude
-        let height = max(size.height * 0.35, size.height - top - bottom)
-        let span = min(
-            MKMapSize.world.width,
-            max(
-                290 * MKMapPointsPerMeterAtLatitude(latitude), bounds.width, bounds.height * size.width / height))
         let offset = min(max((bottom - top) * 0.5, -size.height * 0.18), size.height * 0.18)
+        if scale == .street {
+            let center = streetCoordinate.map(MKMapPoint.init)
+                ?? MKMapPoint(x: bounds.midX, y: bounds.midY)
+            let latitude = min(85, max(-85, center.coordinate.latitude))
+            let span = min(MKMapSize.world.width, 520 * MKMapPointsPerMeterAtLatitude(latitude))
+            return .init(center: MKMapPoint(x: center.x, y: center.y + offset * span / size.width), span: span)
+        }
+        let latitude = min(85, max(-85, MKMapPoint(x: bounds.midX, y: bounds.midY).coordinate.latitude))
+        let perMeter = MKMapPointsPerMeterAtLatitude(latitude)
+        let minimumMeters: Double = scale == .city ? 8_000 : 1_200
+        let minimumSpan = minimumMeters * perMeter
+        let height = max(size.height * 0.35, size.height - top - bottom)
+        let fit = max(bounds.width, bounds.height * size.width / height)
+        let fitted = scale == .city ? fit * 1.12 : fit
+        let span = min(MKMapSize.world.width, max(minimumSpan, fitted))
         return .init(center: MKMapPoint(x: bounds.midX, y: bounds.midY + offset * span / size.width), span: span)
     }
 }

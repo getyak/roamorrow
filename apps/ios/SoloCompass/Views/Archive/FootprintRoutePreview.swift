@@ -205,6 +205,15 @@ enum FootprintRoutePreviewFixture {
     static var skipsCalibration: Bool {
         #if DEBUG
         ProcessInfo.processInfo.arguments.contains("-uiTestFootprintPreview")
+            || ProcessInfo.processInfo.arguments.contains("-uiTestFootprintFilm")
+        #else
+        false
+        #endif
+    }
+
+    static var filmEnabled: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("-uiTestFootprintFilm")
         #else
         false
         #endif
@@ -219,6 +228,61 @@ enum FootprintRoutePreviewFixture {
     }
 
     #if DEBUG
+    /// Synthetic QA day for the day-film flow: walk, confirmed café stop,
+    /// run and confirmed stroll, all local to the fixture day.
+    static func filmEntries(today: Date) -> [FootprintEntry] {
+        let calendar = Calendar.current
+        let base = calendar.startOfDay(for: today)
+        func timestamp(_ hour: Int, _ minute: Int) -> Int64 {
+            let date = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: base) ?? base
+            return FootprintEntry.timestamp(date)
+        }
+        let originLat = 31.2304, originLon = 121.4737
+        func coordinate(_ x: Double, _ y: Double) -> (Double, Double) {
+            let earth = 6_371_008.8
+            let lat = originLat + y / earth * 180 / .pi
+            let lon = originLon + x / (earth * cos(originLat * .pi / 180)) * 180 / .pi
+            return (lat, lon)
+        }
+        var entries: [FootprintEntry] = []
+        let walkSegment = UUID()
+        for i in 0..<25 {
+            let t = Double(i) / 24
+            let (lat, lon) = coordinate(t * 720, 90 * sin(t * .pi * 1.3))
+            entries.append(FootprintEntry(kind: .point, at: timestamp(8, 0) + Int64(i) * 30_000,
+                                          latitude: lat, longitude: lon, accuracy: 6,
+                                          segment: walkSegment, journeyActivity: .walking))
+        }
+        let cafeX = 650.0, cafeY = 60.0
+        let (cafeLat, cafeLon) = coordinate(cafeX, cafeY)
+        entries.append(FootprintEntry(kind: .visit, at: timestamp(8, 20),
+                                      end: timestamp(9, 2), latitude: cafeLat, longitude: cafeLon,
+                                      accuracy: 12, stopIcon: .coffee))
+        let runSegment = UUID()
+        let runStartX = 720.0, runStartY = 35.0
+        for i in 0..<25 {
+            let t = Double(i) / 24
+            let x = runStartX + 300 * t
+            let y = runStartY + 300 * t + 240 * sin(t * .pi)
+            let (lat, lon) = coordinate(x, y)
+            entries.append(FootprintEntry(kind: .point, at: timestamp(9, 10) + Int64(i) * 30_000,
+                                          latitude: lat, longitude: lon, accuracy: 5,
+                                          segment: runSegment, journeyActivity: .running))
+        }
+        let strollSegment = UUID()
+        let strollStartX = 1020.0, strollStartY = 635.0
+        for i in 0..<29 {
+            let t = Double(i) / 28
+            let x = strollStartX - 340 * t
+            let y = strollStartY - 90 * t + 70 * sin(t * .pi * 2)
+            let (lat, lon) = coordinate(x, y)
+            entries.append(FootprintEntry(kind: .point, at: timestamp(9, 30) + Int64(i) * 30_000,
+                                          latitude: lat, longitude: lon, accuracy: 6,
+                                          segment: strollSegment, journeyActivity: .stroll))
+        }
+        return entries
+    }
+
     static func entries(today: Date) -> [FootprintEntry] {
         let cities: [(latitude: Double, longitude: Double)] = [(31.231, 121.475), (32.145, 114.083), (35.680, 139.750)]
         let routeCities = usesLiveCalibration ? cities.prefix(2) : cities[...]

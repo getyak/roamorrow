@@ -8,3 +8,4 @@
 "NSPhotoLibraryUsageDescription" = "Roamorrow can add photos from Favorites or an album you choose to Footprints, and lets you attach selected photos to conversations and places.";
 
 "NSMotionUsageDescription" = "Roamorrow uses motion during journeys you start or when you enable activity assistance for automatic recording to identify walks, runs and rides.";
+"NSPhotoLibraryAddUsageDescription" = "Roamorrow adds the day film you just created to your photo library when you choose Save to Photos.";

@@ -60,9 +60,43 @@ struct FootprintDayStory: Sendable {
         var observed = false
     }
 
-    struct Gap: Sendable {
-        let from: CLLocationCoordinate2D
+    /// Display evidence only. These endpoints never enter a route or a replay trail.
+    struct Gap: Identifiable, Sendable {
+        enum Style: Sendable { case dots, ends }
+        let id: UUID
+        let moment: Moment
+        var from: CLLocationCoordinate2D { moment.location }
         let to: CLLocationCoordinate2D
+        let style: Style
+
+        init?(_ a: FootprintEntry, _ b: FootprintEntry, visits: [Moment]) {
+            guard let from = a.coordinate, let to = b.coordinate, let distance = a.distance(to: b),
+                  b.at > a.at else { return nil }
+            let elapsed = b.date.timeIntervalSince(a.date)
+            let precise = (1...45).contains(a.accuracy ?? 0) && (1...45).contains(b.accuracy ?? 0)
+            let separated = distance > max(40, 2 * ((a.accuracy ?? 55) + (b.accuracy ?? 55)))
+            // A new recording can start before the normal three-minute gap threshold.
+            // Do not flag overlapping recordings, a stationary restart or a GPS jump.
+            let restart = elapsed <= 180 && a.segment != nil && b.segment != nil && a.segment != b.segment
+                && precise && separated && distance / elapsed <= 55
+            guard restart || b.hasObservationGap(from: a, distance: distance) else { return nil }
+            id = b.id
+            moment = Moment(anchor: a.id, kind: .gap, start: a.date, end: b.date, location: from, distance: distance)
+            self.to = to
+            guard precise, distance <= 600 else { style = .ends; return }
+
+            // A completed stay at the first fix can explain part of a long interval.
+            // Use it only for the map hint. Keep both original timestamps intact.
+            let localWindow: TimeInterval = 20 * 60
+            let nearby = elapsed <= localWindow || visits.contains { stop in
+                guard !stop.uncertain, stop.start <= a.date, let finish = stop.end,
+                      finish > a.date, finish < b.date, b.date.timeIntervalSince(finish) <= localWindow,
+                      let entry = stop.visit, (1...45).contains(entry.accuracy ?? 0),
+                      let offset = entry.distance(to: a) else { return false }
+                return offset <= 45
+            }
+            style = nearby ? .dots : .ends
+        }
     }
 
     var moments: [Moment] = []
@@ -80,11 +114,6 @@ struct FootprintDayStory: Sendable {
     var highlight: Moment?
 
     init() {}
-
-    static func isGap(_ a: FootprintEntry, _ b: FootprintEntry) -> Bool {
-        guard let distance = a.distance(to: b) else { return false }
-        return b.hasObservationGap(from: a, distance: distance)
-    }
 
     static func map(_ entries: [FootprintEntry], allowed: Set<UUID>? = nil) -> FootprintMapDay {
         FootprintMapDay(entries: entries, allowedEntryIDs: allowed)
@@ -122,21 +151,6 @@ struct FootprintDayStory: Sendable {
             ends.append(last)
         }
         highlight = longest
-        if allowGaps {
-            let ordered = groups.sorted { ($0.first?.at ?? 0) < ($1.first?.at ?? 0) }
-            var previous: FootprintEntry?
-            for group in ordered {
-                guard let first = group.first, let last = group.last else { continue }
-                if let a = previous, Self.isGap(a, first),
-                   let start = a.coordinate, let end = first.coordinate, let distance = a.distance(to: first) {
-                    gaps.append(Gap(from: start, to: end))
-                    events.append(Moment(anchor: a.id, kind: .gap, start: a.date, end: first.date,
-                                         location: start, distance: distance))
-                }
-                if last.at > (previous?.at ?? .min) { previous = last }
-            }
-        }
-
         let points = day.entries.filter { $0.kind == .point && $0.coordinate != nil }
         var stops: [Moment] = []
         for stop in day.stops {
@@ -164,6 +178,21 @@ struct FootprintDayStory: Sendable {
             if corrected == .stop { display.stopIcon = .pin }
             stops.append(Moment(anchor: stop.id, kind: .visit, start: start, end: end, location: coordinate,
                                 visit: display, uncertain: conflict, corrected: corrected != nil))
+        }
+
+        if allowGaps {
+            // Sweep by start time but advance the frontier only when coverage
+            // grows. A second device's shorter trail may sit inside the first.
+            let ordered = groups.sorted { ($0.first?.at ?? 0) < ($1.first?.at ?? 0) }
+            var previous: FootprintEntry?
+            for group in ordered {
+                guard let first = group.first, let last = group.last else { continue }
+                if let a = previous, let gap = Gap(a, first, visits: stops) {
+                    gaps.append(gap)
+                    events.append(gap.moment)
+                }
+                if last.at > (previous?.at ?? .min) { previous = last }
+            }
         }
 
         // Compare with the cluster's first fix, not its last: a slow walk must not

@@ -1437,6 +1437,11 @@ struct FootprintBackgroundPolicy {
     let allowsUpdates: Bool
     let requestsIndicator: Bool
 
+    // After an automatic pause the first departure fixes can be lost while
+    // waiting for a visit or significant change to restart standard updates.
+    // PassiveSampling already reduces accuracy and frequency during stops.
+    var pausesAutomatically: Bool { !allowsUpdates }
+
     init(authorization: CLAuthorizationStatus, automatic: Bool, journey: Bool, showIndicator: Bool) {
         let always = authorization == .authorizedAlways
         monitorsVisits = automatic && always
@@ -2686,12 +2691,12 @@ final class FootprintRecorder: NSObject {
                                       background: backgroundContinuousEnabled, permission: authorization)
         else { stop(); return }
         if activeWalk, journeyMotion == nil { beginJourneyMotion(requestPermission: false) }
-        manager.pausesLocationUpdatesAutomatically = !activeWalk
+        let policy = backgroundPolicy
+        manager.pausesLocationUpdatesAutomatically = policy.pausesAutomatically
         // Reuse the existing location subscription; short fixes are accepted only
         // during an explicit journey, including stationary evidence.
         if activeWalk || foreground { passive = PassiveSampling() }
         tuneLocation()
-        let policy = backgroundPolicy
         let background = policy.monitorsVisits
         if manager.showsBackgroundLocationIndicator != policy.requestsIndicator {
             manager.showsBackgroundLocationIndicator = policy.requestsIndicator

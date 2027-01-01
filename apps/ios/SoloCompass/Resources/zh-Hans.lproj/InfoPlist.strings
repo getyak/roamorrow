@@ -8,3 +8,4 @@
 "NSPhotoLibraryUsageDescription" = "Roamorrow 可以把爱心照片或你指定相簿中的照片加入足迹，也可以将你选中的照片附到对话或地点。";
 
 "NSMotionUsageDescription" = "在你主动开启行程或启用自动记录的辅助识别后，Roamorrow 会使用运动数据帮助区分步行、跑步、骑行和乘车。";
+"NSPhotoLibraryAddUsageDescription" = "Roamorrow 在你选择「存到相册」时，把刚生成的足迹短片添加到你的相册。";

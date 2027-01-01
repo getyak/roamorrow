@@ -1,4 +1,5 @@
 import CoreLocation
+import MapKit
 import XCTest
 @testable import SoloCompass
 
@@ -256,5 +257,110 @@ extension FootprintDayStoryTests {
         photo.kind = .photo
         photo.id = UUID()
         XCTAssertEqual(AtlasDay(FootprintMapDay(entries: fixes + [photo])).overview.trails.first?.sourceIndices, [0, 1, 2, 3, 4])
+    }
+}
+
+extension FootprintDayStoryTests {
+    func testRestartBeyondBothErrorCirclesIsVisibleButNeverTravelled() {
+        let other = UUID()
+        let samples = [point(0, 0), point(15, 20), point(85, 90, route: other), point(100, 110, route: other)]
+        let day = story(samples)
+        XCTAssertEqual(day.gaps.count, 1)
+        XCTAssertEqual(day.moments.filter { $0.kind == .gap }.count, 1)
+        XCTAssertEqual(day.moments.filter { $0.kind != .gap }.reduce(0) { $0 + $1.distance }, 40, accuracy: 1)
+        let map = FootprintDayStory.map(samples)
+        XCTAssertEqual(map.routeSamples.map(\.count), [2, 2])
+        XCTAssertEqual(AtlasDay(map, story: day).overview.trails.count, 2)
+        XCTAssertNil(FootprintReplay(day: map, date: start).position(at: point(50, 0).at))
+        XCTAssertTrue(story(samples, gaps: false).gaps.isEmpty)
+        XCTAssertTrue(story([point(0, 0), point(60, 20, route: other)]).gaps.isEmpty)
+        XCTAssertTrue(story([point(0, 0, error: 30), point(60, 75, error: 30, route: other)]).gaps.isEmpty)
+        XCTAssertTrue(story([point(0, 0), point(1, 400, route: other)]).gaps.isEmpty)
+        XCTAssertTrue(story([point(0, 0), point(0, 70, route: other)]).gaps.isEmpty)
+    }
+
+    func testLocalGuideBecomesRealTrailWhenMissingSamplesArrive() throws {
+        let a = point(0, 0)
+        let b = point(300, 420)
+        let initial = story([a, b])
+        XCTAssertEqual(try XCTUnwrap(initial.gaps.first).style, .dots)
+        XCTAssertTrue(initial.modes.isEmpty)
+        let backfill = [point(100, 130), point(200, 290)]
+        let updated = story([b, a] + backfill)
+        XCTAssertTrue(updated.gaps.isEmpty)
+        XCTAssertFalse(updated.moments.contains { $0.kind == .gap })
+        XCTAssertEqual(updated.modes.count, 1)
+        // Overlapping data from a second device must not introduce a phantom gap.
+        let extra = point(50, 450, route: UUID())
+        XCTAssertTrue(story([a, extra, b] + backfill).gaps.isEmpty)
+    }
+
+    func testLongSilenceNeedsReliableCompletedStayAtOriginForDots() throws {
+        let a = point(0, 0, error: 22)
+        let b = point(3200, 450, error: 27, route: UUID())
+        var stop = point(-300, 8, error: 35)
+        stop.kind = .visit
+        func gap(_ visit: FootprintEntry) throws -> FootprintDayStory.Gap {
+            try XCTUnwrap(story([visit, a, b]).gaps.first)
+        }
+        XCTAssertEqual(try gap(stop).style, .ends)
+        stop.end = point(3000, 0).at
+        let result = try gap(stop)
+        XCTAssertEqual(result.style, .dots)
+        XCTAssertEqual(result.moment.start, a.date)
+        XCTAssertEqual(result.moment.end, b.date)
+        XCTAssertEqual(result.moment.distance, 450, accuracy: 2)
+        stop.accuracy = 80
+        XCTAssertEqual(try gap(stop).style, .ends)
+        stop.accuracy = 10
+        stop.latitude = b.latitude
+        XCTAssertEqual(try gap(stop).style, .ends)
+        XCTAssertEqual(try XCTUnwrap(story([a, point(300, 1100)]).gaps.first).style, .ends)
+        XCTAssertEqual(try XCTUnwrap(story([a, point(300, 450, error: 75)]).gaps.first).style, .ends)
+    }
+
+    func testDotsAreLegibleBelowOldCutoffAndOpenMiddleIsNotTappable() throws {
+        let size = CGSize(width: 390, height: 840)
+        func mark(_ meters: Double, _ width: Double) throws -> AtlasGapMark {
+            let gap = try XCTUnwrap(story([point(0, 0), point(300, meters)]).gaps.first)
+            return try XCTUnwrap(AtlasGapMark(gap: gap, start: .zero, finish: CGPoint(x: width, y: 0), size: size))
+        }
+        let short = try mark(300, 32)
+        XCTAssertEqual(short.dots.count, 3)
+        XCTAssertEqual(short.distance(to: CGPoint(x: 16, y: 0)), 0, accuracy: 0.1)
+        let long = try mark(1000, 200)
+        XCTAssertGreaterThan(long.distance(to: CGPoint(x: 100, y: 0)), 18)
+        XCTAssertLessThan(long.distance(to: CGPoint(x: 32, y: 0)), 1)
+        let zoom = try mark(300, 1_000_000)
+        XCTAssertLessThan(zoom.dots.count, 60)
+        XCTAssertNil(AtlasGapMark(gap: short.gap, start: .zero, finish: CGPoint(x: 5, y: 0), size: size))
+        XCTAssertNil(AtlasGapMark(gap: long.gap, start: CGPoint(x: -500, y: 300),
+                                  finish: CGPoint(x: 500, y: 300), size: size))
+    }
+
+    func testWrappedGapNeverSpansWholeMap() throws {
+        let gap = try XCTUnwrap(story([point(0, 0), point(300, 360)]).gaps.first)
+        let size = CGSize(width: 390, height: 840)
+        let view = FootprintPostcardViewport(center: MKMapPoint(x: 0, y: 0), span: MKMapSize.world.width)
+        let copies = view.edges(CGPoint(x: 16, y: 300), CGPoint(x: 374, y: 300), width: size.width)
+        let marks = copies.compactMap { AtlasGapMark(gap: gap, start: $0.0, finish: $0.1, size: size) }
+        XCTAssertEqual(marks.count, 2)
+        XCTAssertTrue(marks.allSatisfy { $0.distance(to: CGPoint(x: 195, y: 300)) > 150 })
+    }
+}
+
+extension FootprintDayStoryTests {
+    func testDottedEndBesideRecordedLineRespectsNearestVisibleInk() throws {
+        let gap = try XCTUnwrap(story([point(0, 0), point(7_200, 245)]).gaps.first)
+        let mark = try XCTUnwrap(AtlasGapMark(gap: gap, start: CGPoint(x: 10, y: 100),
+                                              finish: CGPoint(x: 110, y: 100), size: CGSize(width: 390, height: 840)))
+        // A recorded east-west stroke passes 12 points above a fading dot.
+        func hit(_ x: CGFloat, _ y: CGFloat) -> UUID? {
+            AtlasGapMark.hit(CGPoint(x: x, y: y), in: [mark]) { radius in abs(y - 88) < radius }?.id
+        }
+        XCTAssertEqual(hit(26, 96), gap.id)
+        XCTAssertNil(hit(26, 89))
+        XCTAssertNil(hit(60, 100))
+        XCTAssertNil(hit(26, 125))
     }
 }

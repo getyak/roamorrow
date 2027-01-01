@@ -83,7 +83,37 @@ struct AtlasHome: View {
         }
         return selected.formatted(.dateTime.year().month().day())
     }
+#if DEBUG
+    /// Synthetic day for visual QA of the atlas controls; never active in
+    /// Release or without the explicit launch argument.
+    private static func qaAtlasPage() -> AtlasDay {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        let entries = FootprintRoutePreviewFixture.filmEntries(today: today)
+        let map = FootprintMapDay(entries: entries.filter { calendar.isDate($0.date, inSameDayAs: today) })
+        let interval = calendar.dateInterval(of: .day, for: today) ?? DateInterval(start: today, duration: 86_400)
+        let story = FootprintDayStory(day: map, interval: interval, corrections: [:], allowGaps: true)
+        return AtlasDay(map, story: story, period: .day, calendar: calendar, interval: interval)
+    }
+
+    private var qaPage: AtlasDay? {
+        ProcessInfo.processInfo.arguments.contains("-uiTestAtlasDesign") ? Self.qaAtlasPage() : nil
+    }
+
+    private var mapJournal: FootprintJournalSnapshot? {
+        if let snapshot { return snapshot }
+        guard qaPage != nil else { return nil }
+        return FootprintJournalSnapshot(journal: FootprintJournalIdentity(scope: "qa", generation: 1),
+                                        accessRevision: 1)
+    }
+#else
+    private var mapJournal: FootprintJournalSnapshot? { snapshot }
+#endif
+
     private var page: AtlasDay? {
+#if DEBUG
+        if let qaPage { return qaPage }
+#endif
         guard let snapshot, snapshot == recorder.journalSnapshot else { return nil }
         return window.pages[selected] ?? (lastDate == selected ? lastPage : nil)
     }
@@ -120,7 +150,7 @@ struct AtlasHome: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack {
-                if let journal = recorder.journalSnapshot {
+                if let journal = mapJournal {
                     AtlasMap(
                         page: page, date: selected, scope: journal.journal.scope,
                         top: geometry.safeAreaInsets.top + toolbarHeight + 16,
@@ -375,7 +405,7 @@ struct AtlasHome: View {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
                             .frame(width: 44, height: 44).companionGlass(in: Circle())
                             .contentShape(Rectangle())
-                    }.accessibilityLabel(t("showFullDay")).accessibilityIdentifier("atlas.fit")
+                    }.accessibilityLabel(t("atlas.fit")).accessibilityIdentifier("atlas.fit")
                 }
             }
             VStack(spacing: 5) {

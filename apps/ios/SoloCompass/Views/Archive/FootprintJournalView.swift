@@ -845,6 +845,8 @@ struct FootprintJournalView: View {
     @State private var namingStop: FootprintEntry?
     @State private var postcard: FootprintPostcardSheet.Draft?
     @State private var replay: FootprintReplayView.Draft?
+    @State private var film: FootprintFilmDraft?
+    @State private var streetWalk: FootprintStreetWalkDraft?
     @State private var showingRoutes = false
     @State private var removal: FootprintRemoval?
     @State private var walkStartFailed = false
@@ -986,6 +988,8 @@ struct FootprintJournalView: View {
         }
         .sheet(item: $postcard) { FootprintPostcardSheet(draft: $0) }
         .sheet(item: $replay) { FootprintReplayView(draft: $0) }
+        .fullScreenCover(item: $film) { FootprintFilmSheet(draft: $0) }
+        .fullScreenCover(item: $streetWalk) { FootprintStreetWalkView(draft: $0) }
         .sheet(item: $presentedRoutePreview) {
             FootprintRoutePreviewSheet(data: $0, accessibilityID: "footprints.journal.routePreview")
         }
@@ -1057,7 +1061,13 @@ struct FootprintJournalView: View {
             }
             .id(Target.map)
         }
-        if !day.recordedSegments.isEmpty || day.stops.contains(where: { $0.coordinate != nil }) { replayButton }
+        if !day.recordedSegments.isEmpty || day.stops.contains(where: { $0.coordinate != nil }) {
+            replayButton
+            if hasStreetWalk {
+                streetWalkButton
+            }
+            filmButton
+        }
         if !day.recordedSegments.isEmpty, recorder.journalIdentity != nil {
             Button {
                 showingRoutes = true
@@ -1100,7 +1110,7 @@ struct FootprintJournalView: View {
     private var replayButton: some View {
         Button {
             guard loadedQuery == journalQuery, let snapshot = loadedQuery?.snapshot else { return }
-            replay = .init(date: date, day: day, snapshot: snapshot)
+            replay = .init(date: date, day: day, snapshot: snapshot, story: story, allowedEntryIDs: allowedEntryIDs)
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "play.fill")
@@ -1251,6 +1261,88 @@ struct FootprintJournalView: View {
         .padding(12)
         .foregroundStyle(FootprintPostcard.paper)
         .background(FootprintPaperMap.sea, in: .rect(cornerRadius: 15))
+    }
+
+    private var hasStreetWalk: Bool {
+        day.recordedSegments.contains { segment in
+            segment.reduce(0) { $0 + ($1.coordinate == nil ? 0 : 1) } >= 2
+        }
+    }
+
+    private var streetWalkButton: some View {
+        Button {
+            guard loadedQuery == journalQuery, loadedQuery?.snapshot != nil else { return }
+            streetWalk = FootprintStreetWalkDraft(date: date, day: day)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "figure.walk")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(FootprintPaperMap.paper)
+                    .frame(width: 42, height: 42)
+                    .background(FootprintPaperMap.sea, in: .rect(cornerRadius: 11))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(t("streetWalk.entry"))
+                        .font(.system(.headline, design: .serif, weight: .semibold))
+                        .foregroundStyle(CompanionHomeStyle.ink)
+                    Text(t("streetWalk.entryDetail"))
+                        .font(.footnote)
+                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    .accessibilityHidden(true)
+            }
+            .padding(12)
+            .background(CompanionHomeStyle.desktopComposerSurface, in: .rect(cornerRadius: 15))
+            .overlay {
+                RoundedRectangle(cornerRadius: 15).stroke(CompanionHomeStyle.line, lineWidth: 1)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(loadedQuery?.snapshot == nil || loadedQuery != journalQuery)
+        .accessibilityIdentifier("footprints.streetWalk.open")
+    }
+
+    private var filmButton: some View {
+        Button {
+            guard loadedQuery == journalQuery, let snapshot = loadedQuery?.snapshot else { return }
+            film = FootprintFilmDraft.make(date: date, day: day, story: story, snapshot: snapshot,
+                                           allowedEntryIDs: allowedEntryIDs, inHistory: inHistory,
+                                           recorder: recorder)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "play.rectangle.fill")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(FootprintPaperMap.sea)
+                    .frame(width: 42, height: 42)
+                    .background(FootprintPaperMap.gold, in: .rect(cornerRadius: 11))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(t("film.entry"))
+                        .font(.system(.headline, design: .serif, weight: .semibold))
+                        .foregroundStyle(CompanionHomeStyle.ink)
+                    Text(t("film.entryDetail"))
+                        .font(.footnote)
+                        .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    .accessibilityHidden(true)
+            }
+            .padding(12)
+            .background(CompanionHomeStyle.desktopComposerSurface, in: .rect(cornerRadius: 15))
+            .overlay {
+                RoundedRectangle(cornerRadius: 15).stroke(CompanionHomeStyle.line, lineWidth: 1)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(loadedQuery?.snapshot == nil || loadedQuery != journalQuery)
+        .accessibilityIdentifier("footprints.film.create")
     }
 
     private var postcardButton: some View {
@@ -1680,10 +1772,25 @@ struct FootprintJournalView: View {
 
     private func refreshEntries() async {
         #if DEBUG
+        if FootprintRoutePreviewFixture.filmEnabled {
+            let calendar = Calendar.current
+            let entries = FootprintRoutePreviewFixture.filmEntries(today: calendar.startOfDay(for: Date()))
+            let map = FootprintMapDay(entries: entries.filter { calendar.isDate($0.date, inSameDayAs: date) })
+            let interval = calendar.dateInterval(of: .day, for: date) ?? DateInterval(start: date, duration: 86400)
+            let fixtureStory = FootprintDayStory(day: map, interval: interval, corrections: [:], allowGaps: true)
+            showDay(map, story: fixtureStory)
+            loadedQuery = journalQuery
+            loadingDay = false
+            frameDay()
+            return
+        }
         if FootprintRoutePreviewFixture.isEnabled {
             let calendar = Calendar.current
             let entries = FootprintRoutePreviewFixture.entries(today: calendar.startOfDay(for: Date()))
-            showDay(FootprintMapDay(entries: entries.filter { calendar.isDate($0.date, inSameDayAs: date) }))
+            let map = FootprintMapDay(entries: entries.filter { calendar.isDate($0.date, inSameDayAs: date) })
+            let interval = calendar.dateInterval(of: .day, for: date) ?? DateInterval(start: date, duration: 86400)
+            let fixtureStory = FootprintDayStory(day: map, interval: interval, corrections: [:], allowGaps: true)
+            showDay(map, story: fixtureStory)
             loadedQuery = journalQuery
             loadingDay = false
             frameDay()

@@ -71,6 +71,7 @@ public final class LocationService: NSObject {
                 let city = args[idx + 1].lowercased()
                 let stub: (Double, Double)?
                 switch city {
+                case "sha", "shanghai", "cn-上海市":  stub = (31.2304, 121.4737)
                 case "szx", "shenzhen", "cn-深圳市":  stub = (22.5431, 114.0579)
                 case "nyc", "new-york":              stub = (40.7484, -73.9857)
                 case "tyo", "tokyo":                 stub = (35.6817, 139.7708)

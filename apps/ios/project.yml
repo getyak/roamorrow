@@ -79,6 +79,7 @@ targets:
         NSCameraUsageDescription: "Roamorrow uses the camera to take photos you choose to attach to a conversation or a place."
         PHPhotoLibraryPreventAutomaticLimitedAccessAlert: true
         NSPhotoLibraryUsageDescription: "Roamorrow can add photos from Favorites or an album you choose to Footprints, and lets you attach selected photos to conversations and places."
+        NSPhotoLibraryAddUsageDescription: "Roamorrow adds the day film you just created to your photo library when you choose Save to Photos."
         LSApplicationQueriesSchemes:
           - roamorrow-host
           - comgooglemaps
