@@ -2941,6 +2941,10 @@
 "companion.place.nowLater" = "不在建议时段内，更适合 %@ 前后。";
 "companion.place.nowTomorrow" = "不在建议时段内，更适合明天 %@。";
 "companion.place.nowNotToday" = "今天不在记录的适用日期内。";
+"companion.now.rowOffDay" = "今天不在适用日";
+"companion.now.rowInside" = "此刻在建议时段内";
+"companion.now.rowLater" = "更适合 %@ 前后";
+"companion.now.rowTomorrow" = "更适合明天 %@";
 "companion.place.duration" = "预计停留";
 "companion.place.durationMinutes" = "约 %d 分钟";
 "companion.place.durationRange" = "约 %d–%d 分钟";

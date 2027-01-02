@@ -14,6 +14,39 @@ enum CompanionPlacePresentation {
       ?? companionMapText("companion.place.originalAvailable", "这处体验的资料尚未翻译，可展开查看原文与来源。")
   }
 
+  /// One-line timing cue for result rows: whether now fits the recorded
+  /// window, or when it next does. nil when no timing was recorded. Reads the
+  /// destination clock when the city is known, otherwise the device clock.
+  static func nowHint(for experience: Experience, at now: Date = Date()) -> String? {
+    guard !experience.bestTimes.isEmpty else { return nil }
+    let zone = placeTimeZone(cityCode: experience.location.cityCode)
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = zone ?? .current
+    let hour = calendar.component(.hour, from: now)
+    let weekday = calendar.component(.weekday, from: now) - 1 // Sun=0
+    let month = calendar.component(.month, from: now)
+    let applicable = experience.bestTimes.filter { window in
+      if let days = window.dayOfWeek, !days.isEmpty, !days.contains(weekday) { return false }
+      if let seasons = window.season, !seasons.isEmpty, !seasons.contains(month) { return false }
+      return true
+    }
+    guard !applicable.isEmpty else { return companionMapText("companion.now.rowOffDay", "今天不在适用日") }
+    if applicable.contains(where: { $0.contains(hour: hour) }) {
+      return companionMapText("companion.now.rowInside", "此刻在建议时段内")
+    }
+    if let upcoming = applicable.filter({ $0.startHour > hour }).min(by: { $0.startHour < $1.startHour }) {
+      return String(format: companionMapText("companion.now.rowLater", "更适合 %@ 前后"), windowRange(upcoming))
+    }
+    if let earliest = applicable.min(by: { $0.startHour < $1.startHour }) {
+      return String(format: companionMapText("companion.now.rowTomorrow", "更适合明天 %@"), windowRange(earliest))
+    }
+    return nil
+  }
+
+  static func windowRange(_ window: TimeWindow) -> String {
+    String(format: "%02d:00–%02d:00", window.startHour, window.endHour)
+  }
+
   /// Destination IANA time zone when the city code is a known catalog city.
   /// Returns nil for unknown or custom locations so callers can fall back to
   /// the device clock and say so explicitly.

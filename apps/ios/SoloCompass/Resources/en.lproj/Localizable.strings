@@ -2930,6 +2930,10 @@
 "companion.place.nowLater" = "outside the suggested window; better around %@.";
 "companion.place.nowTomorrow" = "outside the suggested window; better tomorrow %@.";
 "companion.place.nowNotToday" = "today is not an applicable day for the recorded times.";
+"companion.now.rowOffDay" = "Not an applicable day";
+"companion.now.rowInside" = "Good time now";
+"companion.now.rowLater" = "Better around %@";
+"companion.now.rowTomorrow" = "Better tomorrow %@";
 "companion.place.duration" = "Typical visit";
 "companion.place.durationMinutes" = "About %d minutes";
 "companion.place.durationRange" = "About %d–%d minutes";

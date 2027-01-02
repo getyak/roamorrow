@@ -1547,6 +1547,12 @@ private struct CompanionNearbyMap: View {
                             .font(.body.weight(.semibold))
                             .foregroundStyle(CompanionHomeStyle.ink)
                             .fixedSize(horizontal: false, vertical: true)
+                        if let timing = CompanionPlacePresentation.nowHint(for: experience) {
+                            Text(timing)
+                                .font(.caption)
+                                .foregroundStyle(CompanionHomeStyle.accent)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: 8) {
                                 resultDistance(distance)
