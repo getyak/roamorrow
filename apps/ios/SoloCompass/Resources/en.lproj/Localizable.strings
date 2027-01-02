@@ -4745,7 +4745,7 @@
 "footprints.atlas.search" = "Search places";
 "footprints.atlas.standard" = "Street map";
 "footprints.atlas.online" = "Illustrate my neighborhood";
-"footprints.atlas.detail" = "OpenFreeMap receives map tile requests for the area in view. Your route and photos stay off the tile service. Map tiles are cached on this device. Turn off to clear them and show only your outline.";
+"footprints.atlas.detail" = "OpenFreeMap receives requests for the area in view. With precise location access, today’s map can show your surroundings even without a recorded walk. Routes and photos stay off the tile service. Turning this off clears cached tiles.";
 "footprints.atlas.offline" = "Local outline · Map settings";
 "footprints.atlas.partial" = "Map partially loaded · Retry";
 "footprints.atlas.retry" = "Map unavailable · Retry";

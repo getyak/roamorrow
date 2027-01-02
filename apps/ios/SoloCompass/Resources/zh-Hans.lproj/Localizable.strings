@@ -4756,7 +4756,7 @@
 "footprints.atlas.search" = "搜索地点";
 "footprints.atlas.standard" = "标准地图";
 "footprints.atlas.online" = "绘制真实街区";
-"footprints.atlas.detail" = "绘制底图时会向 OpenFreeMap 请求可见区域的地图瓦片，不会向它发送轨迹或照片。瓦片会缓存在本机。关闭后清除缓存，仅绘制足迹。";
+"footprints.atlas.detail" = "OpenFreeMap 会收到可见区域的底图请求。允许精确定位后，即使今天还没有足迹，也能看到身边的街区。不会向地图服务发送轨迹或照片。关闭后清除本机底图缓存。";
 "footprints.atlas.offline" = "本地足迹 · 底图设置";
 "footprints.atlas.partial" = "部分街区未加载 · 重试";
 "footprints.atlas.retry" = "底图暂不可用 · 重试";

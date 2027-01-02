@@ -21,7 +21,7 @@ struct AtlasScaleControl: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .padding(.horizontal, 9)
-                        .frame(minWidth: 40, minHeight: 36)
+                        .frame(minWidth: 44, minHeight: 36)
                         .foregroundStyle(isSelected ? CompanionHomeStyle.paper : CompanionHomeStyle.ink)
                         .background(isSelected ? CompanionHomeStyle.accent : .clear, in: Capsule())
                         .frame(minHeight: 44)
@@ -70,9 +70,9 @@ struct AtlasMiniMap: View {
                 if !rect.isNull, rect.width > 4, rect.height > 4,
                    rect.width * rect.height < card.width * card.height * 0.78 {
                     let path = Path(roundedRect: rect, cornerRadius: 4)
-                    context.fill(path, with: .color(FootprintPaperMap.ink.opacity(0.06)))
+                    context.fill(path, with: .color(CompanionHomeStyle.ink.opacity(0.06)))
                     context.stroke(path, with: .color(.white.opacity(0.95)), lineWidth: 2.6)
-                    context.stroke(path, with: .color(FootprintPaperMap.ink.opacity(0.88)), lineWidth: 1.2)
+                    context.stroke(path, with: .color(CompanionHomeStyle.ink.opacity(0.88)), lineWidth: 1.2)
                 }
             }
             .frame(width: size.width, height: size.height)
@@ -93,14 +93,14 @@ struct AtlasMiniMap: View {
                 let p = geometry.point(coordinate)
                 if started { path.addLine(to: p) } else { path.move(to: p); started = true }
             }
-            context.stroke(path, with: .color(FootprintPaperMap.ink.opacity(trail.isLatest ? 0.82 : 0.55)),
+            context.stroke(path, with: .color(CompanionHomeStyle.ink.opacity(trail.isLatest ? 0.82 : 0.55)),
                            style: StrokeStyle(lineWidth: trail.isLatest ? 1.8 : 1.25,
                                               lineCap: .round, lineJoin: .round))
         }
         for point in drawing.isolatedPoints.prefix(96) {
             let p = geometry.point(point)
             context.fill(Path(ellipseIn: CGRect(x: p.x - 1.2, y: p.y - 1.2, width: 2.4, height: 2.4)),
-                         with: .color(FootprintPaperMap.ink.opacity(0.55)))
+                         with: .color(CompanionHomeStyle.ink.opacity(0.55)))
         }
         for stop in drawing.stops.prefix(96) {
             guard let coordinate = stop.coordinate else { continue }
@@ -108,7 +108,7 @@ struct AtlasMiniMap: View {
             context.fill(Path(ellipseIn: CGRect(x: p.x - 2.2, y: p.y - 2.2, width: 4.4, height: 4.4)),
                          with: .color(.white.opacity(0.9)))
             context.fill(Path(ellipseIn: CGRect(x: p.x - 1.5, y: p.y - 1.5, width: 3, height: 3)),
-                         with: .color(FootprintPaperMap.ink))
+                         with: .color(CompanionHomeStyle.ink))
         }
     }
 

@@ -376,7 +376,9 @@ final class FootprintFilmViewModelTests: XCTestCase {
         model.reduceMotion = true
         model.startIfNeeded()
         model.beginShare()
-        await fulfillment(of: [started], timeout: 3)
+        // Scheduling the fake exporter on a busy simulator is setup. Keep
+        // the deletion deadline below relative to releasing its late result.
+        await fulfillment(of: [started], timeout: 10)
         XCTAssertTrue(model.isExporting)
         let other = FootprintJournalSnapshot(
             journal: FootprintJournalIdentity(scope: "switched", generation: 3), accessRevision: 1)

@@ -233,6 +233,8 @@ private struct FootprintPostcardMap: View {
             context.stroke(path, with: .color(.white.opacity(0.56)), lineWidth: 1.25)
         case .building:
             drawBuildings(rings, path: path, in: context)
+        case .settlement, .fields, .meadow, .woods, .sand, .waterway, .landmark, .place:
+            break // The print style only requests the four original layers.
         }
     }
 

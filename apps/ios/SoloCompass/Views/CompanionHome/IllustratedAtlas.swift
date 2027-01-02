@@ -1,3 +1,4 @@
+import CoreText
 import MapKit
 import SwiftUI
 
@@ -16,9 +17,123 @@ struct AtlasRequest: Equatable, Sendable {
                 y: tile.minY + tile.height * 0.207), span: tile.width * 0.143)
     }
 
+    // Draw beyond the screen using only geometry we already have. The
+    // loader always receives the unpadded request.
+    var buffered: Self {
+        guard online, size.width > 0, view.span < MKMapSize.world.width / 2 else { return self }
+        let margin = min(104, size.width * 0.24)
+        let width = size.width + 2 * margin
+        let area = Viewport(center: .init(x: view.x, y: view.y), span: view.span * width / size.width)
+        return Self(view: area, size: CGSize(width: width, height: size.height + 2 * margin),
+                    online: online, retry: retry)
+    }
+
+    // Project a continuous tile, including both visible copies of z0
+    // across the date line. Wrapping vertices individually folds polygons.
+    func frames(for tile: MKMapRect) -> [CGRect] {
+        let world = MKMapSize.world.width
+        let pixel = size.width / view.span
+        let edge = tile.width * pixel
+        let screen = CGRect(origin: .zero, size: size)
+        let mid = view.position(MKMapPoint(x: tile.midX, y: tile.midY), in: size)
+        let origin = CGPoint(x: mid.x - edge / 2, y: mid.y - edge / 2)
+        let nearest = CGRect(origin: origin, size: CGSize(width: edge, height: edge))
+        if tile.width + view.span <= world { return nearest.intersects(screen) ? [nearest] : [] }
+        return [nearest.offsetBy(dx: -world * pixel, dy: 0), nearest, nearest.offsetBy(dx: world * pixel, dy: 0)]
+            .filter { $0.intersects(screen) }
+    }
+
     var rect: MKMapRect {
         let height = view.span * size.height / max(1, size.width)
         return MKMapRect(x: view.x - view.span / 2, y: view.y - height / 2, width: view.span, height: height)
+    }
+}
+
+/// Text is a final pass across tile boundaries. Use the local name from the
+/// provider, give settlements first choice, and keep a quiet halo over roads.
+struct AtlasCaption {
+    let name: String
+    let point: CGPoint
+    let rank: Int
+
+    init?(_ feature: FootprintPostcardMapFeature, surface: AtlasRequest, meters: Double) {
+        guard let title = feature.name, let anchor = feature.paths.first?.first else { return nil }
+        switch feature.category {
+        case "country", "state": rank = 0
+        case "city", "town": rank = 1
+        case "village", "hamlet", "island": rank = 2
+        case "park", "garden", "peak", "national_park": rank = 3
+        default: rank = feature.layer == .place ? 4 : 5
+        }
+        guard meters <= [Double.infinity, 800_000, 60_000, 24_000, 12_000, 2_600][rank] else { return nil }
+        name = title
+        point = surface.view.position(anchor, in: surface.size)
+        guard CGRect(origin: .zero, size: surface.size).contains(point) else { return nil }
+    }
+
+    /// Shift only the text of an edge label. The dot always stays on the
+    /// provider's coordinate, even when the caption has to sit above it.
+    static func textRect(at point: CGPoint, width: CGFloat, visible: CGRect) -> CGRect {
+        var rect = CGRect(x: point.x - width / 2, y: point.y + 5, width: width, height: 19)
+        let safe = visible.insetBy(dx: 4, dy: 4)
+        guard safe.contains(point), width <= safe.width else { return rect }
+        rect.origin.x = min(max(rect.minX, safe.minX), safe.maxX - width)
+        if rect.maxY > safe.maxY { rect.origin.y = point.y - 5 - rect.height }
+        return rect
+    }
+
+    static func draw(_ candidates: [Self], in c: CGContext, frame: CGRect, visible: CGRect) {
+        var occupied: [CGRect] = []
+        var used = Set<String>()
+        let ink = CGColor(red: 0.15, green: 0.24, blue: 0.21, alpha: 1)
+        let halo = CGColor(red: 1, green: 0.985, blue: 0.88, alpha: 0.96)
+        let ordered = candidates.sorted {
+            let left = visible.contains($0.point)
+            let right = visible.contains($1.point)
+            if left != right { return left }
+            if $0.rank != $1.rank { return $0.rank < $1.rank }
+            let first = hypot($0.point.x - frame.midX, $0.point.y - frame.midY)
+            let second = hypot($1.point.x - frame.midX, $1.point.y - frame.midY)
+            if first != second { return first < second }
+            return $0.point.x < $1.point.x
+        }
+        for item in ordered.prefix(200) {
+            if used.contains(item.name) || occupied.count >= 28 { continue }
+            let major = item.rank <= 2
+            let font = CTFontCreateWithName((major ? "AvenirNext-Bold" : "AvenirNext-DemiBold") as CFString,
+                                            major ? 15 : 12, nil)
+            let text = NSAttributedString(string: item.name, attributes: [
+                NSAttributedString.Key(kCTFontAttributeName as String): font,
+                NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true
+            ])
+            let line = CTLineCreateWithAttributedString(text)
+            let width = ceil(CTLineGetTypographicBounds(line, nil, nil, nil))
+            guard width < min(frame.width * 0.50, 156) else { continue }
+            let rect = textRect(at: item.point, width: width, visible: visible)
+            let box = rect.insetBy(dx: major ? -16 : -10, dy: -13)
+            guard frame.contains(rect), !rect.intersects(visible) || visible.insetBy(dx: 4, dy: 4).contains(rect),
+                  !occupied.contains(where: { $0.intersects(box) }) else { continue }
+            occupied.append(box)
+            used.insert(item.name)
+            c.saveGState()
+            c.setFillColor(halo)
+            c.fillEllipse(in: CGRect(x: item.point.x - 4.5, y: item.point.y - 4.5, width: 9, height: 9))
+            c.setFillColor(major ? ink : CGColor(red: 0.68, green: 0.29, blue: 0.14, alpha: 1))
+            c.fillEllipse(in: CGRect(x: item.point.x - 3, y: item.point.y - 3, width: 6, height: 6))
+            c.translateBy(x: rect.minX, y: rect.minY + 14)
+            c.scaleBy(x: 1, y: -1)
+            c.textMatrix = .identity
+            c.textPosition = .zero
+            c.setTextDrawingMode(.stroke)
+            c.setLineWidth(3.5)
+            c.setStrokeColor(halo)
+            CTLineDraw(line, c)
+            c.textPosition = .zero
+            c.setTextDrawingMode(.fill)
+            c.setFillColor(ink)
+            CTLineDraw(line, c)
+            c.restoreGState()
+        }
     }
 }
 
@@ -26,11 +141,14 @@ struct AtlasRequest: Equatable, Sendable {
 /// GPS fixes, photo loads and shimmer animation never repaint the city.
 struct AtlasPainting: Sendable {
     let request: AtlasRequest
+    let created = Date()
+    let surface: AtlasRequest
     let image: CGImage
     let lights: [CGPoint]
 
-    static func paint(_ request: AtlasRequest, layers: [FootprintPostcardMapFeature]) throws -> Self {
-        let size = request.size
+    static func paint(_ request: AtlasRequest, layers: [FootprintPostcardMapFeature], buffered: Bool = false) throws -> Self {
+        let surface = buffered ? request.buffered : request
+        let size = surface.size
         let scale = min(2, 2400 / max(size.width, size.height))
         guard
             let c = CGContext(
@@ -52,7 +170,7 @@ struct AtlasPainting: Sendable {
             c.fillEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
         }
         // Detail is baked into the bitmap. Bound the cost even for dense city tiles.
-        var treesLeft = 580
+        var treesLeft = 1_600
         let leaves = [
             [0x34594c, 0x5c924f, 0x91b745, 0xd1da61],
             [0x435337, 0x7c9c43, 0xb9c849, 0xf6df65],
@@ -64,11 +182,28 @@ struct AtlasPainting: Sendable {
             treesLeft -= 1
             let palette = leaves[n % 11 == 0 ? 3 : n % 3]
             disk(x + 2, y + 3, r, 0x34412f, 0.32)
+            // The world-grid seed keeps the same silhouette on successive pans.
+            let lean = (CGFloat((n >> 8) % 17) - 8) * 0.032
+            if (n >> 5) % 4 == 0 {
+                for tier in 0..<3 {
+                    let base = y + r * (0.94 - CGFloat(tier) * 0.52)
+                    let half = r * (0.91 - CGFloat(tier) * 0.19)
+                    let tip = CGPoint(x: x + lean * r, y: base - 1.18 * r)
+                    let center = CGPoint(x: x, y: base + 0.15 * r)
+                    for side in [-1.0, 1.0] {
+                        c.setFillColor(color(palette[side < 0 ? 2 : 0]))
+                        c.addLines(between: [tip, CGPoint(x: x + side * half, y: base), center])
+                        c.fillPath()
+                    }
+                }
+                return
+            }
             disk(x, y, r, palette[0])
-            for k in 0..<9 {
-                let angle = Double(k) * 2.4 + Double(n % 7)
-                let dx = cos(angle) * r * 0.68
-                let dy = sin(angle) * r * 0.76
+            let lobes = 6 + (n >> 12) % 4
+            for k in 0..<lobes {
+                let angle = Double(k) * 2 * .pi / Double(lobes) + Double(n % 7)
+                let dy = sin(angle) * r * (0.76 + lean)
+                let dx = cos(angle) * r * (0.68 - lean / 2) + dy * lean
                 let tone = dx + dy > 0 ? 1 : 2
                 disk(x + dx, y + dy - 1, r * 0.49, palette[tone])
                 disk(x + dx - 1, y + dy - 2, r * 0.25, palette[tone + 1])
@@ -77,37 +212,61 @@ struct AtlasPainting: Sendable {
             disk(x - 2, y - 3, r * 0.29, palette[3])
         }
         c.setFillColor(color(0xe8d8b6))
-        c.fill(frame)
+        // Leave missing tiles transparent so a correctly registered older
+        // painting can stay visible under a partial network response.
+        let view = surface.view
+        var tiles: [SIMD2<Double>: [CGRect]] = [:]
+        var projected: [(FootprintPostcardMapFeature, CGRect)] = []
+        for layer in layers {
+            let key = SIMD2(layer.tile.minX, layer.tile.minY)
+            if tiles[key] == nil {
+                let copies = surface.frames(for: layer.tile)
+                tiles[key] = copies
+                for copy in copies { c.fill(copy.insetBy(dx: -0.3, dy: -0.3)) }
+            }
+            for copy in tiles[key] ?? [] { projected.append((layer, copy)) }
+        }
         c.setLineCap(.round)
         c.setLineJoin(.round)
-        let view = request.view
-        let detail = view.span < 12000
+        let meters = request.view.approximateSpanMeters
+        let detail = meters < 2_200
+        var captions: [AtlasCaption] = []
         var lights: [CGPoint] = []
-        for layer in layers {
+        for (layer, tile) in projected {
             try Task.checkCancellation()
-            let corner = view.position(layer.tile.origin, in: size)
-            let w = layer.tile.width * size.width / view.span
-            let tile = CGRect(x: corner.x, y: corner.y, width: w, height: w)
-            guard frame.intersects(tile) else { continue }
+            if layer.layer.isLabel {
+                if let label = AtlasCaption(layer, surface: surface, meters: meters) { captions.append(label) }
+                continue
+            }
+            let pixelScale = tile.width / layer.tile.width
             c.saveGState()
             defer { c.restoreGState() }
-            c.clip(to: tile)
+            // Clip adjacent tiles to the same device pixel. Fractional clip
+            // edges leave a fine paper seam through continuous forest.
+            let left = (tile.minX * scale).rounded() / scale
+            let top = (tile.minY * scale).rounded() / scale
+            c.clip(to: CGRect(x: left, y: top, width: (tile.maxX * scale).rounded() / scale - left,
+                              height: (tile.maxY * scale).rounded() / scale - top))
             let path = CGMutablePath()
-            var outlines: [CGRect] = []
-            var banks: [[CGPoint]] = []
+            var outlines: [(seed: Int, bounds: CGRect)] = []
+            var banks: [(points: [CGPoint], vertices: [MKMapPoint])] = []
             for ring in layer.paths {
                 var bounds = CGRect.null
                 var points: [CGPoint] = []
                 for vertex in ring {
-                    let p = view.position(vertex, in: size)
+                    let p = CGPoint(x: tile.minX + (vertex.x - layer.tile.minX) * pixelScale,
+                                    y: tile.minY + (vertex.y - layer.tile.minY) * pixelScale)
                     bounds = bounds.union(CGRect(origin: p, size: .zero))
                     points.append(p)
                 }
                 guard frame.insetBy(dx: -10, dy: -10).intersects(bounds) else { continue }
                 path.addLines(between: points)
-                if layer.layer != .roads { path.closeSubpath() }
-                if layer.layer == .water { banks.append(points) }
-                if layer.layer == .building { outlines.append(bounds) }
+                if !layer.layer.isLine { path.closeSubpath() }
+                if layer.layer == .water { banks.append((points, ring)) }
+                if layer.layer == .building, let first = ring.first {
+                    let seed = (Int(first.x) &* 31 ^ Int(first.y) &* 73) & 0x7fff_ffff
+                    outlines.append((seed, bounds))
+                }
             }
             guard !path.isEmpty else { continue }
             func stroke(_ rgb: Int, _ width: Double, _ opacity: Double = 1) {
@@ -121,40 +280,85 @@ struct AtlasPainting: Sendable {
                 c.setFillColor(color(rgb))
                 c.fillPath(using: .evenOdd)
             }
-            switch layer.layer {
-            case .water, .park:
-                let water = layer.layer == .water
-                if water {
-                    stroke(0xb2c678, detail ? 13 : 3)
-                    stroke(0xe2d0a2, detail ? 5 : 1)
+            // Anchor decoration to a quantized world grid. Panning and a
+            // partial tile arriving must not shuffle the foliage or ripples.
+            func scatter(spacing: Double, paint: (CGFloat, CGFloat, Int) -> Void) {
+                let bounds = path.boundingBox.intersection(frame).intersection(tile).insetBy(dx: -12, dy: -12)
+                guard !bounds.isEmpty else { return }
+                let pixel = size.width / view.span
+                let step = pow(2, ceil(log2(spacing / pixel)))
+                let stride = step * pixel
+                let x0 = (view.x * pixel - size.width / 2)
+                let y0 = (view.y * pixel - size.height / 2)
+                let left = Int(floor((bounds.minX + x0) / stride))
+                let right = Int(floor((bounds.maxX + x0) / stride))
+                let top = Int(floor((bounds.minY + y0) / stride))
+                let bottom = Int(floor((bounds.maxY + y0) / stride))
+                guard left <= right, top <= bottom else { return }
+                for row in top...bottom {
+                    for col in left...right {
+                        let n = ((col &* 73_856_093) ^ (row &* 19_349_663)) & 0x7fff_ffff
+                        let x = (Double(col) + Double(n % 97) / 97) * stride - x0
+                        let y = (Double(row) + Double((n / 97) % 89) / 89) * stride - y0
+                        paint(x, y, n)
+                    }
                 }
-                fill(water ? 0x43b4bc : 0xb2c873)
-                let box = path.boundingBox.intersection(frame)
-                guard !box.isEmpty else { continue }
+            }
+            switch layer.layer {
+            case .place, .landmark: break
+            case .settlement:
+                fill(0xe8c899)
+                stroke(0xc89769, 1.3, 0.65)
+            case .sand, .fields, .meadow, .woods, .park, .water:
+                let water = layer.layer == .water
+                let forest = layer.layer == .woods || layer.layer == .park
+                let tint: Int
+                switch layer.layer {
+                case .woods: tint = 0x83ae72
+                case .meadow: tint = layer.category == "wetland" ? 0x9bc4a2 : 0xc2d887
+                case .fields: tint = 0xddd277
+                case .sand: tint = 0xf6dc9a
+                case .water: tint = layer.category == "ocean" ? 0x4daeba : 0x60c5be
+                default: tint = 0xa7c970
+                }
+                if water {
+                    stroke(0xb2c678, detail ? 9 : 3)
+                    stroke(0xf3ddb2, detail ? 4 : 1)
+                }
+                fill(tint)
                 c.saveGState()
                 c.addPath(path)
                 c.clip(using: .evenOdd)
-                stroke(water ? 0x177886 : 0x739947, 13, 0.55)
-                stroke(water ? 0x267e89 : 0x658544, 4, 0.65)
-                let count = min(2600, Int(box.width * box.height / (water ? 75 : 130)))
-                for i in 0..<count {
-                    let x = box.minX + box.width * (Double(i) * 0.75487766).truncatingRemainder(dividingBy: 1)
-                    let y = box.minY + box.height * (Double(i) * 0.56984029).truncatingRemainder(dividingBy: 1)
-                    if water {
-                        disk(x, y, CGFloat(4 + i % 9), i % 3 == 0 ? 0x127887 : 0xd8ffe7, 0.12)
-                        c.setFillColor(color(0xfffcd7, i % 4 == 0 ? 0.72 : 0.35))
-                        c.fillEllipse(in: CGRect(x: x, y: y, width: CGFloat(i % 7 + 2), height: 1))
-                        if i % 5 == 0, lights.count < 140, path.contains(CGPoint(x: x, y: y), using: .evenOdd) {
+                stroke(water ? 0x187e92 : 0x618340, water ? 13 : 6, 0.22)
+                stroke(water ? 0x246c79 : 0x5b723e, 2, 0.46)
+                if water {
+                    scatter(spacing: 9) { x, y, n in
+                        disk(x, y, CGFloat(4 + n % 10), n % 3 == 0 ? 0x127887 : 0xd8ffe7, 0.12)
+                        c.setFillColor(color(0xfffcd7, n % 4 == 0 ? 0.72 : 0.42))
+                        c.fillEllipse(in: CGRect(x: x, y: y, width: CGFloat(n % 7 + 2), height: 1.2))
+                        if n % 5 == 0, lights.count < 140, path.contains(CGPoint(x: x, y: y), using: .evenOdd) {
                             lights.append(CGPoint(x: x, y: y))
                         }
-                    } else if detail {
-                        tree(x, y, CGFloat(3 + i % 6), i)
+                    }
+                } else if forest {
+                    scatter(spacing: detail ? 21 : 26) { x, y, n in
+                        if detail {
+                            guard path.contains(CGPoint(x: x, y: y), using: .evenOdd) else { return }
+                            tree(x, y, CGFloat(5 + n % 6), n)
+                        }
+                        else { disk(x, y, CGFloat(3 + n % 6), n % 2 == 0 ? 0x245c47 : 0xe7ee80, 0.21) }
+                    }
+                } else {
+                    scatter(spacing: 13) { x, y, n in
+                        c.setFillColor(color(n % 3 == 1 ? 0x708448 : 0xfff9bc, 0.38))
+                        c.fillEllipse(in: CGRect(x: x, y: y, width: CGFloat(n % 5 + 2), height: 1.6))
                     }
                 }
                 c.restoreGState()
-                if detail {
+                if detail, layer.category != "ocean" {
                     for bank in banks where treesLeft > 0 {
-                        for (a, b) in zip(bank, bank.dropFirst()) {
+                        for (index, a) in bank.points.dropLast().enumerated() {
+                            let b = bank.points[index + 1]
                             let dx = b.x - a.x
                             let dy = b.y - a.y
                             let length = hypot(dx, dy)
@@ -163,9 +367,13 @@ struct AtlasPainting: Sendable {
                                     .intersects(frame)
                             else { continue }
                             let steps = min(200, max(1, Int(length / 12)))
+                            // Screen lengths change on zoom and repeat along short banks.
+                            // Vary the silhouettes using the original map vertex instead.
+                            let vertex = bank.vertices[index]
+                            let seed = (Int(vertex.x) &* 73_856_093) ^ (Int(vertex.y) &* 19_349_663)
                             for i in 0..<steps {
                                 let f = (Double(i) + 0.5) / Double(steps)
-                                let n = i + Int(length.rounded()) % 17
+                                let n = (seed ^ (seed >> 16) ^ (i &* 83_492_791)) & 0x7fff_ffff
                                 let offset = CGFloat(6 + n % 6) / length
                                 // MVT exterior rings wind clockwise in screen coordinates.
                                 tree(a.x + dx * f + dy * offset, a.y + dy * f - dx * offset, CGFloat(4 + n % 5), n)
@@ -173,9 +381,26 @@ struct AtlasPainting: Sendable {
                         }
                     }
                 }
+            case .waterway:
+                let width: CGFloat = layer.category == "river" || layer.category == "canal" ? 4.6 : 2.4
+                stroke(0x7fa45e, detail ? width + 4 : 3.5, 0.7)
+                stroke(0x267f93, detail ? width + 1.5 : 2.3)
+                stroke(0x72d9dc, detail ? width : 1.2)
             case .roads:
-                stroke(0xc6ab84, detail ? 6 : 2.2, 0.78)
-                stroke(0xfff9de, detail ? 4.6 : 1.5)
+                let minor = ["path", "track", "service", "footway", "cycleway"].contains(layer.category)
+                let major = ["trunk", "primary", "motorway", "secondary"].contains(layer.category)
+                let width: CGFloat = (minor ? 1.35 : major ? 5.2 : 3.1) * (detail ? 1 : 0.48)
+                if layer.category == "ferry" {
+                    c.setLineDash(phase: 0, lengths: [4, 6])
+                    stroke(0x246f84, 1.2, 0.85)
+                } else if layer.category == "rail" || layer.category == "transit" {
+                    stroke(0x806c59, width)
+                    c.setLineDash(phase: 0, lengths: [4, 4])
+                    stroke(0xf5e9d0, width * 0.48)
+                } else {
+                    stroke(0xb28c60, width + (detail ? 1.4 : 0.6), 0.75)
+                    stroke(major ? 0xffdc91 : 0xfff9df, width)
+                }
             case .building:
                 c.saveGState()
                 c.translateBy(x: 1.7, y: 3)
@@ -186,7 +411,7 @@ struct AtlasPainting: Sendable {
                     c.saveGState()
                     c.addPath(path)
                     c.clip(using: .evenOdd)
-                    for (i, r) in outlines.enumerated() where min(r.width, r.height) > 3 {
+                    for (i, r) in outlines where min(r.width, r.height) > 3 {
                         let roof = [0x445f78, 0x697c83, 0x324e68, 0xbb673c, 0x597087][i % 5]
                         c.setFillColor(color(roof))
                         c.fill(r)
@@ -204,14 +429,16 @@ struct AtlasPainting: Sendable {
                     }
                     c.restoreGState()
                     stroke(0x364452, 0.75, 0.8)
-                    for (i, r) in outlines.enumerated() where i % 3 == 1 && min(r.width, r.height) > 5 {
+                    for (i, r) in outlines where i % 3 == 1 && min(r.width, r.height) > 5 {
                         tree(r.maxX + 2, r.maxY, CGFloat(3 + i % 5), i)
                     }
                 }
             }
         }
+        let visible = frame.insetBy(dx: (size.width - request.size.width) / 2, dy: (size.height - request.size.height) / 2)
+        AtlasCaption.draw(captions, in: c, frame: frame, visible: visible)
         guard let image = c.makeImage() else { throw URLError(.cannotDecodeContentData) }
-        return Self(request: request, image: image, lights: lights)
+        return Self(request: request, surface: surface, image: image, lights: lights)
     }
 }
 
@@ -244,13 +471,22 @@ struct AtlasMap: View {
     @State private var recent: [AtlasPainting] = []
     @State private var loading = false
     @State private var painting: AtlasPainting?
-    @State private var focus: FootprintPostcardViewport?
-    @State private var camera = TripPaperCamera()
+    @State private var moving: FootprintPostcardViewport?
+    @State private var glideStart = 0.0
+    @State private var glide: AtlasGlide?
+    @State private var followsLocation = false
+    @State private var locationAttempt = 0
+    @State private var liveFix: CLLocation?
+    @State private var localCenter: CLLocationCoordinate2D?
     @State private var manualDate: Date?
     @State private var manualViewport: FootprintPostcardViewport?
     @State private var scale: AtlasMapScale = .footprint
     @State private var streetAnchor: CLLocationCoordinate2D?
     @State private var qaScaleApplied = false
+    #if DEBUG
+    @State private var observedGlide = false
+    private static let probingMotion = ProcessInfo.processInfo.arguments.contains("-uiTestAtlasDesign")
+    #endif
     @State private var locationService = LocationService.shared
     @State private var retry = 0
     @State private var unavailable = false
@@ -259,10 +495,58 @@ struct AtlasMap: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
 
-    private var example: Bool { page != nil && page?.bounds == nil }
+    private var locationAllowed: Bool {
+        let status = locationService.authorizationStatus
+        return (status == .authorizedAlways || status == .authorizedWhenInUse)
+            && locationService.accuracyAuthorization == .fullAccuracy
+    }
+
+    private var locationMode: AtlasLocationMode {
+        AtlasLocationMode(available: online && active && today && locationAllowed,
+                          manual: manualViewport != nil, hasFootprint: page?.bounds != nil,
+                          following: followsLocation, retry: locationAttempt)
+    }
+
+    private var today: Bool {
+        Calendar.current.isDateInToday(date) && page?.memory.period == .day
+    }
+
+    private var liveArea: CLLocationCoordinate2D? {
+        guard locationAllowed, today, online else { return nil }
+        return localCenter
+    }
+
+    private var example: Bool { page != nil && page?.bounds == nil && liveArea == nil }
+
+    private var showsSample: Bool { example && (!online || manualViewport == nil) }
 
     private var userLocation: CLLocationCoordinate2D? {
-        locationService.currentLocation?.coordinate
+        guard locationAllowed, active else { return nil }
+        return liveFix?.coordinate ?? locationService.foregroundFix().flatMap {
+            $0.quality == .reliable ? $0.location.coordinate : nil
+        }
+    }
+
+    // The map owns only this foreground stream. Never start a permission
+    // flow or change ongoing chat, background or journal subscriptions.
+    private func observeLocation(_ mode: AtlasLocationMode) async {
+        guard mode.tracking else { return }
+        do {
+            for try await update in CLLocationUpdate.liveUpdates() {
+                guard !Task.isCancelled, mode == locationMode else { return }
+                guard let sample = update.location, AtlasLocation.accepts(sample) else { continue }
+                liveFix = sample
+                if let center = localCenter {
+                    let previous = CLLocation(latitude: center.latitude, longitude: center.longitude)
+                    if sample.distance(from: previous) < max(32, sample.horizontalAccuracy) { continue }
+                }
+                localCenter = sample.coordinate
+            }
+        } catch { /* Keep the last map center. The locate button starts a new stream. */ }
+        guard !Task.isCancelled, mode == locationMode else { return }
+        if mode.following, let localCenter { streetAnchor = localCenter }
+        followsLocation = false
+        liveFix = nil
     }
 
     private func defaultStreetCoordinate(for page: AtlasDay) -> CLLocationCoordinate2D? {
@@ -284,7 +568,11 @@ struct AtlasMap: View {
 
     private func fittedView(size: CGSize) -> FootprintPostcardViewport {
         guard let page else { return painting?.request.view ?? AtlasRequest.sample }
-        let street = scale == .street ? (streetAnchor ?? defaultStreetCoordinate(for: page)) : nil
+        let street = followsLocation ? liveArea ?? streetAnchor :
+            (scale == .street ? (streetAnchor ?? defaultStreetCoordinate(for: page)) : nil)
+        if page.bounds == nil, let center = liveArea {
+            return AtlasLocation.viewport(center, scale: scale, size: size, top: top, bottom: bottom)
+        }
         let next = page.viewport(size: size, top: top, bottom: bottom, scale: scale,
                                  streetCoordinate: street)
         // Keep the settled framing under small GPS changes. Reproject the
@@ -302,34 +590,113 @@ struct AtlasMap: View {
         return painting
     }
 
+    private func mapGesture(_ settled: FootprintPostcardViewport, size: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 5).simultaneously(with: MagnifyGesture())
+            .updating($motion) { value, state, _ in state = TripMapMotion(value.first, value.second) }
+            .onChanged { _ in
+                guard let frame = moving else { return }
+                glide = nil
+                moving = nil
+                manualDate = date
+                manualViewport = frame
+            }
+            .onEnded { value in
+                guard page != nil else { return }
+                let movement = TripMapMotion(value.first, value.second)
+                let released = settled.moved(by: movement, size: size)
+                if !online && example {
+                    let region = AtlasRequest(view: released, size: size, online: false, retry: 0)
+                    guard AtlasTiles.kyoto.rect.contains(region.rect) else { return }
+                }
+                var remaining = CGSize.zero
+                if let drag = value.first, value.second == nil {
+                    remaining.width = drag.predictedEndTranslation.width - drag.translation.width
+                    remaining.height = drag.predictedEndTranslation.height - drag.translation.height
+                }
+                let target = AtlasGlide.destination(released, size: size, remaining: remaining,
+                                                    reduceMotion: reduceMotion || !online && example)
+                #if DEBUG
+                if Self.probingMotion { observedGlide = false }
+                #endif
+                manualDate = date
+                manualViewport = target
+                followsLocation = false
+                animate(from: released, to: target)
+            }
+    }
+
+    private func animate(from start: FootprintPostcardViewport, to end: FootprintPostcardViewport) {
+        guard !reduceMotion, start != end, active else { moving = nil; glide = nil; return }
+        moving = start
+        glideStart = CACurrentMediaTime()
+        glide = AtlasGlide(from: start, to: end)
+    }
+
+    /// All overlays and hit targets share this camera. Only the destination
+    /// drives network requests, even when the motion is interrupted.
+    @ViewBuilder private var motionClock: some View {
+        if let flight = glide {
+            TimelineView(.animation) { tick in
+                Color.clear.onChange(of: tick.date) { _, _ in
+                    guard flight == glide else { return }
+                    let t = (CACurrentMediaTime() - glideStart) / 0.24
+                    if t >= 1 || reduceMotion || !active {
+                        moving = nil
+                        glide = nil
+                    } else {
+                        let current = flight.frame(at: t)
+                        #if DEBUG
+                        if Self.probingMotion, manualViewport != nil, current != flight.from, current != flight.to {
+                            observedGlide = true
+                        }
+                        #endif
+                        moving = current
+                    }
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder private func backdrop(_ drawing: AtlasPainting, view: FootprintPostcardViewport,
+                                       size: CGSize, shimmer: Bool) -> some View {
+        let old = drawing.surface.view
+        let width = size.width * old.span / view.span
+        let point = view.position(.init(x: old.x, y: old.y), in: size)
+        let height = width * drawing.surface.size.height / drawing.surface.size.width
+        if width < size.width * 32, abs(point.x - size.width / 2) < (width + size.width) / 2,
+           abs(point.y - size.height / 2) < (height + size.height) / 2 {
+            ZStack {
+                Image(decorative: drawing.image, scale: 1).resizable()
+                if shimmer && active && !reduceMotion && !lowPower && !drawing.lights.isEmpty {
+                    RiverLight(points: drawing.lights)
+                }
+            }
+            .frame(width: width, height: height)
+            .position(point)
+            .allowsHitTesting(false)
+        }
+    }
+
     var body: some View {
         GeometryReader { proxy in
             let size = proxy.size
             if size.width > 0 && size.height > 0 {
                 let base = fittedView(size: size)
-                let origin = manualDate == date ? focus ?? base : base
-                let transform = manualDate == date ? camera : TripPaperCamera()
-                let settled = transform.viewport(origin, size: size)
-                let view = transform.applying(motion, size: size).viewport(origin, size: size)
+                let settled = manualDate == date ? manualViewport ?? base : base
+                let view = (moving ?? settled).moved(by: motion, size: size)
                 let request = AtlasRequest(view: settled, size: size, online: online, retry: retry)
                 ZStack {
                     Color(red: 0.96, green: 0.92, blue: 0.83)
                     if let painting = visiblePainting(request), online || example || page == nil {
-                        let old = painting.request.view
-                        let width = size.width * old.span / view.span
-                        let point = view.position(.init(x: old.x, y: old.y), in: size)
-                        ZStack {
-                            Image(decorative: painting.image, scale: 1).resizable()
-                            if active && !reduceMotion && !lowPower && !painting.lights.isEmpty && settled == view {
-                                RiverLight(points: painting.lights)
-                            }
+                        if online, let last = recent.first, last.request != painting.request {
+                            backdrop(last, view: view, size: size, shimmer: false)
                         }
-                        .frame(width: width, height: width * painting.request.size.height / painting.request.size.width)
-                        .position(point)
-                        .allowsHitTesting(false)
+                        backdrop(painting, view: view, size: size, shimmer: settled == view)
                     }
                     if let page {
-                        let key = manualDate == date && transform.zoom > 1.2
+                        let key = manualDate == date && settled.span * 1.2 < base.span
                             ? DetailKey(page: page.revisionID, view: request) : nil
                         let drawing = detail?.key == key ? detail?.drawing ?? page.overview : page.overview
                         AtlasInk(drawing: drawing, story: page.story, view: view, size: size, top: top,
@@ -348,25 +715,15 @@ struct AtlasMap: View {
                 .frame(width: size.width, height: size.height)
                 .clipped()
                 .contentShape(Rectangle())
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 6).simultaneously(with: MagnifyGesture())
-                        .updating($motion) { value, state, _ in state = TripMapMotion(value.first, value.second) }
-                        .onEnded { value in
-                            guard page != nil else { return }
-                            let next = transform.applying(TripMapMotion(value.first, value.second), size: size)
-                            let nextView = next.viewport(origin, size: size)
-                            if !online && example {
-                                let region = AtlasRequest(view: nextView, size: size, online: false, retry: 0)
-                                guard AtlasTiles.kyoto.rect.contains(region.rect) else { return }
-                            }
-                            focus = origin
-                            manualDate = date
-                            camera = next
-                            manualViewport = nextView
-                        }
-                )
+                .simultaneousGesture(mapGesture(settled, size: size))
+                .onChange(of: settled) { old, next in
+                    guard manualDate == nil, !example, old != AtlasRequest.sample,
+                          abs(FootprintPostcardViewport.wrapped(next.x - old.x)) < max(old.span, next.span),
+                          abs(next.y - old.y) < max(old.span, next.span) else { return }
+                    animate(from: moving ?? old, to: next)
+                }
                 .overlay(alignment: .top) {
-                    if page != nil && (unavailable || example || !online || loading) {
+                    if page != nil && (unavailable || showsSample || !online || loading) {
                         badge(partial: painting?.request == request).padding(.top, top)
                     }
                 }
@@ -382,19 +739,34 @@ struct AtlasMap: View {
             }
         }
         .onAppear { applyQAScaleIfNeeded() }
-        .onChange(of: date) { _, newDate in
-            if manualDate != nil, let manualViewport {
-                focus = manualViewport
-                camera = TripPaperCamera()
-                manualDate = newDate
-            } else {
-                clearManualCamera()
-            }
+        .background { motionClock }
+        .task(id: locationMode) { await observeLocation(locationMode) }
+        .task(id: liveFix?.timestamp) {
+            guard let fix = liveFix else { return }
+            let interval = LocationService.maxFixAge + fix.timestamp.timeIntervalSinceNow
+            do { try await Task.sleep(for: .seconds(max(0, interval))) } catch { return }
+            if liveFix == fix { liveFix = nil }
         }
-        .onChange(of: example) { _, _ in resetAll() }
-        .onChange(of: recenter) { _, _ in resetToDefaultView() }
+        .onChange(of: active) { _, visible in
+            if !visible { liveFix = nil; glide = nil; moving = nil }
+        }
+        .onChange(of: locationAllowed) { _, allowed in
+            if !allowed { liveFix = nil; localCenter = nil; resetAll() }
+        }
+        .onChange(of: date) { _, newDate in
+            if manualDate != nil { manualDate = newDate }
+            else { resetAll() }
+            liveFix = nil
+            localCenter = nil
+        }
+        .onChange(of: example) { _, sample in
+            if sample || !followsLocation { resetAll() }
+        }
+        .onChange(of: recenter) { _, _ in resetAll() }
         .onChange(of: online) { _, _ in
             tiles = nil
+            liveFix = nil
+            localCenter = nil
             recent.removeAll()
             painting = nil
             resetAll()
@@ -410,18 +782,13 @@ struct AtlasMap: View {
 
     private func clearManualCamera() {
         manualDate = nil
-        camera = TripPaperCamera()
-        focus = nil
+        moving = nil
+        glide = nil
+        followsLocation = false
         manualViewport = nil
     }
 
     private func resetAll() {
-        scale = .footprint
-        streetAnchor = nil
-        clearManualCamera()
-    }
-
-    private func resetToDefaultView() {
         scale = .footprint
         streetAnchor = nil
         clearManualCamera()
@@ -435,10 +802,16 @@ struct AtlasMap: View {
     }
 
     private func locate() {
-        guard let coordinate = userLocation, page != nil else { return }
+        guard page != nil else { return }
+        let coordinate = userLocation
+        clearManualCamera()
         streetAnchor = coordinate
         scale = .street
-        clearManualCamera()
+        if online && today {
+            if let coordinate { localCenter = coordinate }
+            locationAttempt &+= 1
+            followsLocation = true
+        }
     }
 
     private func applyQAScaleIfNeeded() {
@@ -450,28 +823,48 @@ struct AtlasMap: View {
             qaScaleApplied = true
             return
         }
-        guard let page else { return }
+        guard page != nil else { return }
         qaScaleApplied = true
         selectScale(value)
         #endif
     }
 
+    #if DEBUG
+    /// UI tests read only motion states for the synthetic day, never coordinates.
+    private func cameraProbe(_ view: FootprintPostcardViewport, size: CGSize) -> Text {
+        guard Self.probingMotion else { return Text(verbatim: "") }
+        if moving != nil { return Text(verbatim: "moving") }
+        let fitted = fittedView(size: size)
+        if abs(FootprintPostcardViewport.wrapped(view.x - fitted.x)) > fitted.span * 0.1 {
+            return Text(verbatim: observedGlide ? "panned-glide" : "panned")
+        }
+        return Text(verbatim: view == fitted ? "centered" : "offset")
+    }
+    #endif
+
     @ViewBuilder private func mapRail(page: AtlasDay?, view: FootprintPostcardViewport, size: CGSize) -> some View {
-        if let page, page.bounds != nil, !example {
+        if let page, !example || locationMode.showsLocate {
             VStack(alignment: .trailing, spacing: 8) {
-                Button { resetToDefaultView() } label: {
-                    AtlasMiniMap(page: page, view: view, mapSize: size, location: userLocation)
+                if page.bounds != nil {
+                    Button { resetAll() } label: {
+                        AtlasMiniMap(page: page, view: view, mapSize: size, location: userLocation)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(FootprintText.text("atlas.minimap")))
+                    .accessibilityHint(Text(FootprintText.text("atlas.minimap.hint")))
+                    .accessibilityIdentifier("atlas.minimap")
+                    #if DEBUG
+                    .accessibilityValue(cameraProbe(view, size: size))
+                    #endif
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(FootprintText.text("atlas.minimap")))
-                .accessibilityHint(Text(FootprintText.text("atlas.minimap.hint")))
-                .accessibilityIdentifier("atlas.minimap")
 
-                AtlasScaleControl(selected: manualDate == date ? nil : scale, onSelect: selectScale)
+                if !example {
+                    AtlasScaleControl(selected: manualDate == date ? nil : scale, onSelect: selectScale)
+                }
 
-                if userLocation != nil {
+                if userLocation != nil || locationMode.showsLocate {
                     Button { locate() } label: {
-                        Image(systemName: "location.fill")
+                        Image(systemName: followsLocation ? "location.north.line.fill" : "location.fill")
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(CompanionHomeStyle.ink)
                             .frame(width: 44, height: 44)
@@ -482,6 +875,7 @@ struct AtlasMap: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(Text(FootprintText.text("atlas.locate")))
+                    .accessibilityAddTraits(followsLocation ? .isSelected : [])
                     .accessibilityIdentifier("atlas.locate")
                 }
             }
@@ -493,7 +887,7 @@ struct AtlasMap: View {
     private func paint(_ request: AtlasRequest, _ layers: [FootprintPostcardMapFeature]) async throws -> AtlasPainting {
         try Task.checkCancellation()
         let job = Task.detached(priority: .userInitiated) {
-            try AtlasPainting.paint(request, layers: layers)
+            try AtlasPainting.paint(request, layers: layers, buffered: true)
         }
         let output = try await withTaskCancellationHandler {
             try await job.value
@@ -508,6 +902,7 @@ struct AtlasMap: View {
         loading = false
         unavailable = false
         guard online || example else { painting = nil; return }
+        recent.removeAll { Date().timeIntervalSince($0.created) > 3_600 }
         if let index = recent.firstIndex(where: { $0.request == request }) {
             let hit = recent.remove(at: index)
             recent.insert(hit, at: 0)
@@ -517,7 +912,7 @@ struct AtlasMap: View {
         let loader = tiles ?? AtlasTiles(scope: scope)
         tiles = loader
         do {
-            if manualDate == date { try await Task.sleep(for: .milliseconds(120)) }
+            if manualDate == date { try await Task.sleep(for: .milliseconds(45)) }
             try Task.checkCancellation()
             loading = true
             let layers = try await loader.load(request) { partial in
@@ -541,9 +936,15 @@ struct AtlasMap: View {
         Group {
             if unavailable {
                 Button(FootprintText.text(partial ? "atlas.partial" : "atlas.retry")) { retry += 1 }
-            } else if example {
-                Text(FootprintText.text("atlas.example"))
-                    .accessibilityIdentifier(painting == nil ? "atlas.loading" : "atlas.example")
+            } else if showsSample {
+                HStack {
+                    Text(FootprintText.text("atlas.example"))
+                        .accessibilityIdentifier(painting == nil ? "atlas.loading" : "atlas.example")
+                    if !online {
+                        Button(FootprintText.text("atlas.online"), action: permissions)
+                            .accessibilityIdentifier("atlas.enableStreets")
+                    }
+                }
             } else if !online {
                 Button(FootprintText.text("atlas.offline"), action: permissions)
             } else if loading {

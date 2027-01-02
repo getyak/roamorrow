@@ -30,6 +30,13 @@ actor AtlasTileStore {
         return data
     }
 
+    func needsRefresh(_ tile: Tile, scope: String, now: Date = .now) -> Bool {
+        let path = file(tile, scope: scope)
+        let metadata = try? path.resourceValues(forKeys: [.contentModificationDateKey])
+        let age = now.timeIntervalSince(metadata?.contentModificationDate ?? .distantPast)
+        return age > 7 * 86_400 || age < -300
+    }
+
     func write(_ data: Data, tile: Tile, scope: String, generation: UInt64) {
         guard generation == self.generation(for: scope) else { return }
         guard !Task.isCancelled, data.count <= min(budget, 2_000_000) else { return }
@@ -79,6 +86,8 @@ actor AtlasTiles {
     private var cache: [Tile: [Feature]] = [:]
     private var order: [Tile] = []
     private var template: String?
+    private var templateDate = Date.distantPast
+    private var cacheGeneration: UInt64?
 
     init(
         scope: String = "", store: AtlasTileStore = .shared,
@@ -123,7 +132,15 @@ actor AtlasTiles {
         preview: (@Sendable ([Feature]) async -> Void)? = nil
     ) async throws -> [Feature] {
         let generation = await store.generation(for: scope)
+        if let cacheGeneration, cacheGeneration != generation {
+            cache.removeAll()
+            order.removeAll()
+            template = nil
+        }
+        cacheGeneration = generation
+        var seen = Set<Tile>()
         let tiles = FootprintPostcardTiles.covering(request.view, aspect: request.size.height / request.size.width)
+            .filter { seen.insert($0).inserted }
         var layers: [Tile: [Feature]] = [:]
         func sortedLayers() -> [Feature] {
             tiles.flatMap { layers[$0] ?? [] }.sorted { $0.layer.rawValue < $1.layer.rawValue }
@@ -131,8 +148,9 @@ actor AtlasTiles {
         var missing: [Tile] = []
         for tile in tiles {
             try Task.checkCancellation()
-            if tile == Self.kyoto, let url = Bundle.main.url(forResource: "KamoRiver", withExtension: "mvt") {
-                layers[tile] = try cache[tile] ?? FootprintPostcardTiles.decode(Data(contentsOf: url), tile: tile)
+            if tile == Self.kyoto, !request.online || request.view == AtlasRequest.sample, let url = Bundle.main.url(forResource: "KamoRiver", withExtension: "mvt") {
+                layers[tile] = try FootprintPostcardTiles.decode(Data(contentsOf: url), tile: tile)
+                continue
             } else if request.online, !scope.isEmpty {
                 if let saved = cache[tile] {
                     layers[tile] = saved
@@ -144,12 +162,31 @@ actor AtlasTiles {
                     missing.append(tile)
                 }
             }
-            if let features = layers[tile] { remember(features, tile: tile) }
+            if let features = layers[tile] {
+                remember(features, tile: tile)
+                if await store.needsRefresh(tile, scope: scope) { missing.append(tile) }
+            }
         }
+        try Task.checkCancellation()
+        guard await store.generation(for: scope) == generation else { throw CancellationError() }
         guard !missing.isEmpty else { return sortedLayers() }
         if let preview, !layers.isEmpty { await preview(sortedLayers()) }
         try Task.checkCancellation()
-        if template == nil { template = try await index() }
+        // Show valid older geometry immediately, then revalidate. A stale
+        // disk entry must not pin a versioned URL from the previous planet.
+        if template == nil || Date().timeIntervalSince(templateDate) > 3_600 {
+            do {
+                template = try await index()
+                templateDate = .now
+            } catch {
+                try Task.checkCancellation()
+                guard await store.generation(for: scope) == generation else { throw CancellationError() }
+                if layers.count == tiles.count { return sortedLayers() }
+                throw error
+            }
+        }
+        try Task.checkCancellation()
+        guard await store.generation(for: scope) == generation else { throw CancellationError() }
         guard let template else { throw URLError(.badURL) }
         // At most two columns and four rows, with four connections per host.
         try await withThrowingTaskGroup(of: Update.self) { group in
@@ -204,7 +241,7 @@ actor AtlasTiles {
                     }
                 }
             }
-            if failed {
+            if failed, layers.count != tiles.count {
                 self.template = nil
                 if let preview, painted < layers.count { await preview(sortedLayers()) }
                 throw URLError(.cannotLoadFromNetwork)

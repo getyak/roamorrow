@@ -3,9 +3,36 @@ import MapKit
 
 struct FootprintPostcardMapFeature: Sendable {
     enum Layer: Int, Sendable {
-        case park, water, roads, building
+        case settlement, fields, meadow, woods, sand, park, waterway, water, roads, building, landmark, place
 
-        init?(source: String) {
+        var isLine: Bool { self == .roads || self == .waterway }
+        var isLabel: Bool { self == .place || self == .landmark }
+
+        init?(source: String, category: String, atlas: Bool) {
+            if atlas {
+                switch source {
+                case "landcover", "landuse":
+                    switch category {
+                    case "wood", "forest": self = .woods
+                    case "grass", "grassland", "meadow", "scrub", "wetland": self = .meadow
+                    case "farmland", "farm", "orchard", "vineyard": self = .fields
+                    case "sand", "beach": self = .sand
+                    case "residential": self = .settlement
+                    case "park", "garden", "recreation_ground", "village_green": self = .park
+                    default: return nil
+                    }
+                    return
+                case "waterway": self = .waterway; return
+                case "place": self = .place; return
+                case "mountain_peak": self = .landmark; return
+                case "poi":
+                    guard ["park", "garden", "attraction", "museum", "castle", "viewpoint", "monument",
+                           "place_of_worship", "national_park", "beach"].contains(category) else { return nil }
+                    self = .landmark
+                    return
+                default: break
+                }
+            }
             switch source {
             case "park": self = .park
             case "water": self = .water
@@ -19,6 +46,16 @@ struct FootprintPostcardMapFeature: Sendable {
     let layer: Layer
     let paths: [[MKMapPoint]]
     let tile: MKMapRect
+    let category: String
+    let name: String?
+
+    init(layer: Layer, paths: [[MKMapPoint]], tile: MKMapRect, category: String = "", name: String? = nil) {
+        self.layer = layer
+        self.paths = paths
+        self.tile = tile
+        self.category = category
+        self.name = name
+    }
 }
 
 /// Fetches only public tiles for an explicitly requested postcard viewport.
@@ -56,7 +93,7 @@ enum FootprintPostcardTiles {
     }
 
     static func atlasTile(_ tile: Tile, template: String) async throws -> [FootprintPostcardMapFeature] {
-        try decode(try await atlasData(tile, template: template), tile: tile)
+        try decode(try await atlasData(tile, template: template), tile: tile, atlas: false)
     }
 
     static func atlasData(_ tile: Tile, template: String) async throws -> Data {
@@ -113,49 +150,90 @@ enum FootprintPostcardTiles {
         }
     }
 
-    static func decode(_ data: Data, tile: Tile) throws -> [FootprintPostcardMapFeature] {
+    static func decode(_ data: Data, tile: Tile, atlas: Bool = true) throws -> [FootprintPostcardMapFeature] {
         var message = Fields(bytes: data)
         var features: [FootprintPostcardMapFeature] = []
         while let field = try message.next() {
             if field.number == 3, let layer = field.data {
-                features += try decodeLayer(layer, rect: tile.rect)
+                features += try decodeLayer(layer, rect: tile.rect, atlas: atlas)
             }
         }
         return features
     }
 
-    private static func decodeLayer(_ data: Data, rect: MKMapRect) throws -> [FootprintPostcardMapFeature] {
+    // MVT stores alternating key and value indices in each feature. Only read
+    // display attributes. Missing and unknown tags never create geometry.
+    private static func decodeLayer(_ data: Data, rect: MKMapRect, atlas: Bool) throws -> [FootprintPostcardMapFeature] {
         var message = Fields(bytes: data)
-        var kind: FootprintPostcardMapFeature.Layer?
+        var source = ""
         var extent: UInt64 = 4096
         var features: [Data] = []
+        var keys: [String] = []
+        var values: [String] = []
+        let sources = ["landcover", "landuse", "waterway", "place", "mountain_peak", "poi"]
         while let field = try message.next() {
             switch field.number {
-            case 1: kind = field.data.flatMap { String(data: $0, encoding: .utf8) }
-                    .flatMap(FootprintPostcardMapFeature.Layer.init(source:))
-                if kind == nil { return [] }
-            case 2: if let data = field.data { features.append(data) }
+            case 1:
+                source = field.data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                if !["park", "water", "transportation", "building"].contains(source),
+                   !(atlas && sources.contains(source)) { return [] }
+            case 2: if let data = field.data, features.count < 2500 { features.append(data) }
+            case 3:
+                if atlas, let key = field.data, keys.count < 4096 {
+                    keys.append(String(data: key, encoding: .utf8) ?? "")
+                }
+            case 4:
+                if atlas, let data = field.data, values.count < 65536 {
+                    var value = Fields(bytes: data)
+                    let first = try value.next()
+                    let text = first?.number == 1 ? first?.data : nil
+                    values.append(text.flatMap { $0.count <= 256 ? String(data: $0, encoding: .utf8) : nil } ?? "")
+                }
             case 5: if let width = field.numberValue { extent = width }
             default: break
             }
         }
-        guard let kind, extent > 0, extent <= 65_536 else { return [] }
-        return try features.prefix(2500).compactMap { data in
+        guard extent > 0, extent <= 65_536 else { return [] }
+        return try features.compactMap { data in
+            try Task.checkCancellation()
             var feature = Fields(bytes: data)
             var geometry: Data?
             var type: UInt64?
+            var category = ""
+            var name: String?
             while let field = try feature.next() {
+                if atlas, field.number == 2, let data = field.data {
+                    var tags = Fields(bytes: data)
+                    while !tags.bytes.isEmpty {
+                        let key = try tags.varint()
+                        guard !tags.bytes.isEmpty else { return nil }
+                        let value = try tags.varint()
+                        guard key < keys.count, value < values.count else { continue }
+                        let text = values[Int(value)]
+                        switch keys[Int(key)] {
+                        case "class": category = text
+                        case "name":
+                            if !text.isEmpty, text.rangeOfCharacter(from: .controlCharacters) == nil {
+                                name = String(text.prefix(36))
+                            }
+                        default: break
+                        }
+                    }
+                }
                 if field.number == 3 { type = field.numberValue }
                 if field.number == 4 { geometry = field.data }
             }
-            guard let geometry, type == (kind == .roads ? 2 : 3) else { return nil }
-            let paths = try paths(geometry, tile: rect, extent: Double(extent))
+            if source == "mountain_peak" { category = "peak" }
+            guard let kind = FootprintPostcardMapFeature.Layer(source: source, category: category, atlas: atlas),
+                  let geometry, type == (kind.isLabel ? 1 : kind.isLine ? 2 : 3),
+                  !kind.isLabel || name != nil else { return nil }
+            let paths = try paths(geometry, tile: rect, extent: Double(extent), point: kind.isLabel)
             guard !paths.isEmpty else { return nil }
-            return .init(layer: kind, paths: paths, tile: rect)
+            return .init(layer: kind, paths: paths, tile: rect, category: category, name: name)
         }
     }
 
-    private static func paths(_ geometry: Data, tile: MKMapRect, extent: Double) throws -> [[MKMapPoint]] {
+    private static func paths(_ geometry: Data, tile: MKMapRect, extent: Double, point: Bool) throws -> [[MKMapPoint]] {
         let scale = tile.width / extent
         var words = Fields(bytes: geometry)
         var result: [[MKMapPoint]] = []
@@ -166,6 +244,9 @@ enum FootprintPostcardTiles {
             let word = try words.varint()
             let command = word & 7
             let count = word >> 3
+            // A multi-point label has no single anchor. Omit this label
+            // without rejecting the streets and other features in its tile.
+            if point && (command != 1 || count != 1 || !path.isEmpty) { return [] }
             guard count > 0 else { throw URLError(.cannotParseResponse) }
             if command == 7, count == 1 { continue }
             guard (command == 1 || command == 2), count <= UInt64(words.bytes.count / 2) else {
@@ -182,7 +263,7 @@ enum FootprintPostcardTiles {
                 path.append(MKMapPoint(x: tile.minX + x * scale, y: tile.minY + y * scale))
             }
         }
-        if path.count > 1 { result.append(path) }
+        if path.count > 1 || (point && path.count == 1) { result.append(path) }
         return result
     }
 

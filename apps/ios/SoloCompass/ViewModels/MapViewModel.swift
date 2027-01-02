@@ -1817,7 +1817,20 @@ public final class MapViewModel {
         isShowingDetail = false
         if let selectedID {
             selectedExperience = visibleExperiences.first { $0.id == selectedID }
-            if let selectedExperience { focusOnExperience(selectedExperience, maximumSpan: MapZoom.streetLevel) }
+            if let selectedExperience, selectedExperience.coordinate != nil {
+                focusOnExperience(selectedExperience, maximumSpan: MapZoom.streetLevel)
+                // The map can already be mounted in a different city. Keep
+                // Saved in sync if it opens before MapKit reports the new area.
+                if !workspaceViewportUnverified, let target = cameraPosition.region {
+                    if MapKitCoordinateSpace.shared.mapCoordinate(target.center) != nil {
+                        noteWorkspaceViewport(target, userInteraction: false)
+                    } else {
+                        // Saved can use the requested camera, but searches
+                        // need a verified viewport from the rendered map.
+                        invalidateWorkspaceViewport()
+                    }
+                }
+            }
         } else {
             selectedExperience = selectFirst ? visibleExperiences.first : nil
             frameMessageResultsOnce()
