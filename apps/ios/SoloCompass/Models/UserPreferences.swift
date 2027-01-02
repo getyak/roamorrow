@@ -64,6 +64,10 @@ public final class UserPreferences {
         var quietHoursStart: Int = 22
         var quietHoursEnd: Int = 8
         var seedImported: Bool = false
+        /// Bundled seed copy revision last applied to this store. Bump with
+        /// ExperienceRepository.seedContentVersion so corrected catalog copy
+        /// reaches returning users without a reinstall.
+        var seedContentVersion: Int = 0
         var swiftDataMirrored: Bool = false
         var hasAcceptedExploreConsent: Bool = false
         var exploreConsentGivenAt: Date?
@@ -131,7 +135,7 @@ public final class UserPreferences {
             case visitHistory, completedExperiences, favoritedExperiences, favoritedAt, pendingCheckIns
             case favoritedRouteIds, favoritedRouteAt
             case lastSelectedCity, hasCompletedOnboarding, notificationsEnabled
-            case quietHoursStart, quietHoursEnd, seedImported, swiftDataMirrored
+            case quietHoursStart, quietHoursEnd, seedImported, seedContentVersion, swiftDataMirrored
             case hasAcceptedExploreConsent, exploreConsentGivenAt, reviewPromptShown
             case includeMapInExport, visibleCategories, customTags
             case foursquareCallsToday, foursquareCallsTodayDate
@@ -169,6 +173,7 @@ public final class UserPreferences {
             quietHoursStart: Int,
             quietHoursEnd: Int,
             seedImported: Bool,
+            seedContentVersion: Int = 0,
             swiftDataMirrored: Bool,
             hasAcceptedExploreConsent: Bool,
             exploreConsentGivenAt: Date?,
@@ -219,6 +224,7 @@ public final class UserPreferences {
             self.quietHoursStart = quietHoursStart
             self.quietHoursEnd = quietHoursEnd
             self.seedImported = seedImported
+            self.seedContentVersion = seedContentVersion
             self.swiftDataMirrored = swiftDataMirrored
             self.hasAcceptedExploreConsent = hasAcceptedExploreConsent
             self.exploreConsentGivenAt = exploreConsentGivenAt
@@ -274,6 +280,7 @@ public final class UserPreferences {
             self.quietHoursStart = try container.decodeIfPresent(Int.self, forKey: .quietHoursStart) ?? 22
             self.quietHoursEnd = try container.decodeIfPresent(Int.self, forKey: .quietHoursEnd) ?? 8
             self.seedImported = try container.decodeIfPresent(Bool.self, forKey: .seedImported) ?? false
+            self.seedContentVersion = try container.decodeIfPresent(Int.self, forKey: .seedContentVersion) ?? 0
             self.swiftDataMirrored = try container.decodeIfPresent(Bool.self, forKey: .swiftDataMirrored) ?? false
             self.hasAcceptedExploreConsent = try container.decodeIfPresent(Bool.self, forKey: .hasAcceptedExploreConsent) ?? false
             self.exploreConsentGivenAt = try container.decodeIfPresent(Date.self, forKey: .exploreConsentGivenAt)
@@ -339,6 +346,10 @@ public final class UserPreferences {
     public var quietHoursStart: Int { didSet { persist() } }
     public var quietHoursEnd: Int { didSet { persist() } }
     public var seedImported: Bool { didSet { persist() } }
+    /// Bundled seed copy revision last applied to the SwiftData store.
+    /// Mirrors Snapshot.seedContentVersion so corrected catalog copy can reach
+    /// returning users without a reinstall.
+    public var seedContentVersion: Int { didSet { persist() } }
     /// True after legacy UserDefaults arrays for completed / favorited /
     /// pending check-ins have been mirrored into SwiftData. Set once in
     /// `attachRepository(_:)` and then never re-run.
@@ -503,6 +514,7 @@ public final class UserPreferences {
         self.quietHoursStart = snapshot.quietHoursStart
         self.quietHoursEnd = snapshot.quietHoursEnd
         self.seedImported = snapshot.seedImported
+        self.seedContentVersion = snapshot.seedContentVersion
         self.swiftDataMirrored = snapshot.swiftDataMirrored
         self.hasAcceptedExploreConsent = snapshot.hasAcceptedExploreConsent
         self.exploreConsentGivenAt = snapshot.exploreConsentGivenAt
@@ -585,6 +597,7 @@ public final class UserPreferences {
             quietHoursStart: quietHoursStart,
             quietHoursEnd: quietHoursEnd,
             seedImported: seedImported,
+            seedContentVersion: seedContentVersion,
             swiftDataMirrored: swiftDataMirrored,
             hasAcceptedExploreConsent: hasAcceptedExploreConsent,
             exploreConsentGivenAt: exploreConsentGivenAt,

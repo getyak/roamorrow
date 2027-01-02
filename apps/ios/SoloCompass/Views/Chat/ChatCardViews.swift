@@ -144,7 +144,7 @@ struct ChatExperienceCard: View {
             HStack(spacing: 8) {
                 evidenceChip
                 if let window = experience.bestTimes.first(where: { $0.dayOfWeek == nil && $0.season == nil }) {
-                    bestTimeChip(window)
+                    bestTimeChip(CompanionPlacePresentation.normalizedWindow(window))
                 }
             }
         }
@@ -155,11 +155,17 @@ struct ChatExperienceCard: View {
     /// Human-readable confidence/health language plus the real source count —
     /// never an unexplained internal "L3" code.
     private var evidenceChip: some View {
-        Text(String(
-            format: NSLocalizedString("chat.card.evidence", comment: "Confidence health and source count"),
-            experience.confidence.health.localizedDescription,
-            experience.sources.count
-        ))
+        Group {
+            if experience.isEvaluationFixture {
+                Text(NSLocalizedString("sample.data.unverified", comment: "Sample data · not verified"))
+            } else {
+                Text(String(
+                    format: NSLocalizedString("chat.card.evidence", comment: "Confidence health and source count"),
+                    experience.confidence.health.localizedDescription,
+                    experience.sources.count
+                ))
+            }
+        }
         .font(.system(size: 10.5, weight: .medium, design: .monospaced))
         .foregroundStyle(CT.fgMuted)
         .padding(.horizontal, 9)

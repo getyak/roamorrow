@@ -197,6 +197,41 @@ public final class ExperienceRecord {
         self.categoryHighlightsBlob = other.categoryHighlightsBlob
     }
     #endif
+
+    /// Refresh bundled catalog copy in place for an already-imported row while
+    /// preserving traveler-owned data (completion stats, tags). Used by seed
+    /// content-version migrations so corrected copy reaches returning users
+    /// without a reinstall or debug flag.
+    func refreshSeedContent(from other: ExperienceRecord) {
+        title = other.title
+        oneLiner = other.oneLiner
+        whyItMatters = other.whyItMatters
+        category = other.category
+        longitude = other.longitude
+        latitude = other.latitude
+        cityCode = other.cityCode
+        addressHint = other.addressHint
+        placeNameLocal = other.placeNameLocal
+        placeNameRomanized = other.placeNameRomanized
+        rating = other.rating
+        openingHours = other.openingHours
+        priceLevel = other.priceLevel
+        website = other.website
+        phone = other.phone
+        durationMin = other.durationMin
+        durationMax = other.durationMax
+        status = other.status
+        updatedAt = other.updatedAt
+        bestTimesBlob = other.bestTimesBlob
+        howToBlob = other.howToBlob
+        realInconveniencesBlob = other.realInconveniencesBlob
+        sourcesBlob = other.sourcesBlob
+        soloScoreBlob = other.soloScoreBlob
+        confidenceBlob = other.confidenceBlob
+        nearbyExperienceIdsBlob = other.nearbyExperienceIdsBlob
+        photoUrlsBlob = other.photoUrlsBlob
+        categoryHighlightsBlob = other.categoryHighlightsBlob
+    }
 }
 
 // MARK: - Two-way mapping

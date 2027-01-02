@@ -17,6 +17,9 @@ out/
 *.tsbuildinfo
 next-env.d.ts
 
+# Bot local runtime data (salt-hashed analytics opt-out state)
+.bot-data/
+
 # Playwright / E2E artifacts (regenerated each run)
 apps/web/test-results/
 apps/web/playwright-report/

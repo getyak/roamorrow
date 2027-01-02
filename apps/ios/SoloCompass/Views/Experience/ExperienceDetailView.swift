@@ -589,6 +589,27 @@ public struct ExperienceDetailView: View {
     /// verified (green) / observing (grey) / questioned (amber).
     @ViewBuilder
     private var trustChip: some View {
+        if viewModel.experience.isEvaluationFixture {
+            HStack(spacing: 4) {
+                Image(systemName: "tray")
+                    .font(.system(size: 9))
+                Text(NSLocalizedString("sample.trust.chip", comment: "Sample data, not verified"))
+                    .font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(CT.textMutedAdaptive)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2.5)
+            .background(Capsule().fill(CT.cardAdaptive))
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(Text(NSLocalizedString("sample.data.unverified", comment: "Sample data · not verified")))
+        } else {
+            detailedTrustChip
+        }
+    }
+
+    @ViewBuilder
+    private var detailedTrustChip: some View {
         let health = viewModel.experience.confidence.health
         let signals = viewModel.experience.confidence.signals.totalCount
         let (labelKey, symbol, fg, bg): (String, String, Color, Color) = {
@@ -1236,7 +1257,7 @@ public struct ExperienceDetailView: View {
     /// Multi-source indicator shown when the experience was assembled from ≥2 distinct sources.
     @ViewBuilder
     private var multiSourceIndicator: some View {
-        if viewModel.experience.sources.count >= 2 {
+        if viewModel.experience.sources.count >= 2, !viewModel.experience.isEvaluationFixture {
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.seal.fill")
                     .font(.caption2)
@@ -1317,11 +1338,17 @@ public struct ExperienceDetailView: View {
 
     @ViewBuilder
     private func sourceRow(_ source: InformationSource) -> some View {
-        let label = source.attribution ?? CompanionPlacePresentation.sourceName(source)
+        let isSample = viewModel.experience.isEvaluationFixture
+        // Evaluation fixtures never show raw fixture attribution or a
+        // verification date that looks like a real check.
+        let label = isSample
+            ? CompanionPlacePresentation.sourceName(source)
+            : (source.attribution ?? CompanionPlacePresentation.sourceName(source))
+        let date: Date? = isSample ? nil : source.verifiedAt
         let iconName = symbol(for: source.type)
         if let url = CompanionPlacePresentation.sourceURL(source) {
             Link(destination: url) {
-                sourceRowContent(label: label, iconName: iconName, date: source.verifiedAt, isLink: true)
+                sourceRowContent(label: label, iconName: iconName, date: date, isLink: true)
             }
             .simultaneousGesture(TapGesture().onEnded {
                 Haptics.impact(.light)
@@ -1329,29 +1356,33 @@ public struct ExperienceDetailView: View {
             .accessibilityAddTraits(.isLink)
             .accessibilityHint(Text(NSLocalizedString("detail.source.openHint", comment: "Opens the original source")))
         } else {
-            sourceRowContent(label: label, iconName: iconName, date: source.verifiedAt, isLink: false)
+            sourceRowContent(label: label, iconName: iconName, date: date, isLink: false)
         }
     }
 
     /// Give long source names the full column when the date no longer fits alongside.
-    private func sourceRowContent(label: String, iconName: String, date: Date, isLink: Bool) -> some View {
+    private func sourceRowContent(label: String, iconName: String, date: Date?, isLink: Bool) -> some View {
         HStack(spacing: 10) {
             Image(systemName: iconName)
                 .font(.subheadline)
                 .foregroundStyle(CT.textMutedAdaptive)
                 .frame(width: 22)
                 .accessibilityHidden(true)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) {
-                    Text(label).font(.subheadline.weight(.medium))
-                    Spacer(minLength: 0)
-                    Text(date, style: .date).font(.caption).foregroundStyle(CT.textMutedAdaptive)
+            if let date {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        Text(label).font(.subheadline.weight(.medium))
+                        Spacer(minLength: 0)
+                        Text(date, style: .date).font(.caption).foregroundStyle(CT.textMutedAdaptive)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(label).font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+                        Text(date, style: .date).font(.caption).foregroundStyle(CT.textMutedAdaptive)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(label).font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
-                    Text(date, style: .date).font(.caption).foregroundStyle(CT.textMutedAdaptive)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Text(label).font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
             }
             if isLink {
                 Image(systemName: "arrow.up.right")
@@ -1409,7 +1440,7 @@ public struct ExperienceDetailView: View {
                         .padding(6)
                         .background(Circle().fill(exp.category.color))
                     Spacer()
-                    SoloScoreBadge(score: exp.soloScore, style: .compact)
+                    SoloScoreBadge(score: exp.displaySoloScore, style: .compact)
                 }
                 Text(exp.title)
                     .font(.caption.bold())

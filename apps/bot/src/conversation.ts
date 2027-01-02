@@ -4,7 +4,7 @@ import type { Coordinates } from "@solo-compass/core";
 
 import { DEMO_EXPERIENCES } from "./demo-experiences.js";
 import { getSession, isPending, resetSession } from "./session.js";
-import { optOut, isOptedOut, type track } from "./lib/analytics.js";
+import { optIn, optOut, isOptedOut, type track } from "./lib/analytics.js";
 import {
   OLD_CITY,
   oldCityPin,
@@ -57,7 +57,7 @@ export function registerGuide(bot: Telegraf, services: Services) {
     if (ctx.callbackQuery) {
       await ctx.answerCbQuery("Open Roamorrow privately to explore.");
     } else if (ctx.message && "text" in ctx.message) {
-      const command = /^\/(start|nearby|help|privacy|reset|optout)(?:@(\w+))?(?:\s|$)/i.exec(
+      const command = /^\/(start|nearby|help|privacy|reset|optout|optin)(?:@(\w+))?(?:\s|$)/i.exec(
         ctx.message.text,
       );
       if (!command || (command[2] && command[2].toLowerCase() !== ctx.me.toLowerCase())) return;
@@ -93,7 +93,7 @@ export function registerGuide(bot: Telegraf, services: Services) {
         "",
         "OpenAI transcribes voice notes. The AI provider receives your request and starting coordinates for recommendations. Choose the Old City to use a public pin instead.",
         "",
-        "Product analytics use a salted hash of your ID. /optout clears this session and turns off analytics until the bot restarts.",
+        "Product analytics use a salted hash of your ID. /optout clears this session and turns off analytics for this account; the choice is saved across restarts. /optin turns analytics back on.",
         "",
         "Deletion requests · privacy@roamorrow.com",
         "https://roamorrow.com/privacy/policy",
@@ -105,13 +105,34 @@ export function registerGuide(bot: Telegraf, services: Services) {
   bot.command("optout", async (ctx) => {
     const id = ctx.from.id;
     const first = !isOptedOut(id);
-    optOut(id);
+    const saved = optOut(id);
     resetSession(id);
     await ctx.reply(
-      "Session cleared. Product analytics are off until the bot restarts. You can still use /nearby.",
+      saved
+        ? "Session cleared. Product analytics are off for this account (saved across restarts). You can still use /nearby."
+        : "Session cleared. Product analytics are off for now, but the preference could not be saved. Send /optout again after the bot restarts.",
       Markup.removeKeyboard(),
     );
     if (first) await track(id, "opted_out");
+  });
+
+  bot.command("optin", async (ctx) => {
+    const id = ctx.from.id;
+    const wasOptedOut = isOptedOut(id);
+    const saved = optIn(id);
+    if (!saved) {
+      await ctx.reply(
+        wasOptedOut
+          ? "Product analytics could not be re-enabled right now. Try /optin again later."
+          : "Product analytics are already on, but this preference could not be saved. Try /optin again later.",
+      );
+      return;
+    }
+    await ctx.reply(
+      wasOptedOut
+        ? "Product analytics are on again for this account."
+        : "Product analytics are already on for this account.",
+    );
   });
 
   bot.command("nearby", async (ctx) => {
@@ -177,7 +198,7 @@ export function registerGuide(bot: Telegraf, services: Services) {
     const text = ctx.message.text.trim();
     if (text.startsWith("/")) {
       await ctx.reply(
-        "Explore with /nearby, clear this session with /reset or read /privacy. Use /optout to turn off analytics.",
+        "Explore with /nearby, clear this session with /reset or read /privacy. Use /optout to turn off analytics and /optin to turn it back on.",
       );
       return;
     }
@@ -218,9 +239,15 @@ export function registerGuide(bot: Telegraf, services: Services) {
       return;
     }
     const feedback = {
-      did: ["experience_completed", "Thanks for sharing. Try /nearby for another idea."],
+      did: [
+        "experience_completed",
+        "Feedback only — this demo bot does not save a visit record. Try /nearby for another idea.",
+      ],
       skip: ["experience_skipped", "Skipped. Send a new request any time."],
-      report: ["experience_reported", "Thanks for flagging this suggestion."],
+      report: [
+        "experience_reported",
+        "Thanks — this demo bot records reports as feedback only; no case is opened.",
+      ],
     } as const;
     const [event, message] = feedback[action];
     await ctx.answerCbQuery(

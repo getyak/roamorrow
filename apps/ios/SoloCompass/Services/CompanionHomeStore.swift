@@ -146,6 +146,11 @@ final class CompanionHomeStore: AgentExecutionJournal {
     @ObservationIgnored private var timelineRevision: UInt64 = 0
     private var toolJournals: [String: [CompanionHomeToolBatch]] = [:]
 
+    private struct SnapshotNotice: Codable, Sendable, Equatable {
+        var message: String
+        var replyID: UUID?
+    }
+
     private struct Snapshot: Codable, Sendable {
         var version = 1
         var entries: [CompanionHomeEntry]
@@ -168,6 +173,9 @@ final class CompanionHomeStore: AgentExecutionJournal {
         var readingState: CompanionConversationReadingState? = nil
         var mapSource: CompanionConversationMapSource? = nil
         var draftRevision: UInt64? = nil
+        // A sign-in-blocked reply survives relaunch so recovery stays a sign-in
+        // action instead of degrading into a generic retry.
+        var signInRequiredNotice: SnapshotNotice? = nil
 
         func encoded(using encoder: CompanionHistoryEncoder, generation: CompanionHistoryEncoder.Generation) throws -> Data {
             var envelope = self
@@ -1612,7 +1620,12 @@ final class CompanionHomeStore: AgentExecutionJournal {
                  conversationID: conversationID, accountCursor: accountCursor, clearedBefore: clearedBefore,
                  nextTurnResearchReference: nextTurnResearchReference, nextTurnPlace: nextTurnPlace,
                  nextTurnArea: nextTurnArea, readingState: readingState, mapSource: mapSource,
-                 draftRevision: draftRevision)
+                 draftRevision: draftRevision, signInRequiredNotice: signInRequiredNoticeSnapshot())
+    }
+
+    private func signInRequiredNoticeSnapshot() -> SnapshotNotice? {
+        guard let notice, notice.requiresSignIn, let replyID = notice.replyID else { return nil }
+        return SnapshotNotice(message: notice.message, replyID: replyID)
     }
 
     private func rebuildTimeline() {
@@ -2229,6 +2242,10 @@ final class CompanionHomeStore: AgentExecutionJournal {
             // Restored replies keep the language of the last message they answered.
             if let latest = entries.last(where: { $0.role == .user }) {
                 LanguageService.shared.noteUserMessage(latest.text)
+            }
+            if let saved = snapshot.signInRequiredNotice, let replyID = saved.replyID,
+               entries.contains(where: { $0.id == replyID }) {
+                notice = Notice(message: saved.message, replyID: replyID, requiresSignIn: true, allowsRetry: false)
             }
             commitments = snapshot.commitments ?? []
             toolJournals = snapshot.toolJournals ?? [:]

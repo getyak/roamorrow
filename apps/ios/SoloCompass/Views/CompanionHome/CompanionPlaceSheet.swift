@@ -8,6 +8,7 @@ struct CompanionPlaceSheet: View {
   var onInviteSaved: (() -> Void)? = nil
   var distance: String?
   @Environment(ExperienceService.self) private var experiences
+  @Environment(\.dynamicTypeSize) private var typeSize
   @State private var favoriteFailed = false
   @Environment(UserPreferences.self) private var preferences
   @Environment(\.dismiss) private var dismiss
@@ -75,6 +76,7 @@ struct CompanionPlaceSheet: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 16) {
           placeOverview
+          visitFit
           if navigationCoordinate != nil { directions }
           hero
           placeFacts
@@ -145,13 +147,21 @@ struct CompanionPlaceSheet: View {
                   } else {
                     Text(CompanionPlacePresentation.sourceName(source))
                   }
-                  LabeledContent(companionMapText("companion.place.recordDate", "资料标注日期")) {
-                    Text(source.verifiedAt, format: .dateTime.year().month().day())
+                  if !experience.isEvaluationFixture {
+                    LabeledContent(companionMapText("companion.place.recordDate", "资料标注日期")) {
+                      Text(source.verifiedAt, format: .dateTime.year().month().day())
+                    }
+                    .companionMetadata().foregroundStyle(CompanionHomeStyle.secondaryInk)
                   }
-                  .companionMetadata().foregroundStyle(CompanionHomeStyle.secondaryInk)
                 }
               }
-              if !experience.confidence.reason.isEmpty,
+              if experience.isEvaluationFixture {
+                Text(
+                  companionMapText(
+                    "companion.place.sampleDataNote", "示例资料：报告数与核验信息为演示文案，并非真实到访记录。")
+                )
+                .companionMetadata().foregroundStyle(CompanionHomeStyle.secondaryInk)
+              } else if !experience.confidence.reason.isEmpty,
                 !chinese || CompanionPlacePresentation.isChinese(experience.confidence.reason) {
                 Text(experience.confidence.reason).companionMetadata().foregroundStyle(CompanionHomeStyle.secondaryInk)
               }
@@ -237,11 +247,165 @@ struct CompanionPlaceSheet: View {
           .foregroundStyle(CompanionHomeStyle.ink)
           .fixedSize(horizontal: false, vertical: true)
       }
-      Text(companionMapText("companion.place.sourceUnverified", "收录资料 · 出发前请核实"))
-        .font(.footnote)
-        .foregroundStyle(CompanionHomeStyle.secondaryInk)
-        .fixedSize(horizontal: false, vertical: true)
+      Text(
+        experience.isEvaluationFixture
+          ? companionMapText("companion.place.sampleData", "示例资料 · 仅供演示，非真实核验")
+          : companionMapText("companion.place.sourceUnverified", "收录资料 · 出发前请核实")
+      )
+      .font(.footnote)
+      .foregroundStyle(CompanionHomeStyle.secondaryInk)
+      .fixedSize(horizontal: false, vertical: true)
+      .accessibilityIdentifier("companion.place.provenanceNote")
     }
+  }
+
+  /// Decision facts a traveler needs before setting out: when it is good, how
+  /// long it takes, and what to know first. Recorded information only — never
+  /// live availability.
+  @ViewBuilder private var visitFit: some View {
+    let windows = visitTimeWindows
+    let duration = visitDurationText
+    let cautions = visitCautions
+    let omitted = max(0, experience.realInconveniences.count - cautions.count)
+    if !windows.isEmpty || duration != nil || !cautions.isEmpty || omitted > 0 {
+      VStack(alignment: .leading, spacing: 10) {
+        if let nowLine = visitNowLine {
+          Text(nowLine)
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(CompanionHomeStyle.ink)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("companion.place.visitNow")
+        }
+        if !windows.isEmpty {
+          visitFitRow(companionMapText("companion.place.bestTimes", "建议当地时段"), windows)
+        }
+        if let duration {
+          visitFitRow(companionMapText("companion.place.duration", "预计停留"), duration)
+        }
+        if !cautions.isEmpty || omitted > 0 {
+          VStack(alignment: .leading, spacing: 4) {
+            Text(companionMapText("companion.place.beforeYouGo", "出发前须知"))
+              .font(.footnote.weight(.semibold))
+              .foregroundStyle(CompanionHomeStyle.secondaryInk)
+            ForEach(cautions, id: \.self) { line in
+              Text("• \(line)")
+                .font(.subheadline)
+                .foregroundStyle(CompanionHomeStyle.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            if omitted > 0 {
+              Text(
+                String(
+                  format: companionMapText(
+                    "companion.place.beforeYouGoOriginal", "另有 %d 条原文提示，可在「查看资料原文」中阅读。"), omitted)
+              )
+              .font(.footnote)
+              .foregroundStyle(CompanionHomeStyle.secondaryInk)
+              .fixedSize(horizontal: false, vertical: true)
+            }
+          }
+        }
+        Text(companionMapText("companion.place.visitFitNote", "资料标注，不代表实时营业、排队或收费情况。"))
+          .companionMetadata()
+          .foregroundStyle(CompanionHomeStyle.secondaryInk)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      .font(.subheadline)
+      .padding(14)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(CompanionHomeStyle.accent.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+      .accessibilityElement(children: .contain)
+      .accessibilityIdentifier("companion.place.visitFit")
+    }
+  }
+
+  /// One plain-language judgment from the recorded windows, shared with the
+  /// result rows via CompanionPlacePresentation.nowJudgment so the two views
+  /// can never disagree. Never claims live opening hours.
+  private var visitNowLine: String? {
+    guard let judgment = CompanionPlacePresentation.nowJudgment(for: experience) else { return nil }
+    let prefix =
+      judgment.usesDestinationClock
+      ? String(format: companionMapText("companion.place.nowPrefixLocal", "当地时间 %@ · "), judgment.clock)
+      : String(format: companionMapText("companion.place.nowPrefixDevice", "按设备时间 %@ · "), judgment.clock)
+    switch judgment.kind {
+    case .notApplicableToday:
+      return prefix + companionMapText("companion.place.nowNotToday", "今天不在记录的适用日期内。")
+    case .inside:
+      return prefix + companionMapText("companion.place.nowInside", "正处建议时段内，可以着手安排。")
+    case .later(let window):
+      return prefix
+        + String(format: companionMapText("companion.place.nowLater", "不在建议时段内，更适合 %@ 前后。"), window)
+    case .nextApplicable(let window, let dayOffset):
+      let day = CompanionPlacePresentation.dayLabel(
+        offset: dayOffset, calendar: CompanionPlacePresentation.calendarFor(experience))
+      return prefix
+        + String(
+          format: companionMapText("companion.place.nowNextApplicable", "不在建议时段内，下个适用时段：%@。"),
+          "\(day) \(window)")
+    }
+  }
+
+  @ViewBuilder private func visitFitRow(_ label: String, _ value: String) -> some View {
+    // Long values (for example a time window with a note) stack under their
+    // label even at default text sizes instead of squeezing a narrow column.
+    if typeSize.isAccessibilitySize || value.count > 22 {
+      VStack(alignment: .leading, spacing: 2) {
+        Text(label)
+          .font(.footnote.weight(.semibold))
+          .foregroundStyle(CompanionHomeStyle.secondaryInk)
+        Text(value)
+          .foregroundStyle(CompanionHomeStyle.ink)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    } else {
+      LabeledContent(label, value: value)
+    }
+  }
+
+  private var visitTimeWindows: String {
+    let parts: [String] = experience.bestTimes.compactMap { rawWindow in
+      let window = CompanionPlacePresentation.normalizedWindow(rawWindow)
+      guard window.startHour != window.endHour else { return nil }
+      let hours = String(format: "%02d:00–%02d:00", window.startHour, window.endHour)
+      let raw = (window.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      let note: String?
+      if raw.isEmpty {
+        note = nil
+      } else if !chinese || CompanionPlacePresentation.isChinese(raw) {
+        note = raw
+      } else {
+        // Untranslated notes stay visible as original material rather than
+        // silently disappearing from the Chinese card.
+        note = CompanionPlacePresentation.timeNoteTranslations[raw] ?? raw
+      }
+      guard let note, !note.isEmpty else { return hours }
+      return "\(hours) · \(note)"
+    }
+    return parts.joined(separator: chinese ? "、" : "; ")
+  }
+
+  private var visitDurationText: String? {
+    let range = experience.durationMinutes
+    guard range.max > 0, range.max >= range.min else { return nil }
+    if range.min == range.max {
+      return String(format: companionMapText("companion.place.durationMinutes", "约 %d 分钟"), range.min)
+    }
+    return String(format: companionMapText("companion.place.durationRange", "约 %d–%d 分钟"), range.min, range.max)
+  }
+
+  private var visitCautions: [String] {
+    experience.realInconveniences
+      .map { item in
+        let original = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !original.isEmpty else { return "" }
+        if !chinese || CompanionPlacePresentation.isChinese(original) { return original }
+        return CompanionPlacePresentation.cautionTranslations[original] ?? ""
+      }
+      .filter { !$0.isEmpty }
+      .prefix(2)
+      .map { $0 }
   }
 
   private var directions: some View {

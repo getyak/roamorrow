@@ -710,6 +710,23 @@ public struct Experience: Codable, Hashable, Identifiable {
         return distinctTypes.count < 2 && !distinctTypes.contains(.amap)
     }
 
+    /// Bundled evaluation fixture, not a curated recommendation. Report counts
+    /// and verification claims on these entries are sample copy, so the UI
+    /// must label them as sample data instead of implying real checks.
+    public var isEvaluationFixture: Bool {
+        if sources.contains(where: { ($0.attribution ?? "").lowercased().contains("fixture") }) {
+            return true
+        }
+        return confidence.reason.lowercased().contains("fixture")
+    }
+
+    /// Same for the solo score: keep the number a sample shows, but never claim
+    /// it is based on a count of real solo travelers.
+    public var displaySoloScore: SoloScore {
+        guard isEvaluationFixture, soloScore.basedOnCount > 0 else { return soloScore }
+        return SoloScore(overall: soloScore.overall, breakdown: soloScore.breakdown, hint: soloScore.hint, basedOnCount: 0)
+    }
+
     /// Returns a new Experience with selected fields overridden. Use this when
     /// mutating tracked stats/status/location/etc. without rewriting all 18 init
     /// args. `location` lets callers swap in an enriched location (e.g. photos

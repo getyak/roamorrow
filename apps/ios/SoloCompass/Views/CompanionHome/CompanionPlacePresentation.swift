@@ -14,6 +14,153 @@ enum CompanionPlacePresentation {
       ?? companionMapText("companion.place.originalAvailable", "这处体验的资料尚未翻译，可展开查看原文与来源。")
   }
 
+  /// Shared judgment about whether now fits the recorded time windows. The
+  /// detail sheet and the result rows both read this so they can never
+  /// disagree. Uses the destination clock when the city is known, otherwise
+  /// the device clock (and says so).
+  struct NowJudgment: Equatable {
+    enum Kind: Equatable {
+      case notApplicableToday
+      case inside
+      /// A recorded window still opens later today.
+      case later(window: String)
+      /// The earliest recorded window on a future applicable day (1 = tomorrow).
+      case nextApplicable(window: String, dayOffset: Int)
+    }
+
+    let clock: String
+    let usesDestinationClock: Bool
+    let kind: Kind
+  }
+
+  /// Destination-anchored calendar for the experience's city (device calendar
+  /// when unknown), so day labels and window matching agree.
+  static func calendarFor(_ experience: Experience) -> Calendar {
+    var calendar = Calendar(identifier: .gregorian)
+    if let zone = placeTimeZone(cityCode: experience.location.cityCode) {
+      calendar.timeZone = zone
+    }
+    return calendar
+  }
+
+  /// Legacy seed rows record after-midnight ranges as hours 24–26. Treat them
+  /// as the same clock hours so matching works and display never shows 26:00.
+  static func normalizedWindow(_ window: TimeWindow) -> TimeWindow {
+    guard window.startHour >= 24 || window.endHour >= 24 else { return window }
+    let start = window.startHour >= 24 ? window.startHour - 24 : window.startHour
+    let end = window.endHour >= 24 ? window.endHour - 24 : window.endHour
+    let resolvedEnd = (end == 0 && window.endHour >= 24) ? 24 : end
+    return TimeWindow(
+      startHour: start, endHour: resolvedEnd, dayOfWeek: window.dayOfWeek, season: window.season,
+      note: window.note)
+  }
+
+  private static func windowsApplicable(
+    _ windows: [TimeWindow], weekday: Int, month: Int
+  ) -> [TimeWindow] {
+    windows.map(normalizedWindow).filter { window in
+      if let days = window.dayOfWeek, !days.isEmpty, !days.contains(weekday) { return false }
+      if let seasons = window.season, !seasons.isEmpty, !seasons.contains(month) { return false }
+      return true
+    }
+  }
+
+  static func nowJudgment(for experience: Experience, at now: Date = Date()) -> NowJudgment? {
+    guard !experience.bestTimes.isEmpty else { return nil }
+    let zone = placeTimeZone(cityCode: experience.location.cityCode)
+    let calendar = calendarFor(experience)
+    let hour = calendar.component(.hour, from: now)
+    let weekday = calendar.component(.weekday, from: now) - 1 // Sun=0
+    let month = calendar.component(.month, from: now)
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = "HH:mm"
+    formatter.timeZone = zone ?? .current
+    let clock = formatter.string(from: now)
+    let usesDestinationClock = zone != nil
+    func judgment(_ kind: NowJudgment.Kind) -> NowJudgment {
+      NowJudgment(clock: clock, usesDestinationClock: usesDestinationClock, kind: kind)
+    }
+    let today = windowsApplicable(experience.bestTimes, weekday: weekday, month: month)
+    if today.contains(where: { $0.contains(hour: hour) }) { return judgment(.inside) }
+    if let upcoming = today.filter({ $0.startHour > hour }).min(by: { $0.startHour < $1.startHour }) {
+      return judgment(.later(window: windowRange(upcoming)))
+    }
+    // Search forward for the next day whose weekday/season admits a window:
+    // today's passed window is not automatically the next applicable slot.
+    for offset in 1...370 {
+      guard let day = calendar.date(byAdding: .day, value: offset, to: now) else { break }
+      let dayWeekday = calendar.component(.weekday, from: day) - 1
+      let dayMonth = calendar.component(.month, from: day)
+      let windows = windowsApplicable(experience.bestTimes, weekday: dayWeekday, month: dayMonth)
+      if let earliest = windows.min(by: { $0.startHour < $1.startHour }) {
+        return judgment(.nextApplicable(window: windowRange(earliest), dayOffset: offset))
+      }
+    }
+    return judgment(.notApplicableToday)
+  }
+
+  /// Label for a future day offset in the given calendar (今天 / 明天 / weekday /
+  /// N 天后) so "next applicable slot" is actionable.
+  static func dayLabel(offset: Int, from now: Date = Date(), calendar: Calendar) -> String {
+    if offset <= 0 { return companionMapText("companion.day.today", "今天") }
+    if offset == 1 { return companionMapText("companion.day.tomorrow", "明天") }
+    if offset <= 6, let day = calendar.date(byAdding: .day, value: offset, to: now) {
+      let formatter = DateFormatter()
+      formatter.calendar = calendar
+      formatter.timeZone = calendar.timeZone
+      formatter.locale = .autoupdatingCurrent
+      formatter.setLocalizedDateFormatFromTemplate("EEE")
+      let name = formatter.string(from: day)
+      if !name.isEmpty { return name }
+    }
+    return String(format: companionMapText("companion.day.inDays", "%d 天后"), offset)
+  }
+
+  /// One-line timing cue for result rows, built from the same judgment as the
+  /// detail sheet. nil when no timing was recorded.
+  static func nowHint(for experience: Experience, at now: Date = Date()) -> String? {
+    guard let judgment = nowJudgment(for: experience, at: now) else { return nil }
+    let suffix =
+      judgment.usesDestinationClock ? "" : companionMapText("companion.now.deviceSuffix", "（按设备时间）")
+    switch judgment.kind {
+    case .notApplicableToday:
+      return companionMapText("companion.now.rowOffDay", "今天不在适用日") + suffix
+    case .inside:
+      return companionMapText("companion.now.rowInside", "此刻在建议时段内") + suffix
+    case .later(let window):
+      return String(format: companionMapText("companion.now.rowLater", "更适合 %@ 前后"), window) + suffix
+    case .nextApplicable(let window, let dayOffset):
+      let day = dayLabel(offset: dayOffset, from: now, calendar: calendarFor(experience))
+      return String(format: companionMapText("companion.now.rowNextApplicable", "下个适用时段：%@"), "\(day) \(window)")
+        + suffix
+    }
+  }
+
+  static func windowRange(_ window: TimeWindow) -> String {
+    let normalized = normalizedWindow(window)
+    return String(format: "%02d:00–%02d:00", normalized.startHour, normalized.endHour)
+  }
+
+  /// Destination IANA time zone when the city code is a known catalog city.
+  /// Returns nil for unknown or custom locations so callers can fall back to
+  /// the device clock and say so explicitly.
+  static func placeTimeZone(cityCode: String) -> TimeZone? {
+    let zones: [String: String] = [
+      "cmi": "Asia/Bangkok", "chiang-mai": "Asia/Bangkok",
+      "tyo": "Asia/Tokyo", "tokyo": "Asia/Tokyo", "kyoto": "Asia/Tokyo",
+      "nyc": "America/New_York", "new-york": "America/New_York",
+      "sfo": "America/Los_Angeles", "sf": "America/Los_Angeles", "san-francisco": "America/Los_Angeles",
+      "szx": "Asia/Shanghai", "shenzhen": "Asia/Shanghai", "cn-深圳市": "Asia/Shanghai",
+      "lis": "Europe/Lisbon", "lisbon": "Europe/Lisbon",
+      "vte": "Asia/Vientiane", "vientiane": "Asia/Vientiane",
+      "sgn": "Asia/Ho_Chi_Minh", "ho-chi-minh": "Asia/Ho_Chi_Minh",
+      "gru": "America/Sao_Paulo",
+    ]
+    let key = cityCode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    return zones[key].flatMap(TimeZone.init(identifier:))
+  }
+
   static func cityName(code: String, fallback: String) -> String {
     let normalized = code.lowercased()
     let aliases = [
@@ -39,6 +186,9 @@ enum CompanionPlacePresentation {
   }
 
   static func sourceName(_ source: InformationSource) -> String {
+    if let attribution = source.attribution, attribution.lowercased().contains("fixture") {
+      return companionMapText("companion.source.sample", "示例来源（评估样例）")
+    }
     if let attribution = source.attribution, !attribution.isEmpty,
       source.type == .user || source.type == .fieldVisit || isChinese(attribution) || attribution.hasPrefix("@")
     {
@@ -88,7 +238,7 @@ enum CompanionPlacePresentation {
     case .verified(let count):
       let format = companionMapText("companion.place.sourceCount", "%d 类来源")
       return String(format: format, count)
-    case .appleMaps, .amap, .osm, .foursquare, .userCreated:
+    case .appleMaps, .amap, .osm, .foursquare, .userCreated, .sample:
       return level.label
     case .curated:
       guard let source = experience.sources.first else {
@@ -146,6 +296,80 @@ enum CompanionPlacePresentation {
       : companionMapText("companion.distance.km", "公里")
     return (formatter.string(from: NSNumber(value: amount)) ?? "—") + " " + unit
   }
+
+/// Audited Chinese renderings of built-in recorded cautions. Unknown prose
+  /// stays untranslated (counted, not invented) so the reader knows it is原文.
+  static let cautionTranslations: [String: String] = [
+    "Music at 68 dB; can read a menu, hard to hear a phone call": "音乐约 68 分贝：看菜单没问题，通电话较难。",
+    "Card only, $25 minimum on cards; no cash tips expected": "只收银行卡，刷卡最低消费 25 美元；无需付现金小费。",
+    "Weekend 23:00-01:30 loud from bar overflow next door": "周末 23:00–01:30 隔壁酒吧客流溢出，较吵。",
+    "Water is self-serve at the front cooler": "饮水在前台冷柜自取。",
+    "Closes 19:00 weeknights, 18:00 Sunday": "工作日 19:00 打烊，周日 18:00 打烊。",
+    "Saturday afternoons the café floor is a book event; go weekday": "周六下午咖啡区有图书活动；建议工作日去。",
+    "No talking during sets — bartender will hush politely": "演出期间请勿交谈，调酒师会礼貌提醒。",
+    "Cash tip for band is expected, small bills": "给乐队的小费请用现金零钱。",
+    "Cash only, no Suica": "只收现金，不能刷 Suica。",
+    "No English menu; photos on the wall are the menu": "没有英文菜单，墙上的照片就是菜单。",
+    "20:00-23:00 line 20-40 min; go after 00:30 for zero wait": "20:00–23:00 排队 20–40 分钟；00:30 后去不用等。",
+    "Broth first, don't slurp too loud in the booth": "先喝汤；隔间里吸面声别太大。",
+    "Café closes 21:30, store closes 22:00": "咖啡区 21:30 关闭，书店 22:00 打烊。",
+    "Books from shelves must return before you leave the café": "离开咖啡区前，书架上的书须归还原位。",
+    "Opens with sunrise, closes with sunset; exact hours posted at gate": "日出开门、日落关门；准确时间以门口公告为准。",
+    "Don't walk down the middle of the gravel path (reserved)": "不要走碎石路中间（保留通道）。",
+    "Vesuvio takes cash or card; tip $2/pint": "Vesuvio 收现金或银行卡；每品脱小费 2 美元。",
+    "Vesuvio 20:00+ gets loud, do this in daylight": "Vesuvio 20:00 后较吵，建议白天来。",
+    "Half dozen $18-24 depending on variety": "半打生蚝 18–24 美元，视品种而定。",
+    "Weekend 12:00-14:00 forget the counter, go weekday": "周末 12:00–14:00 吧台基本没位，建议工作日去。",
+    "Weekend mornings back table is remote-work packed by 09:30": "周末早上 09:30 前后，后排桌会被远程办公的人占满。",
+    "Closes 19:00 weekdays, 18:00 weekend": "工作日 19:00 打烊，周末 18:00 打烊。",
+    "No public restrooms on the trail; use the boathouse": "步道上没有公共洗手间，请用船屋的。",
+    "Solo after sunset not recommended; boathouse lot poorly lit": "不建议日落后独自前往；船屋停车场灯光昏暗。",
+    "Elevator broken often; three flights of stairs": "电梯经常坏，需走三层楼梯。",
+    "Sunday sunset the terrace is fully camped": "周日日落时露台会被占满。",
+    "Cash or ZaloPay; foreign cards work at counter but slow": "收现金或 ZaloPay；柜台可刷境外卡但较慢。",
+    "Return Grab ride from the front door, do not walk to side alleys after 22:00": "回程请在前门叫 Grab，22:00 后不要走进侧巷。",
+    "Cash preferred; ZaloPay QR at counter": "优先现金；柜台有 ZaloPay 二维码。",
+    "Cash only, small bills; no card": "只收现金零钱，不能刷卡。",
+    "Aunt doesn't do small talk; order, pay, eat": "阿姨不闲聊：点单、付钱、吃饭。",
+    "Cash only, small euro notes preferred": "只收现金，最好用欧元零钱。",
+    "No English menu, no English tourist adaptation": "没有英文菜单，也不为英语游客做调整。",
+    "13:30-15:00 tour groups pack the front; back café stays quieter": "13:30–15:00 旅行团挤在前区；后区咖啡座更安静。",
+    "Café closes 19:30, store 22:00": "咖啡区 19:30 关闭，书店 22:00 打烊。",
+    "Cash or Portuguese card only, no Apple Pay": "只收现金或葡萄牙银行卡，不能用 Apple Pay。",
+    "Menu do dia written on a whiteboard in Portuguese only": "每日菜单写在白板上，只有葡萄牙语。",
+    "Silence during singing is strict; phone away": "演唱期间须保持安静，请收起手机。",
+    "Second set fuller than first; arrive by 19:45 for the 20:00 set": "第二场比第一场更满；想听 20:00 场请 19:45 前到。",
+  ]
+
+  /// Audited Chinese renderings of built-in time-window notes. Unknown prose
+  /// stays untranslated rather than machine-completed.
+  static let timeNoteTranslations: [String: String] = [
+    "22:30-01:30 solo counter usually one seat open weeknights": "工作日 22:30–01:30 单人吧台通常还有一个空位",
+    "02:00-05:00 near-empty, solo tables all open": "02:00–05:00 几乎没人，单人桌都有空",
+    "23:00-01:00 post-theater rush, expect 10-min wait": "23:00–01:00 散场高峰，预计等 10 分钟",
+    "Weekday 10:00-16:00 fewest customers, mezzanine solo tables open": "工作日 10:00–16:00 客人最少，夹层单人桌有空",
+    "21:00 first set, 22:30 second set, both solo-friendly at counter": "21:00 首场、22:30 第二场，吧台都适合独自前往",
+    "05:30 open, window counter empty until 07:00": "05:30 开门，窗边吧台 07:00 前基本空着",
+    "00:00-05:00 usually walk-in, no queue": "00:00–05:00 通常直接入座，不用排队",
+    "Post-midnight is quieter than 20:00-23:00": "午夜后比 20:00–23:00 更安静",
+    "Weekday 10:00-13:00 and 15:00-18:00 near-empty single tables": "工作日 10:00–13:00 与 15:00–18:00 单人桌几乎空着",
+    "First 45 min after sunrise = quietest and softest light": "日出后 45 分钟内最安静、光线最柔和",
+    "Weekday 11:00-16:00 poetry room usually one bench free": "工作日 11:00–16:00 诗歌阅览室通常空着一个座位",
+    "Vesuvio balcony after 15:00": "15:00 后的 Vesuvio 二楼阳台",
+    "Weekday 14:00-16:00 counter always has at least 3 stools open": "工作日 14:00–16:00 吧台至少空着 3 个座位",
+    "Rainy weekday 13:00-17:00 back communal table has open seats": "雨天平日下午 13:00–17:00 后方长桌有空位",
+    "Weekday 08:00-10:00 quietest with soft morning fog": "工作日 08:00–10:00 最安静，晨雾轻柔",
+    "17:30 in for 18:14 sunset, terrace warm gold 25 min": "17:30 入场可赶上 18:14 日落，露台暖金色约 25 分钟",
+    "19:00-22:00 solo women regulars, well-lit street": "19:00–22:00 常有独自来的熟客，街道照明好",
+    "Open 24 hours; 12:00 lunch rush 20-min wait, all other hours walk-in": "24 小时营业；12:00 午餐高峰等约 20 分钟，其余时段直接入座",
+    "Open 24h; 02:00-05:00 zero queue": "24 小时营业；02:00–05:00 不用排队",
+    "12:30 lunch counter seat still open": "12:30 午餐时段吧台还有空位",
+    "19:00 evening before locals arrive": "19:00 当地人还没到，适合先来",
+    "Mid-morning weekday quietest; back café empty": "工作日上午中段最安静，后区咖啡座空着",
+    "Afternoon after 15:00 tourist lull": "15:00 后下午游客回落",
+    "12:00 or 14:45 avoid the 13:00 local rush": "12:00 或 14:45 可避开 13:00 的本地客流",
+    "First set 20:00, second set 22:00; arrive 15 min before": "首场 20:00、第二场 22:00；请提前 15 分钟到",
+  ]
 
   static let summaries: [String: String] = [
     "The royal cemetery's white chedis catch fire in the last 30 minutes of daylight.":

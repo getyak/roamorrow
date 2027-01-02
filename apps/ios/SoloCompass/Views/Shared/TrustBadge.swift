@@ -20,6 +20,8 @@ public struct TrustBadge: View {
         case userCreated
         /// Curated seed entry — the app shipped with it.
         case curated
+        /// Bundled evaluation fixture — sample data, not a verified entry.
+        case sample
 
         var label: String {
             switch self {
@@ -34,6 +36,7 @@ public struct TrustBadge: View {
             case .osm:         return NSLocalizedString("trustBadge.osm", comment: "OpenStreetMap")
             case .userCreated: return NSLocalizedString("trustBadge.user", comment: "User-added")
             case .curated:     return NSLocalizedString("trustBadge.curated", comment: "Curated")
+            case .sample:      return NSLocalizedString("trustBadge.sample", comment: "Sample")
             }
         }
 
@@ -43,7 +46,7 @@ public struct TrustBadge: View {
             case .amap:        return Color(red: 0x1D / 255, green: 0x6F / 255, blue: 0xCC / 255) // AutoNavi blue
             case .osm, .appleMaps, .foursquare: return CT.sunGold
             case .userCreated: return CT.fgSubtle
-            case .curated:     return CT.fgMuted
+            case .curated, .sample: return CT.fgMuted
             }
         }
 
@@ -53,7 +56,7 @@ public struct TrustBadge: View {
             case .amap:        return Color(red: 0x14 / 255, green: 0x50 / 255, blue: 0x9C / 255) // deeper AutoNavi
             case .osm, .appleMaps, .foursquare: return CT.sunGoldDeep
             case .userCreated: return CT.fgMuted
-            case .curated:     return CT.fgMuted
+            case .curated, .sample: return CT.fgMuted
             }
         }
     }
@@ -113,6 +116,7 @@ public extension Experience {
     /// provenance. Prefers "verified across multiple sources" over any
     /// single-source label when 2+ distinct source types are present.
     var trustBadgeLevel: TrustBadge.Level {
+        if isEvaluationFixture { return .sample }
         let distinctSources = Set(sources.map(\.type))
 
         if distinctSources.count >= 2 {
@@ -145,6 +149,7 @@ public extension Experience {
         TrustBadge(level: .osm)
         TrustBadge(level: .userCreated)
         TrustBadge(level: .curated)
+        TrustBadge(level: .sample)
     }
     .padding(20)
     .background(CT.bgWarm)

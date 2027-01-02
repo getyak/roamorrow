@@ -3,6 +3,7 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import type { Experience } from "@solo-compass/core";
+import type { NearbyResponse } from "@/app/api/experiences/nearby/route";
 import { MapView } from "@/components/MapView";
 import { MapLoading } from "@/components/MapLoading";
 import { RoamorrowMark } from "@/components/brand/RoamorrowMark";
@@ -57,14 +58,23 @@ function HomeInner() {
   const queryClient = useQueryClient();
   const searchParams = useSearchParams();
 
-  const { data, isLoading, isError, refetch } = useNearby({
+  const { data, isLoading, isError, refetch, isPlaceholderData } = useNearby({
     center,
     intent: intent ?? undefined,
     radius: widerArea ? 5000 : 1500,
   });
   const { data: completions } = useCompletions();
-  const results = data?.results ?? [];
-  const sampleMode = data?.source === "sample";
+  // Keep the last successful response visible after a failed refresh (for
+  // example a 503 right after reconnecting), so a weak connection never
+  // blanks results the traveler was just reading.
+  const retained = useRef<NearbyResponse | null>(null);
+  useEffect(() => {
+    if (data) retained.current = data;
+  }, [data]);
+  const shown = data ?? retained.current;
+  const results = shown?.results ?? [];
+  const sampleMode = shown?.source === "sample";
+  const showingPrevious = data === undefined && retained.current !== null;
 
   const snapshots = useMemo(
     () => (completions?.entries ?? []).map((e) => e.experience),
@@ -262,12 +272,17 @@ function HomeInner() {
         results={results}
         sampleMode={sampleMode}
         loading={isLoading || center === null}
-        degraded={data?.degraded === true}
+        degraded={shown?.degraded === true}
         offline={!online}
+        staleResults={isPlaceholderData || showingPrevious || (isError && results.length > 0)}
         selectedId={selection?.kind === "nearby" ? selection.experienceId : null}
         onSelect={handleSelect}
         error={
-          isError ? "Could not load experiences. Check your connection and try again." : undefined
+          isError
+            ? results.length > 0
+              ? "Could not refresh experiences. Showing the previous results; try again when you reconnect."
+              : "Could not load experiences. Check your connection and try again."
+            : undefined
         }
         widerArea={widerArea}
         onWiderAreaChange={setWiderArea}

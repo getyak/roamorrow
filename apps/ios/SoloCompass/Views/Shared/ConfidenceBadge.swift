@@ -4,15 +4,18 @@ import SwiftUI
 public struct ConfidenceBadge: View {
     let confidence: Confidence
     var compact: Bool = true
+    /// Sample data shows a neutral chip with no popover, date, or signal claims.
+    var sample: Bool = false
 
     @State private var showSignals = false
     @State private var isPulsing = false
     @State private var pressed = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    public init(confidence: Confidence, compact: Bool = true) {
+    public init(confidence: Confidence, compact: Bool = true, sample: Bool = false) {
         self.confidence = confidence
         self.compact = compact
+        self.sample = sample
     }
 
     private var shouldPulse: Bool {
@@ -20,6 +23,29 @@ public struct ConfidenceBadge: View {
     }
 
     public var body: some View {
+        if sample {
+            sampleBadge
+        } else {
+            badgeButton
+        }
+    }
+
+    private var sampleBadge: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "tray")
+                .font(.system(size: 10, weight: .semibold))
+            Text(NSLocalizedString("sample.trust.chip", comment: "Sample data"))
+                .font(.caption2.weight(.medium))
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(Capsule().fill(Color.secondary.opacity(0.1)))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(NSLocalizedString("sample.data.unverified", comment: "Sample data · not verified")))
+    }
+
+    private var badgeButton: some View {
         Button {
             Haptics.selection()
             if !reduceMotion {

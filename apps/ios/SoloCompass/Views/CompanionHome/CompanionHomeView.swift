@@ -18,7 +18,9 @@ struct CompanionHomeView: View {
     @State private var store: CompanionHomeStore
     @State private var workspace: CompanionWorkspace
     @Binding private var surface: CompanionPrimaryTab
-    @State private var illustrated = true
+    // The map is the home screen: exploration is the default entry. The
+    // illustrated memory atlas stays reachable from the navigation bar.
+    @State private var illustrated = false
     private var showsAtlas: Bool { illustrated && surface == .nearby && !desktop }
     @State private var visitedTabs: Set<CompanionPrimaryTab> = []
     @State private var sheet: CompanionHomePresentation?
@@ -654,6 +656,25 @@ struct CompanionHomeView: View {
                     composerFocused = false
                 }).id(question.id)
             } else {
+            if surface == .now, EmailAccountService.shared.identity == nil {
+                Button { sheet = .signIn } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "person.crop.circle.badge.exclamationmark")
+                            .accessibilityHidden(true)
+                        Text(companionText("companion.composer.guestHint", "回复需要登录；草稿会先保留在本机。"))
+                            .font(.footnote)
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                            .accessibilityHidden(true)
+                    }
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    .padding(.horizontal, CompanionHomeStyle.inset)
+                    .frame(minHeight: 32)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("companion.composer.guestHint")
+            }
             CompanionComposer(text: $store.composerDraft, isWorking: store.isWorking, isActive: surface == .now && sheet == nil,
                 desktop: desktop, onSend: { Task {
                     guard surface == .now, sheet == nil, scenePhase == .active else { return }

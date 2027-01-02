@@ -19,10 +19,18 @@ public final class ExperienceRepository {
     /// context rather than opening a second one on the same container.
     public let modelContext: ModelContext
     private var context: ModelContext { modelContext }
-    private let preferences: UserPreferences?
+    private var preferences: UserPreferences?
 
     public init(context: ModelContext, preferences: UserPreferences? = nil) {
         self.modelContext = context
+        self.preferences = preferences
+    }
+
+    /// Attach the shared preferences after construction. The app builds
+    /// ExperienceService before the UserPreferences object exists, so seed
+    /// import that ran earlier had no place to record its version; callers
+    /// re-run importSeedIfNeeded() after attaching.
+    public func attachPreferences(_ preferences: UserPreferences) {
         self.preferences = preferences
     }
 
@@ -44,17 +52,22 @@ public final class ExperienceRepository {
         // relying on the persisted seedImported flag hides them. Always run the
         // existingIds-diff pass in DEBUG — it's idempotent and cheap (< 50 rows).
         let force = ProcessInfo.processInfo.arguments.contains("-uiTestBypassLocationPrompt")
-        if !force, preferences?.seedImported == true { return 0 }
+        if !force, preferences?.seedImported == true { return refreshSeedContentIfNeeded() }
         #else
-        if preferences?.seedImported == true { return 0 }
+        if preferences?.seedImported == true { return refreshSeedContentIfNeeded() }
         #endif
 
         let seed = Self.loadBundledSeed() ?? ExperienceService.hardcodedSeed
         let allExisting = allRecords()
         var existingById: [String: ExperienceRecord] = [:]
         for record in allExisting { existingById[record.id] = record }
+        // A store can hold rows while seedImported is still false (an earlier
+        // build, an interrupted import, or a store written before preferences
+        // were wired). Treat content refresh as independent of first import.
+        let needsContentRefresh = (preferences?.seedContentVersion ?? Self.seedContentVersion) < Self.seedContentVersion
         var added = 0
         var overwritten = 0
+        var refreshed = 0
         for exp in seed {
             if let record = existingById[exp.id] {
                 #if DEBUG
@@ -65,8 +78,13 @@ public final class ExperienceRepository {
                 if force {
                     record.copyContent(from: ExperienceRecord(from: exp))
                     overwritten += 1
+                    continue
                 }
                 #endif
+                if needsContentRefresh {
+                    record.refreshSeedContent(from: ExperienceRecord(from: exp))
+                    refreshed += 1
+                }
             } else {
                 context.insert(ExperienceRecord(from: exp))
                 added += 1
@@ -75,14 +93,60 @@ public final class ExperienceRepository {
         #if DEBUG
         NSLog("RUBRIC_DBG seed overwrite existing=%d", overwritten)
         #endif
-        try? context.save()
+        do {
+            try context.save()
+        } catch {
+            // Keep both flags untouched so the next launch retries the import
+            // instead of recording a migration that never reached disk.
+            context.rollback()
+            Self.logger.error("seed import failed: added=\(added, privacy: .public)")
+            return 0
+        }
         preferences?.seedImported = true
-        Self.logger.info("seed import: added=\(added, privacy: .public), total_in_bundle=\(seed.count, privacy: .public)")
+        preferences?.seedContentVersion = Self.seedContentVersion
+        Self.logger.info(
+            "seed import: added=\(added, privacy: .public), refreshed=\(refreshed, privacy: .public), total_in_bundle=\(seed.count, privacy: .public)")
         #if DEBUG
         NSLog("RUBRIC_DBG seed import added=%d bundle_count=%d existing=%d", added, seed.count, existingById.count)
         fputs("RUBRIC_DBG seed import added=\(added) bundle_count=\(seed.count) existing=\(existingById.count)\n", stderr)
         #endif
         return added
+    }
+
+    /// Bump when bundled seed copy changes and already-imported rows must be
+    /// refreshed in place. Only bundled catalog entries are touched; traveler
+    /// aggregates (completion stats, tags) and user-created rows are kept.
+    static let seedContentVersion = 2
+
+    /// Refresh content of already-imported bundled rows once per catalog
+    /// version. Returns 0 (inserted row count) so callers keep their meaning.
+    private func refreshSeedContentIfNeeded() -> Int {
+        guard let preferences, preferences.seedContentVersion < Self.seedContentVersion else { return 0 }
+        let seed = Self.loadBundledSeed() ?? ExperienceService.hardcodedSeed
+        var existingById: [String: ExperienceRecord] = [:]
+        for record in allRecords() { existingById[record.id] = record }
+        var refreshed = 0
+        for exp in seed {
+            guard let record = existingById[exp.id] else { continue }
+            record.refreshSeedContent(from: ExperienceRecord(from: exp))
+            refreshed += 1
+        }
+        if refreshed > 0 {
+            do {
+                try context.save()
+            } catch {
+                // Do not advance the version when the refresh could not be
+                // stored: the next launch retries instead of silently keeping
+                // stale catalog copy forever.
+                context.rollback()
+                Self.logger.error("seed content refresh failed: version=\(Self.seedContentVersion, privacy: .public)")
+                return 0
+            }
+        }
+        preferences.seedContentVersion = Self.seedContentVersion
+        Self.logger.info(
+            "seed content refresh: version=\(Self.seedContentVersion, privacy: .public), rows=\(refreshed, privacy: .public)")
+        return 0
     }
 
     private static func loadBundledSeed() -> [Experience]? {

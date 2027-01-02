@@ -1434,24 +1434,9 @@ private struct CompanionNearbyMap: View {
 
     private var browseContent: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button(action: askCurrentArea) {
-                Label(companionText("companion.map.askArea", "问问这片区域"), systemImage: "bubble.left")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .padding(.horizontal, 14)
-                    .background(CompanionHomeStyle.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(CompanionHomeStyle.accent)
-            .accessibilityIdentifier("companion.map.askArea")
-            .disabled(model.agentSearchOrigin == nil)
-            if let active = routeSession.active {
-                Button { page = .route; expand() } label: {
-                    Label(active.placeName, systemImage: "figure.walk")
-                        .font(.subheadline).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                }.accessibilityIdentifier("companion.route.open")
-            }
+            // At accessibility sizes the results come first. Reading the list
+            // should not require scrolling past every auxiliary action.
+            if !typeSize.isAccessibilitySize { browseAuxiliaryActions }
             if model.isSearchingWeb {
                 Text(companionText("companion.progress.search", "正在查找地点…"))
                     .font(.subheadline).foregroundStyle(CompanionHomeStyle.secondaryInk).padding(.vertical, 12)
@@ -1466,9 +1451,31 @@ private struct CompanionNearbyMap: View {
                     }
                 }
             }
+            if typeSize.isAccessibilitySize { browseAuxiliaryActions }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("companion.nearby.candidates")
+    }
+
+    @ViewBuilder private var browseAuxiliaryActions: some View {
+        Button(action: askCurrentArea) {
+            Label(companionText("companion.map.askArea", "问问这片区域"), systemImage: "bubble.left")
+                .font(.subheadline.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .padding(.horizontal, 14)
+                .background(CompanionHomeStyle.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(CompanionHomeStyle.accent)
+        .accessibilityIdentifier("companion.map.askArea")
+        .disabled(model.agentSearchOrigin == nil)
+        if let active = routeSession.active {
+            Button { page = .route; expand() } label: {
+                Label(active.placeName, systemImage: "figure.walk")
+                    .font(.subheadline).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }.accessibilityIdentifier("companion.route.open")
+        }
     }
 
     private var emptyResults: some View {
@@ -1540,6 +1547,12 @@ private struct CompanionNearbyMap: View {
                             .font(.body.weight(.semibold))
                             .foregroundStyle(CompanionHomeStyle.ink)
                             .fixedSize(horizontal: false, vertical: true)
+                        if let timing = CompanionPlacePresentation.nowHint(for: experience) {
+                            Text(timing)
+                                .font(.caption)
+                                .foregroundStyle(CompanionHomeStyle.accent)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: 8) {
                                 resultDistance(distance)
@@ -1803,7 +1816,10 @@ private struct CompanionNearbyMap: View {
         withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.94)) { level = .collapsed }
     }
     private func sourceStatus(_ experience: Experience) -> String {
-        experience.sources.contains(where: { CompanionPlacePresentation.sourceURL($0) != nil })
+        if experience.isEvaluationFixture {
+            return companionText("companion.place.sampleData", "示例资料 · 仅供演示，非真实核验")
+        }
+        return experience.sources.contains(where: { CompanionPlacePresentation.sourceURL($0) != nil })
             ? companionText("companion.place.sourceAvailable", "附来源链接 · 详情可核对")
             : companionText("companion.place.sourceUnverified", "收录资料 · 出发前请核实")
     }

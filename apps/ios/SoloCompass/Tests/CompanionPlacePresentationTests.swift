@@ -157,4 +157,183 @@ final class CompanionMapRefinementTests: XCTestCase {
         }
         XCTAssertNil(CompanionPlacePresentation.sourceURL(.init(type: .fieldVisit, verifiedAt: date)))
     }
+
+    func testEvaluationFixturesAreSampleNotCuratedOrVerified() {
+        let now = Date()
+        func experience(sources: [InformationSource], reason: String) -> Experience {
+            Experience(
+                id: "exp_fixture_check",
+                title: "Fixture",
+                oneLiner: "one",
+                whyItMatters: "why",
+                category: .culture,
+                location: ExperienceLocation(coordinates: [139.718, 35.662], cityCode: "tyo"),
+                bestTimes: [TimeWindow(startHour: 10, endHour: 22)],
+                durationMinutes: .init(min: 30, max: 60),
+                howTo: [],
+                realInconveniences: [],
+                soloScore: SoloScore(
+                    overall: 7,
+                    breakdown: .init(
+                        seatingFriendly: 7, soloPatronRatio: 7, staffPressure: 7,
+                        soloPortioning: 7, ambianceFit: 7, safety: 7
+                    ),
+                    basedOnCount: 1
+                ),
+                sources: sources,
+                confidence: Confidence(
+                    level: 4,
+                    lastVerifiedAt: now,
+                    reason: reason,
+                    signals: .init(
+                        aiScrapeAgeDays: 0, passiveGpsHits30d: 0,
+                        activeReports30d: 0, trustedVerifications: 0
+                    )
+                ),
+                nearbyExperienceIds: [],
+                stats: .init(completionCount: 0, averageRating: 0),
+                status: .active,
+                createdAt: now,
+                updatedAt: now
+            )
+        }
+        let fixture = experience(
+            sources: [InformationSource(type: .user, attribution: "curator: rubric fixture", verifiedAt: now)],
+            reason: "Verified by 2 trusted reporters, 3 active reports in last 30d"
+        )
+        XCTAssertTrue(fixture.isEvaluationFixture)
+        XCTAssertEqual(fixture.trustBadgeLevel, .sample)
+        XCTAssertEqual(CompanionPlacePresentation.sourceLabel(for: fixture), TrustBadge.Level.sample.label)
+        let fixtureSourceName = CompanionPlacePresentation.sourceName(
+            InformationSource(type: .user, attribution: "curator: rubric fixture", verifiedAt: now))
+        XCTAssertNotEqual(fixtureSourceName, "curator: rubric fixture")
+        XCTAssertFalse(fixtureSourceName.lowercased().contains("rubric"))
+        XCTAssertEqual(
+            fixtureSourceName,
+            companionMapText("companion.source.sample", "示例来源（评估样例）"),
+            "Fixture sources must resolve to the localized sample label")
+
+        let curated = experience(
+            sources: [InformationSource(type: .wikivoyage, attribution: "Wikivoyage", verifiedAt: now)],
+            reason: "Checked against the guide"
+        )
+        XCTAssertFalse(curated.isEvaluationFixture)
+        XCTAssertEqual(curated.trustBadgeLevel, .curated)
+    }
+
+    func testBuiltInCautionsCarryReviewedChineseOnlyForVettedCopy() {
+        let unknown = "An unseen caution with no reviewed translation 912"
+        XCTAssertNil(CompanionPlacePresentation.cautionTranslations[unknown])
+        XCTAssertNotNil(CompanionPlacePresentation.cautionTranslations["Café closes 21:30, store closes 22:00"])
+        XCTAssertFalse(CompanionPlacePresentation.cautionTranslations.isEmpty)
+        for (source, translation) in CompanionPlacePresentation.cautionTranslations {
+            XCTAssertTrue(CompanionPlacePresentation.isChinese(translation), "Missing Chinese for: \(source)")
+            XCTAssertFalse(CompanionPlacePresentation.isChinese(source), "Source copy should stay English: \(source)")
+        }
+    }
+
+    func testPlaceTimeZoneResolvesCatalogCitiesAndLeavesUnknownToDeviceClock() {
+        XCTAssertEqual(CompanionPlacePresentation.placeTimeZone(cityCode: "tyo")?.identifier, "Asia/Tokyo")
+        XCTAssertEqual(CompanionPlacePresentation.placeTimeZone(cityCode: "TOKYO")?.identifier, "Asia/Tokyo")
+        XCTAssertEqual(CompanionPlacePresentation.placeTimeZone(cityCode: "nyc")?.identifier, "America/New_York")
+        XCTAssertNil(CompanionPlacePresentation.placeTimeZone(cityCode: "custom_123"))
+        XCTAssertNil(CompanionPlacePresentation.placeTimeZone(cityCode: ""))
+    }
+
+    func testNowJudgmentReadsDestinationClockAndNamesOutsideWindows() throws {
+        let iso = ISO8601DateFormatter()
+        func experience(cityCode: String, windows: [TimeWindow]) -> Experience {
+            let now = Date()
+            return Experience(
+                id: "exp_now_judgment",
+                title: "T",
+                oneLiner: "one",
+                whyItMatters: "why",
+                category: .culture,
+                location: ExperienceLocation(coordinates: [139.718, 35.662], cityCode: cityCode),
+                bestTimes: windows,
+                durationMinutes: .init(min: 30, max: 60),
+                howTo: [],
+                realInconveniences: [],
+                soloScore: SoloScore(
+                    overall: 7,
+                    breakdown: .init(
+                        seatingFriendly: 7, soloPatronRatio: 7, staffPressure: 7,
+                        soloPortioning: 7, ambianceFit: 7, safety: 7
+                    ),
+                    basedOnCount: 1
+                ),
+                sources: [],
+                confidence: Confidence(
+                    level: 1, lastVerifiedAt: now, reason: "test",
+                    signals: .init(aiScrapeAgeDays: 0, passiveGpsHits30d: 0, activeReports30d: 0, trustedVerifications: 0)
+                ),
+                nearbyExperienceIds: [],
+                stats: .init(completionCount: 0, averageRating: 0),
+                status: .active,
+                createdAt: now,
+                updatedAt: now
+            )
+        }
+        let tokyo = experience(cityCode: "tyo", windows: [TimeWindow(startHour: 10, endHour: 22)])
+        // 04:30 UTC = 13:30 in Tokyo → inside.
+        let inside = try XCTUnwrap(CompanionPlacePresentation.nowJudgment(
+            for: tokyo, at: try XCTUnwrap(iso.date(from: "2027-01-04T04:30:00Z"))))
+        XCTAssertEqual(inside.kind, .inside)
+        XCTAssertEqual(inside.clock, "13:30")
+        XCTAssertTrue(inside.usesDestinationClock)
+        // 00:30 UTC = 09:30 in Tokyo → the window opens later today.
+        let later = try XCTUnwrap(CompanionPlacePresentation.nowJudgment(
+            for: tokyo, at: try XCTUnwrap(iso.date(from: "2027-01-04T00:30:00Z"))))
+        XCTAssertEqual(later.kind, .later(window: "10:00–22:00"))
+        XCTAssertEqual(later.clock, "09:30")
+        // 13:30 UTC = 22:30 in Tokyo → today's window already closed.
+        let closed = try XCTUnwrap(CompanionPlacePresentation.nowJudgment(
+            for: tokyo, at: try XCTUnwrap(iso.date(from: "2027-01-04T13:30:00Z"))))
+        XCTAssertEqual(closed.kind, .nextApplicable(window: "10:00–22:00", dayOffset: 1))
+        XCTAssertEqual(closed.clock, "22:30")
+        // Monday-only window seen on a Tuesday (2027-01-05 04:30 UTC = Tuesday 13:30 Tokyo):
+        // report the next actually applicable day, not "today".
+        let mondayOnly = experience(cityCode: "tyo", windows: [TimeWindow(startHour: 10, endHour: 22, dayOfWeek: [1])])
+        let offDay = try XCTUnwrap(CompanionPlacePresentation.nowJudgment(
+            for: mondayOnly, at: try XCTUnwrap(iso.date(from: "2027-01-05T04:30:00Z"))))
+        XCTAssertEqual(offDay.kind, .nextApplicable(window: "10:00–22:00", dayOffset: 6))
+        // Monday 18:00 Tokyo: Monday 10–11 has passed, so the next applicable
+        // slot is Tuesday 08–09 — not today's earlier window.
+        let mixedDays = experience(cityCode: "tyo", windows: [
+            TimeWindow(startHour: 10, endHour: 11, dayOfWeek: [1]),
+            TimeWindow(startHour: 8, endHour: 9, dayOfWeek: [2]),
+        ])
+        let mondayEvening = try XCTUnwrap(CompanionPlacePresentation.nowJudgment(
+            for: mixedDays, at: try XCTUnwrap(iso.date(from: "2027-01-04T09:00:00Z"))))
+        XCTAssertEqual(mondayEvening.kind, .nextApplicable(window: "08:00–09:00", dayOffset: 1))
+        XCTAssertEqual(mondayEvening.clock, "18:00")
+        let mondayMorning = try XCTUnwrap(CompanionPlacePresentation.nowJudgment(
+            for: mixedDays, at: try XCTUnwrap(iso.date(from: "2027-01-04T01:30:00Z"))))
+        XCTAssertEqual(mondayMorning.kind, .inside)
+        // Legacy seed rows record after-midnight ranges as hours 24–26; they
+        // must match 00:00–02:00 and never render "26:00".
+        let legacy = experience(cityCode: "tyo", windows: [TimeWindow(startHour: 24, endHour: 26)])
+        let night = try XCTUnwrap(CompanionPlacePresentation.nowJudgment(
+            for: legacy, at: try XCTUnwrap(iso.date(from: "2027-01-03T16:00:00Z"))))
+        XCTAssertEqual(night.kind, .inside)
+        XCTAssertEqual(night.clock, "01:00")
+        XCTAssertEqual(
+            CompanionPlacePresentation.windowRange(TimeWindow(startHour: 24, endHour: 26)), "00:00–02:00")
+        // Unknown city falls back to the device clock and says so.
+        let unknown = experience(cityCode: "custom_1", windows: [TimeWindow(startHour: 0, endHour: 23)])
+        let device = try XCTUnwrap(CompanionPlacePresentation.nowJudgment(for: unknown, at: Date()))
+        XCTAssertFalse(device.usesDestinationClock)
+    }
+
+    func testBuiltInTimeNotesCarryReviewedChineseAndNeverInventFacts() {
+        XCTAssertFalse(CompanionPlacePresentation.timeNoteTranslations.isEmpty)
+        XCTAssertNotNil(
+            CompanionPlacePresentation.timeNoteTranslations["Weekday 10:00-13:00 and 15:00-18:00 near-empty single tables"])
+        XCTAssertNil(CompanionPlacePresentation.timeNoteTranslations["An unseen time note 404"])
+        for (source, translation) in CompanionPlacePresentation.timeNoteTranslations {
+            XCTAssertTrue(CompanionPlacePresentation.isChinese(translation), "Missing Chinese for: \(source)")
+            XCTAssertFalse(CompanionPlacePresentation.isChinese(source), "Source note should stay English: \(source)")
+        }
+    }
 }

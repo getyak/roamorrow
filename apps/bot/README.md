@@ -14,11 +14,15 @@ data. Suggested times are local visit windows. Walking times are estimates.
    **Show on map** sends the destination pin. **Skip** offers remaining ideas.
 5. Send another request or use `/nearby` to reuse the starting point. Use
    `/reset` to clear the session, `/privacy` for data handling and `/optout`
-   to disable product analytics for the current process.
+   to disable product analytics for this account (saved on disk across restarts;
+   `/optin` turns it back on).
 
 ## Development
 
 Set `TELEGRAM_BOT_TOKEN` and `OPENAI_API_KEY` for Telegram and transcription.
+Set `BOT_DATA_DIR` (or `BOT_OPT_OUT_FILE`) to a persistent, writable directory so
+the analytics opt-out store survives restarts; the default is `.bot-data/` under
+the working directory. Run one bot process per store.
 For hosted ranking, set `ROAMORROW_MODEL_ORIGIN` to the HTTPS origin, set
 `ROAMORROW_MODEL_SERVICE=bot` and supply `ROAMORROW_MODEL_TOKEN`. For local
 DeepSeek development, leave all three unset and use `DEEPSEEK_API_KEY`.
