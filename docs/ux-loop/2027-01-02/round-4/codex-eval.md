@@ -8,30 +8,30 @@
 
 评分是基于本轮体验证据的判断，不是测试通过率。加权合计 **78.75，四舍五入 79**；未实测能力不按通过计分，也不把环境故障直接当成生产缺陷。
 
-| 维度 | 分数 | 权重 | 证据与主要扣分依据 |
-|---|---:|---:|---|
-| 首次理解与引导（iOS + web） | 81 | 15% | 重开账号引导 → 游客 → 地图可走通，落地页主行动清楚：`09_onboarding_zh.png`、`10_guest_map.png`、`web/zh-hero.png`。中文 CTA 后切英语：`web/zh-to-app.png`。真正全新安装未测。 |
-| 地图核心旅程：发现 → 理解 → 行动 | 80 | 25% | 标记、小卡、详情、筛选清除、收藏跨启动均实际操作：`02_marker.png`、`03_detail_zh.png`、`05_filter_empty.png`、`11_saved_after_relaunch.png`。旧地址仍出现在导航旁；真实出行和业务到访闭环未通过验收。I03、E01。 |
-| 视觉工艺与层级 | 83 | 15% | 明暗详情、行程、手机落地页的字号/分组/主行动清楚：`03_detail_zh.png`、`12_itinerary.png`、`13_detail_en.png`、`web/zh-hero.png`。最大字号结果开始进入首屏；普通英文时间备注仍挤在窄右列，`13_detail_en.png`。 |
-| 文案、信任与本地化 | 81 | 15% | 小卡、详情、Web 单卡都明示样例，中文出行限制仍在：`02_marker.png`、`03_detail_zh.png`、`web/sample-list.png`。地址版本冲突、地点时间语义和中文行动链断层仍扣分：I02/I03/I04。 |
-| 无障碍 | 82 | 10% | 最大辅助字号先出现候选开头，辅助动作在候选后；时间卡内容可滚读：`04_map_accessibility_xxxl.png`、`14_detail_accessibility.png`。首屏仍只露出候选名称开头；未实际进行 VoiceOver 听读、命中区域或对比度数值认证。 |
-| 跨端一致性 | 64 | 10% | iOS 与 Web 都从地图/附近体验出发，样例标识可见：`10_guest_map.png`、`web/app-390.png`。中文 Web 链路断裂，Bot 固定英语、Did it 仅分析反馈：I04/I09；`apps/bot/src/lib/guide.ts:13`、`:145`。 |
-| 工程体验风险 | 74 | 10% | 登录阻塞提示跨重启保留、语音拒绝可退回文字、离线保留旧列表：`07_chat_relaunch.png`、`15_voice_denied.png`、`web/offline.png`。503 后丢列表、seed 无升级迁移、Bot 偏好不持久化仍在：I07/I03/I10。 |
+| 维度                             | 分数 | 权重 | 证据与主要扣分依据                                                                                                                                                                                              |
+| -------------------------------- | ---: | ---: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 首次理解与引导（iOS + web）      |   81 |  15% | 重开账号引导 → 游客 → 地图可走通，落地页主行动清楚：`09_onboarding_zh.png`、`10_guest_map.png`、`web/zh-hero.png`。中文 CTA 后切英语：`web/zh-to-app.png`。真正全新安装未测。                                   |
+| 地图核心旅程：发现 → 理解 → 行动 |   80 |  25% | 标记、小卡、详情、筛选清除、收藏跨启动均实际操作：`02_marker.png`、`03_detail_zh.png`、`05_filter_empty.png`、`11_saved_after_relaunch.png`。旧地址仍出现在导航旁；真实出行和业务到访闭环未通过验收。I03、E01。 |
+| 视觉工艺与层级                   |   83 |  15% | 明暗详情、行程、手机落地页的字号/分组/主行动清楚：`03_detail_zh.png`、`12_itinerary.png`、`13_detail_en.png`、`web/zh-hero.png`。最大字号结果开始进入首屏；普通英文时间备注仍挤在窄右列，`13_detail_en.png`。   |
+| 文案、信任与本地化               |   81 |  15% | 小卡、详情、Web 单卡都明示样例，中文出行限制仍在：`02_marker.png`、`03_detail_zh.png`、`web/sample-list.png`。地址版本冲突、地点时间语义和中文行动链断层仍扣分：I02/I03/I04。                                   |
+| 无障碍                           |   82 |  10% | 最大辅助字号先出现候选开头，辅助动作在候选后；时间卡内容可滚读：`04_map_accessibility_xxxl.png`、`14_detail_accessibility.png`。首屏仍只露出候选名称开头；未实际进行 VoiceOver 听读、命中区域或对比度数值认证。 |
+| 跨端一致性                       |   64 |  10% | iOS 与 Web 都从地图/附近体验出发，样例标识可见：`10_guest_map.png`、`web/app-390.png`。中文 Web 链路断裂，Bot 固定英语、Did it 仅分析反馈：I04/I09；`apps/bot/src/lib/guide.ts:13`、`:145`。                    |
+| 工程体验风险                     |   74 |  10% | 登录阻塞提示跨重启保留、语音拒绝可退回文字、离线保留旧列表：`07_chat_relaunch.png`、`15_voice_denied.png`、`web/offline.png`。503 后丢列表、seed 无升级迁移、Bot 偏好不持久化仍在：I07/I03/I10。                |
 
 ## 第 3 轮修复验收与问题状态
 
-| ID | 本轮状态 | 实际证据与边界 |
-|---|---|---|
-| I01 | **保持关闭**：默认探索地图 | 普通冷启动最终为地图，游客引导亦到地图，绘本仍可进入：`17_returning_restored.png`、`10_guest_map.png`、`18_atlas.png`。没有抹除数据库，不能宣称全新安装 Terms → onboarding 已验收。 |
-| I02 | **P2 保留** | 中英文时间备注不对等、判断使用设备时区的实现未改；`03_detail_zh.png`、`13_detail_en.png`，详见问题条目。 |
-| I03 | **P1 保留**；样例标识保持通过 | 增量重建并安装新包后，返回用户仍看到旧 Roppongi 地址；新包 JSON 为 Minami-Aoyama。`03_detail_zh.png`、`13_detail_en.png`、`logs/bundled-aoyama.json`。 |
-| I04 | **P2 保留** | 实际点中文“打开网页地图”，进入英文 `/app`，继续打开英文详情。`web/zh-hero.png` → `web/zh-to-app.png` → `web/experience-detail.png`。 |
-| I05 | **关闭原“重启丢登录恢复”问题** | 对已有访客失败消息重试，出现登录动作；terminate → 普通 launch → 旅伴，同一消息仍为登录动作。`06_signin_blocked.png` → `07_chat_relaunch.png`。新游客提示可见，点击后最终打开账号页：`16_signin_sheet_retry.png`。第一次打开有系统绘制停滞，重试恢复，见 E02；没有验证登录成功后的续跑，也没实测删除关联消息后的 notice 清理。 |
-| I06 | **关闭原“辅助动作挡住全部候选”问题** | 最大 accessibility XXXL 展开面板，首屏已出现 Aoyama 开头；AX 顺序为距离说明/候选，再 Ask 和旧路线。`04_map_accessibility_xxxl.png`；`CompanionNearbyView.swift:1435`、`:1446`、`:1454`。不等于完整候选能放在首屏，也不等于 VoiceOver 实际听读已通过。 |
-| I07 | **部分通过，P2 保留** | 断网换 intent 保留上一组 5 条，并解释待联网；相同请求断网提示也正确。`web/offline.png`、`web/offline-same-query.png`。但重连后 503 清空列表：`web/reconnect-503.png`。 |
-| I08 | **保持关闭** | 手机/桌面样例卡清楚写 Sample score / Unverified sample，详情也有 sample rating / no live confidence：`web/sample-list.png`、`web/app-1280.png`、`web/sample-trust-390.png`。 |
-| I09 | **P2 保留，源码复核** | Did it / Report 的回执和分析写入语义未改；没有 Telegram 现场验收。 |
-| I10 | **P2 保留，源码复核** | opt-out 仍为内存 Set，文案仍是 until the bot restarts；没有真实用户重启跟踪实验。 |
+| ID  | 本轮状态                             | 实际证据与边界                                                                                                                                                                                                                                                                                                                |
+| --- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| I01 | **保持关闭**：默认探索地图           | 普通冷启动最终为地图，游客引导亦到地图，绘本仍可进入：`17_returning_restored.png`、`10_guest_map.png`、`18_atlas.png`。没有抹除数据库，不能宣称全新安装 Terms → onboarding 已验收。                                                                                                                                           |
+| I02 | **P2 保留**                          | 中英文时间备注不对等、判断使用设备时区的实现未改；`03_detail_zh.png`、`13_detail_en.png`，详见问题条目。                                                                                                                                                                                                                      |
+| I03 | **P1 保留**；样例标识保持通过        | 增量重建并安装新包后，返回用户仍看到旧 Roppongi 地址；新包 JSON 为 Minami-Aoyama。`03_detail_zh.png`、`13_detail_en.png`、`logs/bundled-aoyama.json`。                                                                                                                                                                        |
+| I04 | **P2 保留**                          | 实际点中文“打开网页地图”，进入英文 `/app`，继续打开英文详情。`web/zh-hero.png` → `web/zh-to-app.png` → `web/experience-detail.png`。                                                                                                                                                                                          |
+| I05 | **关闭原“重启丢登录恢复”问题**       | 对已有访客失败消息重试，出现登录动作；terminate → 普通 launch → 旅伴，同一消息仍为登录动作。`06_signin_blocked.png` → `07_chat_relaunch.png`。新游客提示可见，点击后最终打开账号页：`16_signin_sheet_retry.png`。第一次打开有系统绘制停滞，重试恢复，见 E02；没有验证登录成功后的续跑，也没实测删除关联消息后的 notice 清理。 |
+| I06 | **关闭原“辅助动作挡住全部候选”问题** | 最大 accessibility XXXL 展开面板，首屏已出现 Aoyama 开头；AX 顺序为距离说明/候选，再 Ask 和旧路线。`04_map_accessibility_xxxl.png`；`CompanionNearbyView.swift:1435`、`:1446`、`:1454`。不等于完整候选能放在首屏，也不等于 VoiceOver 实际听读已通过。                                                                         |
+| I07 | **部分通过，P2 保留**                | 断网换 intent 保留上一组 5 条，并解释待联网；相同请求断网提示也正确。`web/offline.png`、`web/offline-same-query.png`。但重连后 503 清空列表：`web/reconnect-503.png`。                                                                                                                                                        |
+| I08 | **保持关闭**                         | 手机/桌面样例卡清楚写 Sample score / Unverified sample，详情也有 sample rating / no live confidence：`web/sample-list.png`、`web/app-1280.png`、`web/sample-trust-390.png`。                                                                                                                                                  |
+| I09 | **P2 保留，源码复核**                | Did it / Report 的回执和分析写入语义未改；没有 Telegram 现场验收。                                                                                                                                                                                                                                                            |
+| I10 | **P2 保留，源码复核**                | opt-out 仍为内存 Set，文案仍是 until the bot restarts；没有真实用户重启跟踪实验。                                                                                                                                                                                                                                             |
 
 ## 实际执行范围
 
@@ -46,19 +46,19 @@
 
 ### iOS 实际操作
 
-| 路径 | 结果 / 截图 |
-|---|---|
-| 返回用户冷启动 | 实际进入东京标准地图，`17_returning_restored.png`。最早 `01_returning.png` 抓到启动过渡帧，**不用于判断首页成功或启动性能**。 |
-| 标记 → 小卡 → 详情 | Aoyama 示例标识、距离来源、出行须知、导航按钮可见；旧地址复现。`02_marker.png`、`03_detail_zh.png`。 |
-| 大字号 | `accessibility-extra-extra-extra-large`：结果顺序修复可见，详情英文长 note 可滚读。`04_map_accessibility_xxxl.png`、`14_detail_accessibility.png`。 |
-| 筛选空态 | 咖啡 → 0 条 → 清除 → 3 条恢复。`05_filter_empty.png`。 |
-| 收藏 | 收藏 Aoyama → 冷启动/账号引导重开后 Saved 1 条；随后取消本轮收藏并确认 0 条。`11_saved_after_relaunch.png`。 |
-| 访客聊天恢复 | 重试已有 A quiet reading spot. → 登录阻塞 → terminate/relaunch → 登录动作仍在；新 composer 提示也在。`06_signin_blocked.png`、`07_chat_relaunch.png`。 |
-| 登录入口 | 新游客 hint 首次引起停滞，冷启动后重试打开账号页。`08_guest_hint_tap.png`、`16_signin_sheet_retry.png`，E02。 |
-| 引导 | `-forceOnboarding` → 中文账号页 → “先在本机使用” → 地图。`09_onboarding_zh.png`、`10_guest_map.png`。这不是清空数据库/Keychain 后的新装。 |
-| 语音 | 点击录音触发权限，拒绝后提示“仍可打字或选择已有音频”。`15_voice_denied.png`。收尾恢复麦克风权限为未决定。 |
-| 行程/绘本 | 查看已有行程及日本只读示例，绘本入口可达。`12_itinerary.png`、`18_atlas.png`。未创建/同步新行程，也未修改旧路线 Hog Island。 |
-| 语言与明暗 | 中文 dark、英文 light、恢复中文 dark/large；`03_detail_zh.png`、`13_detail_en.png`、`17_returning_restored.png`。 |
+| 路径               | 结果 / 截图                                                                                                                                            |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 返回用户冷启动     | 实际进入东京标准地图，`17_returning_restored.png`。最早 `01_returning.png` 抓到启动过渡帧，**不用于判断首页成功或启动性能**。                          |
+| 标记 → 小卡 → 详情 | Aoyama 示例标识、距离来源、出行须知、导航按钮可见；旧地址复现。`02_marker.png`、`03_detail_zh.png`。                                                   |
+| 大字号             | `accessibility-extra-extra-extra-large`：结果顺序修复可见，详情英文长 note 可滚读。`04_map_accessibility_xxxl.png`、`14_detail_accessibility.png`。    |
+| 筛选空态           | 咖啡 → 0 条 → 清除 → 3 条恢复。`05_filter_empty.png`。                                                                                                 |
+| 收藏               | 收藏 Aoyama → 冷启动/账号引导重开后 Saved 1 条；随后取消本轮收藏并确认 0 条。`11_saved_after_relaunch.png`。                                           |
+| 访客聊天恢复       | 重试已有 A quiet reading spot. → 登录阻塞 → terminate/relaunch → 登录动作仍在；新 composer 提示也在。`06_signin_blocked.png`、`07_chat_relaunch.png`。 |
+| 登录入口           | 新游客 hint 首次引起停滞，冷启动后重试打开账号页。`08_guest_hint_tap.png`、`16_signin_sheet_retry.png`，E02。                                          |
+| 引导               | `-forceOnboarding` → 中文账号页 → “先在本机使用” → 地图。`09_onboarding_zh.png`、`10_guest_map.png`。这不是清空数据库/Keychain 后的新装。              |
+| 语音               | 点击录音触发权限，拒绝后提示“仍可打字或选择已有音频”。`15_voice_denied.png`。收尾恢复麦克风权限为未决定。                                              |
+| 行程/绘本          | 查看已有行程及日本只读示例，绘本入口可达。`12_itinerary.png`、`18_atlas.png`。未创建/同步新行程，也未修改旧路线 Hog Island。                           |
+| 语言与明暗         | 中文 dark、英文 light、恢复中文 dark/large；`03_detail_zh.png`、`13_detail_en.png`、`17_returning_restored.png`。                                      |
 
 原生 focused XCTest **12/12 通过**：认证错误 1 项、CompanionPlacePresentationTests 7 项、CompanionMapRefinementTests 4 项。`logs/ios-focused-tests.log`、`FocusedTests.xcresult`。认证测试当前只检查 restored message/status，未断言 restored notice（`apps/ios/SoloCompass/Tests/CompanionHomeStoreTests.swift:74`）；本轮对持久化提示的确认来自真实冷启动截图，不能用该旧测试替代。
 

@@ -8,15 +8,15 @@
 
 分数是独立评估判断，不是统计用户研究。未执行的能力不记作已通过，也不直接当作已确认缺陷。加权值为 **66.65，四舍五入 67**。
 
-| 维度 | 分数 | 权重 | 证据与扣分依据 |
-|---|---:|---:|---|
-| 首次理解与引导（iOS + web） | 64 | 15% | 网页有明确体验承诺与主按钮；iOS 首次流程先解释数据使用、再登录，游客进入的首页突出自动回忆。截图 `web/zh-hero.png`、`20_first_run_terms.png`、`04_onboarding_zh.png`、`14_home_en_light.png`；I01、I05。 |
-| 地图核心链路：发现 → 理解 → 行动 | 62 | 25% | 真实走通筛选、详情、收藏并找回；详情未直接显示已有 `bestTimes` / `durationMinutes`，网页本地仅能浏览样例。截图 `07_map_filters.png`、`08_filter_empty.png`、`09_place_detail.png`、`11_saved_place.png`、`web/experience-detail.png`；I01、I02、E01。 |
-| 视觉工艺与层级 | 80 | 15% | 网页标题、卡片与固定导航按钮层级清楚；原生明暗主题、卡片留白一致。扣分集中于 iOS 首页主动作偏离探索，以及大字号下结果被辅助操作挤出首屏。截图 `web/zh-hero.png`、`09_place_detail.png`、`16_map_dark_en.png`、`15_map_accessibility_xxxl.png`；I01、I06。 |
-| 文案、信任与本地化 | 65 | 15% | 存在来源、样例、距离估算及语音拒绝说明；仍有 fixture 被称为精选、样例报告数、中文入口跳到英文应用、访客登录提示晚到。截图 `17_source_fixture.png`、`web/checkin-result.png`、`web/zh-to-app.png`、`13_guest_chat_voice_denied.png`；I03–I05、I08。 |
-| 无障碍 | 73 | 10% | 原生筛选有已选状态和清除入口，收藏按钮标签随状态变化；网页键盘/焦点及 200% 字号测试通过。原生最大辅助字号首屏无结果，详情主动作需继续滚动。截图 `08_filter_empty.png`、`10_detail_accessibility_xxxl.png`、`15_map_accessibility_xxxl.png`；I06。未完成实际 VoiceOver 听读，不声称全面通过。 |
-| 跨端一致性 | 55 | 10% | Web 主打附近体验，iOS 默认足迹回忆，bot 是英语清迈 demo；web 的完成记录、iOS 收藏、bot “Did it”语义不同。截图 `14_home_en_light.png`、`web/app-390.png`；`apps/bot/src/lib/guide.ts:13`、`:141`，`apps/bot/src/conversation.ts:220`；I01、I04、I09、I10。 |
-| 工程体验风险 | 70 | 10% | 筛选空态、语音拒绝、网页失败提示有退路；离线换请求清空列表却声称显示已加载内容，登录失败类型在重启后退化为普通重试。截图 `web/offline.png`、`web/online-recovery.png`、`13_guest_chat_voice_denied.png`、`19_chat_after_relaunch.png`；I05、I07。性能数据仅为暖机本地 dev，不外推线上。 |
+| 维度                             | 分数 | 权重 | 证据与扣分依据                                                                                                                                                                                                                                                                               |
+| -------------------------------- | ---: | ---: | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 首次理解与引导（iOS + web）      |   64 |  15% | 网页有明确体验承诺与主按钮；iOS 首次流程先解释数据使用、再登录，游客进入的首页突出自动回忆。截图 `web/zh-hero.png`、`20_first_run_terms.png`、`04_onboarding_zh.png`、`14_home_en_light.png`；I01、I05。                                                                                     |
+| 地图核心链路：发现 → 理解 → 行动 |   62 |  25% | 真实走通筛选、详情、收藏并找回；详情未直接显示已有 `bestTimes` / `durationMinutes`，网页本地仅能浏览样例。截图 `07_map_filters.png`、`08_filter_empty.png`、`09_place_detail.png`、`11_saved_place.png`、`web/experience-detail.png`；I01、I02、E01。                                        |
+| 视觉工艺与层级                   |   80 |  15% | 网页标题、卡片与固定导航按钮层级清楚；原生明暗主题、卡片留白一致。扣分集中于 iOS 首页主动作偏离探索，以及大字号下结果被辅助操作挤出首屏。截图 `web/zh-hero.png`、`09_place_detail.png`、`16_map_dark_en.png`、`15_map_accessibility_xxxl.png`；I01、I06。                                    |
+| 文案、信任与本地化               |   65 |  15% | 存在来源、样例、距离估算及语音拒绝说明；仍有 fixture 被称为精选、样例报告数、中文入口跳到英文应用、访客登录提示晚到。截图 `17_source_fixture.png`、`web/checkin-result.png`、`web/zh-to-app.png`、`13_guest_chat_voice_denied.png`；I03–I05、I08。                                           |
+| 无障碍                           |   73 |  10% | 原生筛选有已选状态和清除入口，收藏按钮标签随状态变化；网页键盘/焦点及 200% 字号测试通过。原生最大辅助字号首屏无结果，详情主动作需继续滚动。截图 `08_filter_empty.png`、`10_detail_accessibility_xxxl.png`、`15_map_accessibility_xxxl.png`；I06。未完成实际 VoiceOver 听读，不声称全面通过。 |
+| 跨端一致性                       |   55 |  10% | Web 主打附近体验，iOS 默认足迹回忆，bot 是英语清迈 demo；web 的完成记录、iOS 收藏、bot “Did it”语义不同。截图 `14_home_en_light.png`、`web/app-390.png`；`apps/bot/src/lib/guide.ts:13`、`:141`，`apps/bot/src/conversation.ts:220`；I01、I04、I09、I10。                                    |
+| 工程体验风险                     |   70 |  10% | 筛选空态、语音拒绝、网页失败提示有退路；离线换请求清空列表却声称显示已加载内容，登录失败类型在重启后退化为普通重试。截图 `web/offline.png`、`web/online-recovery.png`、`13_guest_chat_voice_denied.png`、`19_chat_after_relaunch.png`；I05、I07。性能数据仅为暖机本地 dev，不外推线上。      |
 
 ## 实际执行及边界
 
@@ -32,20 +32,20 @@
 
 ### iOS：真实操作
 
-| 路径 | 实际结果 | 截图 |
-|---|---|---|
-| 返回用户冷启动 | 默认进入绘本足迹首页；有之前已有的下一站 | `01_returning_zh.png` |
-| 首次条款页 | 用临时启动参数 `-SoloCompass.hasAcceptedTerms NO` 显示并检查；未接受新的条款 | `20_first_run_terms.png` |
-| 首次账号页 / 游客 | `-forceOnboarding`，中英文均检查；实际点击“先在本机使用”进入首页 | `04_onboarding_zh.png`、`18_onboarding_en.png` |
-| 搜索入口 → 标准地图 | 点击搜索图标后进入东京标准地图 | `07_map_filters.png` |
-| 筛选 → 空态 → 恢复 | 咖啡筛选 0 条；“清除筛选”恢复 3 条 | `08_filter_empty.png` |
-| 选体验 → 详情 | 打开 Aoyama Book Center；检查摘要、地址、步行导航按钮及来源/原文披露 | `09_place_detail.png`、`17_source_fixture.png` |
-| 收藏 → 找回 → 撤销 | 点击收藏，列表显示 1 条，标签变为取消收藏；随后撤销本轮收藏 | `11_saved_place.png` |
-| 行程 | 打开已有行程列表及明确标注只读的日本示例；没有新建真实行程或发邀约 | `12_trip_preview.png` |
-| 旅伴 / 错误 | 访客提交后出现登录提示；重启后同条消息显示普通失败与重试 | `13_guest_chat_voice_denied.png`、`19_chat_after_relaunch.png` |
-| 语音 | 点击录音，见启动反馈和麦克风请求；拒绝后可继续打字/选择音频；最后重置本次麦克风权限到未决定状态 | `13_guest_chat_voice_denied.png` |
-| 明暗主题 / 英文 | 检查 light、dark；`-AppleLanguages '(en)' -AppleLocale en_US`，并补充临时 `-SoloCompass.LanguageOverride en` 避免既有中文偏好影响比较 | `14_home_en_light.png`、`16_map_dark_en.png`、`18_onboarding_en.png` |
-| Dynamic Type | `accessibility-extra-extra-extra-large` 检查详情和地图，再恢复原来的 `large` | `10_detail_accessibility_xxxl.png`、`15_map_accessibility_xxxl.png` |
+| 路径                | 实际结果                                                                                                                              | 截图                                                                 |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| 返回用户冷启动      | 默认进入绘本足迹首页；有之前已有的下一站                                                                                              | `01_returning_zh.png`                                                |
+| 首次条款页          | 用临时启动参数 `-SoloCompass.hasAcceptedTerms NO` 显示并检查；未接受新的条款                                                          | `20_first_run_terms.png`                                             |
+| 首次账号页 / 游客   | `-forceOnboarding`，中英文均检查；实际点击“先在本机使用”进入首页                                                                      | `04_onboarding_zh.png`、`18_onboarding_en.png`                       |
+| 搜索入口 → 标准地图 | 点击搜索图标后进入东京标准地图                                                                                                        | `07_map_filters.png`                                                 |
+| 筛选 → 空态 → 恢复  | 咖啡筛选 0 条；“清除筛选”恢复 3 条                                                                                                    | `08_filter_empty.png`                                                |
+| 选体验 → 详情       | 打开 Aoyama Book Center；检查摘要、地址、步行导航按钮及来源/原文披露                                                                  | `09_place_detail.png`、`17_source_fixture.png`                       |
+| 收藏 → 找回 → 撤销  | 点击收藏，列表显示 1 条，标签变为取消收藏；随后撤销本轮收藏                                                                           | `11_saved_place.png`                                                 |
+| 行程                | 打开已有行程列表及明确标注只读的日本示例；没有新建真实行程或发邀约                                                                    | `12_trip_preview.png`                                                |
+| 旅伴 / 错误         | 访客提交后出现登录提示；重启后同条消息显示普通失败与重试                                                                              | `13_guest_chat_voice_denied.png`、`19_chat_after_relaunch.png`       |
+| 语音                | 点击录音，见启动反馈和麦克风请求；拒绝后可继续打字/选择音频；最后重置本次麦克风权限到未决定状态                                       | `13_guest_chat_voice_denied.png`                                     |
+| 明暗主题 / 英文     | 检查 light、dark；`-AppleLanguages '(en)' -AppleLocale en_US`，并补充临时 `-SoloCompass.LanguageOverride en` 避免既有中文偏好影响比较 | `14_home_en_light.png`、`16_map_dark_en.png`、`18_onboarding_en.png` |
+| Dynamic Type        | `accessibility-extra-extra-extra-large` 检查详情和地图，再恢复原来的 `large`                                                          | `10_detail_accessibility_xxxl.png`、`15_map_accessibility_xxxl.png`  |
 
 **边界与操作异常：**没有卸载 App、清空 Keychain 或清除既有测试数据。因此是“真实首次页面重开 + 既有数据上的游客流程”，**不是全新安装验收**。既有下一站、旧会话和旧行程不能当作产品自动伪造内容。XcodeBuildMCP / AXe 的初始点按返回成功但界面不动，改用 Simulator 原生 AX 操作后路径正常；这些失败没有计入产品缺陷。初始 `02_search_zh.png`、`03_search_open.png`、`06_guest_home.png` 是未成功切换时的截图，不用作成功路径证据。
 

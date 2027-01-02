@@ -11,16 +11,16 @@ Evaluation artifacts (full Codex reports, Grok Bot scores, advisor notes) live i
 
 ## Score trajectory
 
-| Round | Codex real re-eval | 产品品味官 | 用户体感官 | ChatGPT advisor focus |
-| --- | ---: | ---: | ---: | --- |
-| 1 | 67 | 71 | 72 | Roadmap for rounds 2–5 |
-| 2 | 71 | 78 | 79 | Scope round 3 (continuity first, no half-translated locale) |
-| 3 | 76 | 82 | 83 | Round 4 boundaries; round 5 = I10 → I09; PR checklist |
-| 4 | 79 | 86 * | 87 * | — |
-| 5 | 77 (regression: branch did not build) | — | — | — |
-| 6 (fix verification) | see `round-6/codex-eval.md` | — | — | — |
+| Round                |                    Codex real re-eval | 产品品味官 | 用户体感官 | ChatGPT advisor focus                                       |
+| -------------------- | ------------------------------------: | ---------: | ---------: | ----------------------------------------------------------- |
+| 1                    |                                    67 |         71 |         72 | Roadmap for rounds 2–5                                      |
+| 2                    |                                    71 |         78 |         79 | Scope round 3 (continuity first, no half-translated locale) |
+| 3                    |                                    76 |         82 |         83 | Round 4 boundaries; round 5 = I10 → I09; PR checklist       |
+| 4                    |                                    79 |       86 * |       87 * | —                                                           |
+| 5                    | 77 (regression: branch did not build) |          — |          — | —                                                           |
+| 6 (fix verification) |           see `round-6/codex-eval.md` |          — |          — | —                                                           |
 
-* The Grok Bots reviewed the merged Round 4+5 state.
+- The Grok Bots reviewed the merged Round 4+5 state.
 
 Round 5's evaluator caught real regressions: `UserPreferences.seedContentVersion` had only been
 added to the nested snapshot, so the iOS target did not compile, and the next-applicable window
@@ -30,6 +30,7 @@ bot opt-out case where a failed save was reported as success on retry.
 ## What changed
 
 ### Round 1 — `efe8c82d` surface visit timing and label sample data honestly
+
 - iOS place sheet shows suggested local times, typical visit length and before-you-go notes
   before the directions button.
 - Evaluation fixtures are badged 示例 / Sample; invented "verified by N reporters" copy is
@@ -37,6 +38,7 @@ bot opt-out case where a failed save was reported as success on retry.
 - Web sample mode: "sample rating, not real reports", sample confidence line, "Sample source".
 
 ### Round 2 — `644cabea` open on the exploration map and make visit timing time-aware
+
 - The app opens on the standard exploration map; the illustrated memory atlas stays one tap away.
 - Map peek card labels evaluation fixtures; the Aoyama fixture address matches its coordinates
   and walking steps.
@@ -45,6 +47,7 @@ bot opt-out case where a failed save was reported as success on retry.
 - Web sample list cards show "Sample score x/10" and "Unverified sample" instead of "may be gone".
 
 ### Round 3 — `e48dae94` keep offline results and persist sign-in recovery
+
 - Web keeps the previous results while a new request loads/fails offline, with three honest
   offline states and refresh-failure copy that names previous results.
 - iOS persists a sign-in-required notice across relaunch (only while its entry still exists)
@@ -52,6 +55,7 @@ bot opt-out case where a failed save was reported as success on retry.
 - iOS map panel puts results before auxiliary actions at accessibility Dynamic Type sizes.
 
 ### Round 4 — `bbc1bd34`, `fe83ea7c`, `52e8c1d5`, `d1232ffe`, `13dd1fca`
+
 - Seed content-version migration (`UserPreferences.seedContentVersion`,
   `ExperienceRepository.seedContentVersion = 2`): refreshes bundled rows in place while keeping
   completion stats/tags; the version only advances after a successful save (rollback otherwise).
@@ -63,6 +67,7 @@ bot opt-out case where a failed save was reported as success on retry.
 - Web retains the last successful response across a failed refresh (e.g. 503 after reconnect).
 
 ### Round 5 — `bb902e62`, `ce9ea8a2`, `eb3e1db6`, `9efa5ed5`
+
 - Bot analytics opt-out is persisted on disk (`BOT_OPT_OUT_FILE` / `BOT_DATA_DIR`), loaded at
   start; saving failures are reported instead of claiming success; `/optin` re-enables analytics.
 - Bot `Did it` / `Report` buttons say "(feedback)" and their receipts state that no visit record
@@ -71,6 +76,7 @@ bot opt-out case where a failed save was reported as success on retry.
   opt-out lifecycle test that reloads the analytics module to simulate a restart.
 
 ## Verification performed
+
 - iOS: Debug build (iPhone 17 Pro simulator, iOS 26.5); targeted XCTest suites:
   CompanionPlacePresentationTests (incl. destination-clock judgment tests), TrustBadgeMappingTests,
   CompanionHomeStoreTests, CompanionHomeFailurePresentationTests, ExperienceRepositoryExportTests — 34 tests, 0 failures.
@@ -80,6 +86,7 @@ bot opt-out case where a failed save was reported as success on retry.
   `check-hardcoded-strings.sh`, `check-zh-punctuation.sh`.
 
 ## Known gaps (not claimed as done)
+
 - `/zh → /app` locale continuity (I04) is not implemented; it needs one complete bilingual pass.
 - Evaluation fixtures are still visible in the default browse stream (labelled 示例/Sample);
   isolating them behind a demo switch and removing leftover fixture-only fields is still open.
@@ -87,8 +94,8 @@ bot opt-out case where a failed save was reported as success on retry.
 - No visit-recording backend exists for a read-back check; VoiceOver was not exercised on device;
   destination time zones are mapped for the nine catalog city codes only.
 
-
 ## Round 5 verification and follow-up fix (`9efa5ed5`)
+
 - Exposed `seedContentVersion` on the `UserPreferences` class (snapshot apply/construct wiring).
 - `nowJudgment` searches up to 370 days ahead for the next day whose weekday/season admits a
   window; the Monday-18:00 counterexample now returns Tuesday 08:00–09:00. Result-row hints

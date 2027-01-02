@@ -8,28 +8,28 @@
 
 分数是有证据约束的体验判断，不是通过率或用户研究统计。加权总分 **76.25，四舍五入 76**。
 
-| 维度 | 分数 | 权重 | 本轮证据与扣分依据 |
-|---|---:|---:|---|
-| 首次理解与引导（iOS + web） | 80 | 15% | 普通冷启动和重开账号引导后的游客路径均进入探索地图；绘本仍可达。`01_returning.png`、`06_onboarding_zh.png`、`07_guest_map_light.png`、`14_atlas_en.png`。网页中文 CTA 到执行工具仍突然变英语：`web/zh-hero.png` → `web/zh-to-app.png`。未测真正全新安装。 |
-| 地图核心链路：发现 → 理解 → 行动 | 77 | 25% | 实际走通标记 → 小卡 → 详情、筛选空态/恢复、收藏与重启找回；新增须知可读。`02_marker_sample.png`、`03_detail_zh_dark.png`、`08_filter_empty.png`、`12_saved_en.png`。旧地址仍出现在导航旁；实际后端完成出行未获验证。I03、E01。 |
-| 视觉工艺与层级 | 81 | 15% | 普通字号明暗详情层次明确；Web 桌面/手机布局稳定、主 CTA 清楚。`03_detail_zh_dark.png`、`13_detail_en_light.png`、`web/app-1280.png`、`web/zh-hero.png`。最大字号的地图结果被前置控件挤出首屏，英文时间备注仍在较窄右列多次换行。`05_map_accessibility_xxxl.png`、`13_detail_en_light.png`。 |
-| 文案、信任与本地化 | 81 | 15% | 原生小卡的样例标识、两条中文限制、Web 单卡 sample score / unverified 均实看通过。`02_marker_sample.png`、`03_detail_zh_dark.png`、`web/sample-list.png`。已有数据的地理冲突、设备时区判断和中文备注缺失限制可信度。I02、I03、I04。 |
-| 无障碍 | 75 | 10% | 最大辅助字号已用标签在上、值在下，时间和时长完整可读；筛选/收藏选中态可由 AX 读取。`04_visit_accessibility_xxxl.png`、`12_saved_en.png`。地图面板首屏仍看不到首条结果；未实际开启 VoiceOver 听读。I06。 |
-| 跨端一致性 | 64 | 10% | iOS 默认地图与 Web 附近体验方向更一致，样例标签也更接近。`07_guest_map_light.png`、`web/app-390.png`。网页执行工具和 Bot 固定英语，Bot Did it 仍只是分析事件。`apps/bot/src/lib/guide.ts:13`、`:145`，`apps/bot/src/conversation.ts:220`。I04、I09。 |
-| 工程体验风险 | 68 | 10% | 筛选清除、拒绝语音权限有退路；但旧 seed 修正没有迁移到返回用户，登录恢复重启丢失，网页离线换请求丢失旧列表。`08_filter_empty.png`、`09_chat_voice_denied.png`、`10_chat_relaunch.png`、`web/offline.png`、`03_detail_zh_dark.png`。I03、I05、I07、I10。 |
+| 维度                             | 分数 | 权重 | 本轮证据与扣分依据                                                                                                                                                                                                                                                                          |
+| -------------------------------- | ---: | ---: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 首次理解与引导（iOS + web）      |   80 |  15% | 普通冷启动和重开账号引导后的游客路径均进入探索地图；绘本仍可达。`01_returning.png`、`06_onboarding_zh.png`、`07_guest_map_light.png`、`14_atlas_en.png`。网页中文 CTA 到执行工具仍突然变英语：`web/zh-hero.png` → `web/zh-to-app.png`。未测真正全新安装。                                   |
+| 地图核心链路：发现 → 理解 → 行动 |   77 |  25% | 实际走通标记 → 小卡 → 详情、筛选空态/恢复、收藏与重启找回；新增须知可读。`02_marker_sample.png`、`03_detail_zh_dark.png`、`08_filter_empty.png`、`12_saved_en.png`。旧地址仍出现在导航旁；实际后端完成出行未获验证。I03、E01。                                                              |
+| 视觉工艺与层级                   |   81 |  15% | 普通字号明暗详情层次明确；Web 桌面/手机布局稳定、主 CTA 清楚。`03_detail_zh_dark.png`、`13_detail_en_light.png`、`web/app-1280.png`、`web/zh-hero.png`。最大字号的地图结果被前置控件挤出首屏，英文时间备注仍在较窄右列多次换行。`05_map_accessibility_xxxl.png`、`13_detail_en_light.png`。 |
+| 文案、信任与本地化               |   81 |  15% | 原生小卡的样例标识、两条中文限制、Web 单卡 sample score / unverified 均实看通过。`02_marker_sample.png`、`03_detail_zh_dark.png`、`web/sample-list.png`。已有数据的地理冲突、设备时区判断和中文备注缺失限制可信度。I02、I03、I04。                                                          |
+| 无障碍                           |   75 |  10% | 最大辅助字号已用标签在上、值在下，时间和时长完整可读；筛选/收藏选中态可由 AX 读取。`04_visit_accessibility_xxxl.png`、`12_saved_en.png`。地图面板首屏仍看不到首条结果；未实际开启 VoiceOver 听读。I06。                                                                                     |
+| 跨端一致性                       |   64 |  10% | iOS 默认地图与 Web 附近体验方向更一致，样例标签也更接近。`07_guest_map_light.png`、`web/app-390.png`。网页执行工具和 Bot 固定英语，Bot Did it 仍只是分析事件。`apps/bot/src/lib/guide.ts:13`、`:145`，`apps/bot/src/conversation.ts:220`。I04、I09。                                        |
+| 工程体验风险                     |   68 |  10% | 筛选清除、拒绝语音权限有退路；但旧 seed 修正没有迁移到返回用户，登录恢复重启丢失，网页离线换请求丢失旧列表。`08_filter_empty.png`、`09_chat_voice_denied.png`、`10_chat_relaunch.png`、`web/offline.png`、`03_detail_zh_dark.png`。I03、I05、I07、I10。                                     |
 
 ## Round 2 修复逐项验收
 
-| 修复承诺 | 本轮结果 | 剩余边界 |
-|---|---|---|
-| I01：默认标准探索地图，绘本仍可达 | **通过实际 UI。** 普通启动是东京地图；`-forceOnboarding` → “先在本机使用”也是地图。点击底栏返回绘本按钮确实进入 Kyoto Sample map。`01_returning.png`、`07_guest_map_light.png`、`14_atlas_en.png`。 | 这是已有安装上的游客引导，不是无任何本机历史的新安装。旧路线 Hog Island 是已有记录，不能当作新生成的假数据。 |
-| I03：placePeek 明示示例 | **通过。** 点 Aoyama 标记后，小卡显示“示例资料 · 仅供演示，非真实核验”。`02_marker_sample.png`。 | 没有逐个覆盖聊天地点、分享、邀请等全部入口；不宣布整个产品的样例语义已彻底统一。 |
-| I03：Aoyama 地址与坐标/步骤对齐 | **源文件和暖包已改，返回用户界面未生效。** 当前详情仍显示 `Roppongi 6-1-20…`。`03_detail_zh_dark.png`、`13_detail_en_light.png`；增量构建并运行两组 XCTest 后再开详情仍是旧地址，`16_rebuilt_detail_stale_address.png`；新 JSON 为 Minami-Aoyama，`apps/ios/SoloCompass/Resources/JSON/seed_experiences.json:1908`。 | 已核对暖包 JSON 同样是新地址，见 `logs/seed-provenance.json`。普通启动 `seedImported` 为真即返回，没有内容迁移，`Persistence/ExperienceRepository.swift:41`。不能把“文件改了”评为升级体验通过。 |
-| I02：时钟判断、简化标签和单处免责声明 | **时段内分支通过 UI。** 中英文均显示当前时间及在建议时段内的句子；中文标签为“建议当地时段 / 预计停留”，卡片脚注一次。`03_detail_zh_dark.png`、`13_detail_en_light.png`。 | 未通过调时实测时段外/跨午夜/季节分支。代码仍用设备时区和不完整的下一适用日计算，见 I02。 |
-| I02：39 条内置注意事项中文翻译 | **Aoyama 两条通过真实 UI；表内 39 条由静态核对确认。** 咖啡区关闭时间、书籍归还都直接显示中文。`03_detail_zh_dark.png`；`logs/new-localization-parity.json`。 | 未逐条在 UI 展开 39 条，也没有重新认证译文所述商业事实。未知文本不编译文的边界由源码和 focused test 检查。时间 note 仍未翻译。 |
-| I06：辅助字号采用堆叠行 | **通过。** 最大辅助字号实际滚到卡片，标签、10:00–22:00、约 45–180 分钟均可读。`04_visit_accessibility_xxxl.png`。 | 地图结果面板的内容顺序问题未修；时间卡可滚到不等于首屏行动效率已解决。 |
-| I08：Web 列表 sample score / unverified | **通过桌面和手机。** 单卡直接显示 `Sample score 8.6/10` 和 `Unverified sample`，没有原来的 `may be gone`。`web/app-1280.png`、`web/app-390.png`、`web/sample-list.png`。 | 结论针对当前 sample 模式，真实营业健康状态由 fixture 回归检查，不等于真实营业核验。 |
-| focused XCTest / localization | 原生 focused XCTest **7 + 4 = 11 项通过**，包含本轮新增两项；本地化 key 检查通过，1688 个 key；新增时间句 en/zh-Hans 的占位符数量一致。 | 键齐全和“译文含中文”测试不能证明完整语义、地理真实性、缓存升级或时区正确。`apps/ios/SoloCompass/Tests/CompanionPlacePresentationTests.swift:161`、`:220`。 |
+| 修复承诺                                | 本轮结果                                                                                                                                                                                                                                                                                                             | 剩余边界                                                                                                                                                                                        |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| I01：默认标准探索地图，绘本仍可达       | **通过实际 UI。** 普通启动是东京地图；`-forceOnboarding` → “先在本机使用”也是地图。点击底栏返回绘本按钮确实进入 Kyoto Sample map。`01_returning.png`、`07_guest_map_light.png`、`14_atlas_en.png`。                                                                                                                  | 这是已有安装上的游客引导，不是无任何本机历史的新安装。旧路线 Hog Island 是已有记录，不能当作新生成的假数据。                                                                                    |
+| I03：placePeek 明示示例                 | **通过。** 点 Aoyama 标记后，小卡显示“示例资料 · 仅供演示，非真实核验”。`02_marker_sample.png`。                                                                                                                                                                                                                     | 没有逐个覆盖聊天地点、分享、邀请等全部入口；不宣布整个产品的样例语义已彻底统一。                                                                                                                |
+| I03：Aoyama 地址与坐标/步骤对齐         | **源文件和暖包已改，返回用户界面未生效。** 当前详情仍显示 `Roppongi 6-1-20…`。`03_detail_zh_dark.png`、`13_detail_en_light.png`；增量构建并运行两组 XCTest 后再开详情仍是旧地址，`16_rebuilt_detail_stale_address.png`；新 JSON 为 Minami-Aoyama，`apps/ios/SoloCompass/Resources/JSON/seed_experiences.json:1908`。 | 已核对暖包 JSON 同样是新地址，见 `logs/seed-provenance.json`。普通启动 `seedImported` 为真即返回，没有内容迁移，`Persistence/ExperienceRepository.swift:41`。不能把“文件改了”评为升级体验通过。 |
+| I02：时钟判断、简化标签和单处免责声明   | **时段内分支通过 UI。** 中英文均显示当前时间及在建议时段内的句子；中文标签为“建议当地时段 / 预计停留”，卡片脚注一次。`03_detail_zh_dark.png`、`13_detail_en_light.png`。                                                                                                                                             | 未通过调时实测时段外/跨午夜/季节分支。代码仍用设备时区和不完整的下一适用日计算，见 I02。                                                                                                        |
+| I02：39 条内置注意事项中文翻译          | **Aoyama 两条通过真实 UI；表内 39 条由静态核对确认。** 咖啡区关闭时间、书籍归还都直接显示中文。`03_detail_zh_dark.png`；`logs/new-localization-parity.json`。                                                                                                                                                        | 未逐条在 UI 展开 39 条，也没有重新认证译文所述商业事实。未知文本不编译文的边界由源码和 focused test 检查。时间 note 仍未翻译。                                                                  |
+| I06：辅助字号采用堆叠行                 | **通过。** 最大辅助字号实际滚到卡片，标签、10:00–22:00、约 45–180 分钟均可读。`04_visit_accessibility_xxxl.png`。                                                                                                                                                                                                    | 地图结果面板的内容顺序问题未修；时间卡可滚到不等于首屏行动效率已解决。                                                                                                                          |
+| I08：Web 列表 sample score / unverified | **通过桌面和手机。** 单卡直接显示 `Sample score 8.6/10` 和 `Unverified sample`，没有原来的 `may be gone`。`web/app-1280.png`、`web/app-390.png`、`web/sample-list.png`。                                                                                                                                             | 结论针对当前 sample 模式，真实营业健康状态由 fixture 回归检查，不等于真实营业核验。                                                                                                             |
+| focused XCTest / localization           | 原生 focused XCTest **7 + 4 = 11 项通过**，包含本轮新增两项；本地化 key 检查通过，1688 个 key；新增时间句 en/zh-Hans 的占位符数量一致。                                                                                                                                                                              | 键齐全和“译文含中文”测试不能证明完整语义、地理真实性、缓存升级或时区正确。`apps/ios/SoloCompass/Tests/CompanionPlacePresentationTests.swift:161`、`:220`。                                      |
 
 ## 实际执行范围
 
@@ -44,19 +44,19 @@
 
 ### iOS 真正操作的路径
 
-| 路径 | 实际结果 | 本轮截图 |
-|---|---|---|
-| 返回用户冷启动 | 标准地图，顶部东京/附近/收藏，地图标记可见 | `01_returning.png` |
-| 首次账号页重开 → 游客 | 显示账号页与“先在本机使用”；点击后直接地图 | `06_onboarding_zh.png`、`07_guest_map_light.png` |
-| 标记 → 小卡 → 详情 | Aoyama 小卡样例提示、中文须知、当前时间句可见；旧地址仍在 | `02_marker_sample.png`、`03_detail_zh_dark.png` |
-| 辅助字号 | 切为 accessibility-extra-extra-extra-large，滚到详情时间卡；另打开地图结果面板 | `04_visit_accessibility_xxxl.png`、`05_map_accessibility_xxxl.png` |
-| 筛选/空态 | 咖啡 → 0 条 → “清除筛选” → 3 条恢复 | `08_filter_empty.png` |
-| 收藏与持久性 | 收藏 Aoyama → Saved 1 条 → 经冷启动/换语言后仍有 1 条；随后撤销本轮收藏，Saved 0 条，再回 Nearby | `12_saved_en.png` |
-| 旅伴恢复 | 对已有 `A quiet reading spot.` 重试，出现登录入口；杀进程重开后同条内容回到普通重试 | `09_chat_voice_denied.png` → `10_chat_relaunch.png` |
-| 语音失败路径 | 点击录音触发麦克风权限；拒绝后提示仍可打字/选音频。收尾重置本次麦克风权限至未决定 | `09_chat_voice_denied.png` |
-| 行程 | 查看已有列表与日本示例，明确“示例行程 · 仅供预览” | `11_trip_preview.png` |
-| 英文与明暗 | 英文 light 详情与中文 dark 详情；中英文内容、脚注与按钮均实看 | `03_detail_zh_dark.png`、`13_detail_en_light.png` |
-| 绘本入口 | 从底栏按钮进入 illustrated atlas，明确 Sample map / 无今日足迹 | `14_atlas_en.png` |
+| 路径                  | 实际结果                                                                                         | 本轮截图                                                           |
+| --------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| 返回用户冷启动        | 标准地图，顶部东京/附近/收藏，地图标记可见                                                       | `01_returning.png`                                                 |
+| 首次账号页重开 → 游客 | 显示账号页与“先在本机使用”；点击后直接地图                                                       | `06_onboarding_zh.png`、`07_guest_map_light.png`                   |
+| 标记 → 小卡 → 详情    | Aoyama 小卡样例提示、中文须知、当前时间句可见；旧地址仍在                                        | `02_marker_sample.png`、`03_detail_zh_dark.png`                    |
+| 辅助字号              | 切为 accessibility-extra-extra-extra-large，滚到详情时间卡；另打开地图结果面板                   | `04_visit_accessibility_xxxl.png`、`05_map_accessibility_xxxl.png` |
+| 筛选/空态             | 咖啡 → 0 条 → “清除筛选” → 3 条恢复                                                              | `08_filter_empty.png`                                              |
+| 收藏与持久性          | 收藏 Aoyama → Saved 1 条 → 经冷启动/换语言后仍有 1 条；随后撤销本轮收藏，Saved 0 条，再回 Nearby | `12_saved_en.png`                                                  |
+| 旅伴恢复              | 对已有 `A quiet reading spot.` 重试，出现登录入口；杀进程重开后同条内容回到普通重试              | `09_chat_voice_denied.png` → `10_chat_relaunch.png`                |
+| 语音失败路径          | 点击录音触发麦克风权限；拒绝后提示仍可打字/选音频。收尾重置本次麦克风权限至未决定                | `09_chat_voice_denied.png`                                         |
+| 行程                  | 查看已有列表与日本示例，明确“示例行程 · 仅供预览”                                                | `11_trip_preview.png`                                              |
+| 英文与明暗            | 英文 light 详情与中文 dark 详情；中英文内容、脚注与按钮均实看                                    | `03_detail_zh_dark.png`、`13_detail_en_light.png`                  |
+| 绘本入口              | 从底栏按钮进入 illustrated atlas，明确 Sample map / 无今日足迹                                   | `14_atlas_en.png`                                                  |
 
 XcodeBuildMCP 的 tap 返回成功但界面不变，改用 Simulator 原生 AX 操作后能够完成以上路径；**没有把自动化点击失败记作产品缺陷**。大字号截图是在滚动后实看，不把首屏未显示误称为无法访问。
 

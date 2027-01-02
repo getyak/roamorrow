@@ -8,25 +8,25 @@
 
 分数为有证据约束的体验判断，不是用户研究统计或测试通过率。加权值 **71.15，四舍五入 71**。环境限制会限制这套可运行版本展示出的出行价值，但不据此宣称线上产品同样故障。
 
-| 维度 | 分数 | 权重 | 本轮证据与扣分依据 |
-|---|---:|---:|---|
-| 首次理解与引导（iOS + web） | 64 | 15% | 网页明确解释附近体验；iOS 游客进入后仍以自动回忆为主要文字按钮、探索为图标。`11_onboarding_zh.png`、`12_guest_home_zh.png`、`07_home_en_light.png`、`web/zh-hero.png`；I01、I04。 |
-| 地图核心链路：发现 → 理解 → 行动 | 72 | 25% | 走通筛选、清除、打开详情、收藏及重启找回；时间与时长现在在导航前可读。中文须知仍只剩数量提示，地图点选小卡缺少样例提醒，数据内部地址冲突未修。`04_detail_zh_dark.png`、`10_detail_en_light.png`、`17_saved_sample_zh.png`、`03_map_selected_sample.png`；I02、I03、E01。 |
-| 视觉工艺与层级 | 80 | 15% | 网页桌面/手机层级清晰，详情导航固定可达；原生标准字号明暗主题没有在新增卡片处观察到重叠。首页任务重心和辅助字号的长页面仍拖累操作。`web/home-1280.png`、`web/zh-hero.png`、`web/sample-trust-390.png`、`04_detail_zh_dark.png`、`06_visit_fit_accessibility_xxxl.png`；I01、I06。 |
-| 文案、信任与本地化 | 77 | 15% | 原生列表与来源、网页评分/Confidence/Sources 已明确是样例；仍有未标样例的小卡、样例列表的“may be gone”和 `/zh → /app` 断层。`05_sample_source_zh.png`、`08_map_list_sample_en.png`、`17_saved_sample_zh.png`、`web/sample-trust-1280.png`、`web/zh-to-app.png`；I03、I04、I08。 |
-| 无障碍 | 72 | 10% | AX 可读筛选选中态、收藏状态和样例；网页键盘/焦点/200% 文字相关回归通过。原生最大辅助字号地图首屏无结果，时间卡两列过度换行。`16_map_accessibility_xxxl.png`、`06_visit_fit_accessibility_xxxl.png`、`logs/map-first-tests.log`；I06。未实际开启 VoiceOver 听读。 |
-| 跨端一致性 | 58 | 10% | 样例说明更接近，但 iOS 首屏是回忆，web 是附近体验，bot 是英语清迈 demo；收藏、到访、反馈依然不是同一完成动作。`12_guest_home_zh.png`、`web/app-1280.png`；`apps/bot/src/lib/guide.ts:13`、`:141`、`apps/bot/src/conversation.ts:220`；I01、I04、I09。 |
-| 工程体验风险 | 70 | 10% | 筛选空态、语音拒绝有退路，网页 check-in 失败未假报成功；离线改请求清空旧列表、重启丢失登录恢复动作仍复现。`09_filter_empty.png`、`13_guest_chat_voice_denied.png`、`14_chat_after_relaunch.png`、`web/offline.png`、`web/checkin-result.png`；I05、I07。Bot 偏好持久性仍是代码风险，I10。 |
+| 维度                             | 分数 | 权重 | 本轮证据与扣分依据                                                                                                                                                                                                                                                                        |
+| -------------------------------- | ---: | ---: | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 首次理解与引导（iOS + web）      |   64 |  15% | 网页明确解释附近体验；iOS 游客进入后仍以自动回忆为主要文字按钮、探索为图标。`11_onboarding_zh.png`、`12_guest_home_zh.png`、`07_home_en_light.png`、`web/zh-hero.png`；I01、I04。                                                                                                         |
+| 地图核心链路：发现 → 理解 → 行动 |   72 |  25% | 走通筛选、清除、打开详情、收藏及重启找回；时间与时长现在在导航前可读。中文须知仍只剩数量提示，地图点选小卡缺少样例提醒，数据内部地址冲突未修。`04_detail_zh_dark.png`、`10_detail_en_light.png`、`17_saved_sample_zh.png`、`03_map_selected_sample.png`；I02、I03、E01。                  |
+| 视觉工艺与层级                   |   80 |  15% | 网页桌面/手机层级清晰，详情导航固定可达；原生标准字号明暗主题没有在新增卡片处观察到重叠。首页任务重心和辅助字号的长页面仍拖累操作。`web/home-1280.png`、`web/zh-hero.png`、`web/sample-trust-390.png`、`04_detail_zh_dark.png`、`06_visit_fit_accessibility_xxxl.png`；I01、I06。         |
+| 文案、信任与本地化               |   77 |  15% | 原生列表与来源、网页评分/Confidence/Sources 已明确是样例；仍有未标样例的小卡、样例列表的“may be gone”和 `/zh → /app` 断层。`05_sample_source_zh.png`、`08_map_list_sample_en.png`、`17_saved_sample_zh.png`、`web/sample-trust-1280.png`、`web/zh-to-app.png`；I03、I04、I08。            |
+| 无障碍                           |   72 |  10% | AX 可读筛选选中态、收藏状态和样例；网页键盘/焦点/200% 文字相关回归通过。原生最大辅助字号地图首屏无结果，时间卡两列过度换行。`16_map_accessibility_xxxl.png`、`06_visit_fit_accessibility_xxxl.png`、`logs/map-first-tests.log`；I06。未实际开启 VoiceOver 听读。                          |
+| 跨端一致性                       |   58 |  10% | 样例说明更接近，但 iOS 首屏是回忆，web 是附近体验，bot 是英语清迈 demo；收藏、到访、反馈依然不是同一完成动作。`12_guest_home_zh.png`、`web/app-1280.png`；`apps/bot/src/lib/guide.ts:13`、`:141`、`apps/bot/src/conversation.ts:220`；I01、I04、I09。                                     |
+| 工程体验风险                     |   70 |  10% | 筛选空态、语音拒绝有退路，网页 check-in 失败未假报成功；离线改请求清空旧列表、重启丢失登录恢复动作仍复现。`09_filter_empty.png`、`13_guest_chat_voice_denied.png`、`14_chat_after_relaunch.png`、`web/offline.png`、`web/checkin-result.png`；I05、I07。Bot 偏好持久性仍是代码风险，I10。 |
 
 ## 上一轮修复验收
 
-| 承诺 | 真实界面结论 | 剩余边界 |
-|---|---|---|
-| iOS 导航前显示建议时段、时长、须知和记录信息说明 | **通过。** 中文显示 `10:00–22:00`、`约 45–180 分钟`、另有 2 条原文提示和非实时说明；英文显示 weekday 说明、21:30 咖啡区关闭和归还书籍两条须知。`04_detail_zh_dark.png`、`10_detail_en_light.png`。 | 中文数量提示符合本轮明确范围，但仍不能直接帮助中文读者决策（I02）。大字号两列换行过多（I06）。 |
-| fixture 列表 badge 改为 示例 / Sample | **通过列表与收藏路径。** 英文附近列表和中文收藏列表均可见；收藏重启后仍保留。`08_map_list_sample_en.png`、`17_saved_sample_zh.png`。 | 点地图标记后的 placePeek 小卡漏掉标识（I03），所以不能宣布所有入口都完成。 |
-| 原生 overview、来源名称、虚构核验话术 | **通过已测详情。** 顶部明确“示例资料”；展开来源显示“示例来源（评估样例）”，尾部为演示文案说明，没有再显示虚构的 reporter 句。`04_detail_zh_dark.png`、`05_sample_source_zh.png`。 | 源数据仍保留冲突地址与虚构字段。仅证明这个展示路径处理正确，未覆盖所有复用数据的页面。 |
-| Web sample rating / Confidence / Sources | **通过桌面与手机。** 真实访问样例详情并滚到下部，三个标签均可见；旧的“based on 12 reports”与 Field Visit 已不在此详情中出现。`web/sample-trust-390.png`、`web/sample-trust-1280.png`；`logs/web-trust.json`。 | 列表仍统一展示“may be gone”；I08 部分关闭，保留这一残项。 |
-| 本地化与回归 | `pnpm localization:check` 通过，1688 个 NSLocalizedString key 在英文资源中存在；另逐一核对新增 11 个 key 在 en/zh-Hans 中存在，`%d` 占位数量相同。`logs/localization-check.log`、`logs/new-localization-parity.json`。 | 资源键齐全不等于旅行资料翻译齐全。未运行 XCTest；原生回归为实际 UI 复测。 |
+| 承诺                                             | 真实界面结论                                                                                                                                                                                                           | 剩余边界                                                                                       |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| iOS 导航前显示建议时段、时长、须知和记录信息说明 | **通过。** 中文显示 `10:00–22:00`、`约 45–180 分钟`、另有 2 条原文提示和非实时说明；英文显示 weekday 说明、21:30 咖啡区关闭和归还书籍两条须知。`04_detail_zh_dark.png`、`10_detail_en_light.png`。                     | 中文数量提示符合本轮明确范围，但仍不能直接帮助中文读者决策（I02）。大字号两列换行过多（I06）。 |
+| fixture 列表 badge 改为 示例 / Sample            | **通过列表与收藏路径。** 英文附近列表和中文收藏列表均可见；收藏重启后仍保留。`08_map_list_sample_en.png`、`17_saved_sample_zh.png`。                                                                                   | 点地图标记后的 placePeek 小卡漏掉标识（I03），所以不能宣布所有入口都完成。                     |
+| 原生 overview、来源名称、虚构核验话术            | **通过已测详情。** 顶部明确“示例资料”；展开来源显示“示例来源（评估样例）”，尾部为演示文案说明，没有再显示虚构的 reporter 句。`04_detail_zh_dark.png`、`05_sample_source_zh.png`。                                      | 源数据仍保留冲突地址与虚构字段。仅证明这个展示路径处理正确，未覆盖所有复用数据的页面。         |
+| Web sample rating / Confidence / Sources         | **通过桌面与手机。** 真实访问样例详情并滚到下部，三个标签均可见；旧的“based on 12 reports”与 Field Visit 已不在此详情中出现。`web/sample-trust-390.png`、`web/sample-trust-1280.png`；`logs/web-trust.json`。          | 列表仍统一展示“may be gone”；I08 部分关闭，保留这一残项。                                      |
+| 本地化与回归                                     | `pnpm localization:check` 通过，1688 个 NSLocalizedString key 在英文资源中存在；另逐一核对新增 11 个 key 在 en/zh-Hans 中存在，`%d` 占位数量相同。`logs/localization-check.log`、`logs/new-localization-parity.json`。 | 资源键齐全不等于旅行资料翻译齐全。未运行 XCTest；原生回归为实际 UI 复测。                      |
 
 ## 实际执行与未验证范围
 
@@ -41,18 +41,18 @@
 
 ### iOS：本轮真实操作
 
-| 路径 | 实际执行结果 | 截图 |
-|---|---|---|
-| 普通启动 / 返回用户 | 初始有遗留的 Open in Roamorrow 系统提示，处理后观察到条款页；最终普通冷启动进入绘本首页。初始 `01_returning.png` 不作为稳定首页证据。 | `02_first_run_terms_en.png`、`18_restored_returning.png` |
-| 首次页面 / 游客 | `-forceOnboarding` 重开中文账号页，实际点击“先在本机使用”。进入绘本首页；没有登录。 | `11_onboarding_zh.png`、`12_guest_home_zh.png` |
-| 地图与体验 | 从搜索图标进入东京地图，选择 Aoyama 标记、小卡、完整详情，展开原文及来源。 | `03_map_selected_sample.png`、`04_detail_zh_dark.png`、`05_sample_source_zh.png` |
-| 筛选与空态 | Coffee → 0 条 → Clear filters → 3 条恢复。 | `09_filter_empty.png`、`08_map_list_sample_en.png` |
-| 收藏 | 收藏 Aoyama → Saved 找回 → 经 App 重启后中文收藏列表仍有 1 条 → 撤销本次收藏，列表恢复 0 条，再回附近。 | `17_saved_sample_zh.png` |
-| 行程 | 进入已有行程列表与日本示例，明确显示“示例行程 · 仅供预览”。未创建真实行程/邀约，未验证多人送达。 | `15_trip_preview.png` |
-| 旅伴失败恢复 | 对上一轮已有的无敏感测试消息 `A quiet reading spot.` 点重试，得到明确登录提示；重启后同一消息变回通用失败/重试。没有新增聊天消息，没有模型成功回复。 | `13_guest_chat_voice_denied.png`、`14_chat_after_relaunch.png` |
-| 语音 | 点击录音，观察麦克风权限请求；拒绝后可继续打字或选已有音频。结束重置本次麦克风权限到未决定。 | `13_guest_chat_voice_denied.png` |
-| 英文 / 明暗 | 用 `-AppleLanguages '(en)' -AppleLocale en_US -SoloCompass.LanguageOverride en` 比较；中文使用相应 zh-Hans 参数。实看中文 dark 详情、英文 light 详情。 | `04_detail_zh_dark.png`、`10_detail_en_light.png` |
-| Dynamic Type | `accessibility-extra-extra-extra-large` 检查新增详情卡与地图；实际通过 AX 滚动到时间卡，确认没有把“首屏看不到”等同于“不可到达”。 | `06_visit_fit_accessibility_xxxl.png`、`16_map_accessibility_xxxl.png` |
+| 路径                | 实际执行结果                                                                                                                                           | 截图                                                                             |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| 普通启动 / 返回用户 | 初始有遗留的 Open in Roamorrow 系统提示，处理后观察到条款页；最终普通冷启动进入绘本首页。初始 `01_returning.png` 不作为稳定首页证据。                  | `02_first_run_terms_en.png`、`18_restored_returning.png`                         |
+| 首次页面 / 游客     | `-forceOnboarding` 重开中文账号页，实际点击“先在本机使用”。进入绘本首页；没有登录。                                                                    | `11_onboarding_zh.png`、`12_guest_home_zh.png`                                   |
+| 地图与体验          | 从搜索图标进入东京地图，选择 Aoyama 标记、小卡、完整详情，展开原文及来源。                                                                             | `03_map_selected_sample.png`、`04_detail_zh_dark.png`、`05_sample_source_zh.png` |
+| 筛选与空态          | Coffee → 0 条 → Clear filters → 3 条恢复。                                                                                                             | `09_filter_empty.png`、`08_map_list_sample_en.png`                               |
+| 收藏                | 收藏 Aoyama → Saved 找回 → 经 App 重启后中文收藏列表仍有 1 条 → 撤销本次收藏，列表恢复 0 条，再回附近。                                                | `17_saved_sample_zh.png`                                                         |
+| 行程                | 进入已有行程列表与日本示例，明确显示“示例行程 · 仅供预览”。未创建真实行程/邀约，未验证多人送达。                                                       | `15_trip_preview.png`                                                            |
+| 旅伴失败恢复        | 对上一轮已有的无敏感测试消息 `A quiet reading spot.` 点重试，得到明确登录提示；重启后同一消息变回通用失败/重试。没有新增聊天消息，没有模型成功回复。   | `13_guest_chat_voice_denied.png`、`14_chat_after_relaunch.png`                   |
+| 语音                | 点击录音，观察麦克风权限请求；拒绝后可继续打字或选已有音频。结束重置本次麦克风权限到未决定。                                                           | `13_guest_chat_voice_denied.png`                                                 |
+| 英文 / 明暗         | 用 `-AppleLanguages '(en)' -AppleLocale en_US -SoloCompass.LanguageOverride en` 比较；中文使用相应 zh-Hans 参数。实看中文 dark 详情、英文 light 详情。 | `04_detail_zh_dark.png`、`10_detail_en_light.png`                                |
+| Dynamic Type        | `accessibility-extra-extra-extra-large` 检查新增详情卡与地图；实际通过 AX 滚动到时间卡，确认没有把“首屏看不到”等同于“不可到达”。                       | `06_visit_fit_accessibility_xxxl.png`、`16_map_accessibility_xxxl.png`           |
 
 **原生范围限制：**未卸载/重装、清空 Keychain 或清除既有测试数据，所以不是全新安装验收。已有下一站 Hog Island、旧聊天和旧行程不能被当成产品本轮凭空生成。初始资料同意状态未单独备份，使用用户指定的 `-devSkipOnboarding` 后该 Debug 入口会写 `hasAcceptedTerms = true`（`apps/ios/SoloCompass/App/SoloCompassApp.swift:186`）；因此不能声称还原了初始首次同意状态。收尾已恢复原始 dark / large、普通启动、撤销本轮收藏并重置本次麦克风权限；没有改动旧行程、下一站或消息正文。
 

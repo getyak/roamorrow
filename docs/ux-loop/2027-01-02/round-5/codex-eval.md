@@ -8,32 +8,32 @@
 
 ## 评分
 
-| 维度 | 分数 | 权重 | 证据与判断 |
-|---|---:|---:|---|
-| 首次理解与引导（iOS + web） | 81 | 15% | 手机/桌面落地页主行动明确，中文解释附近体验、来源、步行导航：`screenshots/web/zh-hero.png`、`web/home-hero-desktop.png`。基线账号页可选游客并到地图：`07_baseline_onboarding.png`、`08_baseline_guest_map.png`。中文进入英文工具扣分 I04；真正全新安装未完成。 |
-| 地图核心旅程：发现 → 理解 → 行动 | 80 | 25% | 基线地图 → Aoyama 详情、筛选空态 → 清除、收藏跨启动可操作：`01_before_upgrade.png`、`02_baseline_filter_empty.png`、`03_baseline_saved_relaunch.png`。Web 详情保留固定导航入口：`web/experience-detail.png`。旧地址问题未获新版升级验收 I03，真实到访记录闭环未成功 E01。 |
-| 视觉工艺与层级 | 83 | 15% | 落地页标题、照片、主按钮分工清楚；详情有来源/出行提醒分组，手机导航 CTA 可见：`web/home-hero-desktop.png`、`web/zh-hero.png`、`web/experience-detail.png`。基线明暗地图/行程可读：`08_baseline_guest_map.png`、`09_baseline_itinerary.png`、`11_baseline_restored.png`。新版长时间备注的纵向布局未能运行，不计改进分。 |
-| 文案、信任与本地化 | 82 | 15% | 样例、非实时、保存失败均明示：`web/sample-trust-390.png`、`web/checkin-result.png`。Bot 按钮和回执已写 feedback/no visit record/no case，`apps/bot/src/lib/guide.ts:145`、`apps/bot/src/conversation.ts:239`。I02 的下一时段仍有算法缺口、I04 语言断层、I10 保存承诺不可靠。 |
-| 无障碍 | 82 | 10% | 基线最大辅助字号可滚读但首屏仅露候选名称片段：`04_baseline_accessibility.png`。Web 320/390/1280 宽度、明暗、键盘焦点和 200% 文字用例见 `logs/map-first-tests.log`；没有据此声称 VoiceOver 听读和全站对比度已认证。 |
-| 跨端一致性 | 67 | 10% | iOS/Web 都从地图或附近体验进入详情；Bot 不再把分析反馈伪装成保存到访：上述地图截图及 `guide.ts:141`。中文行动链仍切英语：`web/zh-to-app.png`；Bot 主路径固定英语：`guide.ts:13`、`:29`。功能与状态不形成跨端记录闭环 E01。 |
-| 工程体验风险 | 50 | 10% | Web 5→5→5→0→5 的离线/503/空结果/恢复断言通过：`logs/web-retention-run.log`、`web/retention-503.png`。但 iOS 当前 HEAD 不能编译：`ExperienceRepository.swift:80`、`:97`、`:119`；Bot 保存失败重试和恢复语义存在可执行反例：`analytics.ts:47`、`:57`。I03/I10 是主要扣分。 |
+| 维度                             | 分数 | 权重 | 证据与判断                                                                                                                                                                                                                                                                                                             |
+| -------------------------------- | ---: | ---: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 首次理解与引导（iOS + web）      |   81 |  15% | 手机/桌面落地页主行动明确，中文解释附近体验、来源、步行导航：`screenshots/web/zh-hero.png`、`web/home-hero-desktop.png`。基线账号页可选游客并到地图：`07_baseline_onboarding.png`、`08_baseline_guest_map.png`。中文进入英文工具扣分 I04；真正全新安装未完成。                                                         |
+| 地图核心旅程：发现 → 理解 → 行动 |   80 |  25% | 基线地图 → Aoyama 详情、筛选空态 → 清除、收藏跨启动可操作：`01_before_upgrade.png`、`02_baseline_filter_empty.png`、`03_baseline_saved_relaunch.png`。Web 详情保留固定导航入口：`web/experience-detail.png`。旧地址问题未获新版升级验收 I03，真实到访记录闭环未成功 E01。                                              |
+| 视觉工艺与层级                   |   83 |  15% | 落地页标题、照片、主按钮分工清楚；详情有来源/出行提醒分组，手机导航 CTA 可见：`web/home-hero-desktop.png`、`web/zh-hero.png`、`web/experience-detail.png`。基线明暗地图/行程可读：`08_baseline_guest_map.png`、`09_baseline_itinerary.png`、`11_baseline_restored.png`。新版长时间备注的纵向布局未能运行，不计改进分。 |
+| 文案、信任与本地化               |   82 |  15% | 样例、非实时、保存失败均明示：`web/sample-trust-390.png`、`web/checkin-result.png`。Bot 按钮和回执已写 feedback/no visit record/no case，`apps/bot/src/lib/guide.ts:145`、`apps/bot/src/conversation.ts:239`。I02 的下一时段仍有算法缺口、I04 语言断层、I10 保存承诺不可靠。                                           |
+| 无障碍                           |   82 |  10% | 基线最大辅助字号可滚读但首屏仅露候选名称片段：`04_baseline_accessibility.png`。Web 320/390/1280 宽度、明暗、键盘焦点和 200% 文字用例见 `logs/map-first-tests.log`；没有据此声称 VoiceOver 听读和全站对比度已认证。                                                                                                     |
+| 跨端一致性                       |   67 |  10% | iOS/Web 都从地图或附近体验进入详情；Bot 不再把分析反馈伪装成保存到访：上述地图截图及 `guide.ts:141`。中文行动链仍切英语：`web/zh-to-app.png`；Bot 主路径固定英语：`guide.ts:13`、`:29`。功能与状态不形成跨端记录闭环 E01。                                                                                             |
+| 工程体验风险                     |   50 |  10% | Web 5→5→5→0→5 的离线/503/空结果/恢复断言通过：`logs/web-retention-run.log`、`web/retention-503.png`。但 iOS 当前 HEAD 不能编译：`ExperienceRepository.swift:80`、`:97`、`:119`；Bot 保存失败重试和恢复语义存在可执行反例：`analytics.ts:47`、`:57`。I03/I10 是主要扣分。                                               |
 
 加权：81×0.15 + 80×0.25 + 83×0.15 + 82×0.15 + 82×0.10 + 67×0.10 + 50×0.10 = **76.8 → 77**。评分是体验与可信度判断，不是测试通过率；未测项不当作通过，也不把开发环境缺配置直接判为生产故障。
 
 ## I01–I10 状态
 
-| ID | 第 5 轮结论 | 证据与边界 |
-|---|---|---|
-| I01 | 原默认地图问题保持关闭；仅基线现场复测 | 普通冷启动和游客引导最终到地图，`08_baseline_guest_map.png`、`11_baseline_restored.png`。没有真正全新安装当前 HEAD。 |
-| I02 | **P2 保留，部分源码改进但原生验收阻塞** | 地点时区、共享判断、25 条翻译和长行纵排已在源码；完整 App 不能构建。纯函数复现“下一适用窗口”选错及未知城市 off-day 缺设备时钟说明，详见条目。 |
-| I03 | **P1 保留：新增构建阻塞，迁移不能验收** | 覆盖升级前旧安装仍为 Roppongi：`01_before_upgrade.png`；当前构建报 `UserPreferences` 无 `seedContentVersion`：`logs/ios-build.log:1115`。未执行成功升级，不把旧图冒充升级后失败图。 |
-| I04 | **P2 保留，现场复现** | `/zh` 点击“打开网页地图”进入英语 `/app` 和详情：`web/zh-hero.png` → `web/zh-to-app.png` → `web/experience-detail.png`。 |
-| I05 | 原登录恢复问题保持关闭，当前版本成功续跑未验收 | 基线冷启动后既有访客消息仍显示登录动作与草稿提示，`05_baseline_chat.png`。未登录真实账号、未执行登录后续跑；不是对新版持久化路径的完整确认。 |
-| I06 | 原首屏候选被辅助动作完全挡住的问题保持关闭，当前新版未验收 | 基线最大字号已露出 Aoyama 候选，`04_baseline_accessibility.png`，但整张卡仍需滚动。未开展 VoiceOver 听读。 |
-| I07 | **关闭本轮失败刷新丢结果问题** | 断网换请求 → 重连 503 仍 5 条，并标旧结果；成功空响应清为 0；重试恢复 5：`web/retention-503.png`、`web/retention-success-empty.png`、`web/retention-recovered.png`。在线换 intent 503 另有 `web/refresh-failure.png`。 |
-| I08 | 保持关闭 | 手机/桌面样例分数、未核验、无实时信心均标明，`web/sample-trust-390.png`、`web/sample-trust-1280.png`。 |
-| I09 | 原“到访/举报业务已完成”的误导在代码文案层修复；Telegram 现场未验收 | `guide.ts:145`、`:148` 标 feedback；`conversation.ts:239` 明确不存 visit，`:244` 不开 case。没有真实 Telegram 回执、送达或记录读取证据，不能宣布端到端关闭。 |
-| I10 | **正常重启持久化通过；失败路径升为 P1** | 现有 15 项测试通过；独立本地反例证明保存失败重试假成功、opt-in 失败却改内存。`logs/bot-failure-retry.log`，详见条目。 |
+| ID  | 第 5 轮结论                                                        | 证据与边界                                                                                                                                                                                                             |
+| --- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| I01 | 原默认地图问题保持关闭；仅基线现场复测                             | 普通冷启动和游客引导最终到地图，`08_baseline_guest_map.png`、`11_baseline_restored.png`。没有真正全新安装当前 HEAD。                                                                                                   |
+| I02 | **P2 保留，部分源码改进但原生验收阻塞**                            | 地点时区、共享判断、25 条翻译和长行纵排已在源码；完整 App 不能构建。纯函数复现“下一适用窗口”选错及未知城市 off-day 缺设备时钟说明，详见条目。                                                                          |
+| I03 | **P1 保留：新增构建阻塞，迁移不能验收**                            | 覆盖升级前旧安装仍为 Roppongi：`01_before_upgrade.png`；当前构建报 `UserPreferences` 无 `seedContentVersion`：`logs/ios-build.log:1115`。未执行成功升级，不把旧图冒充升级后失败图。                                    |
+| I04 | **P2 保留，现场复现**                                              | `/zh` 点击“打开网页地图”进入英语 `/app` 和详情：`web/zh-hero.png` → `web/zh-to-app.png` → `web/experience-detail.png`。                                                                                                |
+| I05 | 原登录恢复问题保持关闭，当前版本成功续跑未验收                     | 基线冷启动后既有访客消息仍显示登录动作与草稿提示，`05_baseline_chat.png`。未登录真实账号、未执行登录后续跑；不是对新版持久化路径的完整确认。                                                                           |
+| I06 | 原首屏候选被辅助动作完全挡住的问题保持关闭，当前新版未验收         | 基线最大字号已露出 Aoyama 候选，`04_baseline_accessibility.png`，但整张卡仍需滚动。未开展 VoiceOver 听读。                                                                                                             |
+| I07 | **关闭本轮失败刷新丢结果问题**                                     | 断网换请求 → 重连 503 仍 5 条，并标旧结果；成功空响应清为 0；重试恢复 5：`web/retention-503.png`、`web/retention-success-empty.png`、`web/retention-recovered.png`。在线换 intent 503 另有 `web/refresh-failure.png`。 |
+| I08 | 保持关闭                                                           | 手机/桌面样例分数、未核验、无实时信心均标明，`web/sample-trust-390.png`、`web/sample-trust-1280.png`。                                                                                                                 |
+| I09 | 原“到访/举报业务已完成”的误导在代码文案层修复；Telegram 现场未验收 | `guide.ts:145`、`:148` 标 feedback；`conversation.ts:239` 明确不存 visit，`:244` 不开 case。没有真实 Telegram 回执、送达或记录读取证据，不能宣布端到端关闭。                                                           |
+| I10 | **正常重启持久化通过；失败路径升为 P1**                            | 现有 15 项测试通过；独立本地反例证明保存失败重试假成功、opt-in 失败却改内存。`logs/bot-failure-retry.log`，详见条目。                                                                                                  |
 
 ## 实际执行了什么
 
@@ -59,17 +59,17 @@ export IOS_DERIVED_DATA_PATH="$(cat /tmp/uxloop_derived)"
 
 ### iOS 现场交互（全部为已安装基线）
 
-| 操作 | 实际结果 / 截图 |
-|---|---|
-| 返回用户冷启动、地图标记、小卡 → 详情 | 东京地图可达，Aoyama 样例标识/出发须知/导航可见，但旧地址仍在：`01_before_upgrade.png`。没有升级后截图。 |
-| 咖啡筛选 → 0 条 → 清除 | 有明确空态和清除动作，清除恢复 3 条：`02_baseline_filter_empty.png`。 |
-| 收藏 Aoyama → terminate/launch → 收藏页 | 1 条仍在：`03_baseline_saved_relaunch.png`。随后取消本轮收藏并确认 0 条，未改他人旧行程。 |
-| 最大 Dynamic Type | 使用 `accessibility-extra-extra-extra-large`；收起筛选后候选名称进入首屏，内容仍须滚动：`04_baseline_accessibility.png`。收尾恢复 large。 |
-| 聊天/登录恢复 | 已有访客失败消息、登录动作及草稿提示可见：`05_baseline_chat.png`。没有新发 AI 请求或获取真实成功回复。 |
-| 语音权限 | 实际点录音 → 系统权限 → Don’t Allow，得到可打字或选已有音频的提示：`06_baseline_voice_denied.png`。收尾将本次麦克风权限重置为未决定。 |
-| 引导 | `-forceOnboarding` 显示中文账号页，点击“先在本机使用”进入地图：`07_baseline_onboarding.png`、`08_baseline_guest_map.png`。这是重开引导，**不是清空数据库/Keychain 的全新安装**。 |
-| 行程 | 查看现有行程页：`09_baseline_itinerary.png`；未新建、同步或修改已有计划。 |
-| 英文及明暗 | 以 `-AppleLanguages '(en)' -AppleLocale en_US` 启动后，基线详情系统/部分 UI 为英文，说明和时间段仍混中文：`10_baseline_en_detail.png`。这不是已证实的当前 HEAD 回归，也不是完整英文模式验收。随后恢复中文、dark、large：`11_baseline_restored.png`。 |
+| 操作                                    | 实际结果 / 截图                                                                                                                                                                                                                                      |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 返回用户冷启动、地图标记、小卡 → 详情   | 东京地图可达，Aoyama 样例标识/出发须知/导航可见，但旧地址仍在：`01_before_upgrade.png`。没有升级后截图。                                                                                                                                             |
+| 咖啡筛选 → 0 条 → 清除                  | 有明确空态和清除动作，清除恢复 3 条：`02_baseline_filter_empty.png`。                                                                                                                                                                                |
+| 收藏 Aoyama → terminate/launch → 收藏页 | 1 条仍在：`03_baseline_saved_relaunch.png`。随后取消本轮收藏并确认 0 条，未改他人旧行程。                                                                                                                                                            |
+| 最大 Dynamic Type                       | 使用 `accessibility-extra-extra-extra-large`；收起筛选后候选名称进入首屏，内容仍须滚动：`04_baseline_accessibility.png`。收尾恢复 large。                                                                                                            |
+| 聊天/登录恢复                           | 已有访客失败消息、登录动作及草稿提示可见：`05_baseline_chat.png`。没有新发 AI 请求或获取真实成功回复。                                                                                                                                               |
+| 语音权限                                | 实际点录音 → 系统权限 → Don’t Allow，得到可打字或选已有音频的提示：`06_baseline_voice_denied.png`。收尾将本次麦克风权限重置为未决定。                                                                                                                |
+| 引导                                    | `-forceOnboarding` 显示中文账号页，点击“先在本机使用”进入地图：`07_baseline_onboarding.png`、`08_baseline_guest_map.png`。这是重开引导，**不是清空数据库/Keychain 的全新安装**。                                                                     |
+| 行程                                    | 查看现有行程页：`09_baseline_itinerary.png`；未新建、同步或修改已有计划。                                                                                                                                                                            |
+| 英文及明暗                              | 以 `-AppleLanguages '(en)' -AppleLocale en_US` 启动后，基线详情系统/部分 UI 为英文，说明和时间段仍混中文：`10_baseline_en_detail.png`。这不是已证实的当前 HEAD 回归，也不是完整英文模式验收。随后恢复中文、dark、large：`11_baseline_restored.png`。 |
 
 原生明确未验证：当前 HEAD 的 seed 迁移及用户统计/标签/删除记录保全、地点时钟与结果行/详情一致性截图、25 条中文备注/长行新版布局、真正全新安装 Terms、真实账号 AI 回复/登录后续跑、成功语音转录、跨时区真实设备调时、导航到达、到访业务写入读回、后台定位、原生离线恢复、跨设备同步、真机/iPad、VoiceOver 听读。构建阻塞后没有用旧 XCTest 产物假装新版测试通过。
 
