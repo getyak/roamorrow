@@ -2928,12 +2928,13 @@
 "companion.place.nowPrefixDevice" = "Device time %@ · ";
 "companion.place.nowInside" = "inside the suggested window — a good time to head out.";
 "companion.place.nowLater" = "outside the suggested window; better around %@.";
-"companion.place.nowTomorrow" = "outside the suggested window; better tomorrow %@.";
+"companion.place.nowNextApplicable" = "outside the suggested window; next applicable slot: %@.";
 "companion.place.nowNotToday" = "today is not an applicable day for the recorded times.";
 "companion.now.rowOffDay" = "Not an applicable day";
 "companion.now.rowInside" = "Good time now";
 "companion.now.rowLater" = "Better around %@";
-"companion.now.rowTomorrow" = "Better tomorrow %@";
+"companion.now.rowNextApplicable" = "Next applicable slot: %@";
+"companion.now.deviceSuffix" = " (device time)";
 "companion.place.duration" = "Typical visit";
 "companion.place.durationMinutes" = "About %d minutes";
 "companion.place.durationRange" = "About %d–%d minutes";

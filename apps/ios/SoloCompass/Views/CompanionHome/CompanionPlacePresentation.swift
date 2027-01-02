@@ -14,10 +14,27 @@ enum CompanionPlacePresentation {
       ?? companionMapText("companion.place.originalAvailable", "这处体验的资料尚未翻译，可展开查看原文与来源。")
   }
 
-  /// One-line timing cue for result rows: whether now fits the recorded
-  /// window, or when it next does. nil when no timing was recorded. Reads the
-  /// destination clock when the city is known, otherwise the device clock.
-  static func nowHint(for experience: Experience, at now: Date = Date()) -> String? {
+  /// Shared judgment about whether now fits the recorded time windows. The
+  /// detail sheet and the result rows both read this so they can never
+  /// disagree. Uses the destination clock when the city is known, otherwise
+  /// the device clock (and says so).
+  struct NowJudgment: Equatable {
+    enum Kind: Equatable {
+      case notApplicableToday
+      case inside
+      /// A recorded window still opens later today.
+      case later(window: String)
+      /// No window fits today's weekday/season; this is the earliest recorded
+      /// window on another applicable day (not necessarily tomorrow).
+      case nextApplicable(window: String)
+    }
+
+    let clock: String
+    let usesDestinationClock: Bool
+    let kind: Kind
+  }
+
+  static func nowJudgment(for experience: Experience, at now: Date = Date()) -> NowJudgment? {
     guard !experience.bestTimes.isEmpty else { return nil }
     let zone = placeTimeZone(cityCode: experience.location.cityCode)
     var calendar = Calendar(identifier: .gregorian)
@@ -30,17 +47,45 @@ enum CompanionPlacePresentation {
       if let seasons = window.season, !seasons.isEmpty, !seasons.contains(month) { return false }
       return true
     }
-    guard !applicable.isEmpty else { return companionMapText("companion.now.rowOffDay", "今天不在适用日") }
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = "HH:mm"
+    formatter.timeZone = zone ?? .current
+    let clock = formatter.string(from: now)
+    let usesDestinationClock = zone != nil
+    guard !applicable.isEmpty else {
+      return NowJudgment(clock: clock, usesDestinationClock: usesDestinationClock, kind: .notApplicableToday)
+    }
     if applicable.contains(where: { $0.contains(hour: hour) }) {
-      return companionMapText("companion.now.rowInside", "此刻在建议时段内")
+      return NowJudgment(clock: clock, usesDestinationClock: usesDestinationClock, kind: .inside)
     }
     if let upcoming = applicable.filter({ $0.startHour > hour }).min(by: { $0.startHour < $1.startHour }) {
-      return String(format: companionMapText("companion.now.rowLater", "更适合 %@ 前后"), windowRange(upcoming))
+      return NowJudgment(
+        clock: clock, usesDestinationClock: usesDestinationClock, kind: .later(window: windowRange(upcoming)))
     }
     if let earliest = applicable.min(by: { $0.startHour < $1.startHour }) {
-      return String(format: companionMapText("companion.now.rowTomorrow", "更适合明天 %@"), windowRange(earliest))
+      return NowJudgment(
+        clock: clock, usesDestinationClock: usesDestinationClock, kind: .nextApplicable(window: windowRange(earliest)))
     }
     return nil
+  }
+
+  /// One-line timing cue for result rows, built from the same judgment as the
+  /// detail sheet. nil when no timing was recorded.
+  static func nowHint(for experience: Experience, at now: Date = Date()) -> String? {
+    guard let judgment = nowJudgment(for: experience, at: now) else { return nil }
+    let suffix =
+      judgment.usesDestinationClock ? "" : companionMapText("companion.now.deviceSuffix", "（按设备时间）")
+    switch judgment.kind {
+    case .notApplicableToday:
+      return companionMapText("companion.now.rowOffDay", "今天不在适用日")
+    case .inside:
+      return companionMapText("companion.now.rowInside", "此刻在建议时段内") + suffix
+    case .later(let window):
+      return String(format: companionMapText("companion.now.rowLater", "更适合 %@ 前后"), window) + suffix
+    case .nextApplicable(let window):
+      return String(format: companionMapText("companion.now.rowNextApplicable", "下个适用时段：%@"), window) + suffix
+    }
   }
 
   static func windowRange(_ window: TimeWindow) -> String {

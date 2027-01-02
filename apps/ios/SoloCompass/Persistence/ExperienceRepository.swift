@@ -104,7 +104,18 @@ public final class ExperienceRepository {
             record.refreshSeedContent(from: ExperienceRecord(from: exp))
             refreshed += 1
         }
-        if refreshed > 0 { try? context.save() }
+        if refreshed > 0 {
+            do {
+                try context.save()
+            } catch {
+                // Do not advance the version when the refresh could not be
+                // stored: the next launch retries instead of silently keeping
+                // stale catalog copy forever.
+                context.rollback()
+                Self.logger.error("seed content refresh failed: version=\(Self.seedContentVersion, privacy: .public)")
+                return 0
+            }
+        }
         preferences.seedContentVersion = Self.seedContentVersion
         Self.logger.info(
             "seed content refresh: version=\(Self.seedContentVersion, privacy: .public), rows=\(refreshed, privacy: .public)")

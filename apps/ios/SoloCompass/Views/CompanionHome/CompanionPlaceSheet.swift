@@ -317,53 +317,27 @@ struct CompanionPlaceSheet: View {
     }
   }
 
-  /// One plain-language judgment from the recorded windows. Uses the
-  /// destination's local clock when the city is known, otherwise the device
-  /// clock — and says which clock it read. Never claims live opening hours.
+  /// One plain-language judgment from the recorded windows, shared with the
+  /// result rows via CompanionPlacePresentation.nowJudgment so the two views
+  /// can never disagree. Never claims live opening hours.
   private var visitNowLine: String? {
-    guard !experience.bestTimes.isEmpty else { return nil }
-    let now = Date()
-    let zone = CompanionPlacePresentation.placeTimeZone(cityCode: experience.location.cityCode)
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = zone ?? .current
-    let hour = calendar.component(.hour, from: now)
-    let weekday = calendar.component(.weekday, from: now) - 1 // Sun=0
-    let month = calendar.component(.month, from: now)
-    let applicable = experience.bestTimes.filter { window in
-      if let days = window.dayOfWeek, !days.isEmpty, !days.contains(weekday) { return false }
-      if let seasons = window.season, !seasons.isEmpty, !seasons.contains(month) { return false }
-      return true
-    }
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.dateFormat = "HH:mm"
-    formatter.timeZone = zone ?? .current
-    let clock = formatter.string(from: now)
+    guard let judgment = CompanionPlacePresentation.nowJudgment(for: experience) else { return nil }
     let prefix =
-      zone != nil
-      ? String(format: companionMapText("companion.place.nowPrefixLocal", "当地时间 %@ · "), clock)
-      : String(format: companionMapText("companion.place.nowPrefixDevice", "按设备时间 %@ · "), clock)
-    guard !applicable.isEmpty else {
+      judgment.usesDestinationClock
+      ? String(format: companionMapText("companion.place.nowPrefixLocal", "当地时间 %@ · "), judgment.clock)
+      : String(format: companionMapText("companion.place.nowPrefixDevice", "按设备时间 %@ · "), judgment.clock)
+    switch judgment.kind {
+    case .notApplicableToday:
       return prefix + companionMapText("companion.place.nowNotToday", "今天不在记录的适用日期内。")
-    }
-    if applicable.contains(where: { $0.contains(hour: hour) }) {
+    case .inside:
       return prefix + companionMapText("companion.place.nowInside", "正处建议时段内，可以着手安排。")
-    }
-    if let upcoming = applicable.filter({ $0.startHour > hour }).min(by: { $0.startHour < $1.startHour }) {
+    case .later(let window):
       return prefix
-        + String(format: companionMapText("companion.place.nowLater", "不在建议时段内，更适合 %@ 前后。"),
-                 Self.windowRange(upcoming))
-    }
-    if let earliest = applicable.min(by: { $0.startHour < $1.startHour }) {
+        + String(format: companionMapText("companion.place.nowLater", "不在建议时段内，更适合 %@ 前后。"), window)
+    case .nextApplicable(let window):
       return prefix
-        + String(format: companionMapText("companion.place.nowTomorrow", "不在建议时段内，更适合明天 %@。"),
-                 Self.windowRange(earliest))
+        + String(format: companionMapText("companion.place.nowNextApplicable", "不在建议时段内，下个适用时段：%@。"), window)
     }
-    return nil
-  }
-
-  private static func windowRange(_ window: TimeWindow) -> String {
-    String(format: "%02d:00–%02d:00", window.startHour, window.endHour)
   }
 
   @ViewBuilder private func visitFitRow(_ label: String, _ value: String) -> some View {
