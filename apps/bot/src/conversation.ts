@@ -4,7 +4,7 @@ import type { Coordinates } from "@solo-compass/core";
 
 import { DEMO_EXPERIENCES } from "./demo-experiences.js";
 import { getSession, isPending, resetSession } from "./session.js";
-import { optOut, isOptedOut, type track } from "./lib/analytics.js";
+import { optIn, optOut, isOptedOut, type track } from "./lib/analytics.js";
 import {
   OLD_CITY,
   oldCityPin,
@@ -57,7 +57,7 @@ export function registerGuide(bot: Telegraf, services: Services) {
     if (ctx.callbackQuery) {
       await ctx.answerCbQuery("Open Roamorrow privately to explore.");
     } else if (ctx.message && "text" in ctx.message) {
-      const command = /^\/(start|nearby|help|privacy|reset|optout)(?:@(\w+))?(?:\s|$)/i.exec(
+      const command = /^\/(start|nearby|help|privacy|reset|optout|optin)(?:@(\w+))?(?:\s|$)/i.exec(
         ctx.message.text,
       );
       if (!command || (command[2] && command[2].toLowerCase() !== ctx.me.toLowerCase())) return;
@@ -93,7 +93,7 @@ export function registerGuide(bot: Telegraf, services: Services) {
         "",
         "OpenAI transcribes voice notes. The AI provider receives your request and starting coordinates for recommendations. Choose the Old City to use a public pin instead.",
         "",
-        "Product analytics use a salted hash of your ID. /optout clears this session and turns off analytics for this account; the choice is saved across restarts.",
+        "Product analytics use a salted hash of your ID. /optout clears this session and turns off analytics for this account; the choice is saved across restarts. /optin turns analytics back on.",
         "",
         "Deletion requests · privacy@roamorrow.com",
         "https://roamorrow.com/privacy/policy",
@@ -114,6 +114,20 @@ export function registerGuide(bot: Telegraf, services: Services) {
       Markup.removeKeyboard(),
     );
     if (first) await track(id, "opted_out");
+  });
+
+  bot.command("optin", async (ctx) => {
+    const id = ctx.from.id;
+    if (!isOptedOut(id)) {
+      await ctx.reply("Product analytics are already on for this account.");
+      return;
+    }
+    const saved = optIn(id);
+    await ctx.reply(
+      saved
+        ? "Product analytics are on again for this account."
+        : "Product analytics could not be re-enabled right now. Try /optin again later.",
+    );
   });
 
   bot.command("nearby", async (ctx) => {

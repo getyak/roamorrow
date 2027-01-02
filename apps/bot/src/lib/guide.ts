@@ -142,9 +142,9 @@ export function detailButtons(exp: Experience) {
   return Markup.inlineKeyboard([
     [Markup.button.callback("Show on map", `map:${exp.id}`)],
     [
-      Markup.button.callback("Did it", `did:${exp.id}`),
+      Markup.button.callback("Did it (feedback)", `did:${exp.id}`),
       Markup.button.callback("Skip", `skip:${exp.id}`),
     ],
-    [Markup.button.callback("Report an issue", `report:${exp.id}`)],
+    [Markup.button.callback("Report an issue (feedback)", `report:${exp.id}`)],
   ]);
 }

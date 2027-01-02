@@ -53,6 +53,16 @@ export function optOut(userId: number): boolean {
   return optOutStore.save(optedOut);
 }
 
+/** Re-enable analytics after an opt-out. Returns false if it could not be saved. */
+export function optIn(userId: number): boolean {
+  const id = anonUserId(userId);
+  if (!optedOut.has(id)) return true;
+  const next = new Set(optedOut);
+  next.delete(id);
+  optedOut = next;
+  return optOutStore.save(optedOut);
+}
+
 export async function track(
   userId: number,
   event: EventName,
