@@ -200,6 +200,26 @@ final class MapWorkspaceBrowsingTests: XCTestCase {
         XCTAssertEqual(vm.visibleExperiences.map(\.id), ["tokyo"])
     }
 
+    func testUnprojectableMapSourceKeepsFavoritesButCannotBecomeASearchOrigin() {
+        let unresolved = CLLocationCoordinate2D(latitude: 20, longitude: 120)
+        let (vm, preferences) = makeViewModel([
+            fixture("home"), fixture("source", city: "other", coordinate: unresolved)
+        ])
+        let span = MKCoordinateSpan(latitudeDelta: 0.02, longitudeDelta: 0.02)
+        vm.settleWorkspaceViewport(.init(center: chiangMai, span: span), userInteraction: true)
+        XCTAssertNotNil(vm.publicAgentSearchOrigin)
+        XCTAssertNil(MapKitCoordinateSpace.shared.mapCoordinate(unresolved))
+        preferences.toggleFavorite("source")
+        vm.openMessageResults(["source"], selectedID: "source")
+        XCTAssertNil(vm.publicAgentSearchOrigin)
+        XCTAssertNil(vm.agentSearchOrigin)
+        vm.setMapBrowseMode(.saved)
+        XCTAssertEqual(vm.visibleExperiences.map(\.id), ["source"])
+        XCTAssertNil(vm.agentSearchOrigin)
+        vm.settleWorkspaceViewport(.init(center: tokyo, span: span), userInteraction: true)
+        XCTAssertEqual(vm.agentSearchOrigin?.source, "map_viewport")
+    }
+
     func testCurrentCitySavedPlacesIgnoreViewportDistanceAndAllSavedIncludesOtherCities() {
         let farInCity = CLLocationCoordinate2D(latitude: 18.90, longitude: 99.10)
         let (vm, preferences) = makeViewModel([

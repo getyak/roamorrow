@@ -1821,9 +1821,14 @@ public final class MapViewModel {
                 focusOnExperience(selectedExperience, maximumSpan: MapZoom.streetLevel)
                 // The map can already be mounted in a different city. Keep
                 // Saved in sync if it opens before MapKit reports the new area.
-                // A request alone cannot verify a previously unaligned map.
                 if !workspaceViewportUnverified, let target = cameraPosition.region {
-                    noteWorkspaceViewport(target, userInteraction: false)
+                    if MapKitCoordinateSpace.shared.mapCoordinate(target.center) != nil {
+                        noteWorkspaceViewport(target, userInteraction: false)
+                    } else {
+                        // Saved can use the requested camera, but searches
+                        // need a verified viewport from the rendered map.
+                        invalidateWorkspaceViewport()
+                    }
                 }
             }
         } else {
