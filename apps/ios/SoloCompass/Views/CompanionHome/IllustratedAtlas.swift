@@ -71,6 +71,17 @@ struct AtlasCaption {
         guard CGRect(origin: .zero, size: surface.size).contains(point) else { return nil }
     }
 
+    /// Shift only the text of an edge label. The dot always stays on the
+    /// provider's coordinate, even when the caption has to sit above it.
+    static func textRect(at point: CGPoint, width: CGFloat, visible: CGRect) -> CGRect {
+        var rect = CGRect(x: point.x - width / 2, y: point.y + 5, width: width, height: 19)
+        let safe = visible.insetBy(dx: 4, dy: 4)
+        guard safe.contains(point), width <= safe.width else { return rect }
+        rect.origin.x = min(max(rect.minX, safe.minX), safe.maxX - width)
+        if rect.maxY > safe.maxY { rect.origin.y = point.y - 5 - rect.height }
+        return rect
+    }
+
     static func draw(_ candidates: [Self], in c: CGContext, frame: CGRect, visible: CGRect) {
         var occupied: [CGRect] = []
         var used = Set<String>()
@@ -98,7 +109,7 @@ struct AtlasCaption {
             let line = CTLineCreateWithAttributedString(text)
             let width = ceil(CTLineGetTypographicBounds(line, nil, nil, nil))
             guard width < min(frame.width * 0.50, 156) else { continue }
-            let rect = CGRect(x: item.point.x - width / 2, y: item.point.y + 5, width: width, height: 19)
+            let rect = textRect(at: item.point, width: width, visible: visible)
             let box = rect.insetBy(dx: major ? -16 : -10, dy: -13)
             guard frame.contains(rect), !rect.intersects(visible) || visible.insetBy(dx: 4, dy: 4).contains(rect),
                   !occupied.contains(where: { $0.intersects(box) }) else { continue }
@@ -171,11 +182,28 @@ struct AtlasPainting: Sendable {
             treesLeft -= 1
             let palette = leaves[n % 11 == 0 ? 3 : n % 3]
             disk(x + 2, y + 3, r, 0x34412f, 0.32)
+            // The world-grid seed keeps the same silhouette on successive pans.
+            let lean = (CGFloat((n >> 8) % 17) - 8) * 0.032
+            if (n >> 5) % 4 == 0 {
+                for tier in 0..<3 {
+                    let base = y + r * (0.94 - CGFloat(tier) * 0.52)
+                    let half = r * (0.91 - CGFloat(tier) * 0.19)
+                    let tip = CGPoint(x: x + lean * r, y: base - 1.18 * r)
+                    let center = CGPoint(x: x, y: base + 0.15 * r)
+                    for side in [-1.0, 1.0] {
+                        c.setFillColor(color(palette[side < 0 ? 2 : 0]))
+                        c.addLines(between: [tip, CGPoint(x: x + side * half, y: base), center])
+                        c.fillPath()
+                    }
+                }
+                return
+            }
             disk(x, y, r, palette[0])
-            for k in 0..<9 {
-                let angle = Double(k) * 2.4 + Double(n % 7)
-                let dx = cos(angle) * r * 0.68
-                let dy = sin(angle) * r * 0.76
+            let lobes = 6 + (n >> 12) % 4
+            for k in 0..<lobes {
+                let angle = Double(k) * 2 * .pi / Double(lobes) + Double(n % 7)
+                let dy = sin(angle) * r * (0.76 + lean)
+                let dx = cos(angle) * r * (0.68 - lean / 2) + dy * lean
                 let tone = dx + dy > 0 ? 1 : 2
                 disk(x + dx, y + dy - 1, r * 0.49, palette[tone])
                 disk(x + dx - 1, y + dy - 2, r * 0.25, palette[tone + 1])
@@ -511,6 +539,7 @@ struct AtlasMap: View {
             }
         } catch { /* Keep the last map center. The locate button starts a new stream. */ }
         guard !Task.isCancelled, mode == locationMode else { return }
+        if mode.following, let localCenter { streetAnchor = localCenter }
         followsLocation = false
         liveFix = nil
     }

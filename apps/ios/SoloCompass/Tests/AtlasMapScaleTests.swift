@@ -182,6 +182,18 @@ final class AtlasLandscapeTests: XCTestCase {
         XCTAssertEqual(features.map(\.layer), [.waterway])
     }
 
+    func testEdgeTextFitsWithoutBringingAnOffscreenVillageIntoView() {
+        let screen = CGRect(x: 90, y: 90, width: 393, height: 852)
+        for point in [CGPoint(x: 100, y: 240), CGPoint(x: 476, y: 932)] {
+            let rect = AtlasCaption.textRect(at: point, width: 76, visible: screen)
+            XCTAssertTrue(screen.insetBy(dx: 4, dy: 4).contains(rect))
+            XCTAssertTrue((rect.minX...rect.maxX).contains(point.x))
+            XCTAssertTrue(rect.maxY == point.y - 5 || rect.minY == point.y + 5)
+        }
+        let outside = CGPoint(x: 65, y: 250)
+        XCTAssertEqual(AtlasCaption.textRect(at: outside, width: 76, visible: screen).midX, outside.x)
+    }
+
     func testDraggingBeforeFirstLocationStillAllowsReturningAndRetrying() {
         let waiting = AtlasLocationMode(available: true, manual: false, hasFootprint: false, following: false, retry: 0)
         let panned = AtlasLocationMode(available: true, manual: true, hasFootprint: false, following: false, retry: 0)
