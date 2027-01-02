@@ -55,6 +55,17 @@ final class AccountOnboardingUITests: XCTestCase {
         XCTAssertFalse(app.buttons["atlas.search"].exists, "Map controls must stay behind onboarding")
         guest.tap()
         XCTAssertTrue(guest.waitForNonExistence(timeout: 10), "One tap should leave onboarding")
+        openAtlasFromHome()
+    }
+
+    /// Home opens on the exploration map now; the illustrated atlas (days,
+    /// memories, search) stays one tap away in the navigation bar.
+    private func openAtlasFromHome() {
+        let entry = app.buttons["atlas.return"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 20),
+                      "The atlas entry must be reachable from the map home")
+        XCTAssertTrue(entry.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        entry.tap()
     }
 
     func testFirstLaunchDeclineAndReviewKeepTheMapClosed() {
