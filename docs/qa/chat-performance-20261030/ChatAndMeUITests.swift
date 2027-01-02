@@ -122,12 +122,19 @@ final class ChatAndMeUITests: XCTestCase {
         XCTAssertFalse(last.isHittable)
         let started = Date()
         app.buttons["companion.send"].tap()
-        let sent = app.staticTexts[marker].firstMatch
+        // The row owns the bubble's interactions. Its nested StaticText can be
+        // fully on screen without being a separate hit target. Match the exact
+        // new body inside the stream and probe the same row as lastMessage.
+        let sent = stream.otherElements
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "companion.message."))
+            .containing(NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@",
+                                    "companion.message.body.", marker))
+            .firstMatch
         // The eager tail exposes the new cell before scroll-to-bottom settles.
         // Require all three conditions together within the original five seconds.
         let visible = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in sent.exists && sent.isHittable && self.app.keyboards.firstMatch.exists },
-            object: sent
+            object: nil
         )
         XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 5), .completed,
                        "The sent message must be visible with the keyboard open")
