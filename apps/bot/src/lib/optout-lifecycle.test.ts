@@ -55,7 +55,9 @@ test("a failed opt-in save is retried and only reported on success", async () =>
   rmSync(file);
   mkdirSync(file);
   assert.equal(analytics.optIn(6161), false, "a failed opt-in save must not look successful");
+  assert.equal(analytics.isOptedOut(6161), true, "a failed opt-in save keeps analytics off");
   assert.equal(analytics.optIn(6161), false, "retry while blocked still reports failure");
+  assert.equal(analytics.isOptedOut(6161), true);
   rmSync(file, { recursive: true });
   assert.equal(analytics.optIn(6161), true, "retry succeeds once the store is writable");
   const restarted = await loadAnalytics(7);
@@ -69,6 +71,18 @@ test("an unreadable store fails closed until a save succeeds", async () => {
   process.env.BOT_OPT_OUT_FILE = file;
   const analytics = await loadAnalytics(8);
   assert.equal(analytics.isOptedOut(8888), true, "unreadable store treats everyone as opted out");
+  const emitted: unknown[] = [];
+  const originalLog = console.log;
+  console.log = (...args: unknown[]) => {
+    emitted.push(args);
+  };
+  try {
+    await analytics.track(7777, "session_start");
+    await analytics.track(8888, "session_start");
+  } finally {
+    console.log = originalLog;
+  }
+  assert.equal(emitted.length, 0, "no analytics event may be sent while the store fails closed");
   assert.equal(analytics.optOut(8888), true, "saving repairs the store");
   assert.equal(analytics.isOptedOut(8888), true);
   assert.equal(analytics.isOptedOut(7777), false, "store is healthy again for other users");

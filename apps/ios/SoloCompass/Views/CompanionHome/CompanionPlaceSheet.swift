@@ -334,9 +334,13 @@ struct CompanionPlaceSheet: View {
     case .later(let window):
       return prefix
         + String(format: companionMapText("companion.place.nowLater", "不在建议时段内，更适合 %@ 前后。"), window)
-    case .nextApplicable(let window):
+    case .nextApplicable(let window, let dayOffset):
+      let day = CompanionPlacePresentation.dayLabel(
+        offset: dayOffset, calendar: CompanionPlacePresentation.calendarFor(experience))
       return prefix
-        + String(format: companionMapText("companion.place.nowNextApplicable", "不在建议时段内，下个适用时段：%@。"), window)
+        + String(
+          format: companionMapText("companion.place.nowNextApplicable", "不在建议时段内，下个适用时段：%@。"),
+          "\(day) \(window)")
     }
   }
 
@@ -359,7 +363,8 @@ struct CompanionPlaceSheet: View {
   }
 
   private var visitTimeWindows: String {
-    let parts: [String] = experience.bestTimes.compactMap { window in
+    let parts: [String] = experience.bestTimes.compactMap { rawWindow in
+      let window = CompanionPlacePresentation.normalizedWindow(rawWindow)
       guard window.startHour != window.endHour else { return nil }
       let hours = String(format: "%02d:00–%02d:00", window.startHour, window.endHour)
       let raw = (window.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

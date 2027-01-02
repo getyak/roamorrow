@@ -24,9 +24,8 @@ enum CompanionPlacePresentation {
       case inside
       /// A recorded window still opens later today.
       case later(window: String)
-      /// No window fits today's weekday/season; this is the earliest recorded
-      /// window on another applicable day (not necessarily tomorrow).
-      case nextApplicable(window: String)
+      /// The earliest recorded window on a future applicable day (1 = tomorrow).
+      case nextApplicable(window: String, dayOffset: Int)
     }
 
     let clock: String
@@ -34,10 +33,32 @@ enum CompanionPlacePresentation {
     let kind: Kind
   }
 
+  /// Destination-anchored calendar for the experience's city (device calendar
+  /// when unknown), so day labels and window matching agree.
+  static func calendarFor(_ experience: Experience) -> Calendar {
+    var calendar = Calendar(identifier: .gregorian)
+    if let zone = placeTimeZone(cityCode: experience.location.cityCode) {
+      calendar.timeZone = zone
+    }
+    return calendar
+  }
+
+  /// Legacy seed rows record after-midnight ranges as hours 24–26. Treat them
+  /// as the same clock hours so matching works and display never shows 26:00.
+  static func normalizedWindow(_ window: TimeWindow) -> TimeWindow {
+    guard window.startHour >= 24 || window.endHour >= 24 else { return window }
+    let start = window.startHour >= 24 ? window.startHour - 24 : window.startHour
+    let end = window.endHour >= 24 ? window.endHour - 24 : window.endHour
+    let resolvedEnd = (end == 0 && window.endHour >= 24) ? 24 : end
+    return TimeWindow(
+      startHour: start, endHour: resolvedEnd, dayOfWeek: window.dayOfWeek, season: window.season,
+      note: window.note)
+  }
+
   private static func windowsApplicable(
     _ windows: [TimeWindow], weekday: Int, month: Int
   ) -> [TimeWindow] {
-    windows.filter { window in
+    windows.map(normalizedWindow).filter { window in
       if let days = window.dayOfWeek, !days.isEmpty, !days.contains(weekday) { return false }
       if let seasons = window.season, !seasons.isEmpty, !seasons.contains(month) { return false }
       return true
@@ -47,8 +68,7 @@ enum CompanionPlacePresentation {
   static func nowJudgment(for experience: Experience, at now: Date = Date()) -> NowJudgment? {
     guard !experience.bestTimes.isEmpty else { return nil }
     let zone = placeTimeZone(cityCode: experience.location.cityCode)
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = zone ?? .current
+    let calendar = calendarFor(experience)
     let hour = calendar.component(.hour, from: now)
     let weekday = calendar.component(.weekday, from: now) - 1 // Sun=0
     let month = calendar.component(.month, from: now)
@@ -74,10 +94,27 @@ enum CompanionPlacePresentation {
       let dayMonth = calendar.component(.month, from: day)
       let windows = windowsApplicable(experience.bestTimes, weekday: dayWeekday, month: dayMonth)
       if let earliest = windows.min(by: { $0.startHour < $1.startHour }) {
-        return judgment(.nextApplicable(window: windowRange(earliest)))
+        return judgment(.nextApplicable(window: windowRange(earliest), dayOffset: offset))
       }
     }
     return judgment(.notApplicableToday)
+  }
+
+  /// Label for a future day offset in the given calendar (今天 / 明天 / weekday /
+  /// N 天后) so "next applicable slot" is actionable.
+  static func dayLabel(offset: Int, from now: Date = Date(), calendar: Calendar) -> String {
+    if offset <= 0 { return companionMapText("companion.day.today", "今天") }
+    if offset == 1 { return companionMapText("companion.day.tomorrow", "明天") }
+    if offset <= 6, let day = calendar.date(byAdding: .day, value: offset, to: now) {
+      let formatter = DateFormatter()
+      formatter.calendar = calendar
+      formatter.timeZone = calendar.timeZone
+      formatter.locale = .autoupdatingCurrent
+      formatter.setLocalizedDateFormatFromTemplate("EEE")
+      let name = formatter.string(from: day)
+      if !name.isEmpty { return name }
+    }
+    return String(format: companionMapText("companion.day.inDays", "%d 天后"), offset)
   }
 
   /// One-line timing cue for result rows, built from the same judgment as the
@@ -93,13 +130,16 @@ enum CompanionPlacePresentation {
       return companionMapText("companion.now.rowInside", "此刻在建议时段内") + suffix
     case .later(let window):
       return String(format: companionMapText("companion.now.rowLater", "更适合 %@ 前后"), window) + suffix
-    case .nextApplicable(let window):
-      return String(format: companionMapText("companion.now.rowNextApplicable", "下个适用时段：%@"), window) + suffix
+    case .nextApplicable(let window, let dayOffset):
+      let day = dayLabel(offset: dayOffset, from: now, calendar: calendarFor(experience))
+      return String(format: companionMapText("companion.now.rowNextApplicable", "下个适用时段：%@"), "\(day) \(window)")
+        + suffix
     }
   }
 
   static func windowRange(_ window: TimeWindow) -> String {
-    String(format: "%02d:00–%02d:00", window.startHour, window.endHour)
+    let normalized = normalizedWindow(window)
+    return String(format: "%02d:00–%02d:00", normalized.startHour, normalized.endHour)
   }
 
   /// Destination IANA time zone when the city code is a known catalog city.

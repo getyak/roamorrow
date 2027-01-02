@@ -381,6 +381,12 @@ struct SoloCompassApp: App {
 
         Task { @MainActor in
             preferences.attachRepository(experienceService.repo)
+            // The service is built before preferences exist, so its first seed
+            // pass cannot record version state. Attach and re-run so corrected
+            // bundled copy reaches returning users' stores.
+            experienceService.repo.attachPreferences(preferences)
+            experienceService.repo.importSeedIfNeeded()
+            experienceService.reload()
         }
 
         Task { await notificationService.checkAuthorizationStatus() }

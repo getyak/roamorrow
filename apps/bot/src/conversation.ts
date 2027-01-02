@@ -122,7 +122,9 @@ export function registerGuide(bot: Telegraf, services: Services) {
     const saved = optIn(id);
     if (!saved) {
       await ctx.reply(
-        "Product analytics could not be re-enabled right now. Try /optin again later.",
+        wasOptedOut
+          ? "Product analytics could not be re-enabled right now. Try /optin again later."
+          : "Product analytics are already on, but this preference could not be saved. Try /optin again later.",
       );
       return;
     }

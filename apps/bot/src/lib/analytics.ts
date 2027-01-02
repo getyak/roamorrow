@@ -67,13 +67,14 @@ export function optOut(userId: number): boolean {
 export function optIn(userId: number): boolean {
   if (optOutStoreUnavailable) return false;
   const id = anonUserId(userId);
-  if (optedOut.has(id)) {
-    const next = new Set(optedOut);
-    next.delete(id);
-    optedOut = next;
-  }
-  // Always retry the write so a previous failed save does not look like "already on".
-  return optOutStore.save(optedOut);
+  if (!optedOut.has(id)) return optOutStore.save(optedOut);
+  const next = new Set(optedOut);
+  next.delete(id);
+  // Persist before switching memory so a failed save keeps analytics off and
+  // the next /optin genuinely retries.
+  const saved = optOutStore.save(next);
+  if (saved) optedOut = next;
+  return saved;
 }
 
 export async function track(
@@ -82,7 +83,8 @@ export async function track(
   props: EventProps = {},
 ): Promise<void> {
   const distinctId = anonUserId(userId);
-  if (optedOut.has(distinctId) && event !== "opted_out") return;
+  // Route through isOptedOut so the fail-closed store state also suppresses sends.
+  if (isOptedOut(userId) && event !== "opted_out") return;
 
   const payload = {
     api_key: POSTHOG_KEY,

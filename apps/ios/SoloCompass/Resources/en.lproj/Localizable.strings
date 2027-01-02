@@ -2938,6 +2938,9 @@
 "companion.now.rowLater" = "Better around %@";
 "companion.now.rowNextApplicable" = "Next applicable slot: %@";
 "companion.now.deviceSuffix" = " (device time)";
+"companion.day.today" = "Today";
+"companion.day.tomorrow" = "Tomorrow";
+"companion.day.inDays" = "%d days from now";
 "companion.place.duration" = "Typical visit";
 "companion.place.durationMinutes" = "About %d minutes";
 "companion.place.durationRange" = "About %d–%d minutes";

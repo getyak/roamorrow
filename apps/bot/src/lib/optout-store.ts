@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 /**
@@ -46,6 +46,11 @@ export function createFileOptOutStore(path: string): OptOutStore {
         return true;
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
+        try {
+          rmSync(path + ".tmp", { force: true });
+        } catch {
+          // Best-effort cleanup of a partial write.
+        }
         console.error("Bot operation failed", { stage: "opt-out-save", code, path });
         return false;
       }

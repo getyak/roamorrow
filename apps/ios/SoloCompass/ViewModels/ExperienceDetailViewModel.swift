@@ -61,13 +61,15 @@ public final class ExperienceDetailViewModel {
     /// Returns the best available SoloScore for display.
     /// Priority: remote backend score > local survey aggregation > seed/AI value.
     public var displaySoloScore: SoloScore {
+        // Evaluation fixtures never claim a count of real solo-traveler reports.
+        if experience.isEvaluationFixture { return experience.displaySoloScore }
         if let remote = remoteSoloScore { return remote }
         let repo = experienceService.repo
         guard let agg = repo.aggregatedSoloScore(
             experienceId: experience.id,
             seedOverall: experience.soloScore.overall
         ) else {
-            return experience.soloScore
+            return experience.displaySoloScore
         }
         return SoloScore(
             overall: agg.overall,

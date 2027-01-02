@@ -720,19 +720,6 @@ public struct Experience: Codable, Hashable, Identifiable {
         return confidence.reason.lowercased().contains("fixture")
     }
 
-    /// Display-safe confidence for evaluation fixtures: no invented reporter
-    /// counts or verification claims leak into badges, chips, or detail sheets.
-    public var displayConfidence: Confidence {
-        guard isEvaluationFixture else { return confidence }
-        return Confidence(
-            level: 1,
-            lastVerifiedAt: Date(),
-            reason: NSLocalizedString(
-                "sample.confidence.reason", value: "Sample data — not verified", comment: "Sample confidence reason"),
-            signals: .init(aiScrapeAgeDays: 0, passiveGpsHits30d: 0, activeReports30d: 0, trustedVerifications: 0)
-        )
-    }
-
     /// Same for the solo score: keep the number a sample shows, but never claim
     /// it is based on a count of real solo travelers.
     public var displaySoloScore: SoloScore {

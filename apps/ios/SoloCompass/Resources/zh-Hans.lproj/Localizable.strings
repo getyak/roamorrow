@@ -2949,6 +2949,9 @@
 "companion.now.rowLater" = "更适合 %@ 前后";
 "companion.now.rowNextApplicable" = "下个适用时段：%@";
 "companion.now.deviceSuffix" = "（按设备时间）";
+"companion.day.today" = "今天";
+"companion.day.tomorrow" = "明天";
+"companion.day.inDays" = "%d 天后";
 "companion.place.duration" = "预计停留";
 "companion.place.durationMinutes" = "约 %d 分钟";
 "companion.place.durationRange" = "约 %d–%d 分钟";

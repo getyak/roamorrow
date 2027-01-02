@@ -328,7 +328,7 @@ public struct ExperienceCardView: View {
                 .accessibilityLabel(preferences.isFavorited(experience.id)
                     ? NSLocalizedString("card.favorite.remove", comment: "Remove from favorites")
                     : NSLocalizedString("card.favorite.add", comment: "Add to favorites"))
-                ConfidenceBadge(confidence: experience.displayConfidence, compact: true)
+                ConfidenceBadge(confidence: experience.confidence, compact: true, sample: experience.isEvaluationFixture)
                 recompileMenu
             }
 
