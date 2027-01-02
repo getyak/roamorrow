@@ -1803,7 +1803,10 @@ private struct CompanionNearbyMap: View {
         withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.94)) { level = .collapsed }
     }
     private func sourceStatus(_ experience: Experience) -> String {
-        experience.sources.contains(where: { CompanionPlacePresentation.sourceURL($0) != nil })
+        if experience.isEvaluationFixture {
+            return companionText("companion.place.sampleData", "示例资料 · 仅供演示，非真实核验")
+        }
+        return experience.sources.contains(where: { CompanionPlacePresentation.sourceURL($0) != nil })
             ? companionText("companion.place.sourceAvailable", "附来源链接 · 详情可核对")
             : companionText("companion.place.sourceUnverified", "收录资料 · 出发前请核实")
     }

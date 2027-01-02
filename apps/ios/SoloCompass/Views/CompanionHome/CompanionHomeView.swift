@@ -18,7 +18,9 @@ struct CompanionHomeView: View {
     @State private var store: CompanionHomeStore
     @State private var workspace: CompanionWorkspace
     @Binding private var surface: CompanionPrimaryTab
-    @State private var illustrated = true
+    // The map is the home screen: exploration is the default entry. The
+    // illustrated memory atlas stays reachable from the navigation bar.
+    @State private var illustrated = false
     private var showsAtlas: Bool { illustrated && surface == .nearby && !desktop }
     @State private var visitedTabs: Set<CompanionPrimaryTab> = []
     @State private var sheet: CompanionHomePresentation?

@@ -175,6 +175,7 @@ export function NearbySheet({
                       selected={result.experience.id === selectedId}
                       onSelect={onSelect}
                       onHighlight={onHighlight}
+                      sampleMode={sampleMode}
                     />
                   </li>
                 ))}
@@ -225,11 +226,13 @@ function NearbyCard({
   selected,
   onSelect,
   onHighlight,
+  sampleMode,
 }: {
   readonly result: NearbyResult;
   readonly selected: boolean;
   readonly onHighlight: (id: string | null) => void;
   readonly onSelect: (id: string) => void;
+  readonly sampleMode: boolean;
 }) {
   const exp = result.experience;
   const location = exp.location;
@@ -262,15 +265,25 @@ function NearbyCard({
         {walkEstimate(result.walkingMinutes)}
       </span>
       <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-warm/80">
-        <span>{score !== null ? `Solo score ${score}/10` : "Solo score not rated"}</span>
-        <span className="inline-flex items-center gap-1.5">
-          <span
-            className="h-2 w-2 rounded-full"
-            style={{ backgroundColor: healthColor[result.health] }}
-            aria-hidden="true"
-          />
-          {healthLabel[result.health]}
+        <span>
+          {score !== null
+            ? sampleMode
+              ? `Sample score ${score}/10`
+              : `Solo score ${score}/10`
+            : "Solo score not rated"}
         </span>
+        {sampleMode ? (
+          <span>Unverified sample</span>
+        ) : (
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              className="h-2 w-2 rounded-full"
+              style={{ backgroundColor: healthColor[result.health] }}
+              aria-hidden="true"
+            />
+            {healthLabel[result.health]}
+          </span>
+        )}
       </span>
       <span className="nearby-card-action mt-2 flex items-center gap-2 text-base font-medium text-deep-teal">
         Details &amp; directions

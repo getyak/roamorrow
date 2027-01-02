@@ -8,6 +8,7 @@ struct CompanionPlaceSheet: View {
   var onInviteSaved: (() -> Void)? = nil
   var distance: String?
   @Environment(ExperienceService.self) private var experiences
+  @Environment(\.dynamicTypeSize) private var typeSize
   @State private var favoriteFailed = false
   @Environment(UserPreferences.self) private var preferences
   @Environment(\.dismiss) private var dismiss
@@ -266,11 +267,18 @@ struct CompanionPlaceSheet: View {
     let omitted = chinese ? max(0, experience.realInconveniences.count - cautions.count) : 0
     if !windows.isEmpty || duration != nil || !cautions.isEmpty || omitted > 0 {
       VStack(alignment: .leading, spacing: 10) {
+        if let nowLine = visitNowLine {
+          Text(nowLine)
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(CompanionHomeStyle.ink)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("companion.place.visitNow")
+        }
         if !windows.isEmpty {
-          LabeledContent(companionMapText("companion.place.bestTimes", "建议当地时段（资料标注）"), value: windows)
+          visitFitRow(companionMapText("companion.place.bestTimes", "建议当地时段"), windows)
         }
         if let duration {
-          LabeledContent(companionMapText("companion.place.duration", "预计停留（资料标注）"), value: duration)
+          visitFitRow(companionMapText("companion.place.duration", "预计停留"), duration)
         }
         if !cautions.isEmpty || omitted > 0 {
           VStack(alignment: .leading, spacing: 4) {
@@ -309,6 +317,44 @@ struct CompanionPlaceSheet: View {
     }
   }
 
+  /// One plain-language judgment from the recorded windows and the device clock:
+  /// whether now is a good time and, if not, when is. Never claims live hours.
+  private var visitNowLine: String? {
+    guard !experience.bestTimes.isEmpty else { return nil }
+    let now = Date()
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = "HH:mm"
+    let clock = formatter.string(from: now)
+    if experience.isBestNow(at: now) {
+      return String(
+        format: companionMapText("companion.place.nowInWindow", "现在 %@ 正处建议时段内，可以着手安排。"), clock)
+    }
+    guard let hint = experience.bestTimeHint(at: now) else { return nil }
+    if experience.nextBestWindowIsTomorrow(at: now) {
+      return String(
+        format: companionMapText("companion.place.nowNextTomorrow", "现在 %@ 不在建议时段内，更适合明天 %@。"), clock, hint)
+    }
+    return String(
+      format: companionMapText("companion.place.nowNextLater", "现在 %@ 不在建议时段内，更适合 %@ 前后。"), clock, hint)
+  }
+
+  @ViewBuilder private func visitFitRow(_ label: String, _ value: String) -> some View {
+    if typeSize.isAccessibilitySize {
+      VStack(alignment: .leading, spacing: 2) {
+        Text(label)
+          .font(.footnote.weight(.semibold))
+          .foregroundStyle(CompanionHomeStyle.secondaryInk)
+        Text(value)
+          .foregroundStyle(CompanionHomeStyle.ink)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    } else {
+      LabeledContent(label, value: value)
+    }
+  }
+
   private var visitTimeWindows: String {
     let parts: [String] = experience.bestTimes.compactMap { window in
       guard window.startHour != window.endHour else { return nil }
@@ -333,8 +379,13 @@ struct CompanionPlaceSheet: View {
 
   private var visitCautions: [String] {
     experience.realInconveniences
-      .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
-      .filter { !$0.isEmpty && (!chinese || CompanionPlacePresentation.isChinese($0)) }
+      .map { item in
+        let original = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !original.isEmpty else { return "" }
+        if !chinese || CompanionPlacePresentation.isChinese(original) { return original }
+        return CompanionPlacePresentation.cautionTranslations[original] ?? ""
+      }
+      .filter { !$0.isEmpty }
       .prefix(2)
       .map { $0 }
   }

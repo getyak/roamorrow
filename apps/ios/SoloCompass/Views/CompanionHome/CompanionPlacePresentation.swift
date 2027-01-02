@@ -150,6 +150,50 @@ enum CompanionPlacePresentation {
     return (formatter.string(from: NSNumber(value: amount)) ?? "—") + " " + unit
   }
 
+/// Audited Chinese renderings of built-in recorded cautions. Unknown prose
+  /// stays untranslated (counted, not invented) so the reader knows it is原文.
+  static let cautionTranslations: [String: String] = [
+    "Music at 68 dB; can read a menu, hard to hear a phone call": "音乐约 68 分贝：看菜单没问题，通电话较难。",
+    "Card only, $25 minimum on cards; no cash tips expected": "只收银行卡，刷卡最低消费 25 美元；无需付现金小费。",
+    "Weekend 23:00-01:30 loud from bar overflow next door": "周末 23:00–01:30 隔壁酒吧客流溢出，较吵。",
+    "Water is self-serve at the front cooler": "饮水在前台冷柜自取。",
+    "Closes 19:00 weeknights, 18:00 Sunday": "工作日 19:00 打烊，周日 18:00 打烊。",
+    "Saturday afternoons the café floor is a book event; go weekday": "周六下午咖啡区有图书活动；建议工作日去。",
+    "No talking during sets — bartender will hush politely": "演出期间请勿交谈，调酒师会礼貌提醒。",
+    "Cash tip for band is expected, small bills": "给乐队的小费请用现金零钱。",
+    "Cash only, no Suica": "只收现金，不能刷 Suica。",
+    "No English menu; photos on the wall are the menu": "没有英文菜单，墙上的照片就是菜单。",
+    "20:00-23:00 line 20-40 min; go after 00:30 for zero wait": "20:00–23:00 排队 20–40 分钟；00:30 后去不用等。",
+    "Broth first, don't slurp too loud in the booth": "先喝汤；隔间里吸面声别太大。",
+    "Café closes 21:30, store closes 22:00": "咖啡区 21:30 关闭，书店 22:00 打烊。",
+    "Books from shelves must return before you leave the café": "离开咖啡区前，书架上的书须归还原位。",
+    "Opens with sunrise, closes with sunset; exact hours posted at gate": "日出开门、日落关门；准确时间以门口公告为准。",
+    "Don't walk down the middle of the gravel path (reserved)": "不要走碎石路中间（保留通道）。",
+    "Vesuvio takes cash or card; tip $2/pint": "Vesuvio 收现金或银行卡；每品脱小费 2 美元。",
+    "Vesuvio 20:00+ gets loud, do this in daylight": "Vesuvio 20:00 后较吵，建议白天来。",
+    "Half dozen $18-24 depending on variety": "半打生蚝 18–24 美元，视品种而定。",
+    "Weekend 12:00-14:00 forget the counter, go weekday": "周末 12:00–14:00 吧台基本没位，建议工作日去。",
+    "Weekend mornings back table is remote-work packed by 09:30": "周末早上 09:30 前后，后排桌会被远程办公的人占满。",
+    "Closes 19:00 weekdays, 18:00 weekend": "工作日 19:00 打烊，周末 18:00 打烊。",
+    "No public restrooms on the trail; use the boathouse": "步道上没有公共洗手间，请用船屋的。",
+    "Solo after sunset not recommended; boathouse lot poorly lit": "不建议日落后独自前往；船屋停车场灯光昏暗。",
+    "Elevator broken often; three flights of stairs": "电梯经常坏，需走三层楼梯。",
+    "Sunday sunset the terrace is fully camped": "周日日落时露台会被占满。",
+    "Cash or ZaloPay; foreign cards work at counter but slow": "收现金或 ZaloPay；柜台可刷境外卡但较慢。",
+    "Return Grab ride from the front door, do not walk to side alleys after 22:00": "回程请在前门叫 Grab，22:00 后不要走进侧巷。",
+    "Cash preferred; ZaloPay QR at counter": "优先现金；柜台有 ZaloPay 二维码。",
+    "Cash only, small bills; no card": "只收现金零钱，不能刷卡。",
+    "Aunt doesn't do small talk; order, pay, eat": "阿姨不闲聊：点单、付钱、吃饭。",
+    "Cash only, small euro notes preferred": "只收现金，最好用欧元零钱。",
+    "No English menu, no English tourist adaptation": "没有英文菜单，也不为英语游客做调整。",
+    "13:30-15:00 tour groups pack the front; back café stays quieter": "13:30–15:00 旅行团挤在前区；后区咖啡座更安静。",
+    "Café closes 19:30, store 22:00": "咖啡区 19:30 关闭，书店 22:00 打烊。",
+    "Cash or Portuguese card only, no Apple Pay": "只收现金或葡萄牙银行卡，不能用 Apple Pay。",
+    "Menu do dia written on a whiteboard in Portuguese only": "每日菜单写在白板上，只有葡萄牙语。",
+    "Silence during singing is strict; phone away": "演唱期间须保持安静，请收起手机。",
+    "Second set fuller than first; arrive by 19:45 for the 20:00 set": "第二场比第一场更满；想听 20:00 场请 19:45 前到。",
+  ]
+
   static let summaries: [String: String] = [
     "The royal cemetery's white chedis catch fire in the last 30 minutes of daylight.":
       "日落前半小时，王室墓园的白色佛塔染上夕照。",

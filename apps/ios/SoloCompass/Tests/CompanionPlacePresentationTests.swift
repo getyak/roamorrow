@@ -157,4 +157,74 @@ final class CompanionMapRefinementTests: XCTestCase {
         }
         XCTAssertNil(CompanionPlacePresentation.sourceURL(.init(type: .fieldVisit, verifiedAt: date)))
     }
+
+    func testEvaluationFixturesAreSampleNotCuratedOrVerified() {
+        let now = Date()
+        func experience(sources: [InformationSource], reason: String) -> Experience {
+            Experience(
+                id: "exp_fixture_check",
+                title: "Fixture",
+                oneLiner: "one",
+                whyItMatters: "why",
+                category: .culture,
+                location: ExperienceLocation(coordinates: [139.718, 35.662], cityCode: "tyo"),
+                bestTimes: [TimeWindow(startHour: 10, endHour: 22)],
+                durationMinutes: .init(min: 30, max: 60),
+                howTo: [],
+                realInconveniences: [],
+                soloScore: SoloScore(
+                    overall: 7,
+                    breakdown: .init(
+                        seatingFriendly: 7, soloPatronRatio: 7, staffPressure: 7,
+                        soloPortioning: 7, ambianceFit: 7, safety: 7
+                    ),
+                    basedOnCount: 1
+                ),
+                sources: sources,
+                confidence: Confidence(
+                    level: 4,
+                    lastVerifiedAt: now,
+                    reason: reason,
+                    signals: .init(
+                        aiScrapeAgeDays: 0, passiveGpsHits30d: 0,
+                        activeReports30d: 0, trustedVerifications: 0
+                    )
+                ),
+                nearbyExperienceIds: [],
+                stats: .init(completionCount: 0, averageRating: 0),
+                status: .active,
+                createdAt: now,
+                updatedAt: now
+            )
+        }
+        let fixture = experience(
+            sources: [InformationSource(type: .user, attribution: "curator: rubric fixture", verifiedAt: now)],
+            reason: "Verified by 2 trusted reporters, 3 active reports in last 30d"
+        )
+        XCTAssertTrue(fixture.isEvaluationFixture)
+        XCTAssertEqual(fixture.trustBadgeLevel, .sample)
+        XCTAssertEqual(CompanionPlacePresentation.sourceLabel(for: fixture), TrustBadge.Level.sample.label)
+        let fixtureSourceName = CompanionPlacePresentation.sourceName(
+            InformationSource(type: .user, attribution: "curator: rubric fixture", verifiedAt: now))
+        XCTAssertNotEqual(fixtureSourceName, "curator: rubric fixture")
+        XCTAssertFalse(fixtureSourceName.lowercased().contains("fixture"))
+
+        let curated = experience(
+            sources: [InformationSource(type: .wikivoyage, attribution: "Wikivoyage", verifiedAt: now)],
+            reason: "Checked against the guide"
+        )
+        XCTAssertFalse(curated.isEvaluationFixture)
+        XCTAssertEqual(curated.trustBadgeLevel, .curated)
+    }
+
+    func testBuiltInCautionsCarryReviewedChineseOnlyForVettedCopy() {
+        let unknown = "An unseen caution with no reviewed translation 912"
+        XCTAssertNil(CompanionPlacePresentation.cautionTranslations[unknown])
+        XCTAssertNotNil(CompanionPlacePresentation.cautionTranslations["Café closes 21:30, store closes 22:00"])
+        XCTAssertFalse(CompanionPlacePresentation.cautionTranslations.isEmpty)
+        for (source, translation) in CompanionPlacePresentation.cautionTranslations {
+            XCTAssertTrue(CompanionPlacePresentation.isChinese(translation), "Missing Chinese for: \(source)")
+            XCTAssertFalse(CompanionPlacePresentation.isChinese(source), "Source copy should stay English: \(source)")
+        }
+    }
 }
