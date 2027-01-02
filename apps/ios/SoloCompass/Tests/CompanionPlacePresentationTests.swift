@@ -288,11 +288,25 @@ final class CompanionMapRefinementTests: XCTestCase {
             for: tokyo, at: try XCTUnwrap(iso.date(from: "2027-01-04T13:30:00Z"))))
         XCTAssertEqual(closed.kind, .nextApplicable(window: "10:00–22:00"))
         XCTAssertEqual(closed.clock, "22:30")
-        // Monday-only window on a Tuesday (2027-01-05 04:30 UTC = Tuesday 13:30 Tokyo).
+        // Monday-only window seen on a Tuesday (2027-01-05 04:30 UTC = Tuesday 13:30 Tokyo):
+        // report the next actually applicable day, not "today".
         let mondayOnly = experience(cityCode: "tyo", windows: [TimeWindow(startHour: 10, endHour: 22, dayOfWeek: [1])])
         let offDay = try XCTUnwrap(CompanionPlacePresentation.nowJudgment(
             for: mondayOnly, at: try XCTUnwrap(iso.date(from: "2027-01-05T04:30:00Z"))))
-        XCTAssertEqual(offDay.kind, .notApplicableToday)
+        XCTAssertEqual(offDay.kind, .nextApplicable(window: "10:00–22:00"))
+        // Monday 18:00 Tokyo: Monday 10–11 has passed, so the next applicable
+        // slot is Tuesday 08–09 — not today's earlier window.
+        let mixedDays = experience(cityCode: "tyo", windows: [
+            TimeWindow(startHour: 10, endHour: 11, dayOfWeek: [1]),
+            TimeWindow(startHour: 8, endHour: 9, dayOfWeek: [2]),
+        ])
+        let mondayEvening = try XCTUnwrap(CompanionPlacePresentation.nowJudgment(
+            for: mixedDays, at: try XCTUnwrap(iso.date(from: "2027-01-04T09:00:00Z"))))
+        XCTAssertEqual(mondayEvening.kind, .nextApplicable(window: "08:00–09:00"))
+        XCTAssertEqual(mondayEvening.clock, "18:00")
+        let mondayMorning = try XCTUnwrap(CompanionPlacePresentation.nowJudgment(
+            for: mixedDays, at: try XCTUnwrap(iso.date(from: "2027-01-04T01:30:00Z"))))
+        XCTAssertEqual(mondayMorning.kind, .inside)
         // Unknown city falls back to the device clock and says so.
         let unknown = experience(cityCode: "custom_1", windows: [TimeWindow(startHour: 0, endHour: 23)])
         let device = try XCTUnwrap(CompanionPlacePresentation.nowJudgment(for: unknown, at: Date()))

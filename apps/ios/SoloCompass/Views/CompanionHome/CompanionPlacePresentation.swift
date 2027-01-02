@@ -34,6 +34,16 @@ enum CompanionPlacePresentation {
     let kind: Kind
   }
 
+  private static func windowsApplicable(
+    _ windows: [TimeWindow], weekday: Int, month: Int
+  ) -> [TimeWindow] {
+    windows.filter { window in
+      if let days = window.dayOfWeek, !days.isEmpty, !days.contains(weekday) { return false }
+      if let seasons = window.season, !seasons.isEmpty, !seasons.contains(month) { return false }
+      return true
+    }
+  }
+
   static func nowJudgment(for experience: Experience, at now: Date = Date()) -> NowJudgment? {
     guard !experience.bestTimes.isEmpty else { return nil }
     let zone = placeTimeZone(cityCode: experience.location.cityCode)
@@ -42,32 +52,32 @@ enum CompanionPlacePresentation {
     let hour = calendar.component(.hour, from: now)
     let weekday = calendar.component(.weekday, from: now) - 1 // Sun=0
     let month = calendar.component(.month, from: now)
-    let applicable = experience.bestTimes.filter { window in
-      if let days = window.dayOfWeek, !days.isEmpty, !days.contains(weekday) { return false }
-      if let seasons = window.season, !seasons.isEmpty, !seasons.contains(month) { return false }
-      return true
-    }
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.dateFormat = "HH:mm"
     formatter.timeZone = zone ?? .current
     let clock = formatter.string(from: now)
     let usesDestinationClock = zone != nil
-    guard !applicable.isEmpty else {
-      return NowJudgment(clock: clock, usesDestinationClock: usesDestinationClock, kind: .notApplicableToday)
+    func judgment(_ kind: NowJudgment.Kind) -> NowJudgment {
+      NowJudgment(clock: clock, usesDestinationClock: usesDestinationClock, kind: kind)
     }
-    if applicable.contains(where: { $0.contains(hour: hour) }) {
-      return NowJudgment(clock: clock, usesDestinationClock: usesDestinationClock, kind: .inside)
+    let today = windowsApplicable(experience.bestTimes, weekday: weekday, month: month)
+    if today.contains(where: { $0.contains(hour: hour) }) { return judgment(.inside) }
+    if let upcoming = today.filter({ $0.startHour > hour }).min(by: { $0.startHour < $1.startHour }) {
+      return judgment(.later(window: windowRange(upcoming)))
     }
-    if let upcoming = applicable.filter({ $0.startHour > hour }).min(by: { $0.startHour < $1.startHour }) {
-      return NowJudgment(
-        clock: clock, usesDestinationClock: usesDestinationClock, kind: .later(window: windowRange(upcoming)))
+    // Search forward for the next day whose weekday/season admits a window:
+    // today's passed window is not automatically the next applicable slot.
+    for offset in 1...370 {
+      guard let day = calendar.date(byAdding: .day, value: offset, to: now) else { break }
+      let dayWeekday = calendar.component(.weekday, from: day) - 1
+      let dayMonth = calendar.component(.month, from: day)
+      let windows = windowsApplicable(experience.bestTimes, weekday: dayWeekday, month: dayMonth)
+      if let earliest = windows.min(by: { $0.startHour < $1.startHour }) {
+        return judgment(.nextApplicable(window: windowRange(earliest)))
+      }
     }
-    if let earliest = applicable.min(by: { $0.startHour < $1.startHour }) {
-      return NowJudgment(
-        clock: clock, usesDestinationClock: usesDestinationClock, kind: .nextApplicable(window: windowRange(earliest)))
-    }
-    return nil
+    return judgment(.notApplicableToday)
   }
 
   /// One-line timing cue for result rows, built from the same judgment as the
@@ -78,7 +88,7 @@ enum CompanionPlacePresentation {
       judgment.usesDestinationClock ? "" : companionMapText("companion.now.deviceSuffix", "（按设备时间）")
     switch judgment.kind {
     case .notApplicableToday:
-      return companionMapText("companion.now.rowOffDay", "今天不在适用日")
+      return companionMapText("companion.now.rowOffDay", "今天不在适用日") + suffix
     case .inside:
       return companionMapText("companion.now.rowInside", "此刻在建议时段内") + suffix
     case .later(let window):

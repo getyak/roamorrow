@@ -46,10 +46,13 @@ export function isOptedOut(userId: number): boolean {
 /** Returns false when the choice could not be written to disk. */
 export function optOut(userId: number): boolean {
   const id = anonUserId(userId);
-  if (optedOut.has(id)) return true;
-  const next = new Set(optedOut);
-  next.add(id);
-  optedOut = next;
+  if (!optedOut.has(id)) {
+    const next = new Set(optedOut);
+    next.add(id);
+    optedOut = next;
+  }
+  // Retry the write even when memory already holds the choice: a previous
+  // failed save must not turn into a silent "success" on the next attempt.
   return optOutStore.save(optedOut);
 }
 

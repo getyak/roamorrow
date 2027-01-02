@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -29,4 +29,18 @@ test("opt-out survives a restart and opt-in restores analytics", async () => {
   const afterOptIn = await loadAnalytics(3);
   assert.equal(afterOptIn.isOptedOut(4242), false);
   assert.equal(afterOptIn.optIn(4242), true, "repeated opt-in is harmless");
+});
+
+test("a failed opt-out save is never reported as success, and retry persists it", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "roamorrow-analytics-"));
+  const blocker = join(dir, "blocked");
+  writeFileSync(blocker, "x", "utf8");
+  process.env.BOT_OPT_OUT_FILE = join(blocker, "opt-out.json");
+  const analytics = await loadAnalytics(4);
+  assert.equal(analytics.optOut(5151), false, "an unsaved opt-out must not claim success");
+  assert.equal(analytics.optOut(5151), false, "retry still reports the real save result");
+  unlinkSync(blocker);
+  assert.equal(analytics.optOut(5151), true, "retry succeeds once the store is writable");
+  const restarted = await loadAnalytics(5);
+  assert.equal(restarted.isOptedOut(5151), true);
 });

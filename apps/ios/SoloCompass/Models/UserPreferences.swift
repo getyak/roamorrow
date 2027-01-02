@@ -173,6 +173,7 @@ public final class UserPreferences {
             quietHoursStart: Int,
             quietHoursEnd: Int,
             seedImported: Bool,
+            seedContentVersion: Int = 0,
             swiftDataMirrored: Bool,
             hasAcceptedExploreConsent: Bool,
             exploreConsentGivenAt: Date?,
@@ -223,6 +224,7 @@ public final class UserPreferences {
             self.quietHoursStart = quietHoursStart
             self.quietHoursEnd = quietHoursEnd
             self.seedImported = seedImported
+            self.seedContentVersion = seedContentVersion
             self.swiftDataMirrored = swiftDataMirrored
             self.hasAcceptedExploreConsent = hasAcceptedExploreConsent
             self.exploreConsentGivenAt = exploreConsentGivenAt
@@ -344,6 +346,10 @@ public final class UserPreferences {
     public var quietHoursStart: Int { didSet { persist() } }
     public var quietHoursEnd: Int { didSet { persist() } }
     public var seedImported: Bool { didSet { persist() } }
+    /// Bundled seed copy revision last applied to the SwiftData store.
+    /// Mirrors Snapshot.seedContentVersion so corrected catalog copy can reach
+    /// returning users without a reinstall.
+    public var seedContentVersion: Int { didSet { persist() } }
     /// True after legacy UserDefaults arrays for completed / favorited /
     /// pending check-ins have been mirrored into SwiftData. Set once in
     /// `attachRepository(_:)` and then never re-run.
@@ -508,6 +514,7 @@ public final class UserPreferences {
         self.quietHoursStart = snapshot.quietHoursStart
         self.quietHoursEnd = snapshot.quietHoursEnd
         self.seedImported = snapshot.seedImported
+        self.seedContentVersion = snapshot.seedContentVersion
         self.swiftDataMirrored = snapshot.swiftDataMirrored
         self.hasAcceptedExploreConsent = snapshot.hasAcceptedExploreConsent
         self.exploreConsentGivenAt = snapshot.exploreConsentGivenAt
@@ -590,6 +597,7 @@ public final class UserPreferences {
             quietHoursStart: quietHoursStart,
             quietHoursEnd: quietHoursEnd,
             seedImported: seedImported,
+            seedContentVersion: seedContentVersion,
             swiftDataMirrored: swiftDataMirrored,
             hasAcceptedExploreConsent: hasAcceptedExploreConsent,
             exploreConsentGivenAt: exploreConsentGivenAt,
