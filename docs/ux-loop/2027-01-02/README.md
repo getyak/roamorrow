@@ -103,3 +103,35 @@ bot opt-out case where a failed save was reported as success on retry.
 - Bot `optOut` always retries the disk save and returns the real save result.
 - Re-verified: iOS build-for-testing succeeded and 31 targeted XCTests passed; bot typecheck and
   16 tests passed.
+
+## Round 6 verification (`851c0956` / docs `59f0c413`)
+
+Codex re-ran the fix verification on the runnable build (score 79, up from the broken round-5 build):
+iOS compiled and the seeded detail card, destination clock, stacked long rows, next-applicable
+window and web retained-result flows were confirmed on device/web. It also found that production
+still built `ExperienceRepository()` without preferences (so the seed migration never ran), the
+detail screen still showed a fixture report count, legacy 24–26 hour seed windows rendered
+impossible times, and the bot opt-in failure path still gave a receipt opposite to the state.
+
+## Independent review and follow-up fixes (`f050abbf`, `61614101`)
+
+An independent read-only review of the full diff (77b76a1d..HEAD) raised two P1s and several P2s;
+both P1s and the follow-ups were addressed:
+
+- Explorer surfaces (card, detail, peek card, chat evidence chip, confidence badge, detail source
+  rows) now show "Sample data" for evaluation fixtures instead of cross-verified / based-on-N
+  claims; English sample copy no longer says "fixture"; the fixture test is locale-independent.
+- Production wiring: `repo.attachPreferences(preferences)` + re-run `importSeedIfNeeded()` +
+  `reload()` at app boot; refresh also runs when `seedImported` is false with existing rows;
+  flags advance only after a successful save (rollback otherwise).
+- Time judgment: legacy 24–26 hour seed windows normalise to 00:00–02:00; the next applicable
+  slot carries a day label (明天 / weekday / N 天后); result rows and detail share one judgment.
+- Bot: `track()` routes through the fail-closed `isOptedOut`; an unreadable store suppresses
+  events until a save succeeds; opt-in persists before memory changes; `.bot-data/` is ignored
+  and `BOT_DATA_DIR`/`BOT_OPT_OUT_FILE` + single-writer are documented; tests cover restart,
+  failed-save retry, opt-in retry and fail-closed silence.
+- Cautions beyond two are disclosed in both languages; untranslated time notes fall back to the
+  original text instead of vanishing.
+
+Re-verified after these fixes: iOS build-for-testing succeeded and 31 targeted XCTests passed;
+bot `tsc` + 18 tests passed; `pnpm format:check`, localization and hardcoded-string checks pass.
