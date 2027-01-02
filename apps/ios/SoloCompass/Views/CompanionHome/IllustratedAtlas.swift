@@ -249,7 +249,7 @@ struct AtlasPainting: Sendable {
                               height: (tile.maxY * scale).rounded() / scale - top))
             let path = CGMutablePath()
             var outlines: [(seed: Int, bounds: CGRect)] = []
-            var banks: [[CGPoint]] = []
+            var banks: [(points: [CGPoint], vertices: [MKMapPoint])] = []
             for ring in layer.paths {
                 var bounds = CGRect.null
                 var points: [CGPoint] = []
@@ -262,7 +262,7 @@ struct AtlasPainting: Sendable {
                 guard frame.insetBy(dx: -10, dy: -10).intersects(bounds) else { continue }
                 path.addLines(between: points)
                 if !layer.layer.isLine { path.closeSubpath() }
-                if layer.layer == .water { banks.append(points) }
+                if layer.layer == .water { banks.append((points, ring)) }
                 if layer.layer == .building, let first = ring.first {
                     let seed = (Int(first.x) &* 31 ^ Int(first.y) &* 73) & 0x7fff_ffff
                     outlines.append((seed, bounds))
@@ -357,7 +357,8 @@ struct AtlasPainting: Sendable {
                 c.restoreGState()
                 if detail, layer.category != "ocean" {
                     for bank in banks where treesLeft > 0 {
-                        for (a, b) in zip(bank, bank.dropFirst()) {
+                        for (index, a) in bank.points.dropLast().enumerated() {
+                            let b = bank.points[index + 1]
                             let dx = b.x - a.x
                             let dy = b.y - a.y
                             let length = hypot(dx, dy)
@@ -366,9 +367,13 @@ struct AtlasPainting: Sendable {
                                     .intersects(frame)
                             else { continue }
                             let steps = min(200, max(1, Int(length / 12)))
+                            // Screen lengths change on zoom and repeat along short banks.
+                            // Vary the silhouettes using the original map vertex instead.
+                            let vertex = bank.vertices[index]
+                            let seed = (Int(vertex.x) &* 73_856_093) ^ (Int(vertex.y) &* 19_349_663)
                             for i in 0..<steps {
                                 let f = (Double(i) + 0.5) / Double(steps)
-                                let n = i + Int(length.rounded()) % 17
+                                let n = (seed ^ (seed >> 16) ^ (i &* 83_492_791)) & 0x7fff_ffff
                                 let offset = CGFloat(6 + n % 6) / length
                                 // MVT exterior rings wind clockwise in screen coordinates.
                                 tree(a.x + dx * f + dy * offset, a.y + dy * f - dx * offset, CGFloat(4 + n % 5), n)
