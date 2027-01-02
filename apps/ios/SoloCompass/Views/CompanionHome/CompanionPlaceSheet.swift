@@ -147,10 +147,12 @@ struct CompanionPlaceSheet: View {
                   } else {
                     Text(CompanionPlacePresentation.sourceName(source))
                   }
-                  LabeledContent(companionMapText("companion.place.recordDate", "资料标注日期")) {
-                    Text(source.verifiedAt, format: .dateTime.year().month().day())
+                  if !experience.isEvaluationFixture {
+                    LabeledContent(companionMapText("companion.place.recordDate", "资料标注日期")) {
+                      Text(source.verifiedAt, format: .dateTime.year().month().day())
+                    }
+                    .companionMetadata().foregroundStyle(CompanionHomeStyle.secondaryInk)
                   }
-                  .companionMetadata().foregroundStyle(CompanionHomeStyle.secondaryInk)
                 }
               }
               if experience.isEvaluationFixture {

@@ -2934,7 +2934,6 @@
 "companion.source.sample" = "示例来源（评估样例）";
 "sample.trust.chip" = "示例资料";
 "sample.data.unverified" = "示例资料 · 未核验";
-"sample.confidence.reason" = "示例资料 · 未真实核验";
 "companion.place.sampleData" = "示例资料 · 仅供演示，非真实核验";
 "companion.place.sampleDataNote" = "示例资料：报告数与核验信息为演示文案，并非真实到访记录。";
 "companion.place.bestTimes" = "建议当地时段";

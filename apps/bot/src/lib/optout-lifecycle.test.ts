@@ -69,6 +69,8 @@ test("an unreadable store fails closed until a save succeeds", async () => {
   const file = join(dir, "opt-out.json");
   writeFileSync(file, "{broken", "utf8");
   process.env.BOT_OPT_OUT_FILE = file;
+  // Force the stdout sink so the spy below observes every attempted event.
+  delete process.env.POSTHOG_KEY;
   const analytics = await loadAnalytics(8);
   assert.equal(analytics.isOptedOut(8888), true, "unreadable store treats everyone as opted out");
   const emitted: unknown[] = [];
