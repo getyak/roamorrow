@@ -341,7 +341,9 @@ struct CompanionPlaceSheet: View {
   }
 
   @ViewBuilder private func visitFitRow(_ label: String, _ value: String) -> some View {
-    if typeSize.isAccessibilitySize {
+    // Long values (for example a time window with a note) stack under their
+    // label even at default text sizes instead of squeezing a narrow column.
+    if typeSize.isAccessibilitySize || value.count > 22 {
       VStack(alignment: .leading, spacing: 2) {
         Text(label)
           .font(.footnote.weight(.semibold))
