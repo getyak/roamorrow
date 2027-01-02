@@ -16,6 +16,8 @@ interface NearbySheetProps {
   readonly degraded: boolean;
   readonly sampleMode: boolean;
   readonly offline: boolean;
+  /** True when results belong to an earlier request or are kept across a failed refresh. */
+  readonly staleResults?: boolean;
   readonly selectedId: string | null;
   readonly onSelect: (id: string) => void;
   readonly onHighlight: (id: string | null) => void;
@@ -34,6 +36,7 @@ export function NearbySheet({
   degraded,
   sampleMode,
   offline,
+  staleResults = false,
   selectedId,
   onSelect,
   onHighlight,
@@ -115,7 +118,11 @@ export function NearbySheet({
             )}
             {offline && (
               <p role="status" className="mb-3 text-base text-ink-warm">
-                You are offline. Showing what already loaded; reconnect to refresh.
+                {results.length === 0
+                  ? "You are offline, and no results are saved for this request yet. Reconnect to load experiences."
+                  : staleResults
+                    ? "You are offline. Showing the previous results; your latest request will run when you reconnect."
+                    : "You are offline. Showing what already loaded; reconnect to refresh."}
               </p>
             )}
             {error && (

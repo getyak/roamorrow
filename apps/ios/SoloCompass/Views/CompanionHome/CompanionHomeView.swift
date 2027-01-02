@@ -656,6 +656,25 @@ struct CompanionHomeView: View {
                     composerFocused = false
                 }).id(question.id)
             } else {
+            if surface == .now, EmailAccountService.shared.identity == nil {
+                Button { sheet = .signIn } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "person.crop.circle.badge.exclamationmark")
+                            .accessibilityHidden(true)
+                        Text(companionText("companion.composer.guestHint", "回复需要登录；草稿会先保留在本机。"))
+                            .font(.footnote)
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                            .accessibilityHidden(true)
+                    }
+                    .foregroundStyle(CompanionHomeStyle.secondaryInk)
+                    .padding(.horizontal, CompanionHomeStyle.inset)
+                    .frame(minHeight: 32)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("companion.composer.guestHint")
+            }
             CompanionComposer(text: $store.composerDraft, isWorking: store.isWorking, isActive: surface == .now && sheet == nil,
                 desktop: desktop, onSend: { Task {
                     guard surface == .now, sheet == nil, scenePhase == .active else { return }

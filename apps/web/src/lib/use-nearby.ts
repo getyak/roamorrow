@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { NearbyResponse } from "@/app/api/experiences/nearby/route";
 
 export interface UseNearbyParams {
@@ -49,5 +49,8 @@ export function useNearby({ center, intent, radius = 1500, timeZone }: UseNearby
     queryFn: ({ signal }) =>
       fetchNearby(center as [number, number], intent, radius, signal, timeZone),
     enabled: !!center,
+    // Keep the previous results visible while a new request loads or fails
+    // offline, so a weak connection never blanks what the traveler was reading.
+    placeholderData: keepPreviousData,
   });
 }

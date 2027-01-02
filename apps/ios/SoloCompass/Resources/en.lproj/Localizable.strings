@@ -2850,6 +2850,7 @@
 "companion.run.timedOut" = "The reply did not arrive in time. Your words are saved and ready to retry.";
 "companion.run.noResult" = "The reply came back empty. Your words are saved and ready to retry.";
 "companion.run.unknownStatus" = "The service reported a state this version cannot read. Your words are saved and ready to retry.";
+"companion.composer.guestHint" = "Replies need sign-in; your draft stays on this device.";
 "companion.reply.guestSignIn" = "Sign in to ask. This message stays in guest history.";
 "ai.error.inputTooLarge" = "This message is too long. Send a shorter version.";
 "companion.reply.rateLimited" = "Too many requests. Try again in a moment.";

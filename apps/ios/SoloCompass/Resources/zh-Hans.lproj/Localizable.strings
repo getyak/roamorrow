@@ -2861,6 +2861,7 @@
 "companion.run.timedOut" = "回复没有及时到达。原话已保留，可以重试。";
 "companion.run.noResult" = "服务返回了空回复。原话已保留，可以重试。";
 "companion.run.unknownStatus" = "服务返回了当前版本无法识别的状态。原话已保留，可以重试。";
+"companion.composer.guestHint" = "回复需要登录；草稿会先保留在本机。";
 "companion.reply.guestSignIn" = "登录后可以提问。这条消息保留在访客记录里。";
 "ai.error.inputTooLarge" = "这条消息太长，请缩短后再发送。";
 "companion.reply.rateLimited" = "请求太频繁，请稍后重试。";

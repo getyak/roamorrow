@@ -57,7 +57,7 @@ function HomeInner() {
   const queryClient = useQueryClient();
   const searchParams = useSearchParams();
 
-  const { data, isLoading, isError, refetch } = useNearby({
+  const { data, isLoading, isError, refetch, isPlaceholderData } = useNearby({
     center,
     intent: intent ?? undefined,
     radius: widerArea ? 5000 : 1500,
@@ -264,10 +264,15 @@ function HomeInner() {
         loading={isLoading || center === null}
         degraded={data?.degraded === true}
         offline={!online}
+        staleResults={isPlaceholderData || (isError && results.length > 0)}
         selectedId={selection?.kind === "nearby" ? selection.experienceId : null}
         onSelect={handleSelect}
         error={
-          isError ? "Could not load experiences. Check your connection and try again." : undefined
+          isError
+            ? results.length > 0
+              ? "Could not refresh experiences. Showing the previous results; try again when you reconnect."
+              : "Could not load experiences. Check your connection and try again."
+            : undefined
         }
         widerArea={widerArea}
         onWiderAreaChange={setWiderArea}
