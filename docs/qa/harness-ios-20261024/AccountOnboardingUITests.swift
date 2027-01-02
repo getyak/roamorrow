@@ -163,19 +163,29 @@ final class AccountOnboardingUITests: XCTestCase {
         enterAsGuest()
         let street = app.buttons["atlas.scale.street"]
         let overview = app.buttons["atlas.scale.footprint"]
+        let mini = app.buttons["atlas.minimap"]
+        func verifyCamera(_ expected: String) {
+            let predicate = NSPredicate(format: "value == %@", expected)
+            let ready = XCTNSPredicateExpectation(predicate: predicate, object: mini)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed,
+                           "Expected camera \(expected), got \(String(describing: mini.value))")
+        }
         XCTAssertTrue(street.wait(for: \.isHittable, toEqual: true, timeout: 15))
         street.tap()
         XCTAssertTrue(street.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        verifyCamera("centered")
         capture("atlas-street")
         let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.56, dy: 0.53))
         let left = app.coordinate(withNormalizedOffset: CGVector(dx: 0.19, dy: 0.53))
         center.press(forDuration: 0.06, thenDragTo: left, withVelocity: .fast, thenHoldForDuration: 0)
         XCTAssertTrue(street.wait(for: \.isSelected, toEqual: false, timeout: 5))
+        verifyCamera("panned-glide")
         capture("atlas-after-flick")
         left.press(forDuration: 0.06, thenDragTo: center, withVelocity: .fast, thenHoldForDuration: 0)
         overview.tap()
         XCTAssertTrue(overview.wait(for: \.isSelected, toEqual: true, timeout: 5))
         XCTAssertTrue(app.buttons["atlas.day"].isHittable)
+        verifyCamera("centered")
         capture("atlas-recentered")
     }
 

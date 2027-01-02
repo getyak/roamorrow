@@ -244,7 +244,10 @@ enum FootprintPostcardTiles {
             let word = try words.varint()
             let command = word & 7
             let count = word >> 3
-            guard count > 0, !point || (command == 1 && count == 1 && path.isEmpty) else { throw URLError(.cannotParseResponse) }
+            // A multi-point label has no single anchor. Omit this label
+            // without rejecting the streets and other features in its tile.
+            if point && (command != 1 || count != 1 || !path.isEmpty) { return [] }
+            guard count > 0 else { throw URLError(.cannotParseResponse) }
             if command == 7, count == 1 { continue }
             guard (command == 1 || command == 2), count <= UInt64(words.bytes.count / 2) else {
                 throw URLError(.cannotParseResponse)

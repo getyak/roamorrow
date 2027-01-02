@@ -142,11 +142,11 @@ final class AtlasLandscapeTests: XCTestCase {
     // A tiny synthetic MVT. Attribute dictionaries intentionally follow the
     // features, as in actual OpenMapTiles data. No private location fixtures.
     private func layer(_ source: String, category: String, name: String = "西递村", type: UInt8,
-                       indices: [UInt8] = [0, 0, 1, 1]) -> [UInt8] {
+                       indices: [UInt8] = [0, 0, 1, 1], multi: Bool = false) -> [UInt8] {
         func field(_ number: UInt8, _ data: [UInt8]) -> [UInt8] {
             [number * 8 + 2, UInt8(data.count)] + data
         }
-        let geometry: [UInt8] = type == 1 ? [9, 24, 42] :
+        let geometry: [UInt8] = type == 1 ? (multi ? [17, 24, 42, 2, 8] : [9, 24, 42]) :
             type == 2 ? [9, 24, 42, 10, 2, 8] : [9, 24, 42, 18, 32, 0, 31, 32, 15]
         var data = field(1, Array(source.utf8))
         data += field(2, field(2, indices) + [24, type] + field(4, geometry))
@@ -173,6 +173,29 @@ final class AtlasLandscapeTests: XCTestCase {
         XCTAssertEqual(features.last?.category, "ferry")
         let printLayers = try FootprintPostcardTiles.decode(Data(bytes), tile: tile, atlas: false)
         XCTAssertEqual(printLayers.map(\.layer), [.roads])
+    }
+
+    func testMultiPointLabelDoesNotDiscardTheRestOfTheTile() throws {
+        var bytes = layer("place", category: "village", type: 1, multi: true)
+        bytes += layer("waterway", category: "stream", type: 2)
+        let features = try FootprintPostcardTiles.decode(Data(bytes), tile: tile)
+        XCTAssertEqual(features.map(\.layer), [.waterway])
+    }
+
+    func testDraggingBeforeFirstLocationStillAllowsReturningAndRetrying() {
+        let waiting = AtlasLocationMode(available: true, manual: false, hasFootprint: false, following: false, retry: 0)
+        let panned = AtlasLocationMode(available: true, manual: true, hasFootprint: false, following: false, retry: 0)
+        let located = AtlasLocationMode(available: true, manual: false, hasFootprint: false, following: true, retry: 1)
+        let retry = AtlasLocationMode(available: true, manual: false, hasFootprint: false, following: true, retry: 2)
+        XCTAssertTrue(waiting.tracking)
+        XCTAssertFalse(panned.tracking)
+        XCTAssertTrue(panned.showsLocate)
+        XCTAssertTrue(located.tracking)
+        XCTAssertNotEqual(located, retry)
+        XCTAssertFalse(AtlasLocationMode(available: false, manual: false, hasFootprint: false,
+                                         following: true, retry: 1).tracking)
+        XCTAssertFalse(AtlasLocationMode(available: true, manual: false, hasFootprint: true,
+                                         following: false, retry: 1).tracking)
     }
 
     func testBadIndicesWrongGeometryAndUnknownCoverNeverInventPlaces() throws {

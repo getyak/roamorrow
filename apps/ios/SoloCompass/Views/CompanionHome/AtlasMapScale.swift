@@ -115,6 +115,19 @@ struct AtlasGlide: Equatable {
     }
 }
 
+/// A manual pan suspends live updates but leaves the locate button usable,
+/// even if a first location has not arrived yet.
+struct AtlasLocationMode: Equatable {
+    let available: Bool
+    let manual: Bool
+    let hasFootprint: Bool
+    let following: Bool
+    let retry: Int
+
+    var tracking: Bool { available && !manual && (following || !hasFootprint) }
+    var showsLocate: Bool { available }
+}
+
 enum AtlasLocation {
     static func accepts(_ sample: CLLocation, now: Date = .now) -> Bool {
         CLLocationCoordinate2DIsValid(sample.coordinate) && abs(sample.coordinate.latitude) <= 85.05113

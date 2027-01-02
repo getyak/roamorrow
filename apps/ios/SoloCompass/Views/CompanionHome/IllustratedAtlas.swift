@@ -442,6 +442,7 @@ struct AtlasMap: View {
     @State private var glideStart = 0.0
     @State private var glide: AtlasGlide?
     @State private var followsLocation = false
+    @State private var locationAttempt = 0
     @State private var liveFix: CLLocation?
     @State private var localCenter: CLLocationCoordinate2D?
     @State private var manualDate: Date?
@@ -449,6 +450,10 @@ struct AtlasMap: View {
     @State private var scale: AtlasMapScale = .footprint
     @State private var streetAnchor: CLLocationCoordinate2D?
     @State private var qaScaleApplied = false
+    #if DEBUG
+    @State private var observedGlide = false
+    private static let probingMotion = ProcessInfo.processInfo.arguments.contains("-uiTestAtlasDesign")
+    #endif
     @State private var locationService = LocationService.shared
     @State private var retry = 0
     @State private var unavailable = false
@@ -463,9 +468,10 @@ struct AtlasMap: View {
             && locationService.accuracyAuthorization == .fullAccuracy
     }
 
-    private var tracking: Bool {
-        online && active && today && locationAllowed && manualViewport == nil
-            && (followsLocation || page?.bounds == nil)
+    private var locationMode: AtlasLocationMode {
+        AtlasLocationMode(available: online && active && today && locationAllowed,
+                          manual: manualViewport != nil, hasFootprint: page?.bounds != nil,
+                          following: followsLocation, retry: locationAttempt)
     }
 
     private var today: Bool {
@@ -479,6 +485,8 @@ struct AtlasMap: View {
 
     private var example: Bool { page != nil && page?.bounds == nil && liveArea == nil }
 
+    private var showsSample: Bool { example && (!online || manualViewport == nil) }
+
     private var userLocation: CLLocationCoordinate2D? {
         guard locationAllowed, active else { return nil }
         return liveFix?.coordinate ?? locationService.foregroundFix().flatMap {
@@ -488,11 +496,11 @@ struct AtlasMap: View {
 
     // The map owns only this foreground stream. Never start a permission
     // flow or change ongoing chat, background or journal subscriptions.
-    private func observeLocation() async {
-        guard tracking else { return }
+    private func observeLocation(_ mode: AtlasLocationMode) async {
+        guard mode.tracking else { return }
         do {
             for try await update in CLLocationUpdate.liveUpdates() {
-                guard !Task.isCancelled, tracking else { return }
+                guard !Task.isCancelled, mode == locationMode else { return }
                 guard let sample = update.location, AtlasLocation.accepts(sample) else { continue }
                 liveFix = sample
                 if let center = localCenter {
@@ -501,7 +509,10 @@ struct AtlasMap: View {
                 }
                 localCenter = sample.coordinate
             }
-        } catch { /* Retain the selected day if Core Location is temporarily unavailable. */ }
+        } catch { /* Keep the last map center. The locate button starts a new stream. */ }
+        guard !Task.isCancelled, mode == locationMode else { return }
+        followsLocation = false
+        liveFix = nil
     }
 
     private func defaultStreetCoordinate(for page: AtlasDay) -> CLLocationCoordinate2D? {
@@ -570,6 +581,9 @@ struct AtlasMap: View {
                 }
                 let target = AtlasGlide.destination(released, size: size, remaining: remaining,
                                                     reduceMotion: reduceMotion || !online && example)
+                #if DEBUG
+                if Self.probingMotion { observedGlide = false }
+                #endif
                 manualDate = date
                 manualViewport = target
                 followsLocation = false
@@ -596,7 +610,13 @@ struct AtlasMap: View {
                         moving = nil
                         glide = nil
                     } else {
-                        moving = flight.frame(at: t)
+                        let current = flight.frame(at: t)
+                        #if DEBUG
+                        if Self.probingMotion, manualViewport != nil, current != flight.from, current != flight.to {
+                            observedGlide = true
+                        }
+                        #endif
+                        moving = current
                     }
                 }
             }
@@ -669,7 +689,7 @@ struct AtlasMap: View {
                     animate(from: moving ?? old, to: next)
                 }
                 .overlay(alignment: .top) {
-                    if page != nil && (unavailable || example || !online || loading) {
+                    if page != nil && (unavailable || showsSample || !online || loading) {
                         badge(partial: painting?.request == request).padding(.top, top)
                     }
                 }
@@ -686,7 +706,7 @@ struct AtlasMap: View {
         }
         .onAppear { applyQAScaleIfNeeded() }
         .background { motionClock }
-        .task(id: tracking) { await observeLocation() }
+        .task(id: locationMode) { await observeLocation(locationMode) }
         .task(id: liveFix?.timestamp) {
             guard let fix = liveFix else { return }
             let interval = LocationService.maxFixAge + fix.timestamp.timeIntervalSinceNow
@@ -705,7 +725,9 @@ struct AtlasMap: View {
             liveFix = nil
             localCenter = nil
         }
-        .onChange(of: example) { _, _ in resetAll() }
+        .onChange(of: example) { _, sample in
+            if sample || !followsLocation { resetAll() }
+        }
         .onChange(of: recenter) { _, _ in resetAll() }
         .onChange(of: online) { _, _ in
             tiles = nil
@@ -753,6 +775,7 @@ struct AtlasMap: View {
         scale = .street
         if online && today {
             if let coordinate { localCenter = coordinate }
+            locationAttempt &+= 1
             followsLocation = true
         }
     }
@@ -772,8 +795,21 @@ struct AtlasMap: View {
         #endif
     }
 
+    #if DEBUG
+    /// UI tests read only motion states for the synthetic day, never coordinates.
+    private func cameraProbe(_ view: FootprintPostcardViewport, size: CGSize) -> Text {
+        guard Self.probingMotion else { return Text(verbatim: "") }
+        if moving != nil { return Text(verbatim: "moving") }
+        let fitted = fittedView(size: size)
+        if abs(FootprintPostcardViewport.wrapped(view.x - fitted.x)) > fitted.span * 0.1 {
+            return Text(verbatim: observedGlide ? "panned-glide" : "panned")
+        }
+        return Text(verbatim: view == fitted ? "centered" : "offset")
+    }
+    #endif
+
     @ViewBuilder private func mapRail(page: AtlasDay?, view: FootprintPostcardViewport, size: CGSize) -> some View {
-        if let page, !example {
+        if let page, !example || locationMode.showsLocate {
             VStack(alignment: .trailing, spacing: 8) {
                 if page.bounds != nil {
                     Button { resetAll() } label: {
@@ -783,11 +819,16 @@ struct AtlasMap: View {
                     .accessibilityLabel(Text(FootprintText.text("atlas.minimap")))
                     .accessibilityHint(Text(FootprintText.text("atlas.minimap.hint")))
                     .accessibilityIdentifier("atlas.minimap")
+                    #if DEBUG
+                    .accessibilityValue(cameraProbe(view, size: size))
+                    #endif
                 }
 
-                AtlasScaleControl(selected: manualDate == date ? nil : scale, onSelect: selectScale)
+                if !example {
+                    AtlasScaleControl(selected: manualDate == date ? nil : scale, onSelect: selectScale)
+                }
 
-                if userLocation != nil || (online && today && locationAllowed) {
+                if userLocation != nil || locationMode.showsLocate {
                     Button { locate() } label: {
                         Image(systemName: followsLocation ? "location.north.line.fill" : "location.fill")
                             .font(.footnote.weight(.semibold))
@@ -861,7 +902,7 @@ struct AtlasMap: View {
         Group {
             if unavailable {
                 Button(FootprintText.text(partial ? "atlas.partial" : "atlas.retry")) { retry += 1 }
-            } else if example {
+            } else if showsSample {
                 HStack {
                     Text(FootprintText.text("atlas.example"))
                         .accessibilityIdentifier(painting == nil ? "atlas.loading" : "atlas.example")
