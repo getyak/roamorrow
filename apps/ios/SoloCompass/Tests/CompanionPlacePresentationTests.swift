@@ -236,6 +236,69 @@ final class CompanionMapRefinementTests: XCTestCase {
         XCTAssertNil(CompanionPlacePresentation.placeTimeZone(cityCode: ""))
     }
 
+    func testNowJudgmentReadsDestinationClockAndNamesOutsideWindows() throws {
+        let iso = ISO8601DateFormatter()
+        func experience(cityCode: String, windows: [TimeWindow]) -> Experience {
+            let now = Date()
+            return Experience(
+                id: "exp_now_judgment",
+                title: "T",
+                oneLiner: "one",
+                whyItMatters: "why",
+                category: .culture,
+                location: ExperienceLocation(coordinates: [139.718, 35.662], cityCode: cityCode),
+                bestTimes: windows,
+                durationMinutes: .init(min: 30, max: 60),
+                howTo: [],
+                realInconveniences: [],
+                soloScore: SoloScore(
+                    overall: 7,
+                    breakdown: .init(
+                        seatingFriendly: 7, soloPatronRatio: 7, staffPressure: 7,
+                        soloPortioning: 7, ambianceFit: 7, safety: 7
+                    ),
+                    basedOnCount: 1
+                ),
+                sources: [],
+                confidence: Confidence(
+                    level: 1, lastVerifiedAt: now, reason: "test",
+                    signals: .init(aiScrapeAgeDays: 0, passiveGpsHits30d: 0, activeReports30d: 0, trustedVerifications: 0)
+                ),
+                nearbyExperienceIds: [],
+                stats: .init(completionCount: 0, averageRating: 0),
+                status: .active,
+                createdAt: now,
+                updatedAt: now
+            )
+        }
+        let tokyo = experience(cityCode: "tyo", windows: [TimeWindow(startHour: 10, endHour: 22)])
+        // 04:30 UTC = 13:30 in Tokyo → inside.
+        let inside = try XCTUnwrap(CompanionPlacePresentation.nowJudgment(
+            for: tokyo, at: try XCTUnwrap(iso.date(from: "2027-01-04T04:30:00Z"))))
+        XCTAssertEqual(inside.kind, .inside)
+        XCTAssertEqual(inside.clock, "13:30")
+        XCTAssertTrue(inside.usesDestinationClock)
+        // 00:30 UTC = 09:30 in Tokyo → the window opens later today.
+        let later = try XCTUnwrap(CompanionPlacePresentation.nowJudgment(
+            for: tokyo, at: try XCTUnwrap(iso.date(from: "2027-01-04T00:30:00Z"))))
+        XCTAssertEqual(later.kind, .later(window: "10:00–22:00"))
+        XCTAssertEqual(later.clock, "09:30")
+        // 13:30 UTC = 22:30 in Tokyo → today's window already closed.
+        let closed = try XCTUnwrap(CompanionPlacePresentation.nowJudgment(
+            for: tokyo, at: try XCTUnwrap(iso.date(from: "2027-01-04T13:30:00Z"))))
+        XCTAssertEqual(closed.kind, .nextApplicable(window: "10:00–22:00"))
+        XCTAssertEqual(closed.clock, "22:30")
+        // Monday-only window on a Tuesday (2027-01-05 04:30 UTC = Tuesday 13:30 Tokyo).
+        let mondayOnly = experience(cityCode: "tyo", windows: [TimeWindow(startHour: 10, endHour: 22, dayOfWeek: [1])])
+        let offDay = try XCTUnwrap(CompanionPlacePresentation.nowJudgment(
+            for: mondayOnly, at: try XCTUnwrap(iso.date(from: "2027-01-05T04:30:00Z"))))
+        XCTAssertEqual(offDay.kind, .notApplicableToday)
+        // Unknown city falls back to the device clock and says so.
+        let unknown = experience(cityCode: "custom_1", windows: [TimeWindow(startHour: 0, endHour: 23)])
+        let device = try XCTUnwrap(CompanionPlacePresentation.nowJudgment(for: unknown, at: Date()))
+        XCTAssertFalse(device.usesDestinationClock)
+    }
+
     func testBuiltInTimeNotesCarryReviewedChineseAndNeverInventFacts() {
         XCTAssertFalse(CompanionPlacePresentation.timeNoteTranslations.isEmpty)
         XCTAssertNotNil(
