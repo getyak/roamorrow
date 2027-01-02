@@ -75,6 +75,7 @@ struct CompanionPlaceSheet: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 16) {
           placeOverview
+          visitFit
           if navigationCoordinate != nil { directions }
           hero
           placeFacts
@@ -151,7 +152,13 @@ struct CompanionPlaceSheet: View {
                   .companionMetadata().foregroundStyle(CompanionHomeStyle.secondaryInk)
                 }
               }
-              if !experience.confidence.reason.isEmpty,
+              if experience.isEvaluationFixture {
+                Text(
+                  companionMapText(
+                    "companion.place.sampleDataNote", "示例资料：报告数与核验信息为演示文案，并非真实到访记录。")
+                )
+                .companionMetadata().foregroundStyle(CompanionHomeStyle.secondaryInk)
+              } else if !experience.confidence.reason.isEmpty,
                 !chinese || CompanionPlacePresentation.isChinese(experience.confidence.reason) {
                 Text(experience.confidence.reason).companionMetadata().foregroundStyle(CompanionHomeStyle.secondaryInk)
               }
@@ -237,11 +244,99 @@ struct CompanionPlaceSheet: View {
           .foregroundStyle(CompanionHomeStyle.ink)
           .fixedSize(horizontal: false, vertical: true)
       }
-      Text(companionMapText("companion.place.sourceUnverified", "收录资料 · 出发前请核实"))
-        .font(.footnote)
-        .foregroundStyle(CompanionHomeStyle.secondaryInk)
-        .fixedSize(horizontal: false, vertical: true)
+      Text(
+        experience.isEvaluationFixture
+          ? companionMapText("companion.place.sampleData", "示例资料 · 仅供演示，非真实核验")
+          : companionMapText("companion.place.sourceUnverified", "收录资料 · 出发前请核实")
+      )
+      .font(.footnote)
+      .foregroundStyle(CompanionHomeStyle.secondaryInk)
+      .fixedSize(horizontal: false, vertical: true)
+      .accessibilityIdentifier("companion.place.provenanceNote")
     }
+  }
+
+  /// Decision facts a traveler needs before setting out: when it is good, how
+  /// long it takes, and what to know first. Recorded information only — never
+  /// live availability.
+  @ViewBuilder private var visitFit: some View {
+    let windows = visitTimeWindows
+    let duration = visitDurationText
+    let cautions = visitCautions
+    let omitted = chinese ? max(0, experience.realInconveniences.count - cautions.count) : 0
+    if !windows.isEmpty || duration != nil || !cautions.isEmpty || omitted > 0 {
+      VStack(alignment: .leading, spacing: 10) {
+        if !windows.isEmpty {
+          LabeledContent(companionMapText("companion.place.bestTimes", "建议当地时段（资料标注）"), value: windows)
+        }
+        if let duration {
+          LabeledContent(companionMapText("companion.place.duration", "预计停留（资料标注）"), value: duration)
+        }
+        if !cautions.isEmpty || omitted > 0 {
+          VStack(alignment: .leading, spacing: 4) {
+            Text(companionMapText("companion.place.beforeYouGo", "出发前须知"))
+              .font(.footnote.weight(.semibold))
+              .foregroundStyle(CompanionHomeStyle.secondaryInk)
+            ForEach(cautions, id: \.self) { line in
+              Text("• \(line)")
+                .font(.subheadline)
+                .foregroundStyle(CompanionHomeStyle.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            if omitted > 0 {
+              Text(
+                String(
+                  format: companionMapText(
+                    "companion.place.beforeYouGoOriginal", "另有 %d 条原文提示，可在「查看资料原文」中阅读。"), omitted)
+              )
+              .font(.footnote)
+              .foregroundStyle(CompanionHomeStyle.secondaryInk)
+              .fixedSize(horizontal: false, vertical: true)
+            }
+          }
+        }
+        Text(companionMapText("companion.place.visitFitNote", "资料标注，不代表实时营业、排队或收费情况。"))
+          .companionMetadata()
+          .foregroundStyle(CompanionHomeStyle.secondaryInk)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      .font(.subheadline)
+      .padding(14)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(CompanionHomeStyle.accent.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+      .accessibilityElement(children: .contain)
+      .accessibilityIdentifier("companion.place.visitFit")
+    }
+  }
+
+  private var visitTimeWindows: String {
+    let parts: [String] = experience.bestTimes.compactMap { window in
+      guard window.startHour != window.endHour else { return nil }
+      let hours = String(format: "%02d:00–%02d:00", window.startHour, window.endHour)
+      let note = (window.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      if !note.isEmpty, !chinese || CompanionPlacePresentation.isChinese(note) {
+        return "\(hours) · \(note)"
+      }
+      return hours
+    }
+    return parts.joined(separator: chinese ? "、" : "; ")
+  }
+
+  private var visitDurationText: String? {
+    let range = experience.durationMinutes
+    guard range.max > 0, range.max >= range.min else { return nil }
+    if range.min == range.max {
+      return String(format: companionMapText("companion.place.durationMinutes", "约 %d 分钟"), range.min)
+    }
+    return String(format: companionMapText("companion.place.durationRange", "约 %d–%d 分钟"), range.min, range.max)
+  }
+
+  private var visitCautions: [String] {
+    experience.realInconveniences
+      .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty && (!chinese || CompanionPlacePresentation.isChinese($0)) }
+      .prefix(2)
+      .map { $0 }
   }
 
   private var directions: some View {

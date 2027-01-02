@@ -437,6 +437,7 @@
 "trustBadge.osm" = "OSM";
 "trustBadge.user" = "你添加";
 "trustBadge.curated" = "精选";
+"trustBadge.sample" = "示例";
 "trustBadge.a11y" = "数据来源：%@";
 "exploreMode.pill.scanning" = "扫描中";
 "exploreMode.pill.verifying" = "校验中";
@@ -2929,6 +2930,16 @@
 "companion.place.addressMissing" = "详细地址待补充，可先查看地图落点。";
 "companion.place.hours" = "营业时间（资料标注）";
 "companion.place.hoursMissing" = "营业时间尚未收录，出发前请确认。";
+"companion.source.sample" = "示例来源（评估样例）";
+"companion.place.sampleData" = "示例资料 · 仅供演示，非真实核验";
+"companion.place.sampleDataNote" = "示例资料：报告数与核验信息为演示文案，并非真实到访记录。";
+"companion.place.bestTimes" = "建议当地时段（资料标注）";
+"companion.place.duration" = "预计停留（资料标注）";
+"companion.place.durationMinutes" = "约 %d 分钟";
+"companion.place.durationRange" = "约 %d–%d 分钟";
+"companion.place.beforeYouGo" = "出发前须知";
+"companion.place.beforeYouGoOriginal" = "另有 %d 条原文提示，可在「查看资料原文」中阅读。";
+"companion.place.visitFitNote" = "资料标注，不代表实时营业、排队或收费情况。";
 "companion.place.price" = "价格档位（资料标注）";
 "companion.place.priceMissing" = "价格尚未收录。";
 "companion.place.website" = "查看地点网站";

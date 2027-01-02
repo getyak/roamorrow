@@ -220,7 +220,9 @@ function SheetBody({
             <>
               <span className="text-2xl font-semibold text-ink-warm">{score}</span>
               <span className="text-sm text-ink-warm/80">
-                / 10 · based on {exp.soloScore.basedOnCount} reports
+                {sampleMode
+                  ? "/ 10 · sample rating, not real reports"
+                  : `/ 10 · based on ${exp.soloScore.basedOnCount} reports`}
               </span>
             </>
           ) : (
@@ -233,28 +235,37 @@ function SheetBody({
       </Section>
 
       <Section title="Confidence">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink-warm/80">
-          {result.health ? (
-            <>
-              <span
-                className="h-2.5 w-2.5 rounded-full"
-                aria-hidden="true"
-                style={{ backgroundColor: healthColor[result.health] }}
-              />
-              <span className="capitalize">{healthLabel[result.health]}</span>
-            </>
-          ) : (
-            <span>From your saved footprint — no live confidence refresh.</span>
-          )}
-          {Number.isFinite(verifiedDate.getTime()) ? (
-            <time dateTime={exp.confidence.lastVerifiedAt} className="text-ink-warm/80">
-              Last verified {verifiedDate.toLocaleDateString(undefined, { dateStyle: "medium" })}
-            </time>
-          ) : (
-            <span>Verification date unknown</span>
-          )}
-        </div>
-        <p className="mt-2 text-sm leading-relaxed text-ink-warm/80">{exp.confidence.reason}</p>
+        {sampleMode ? (
+          <p className="text-sm leading-relaxed text-ink-warm/80">
+            Sample data. No live confidence or verification refresh.
+          </p>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink-warm/80">
+              {result.health ? (
+                <>
+                  <span
+                    className="h-2.5 w-2.5 rounded-full"
+                    aria-hidden="true"
+                    style={{ backgroundColor: healthColor[result.health] }}
+                  />
+                  <span className="capitalize">{healthLabel[result.health]}</span>
+                </>
+              ) : (
+                <span>From your saved footprint — no live confidence refresh.</span>
+              )}
+              {Number.isFinite(verifiedDate.getTime()) ? (
+                <time dateTime={exp.confidence.lastVerifiedAt} className="text-ink-warm/80">
+                  Last verified{" "}
+                  {verifiedDate.toLocaleDateString(undefined, { dateStyle: "medium" })}
+                </time>
+              ) : (
+                <span>Verification date unknown</span>
+              )}
+            </div>
+            <p className="mt-2 text-sm leading-relaxed text-ink-warm/80">{exp.confidence.reason}</p>
+          </>
+        )}
       </Section>
 
       {exp.sources.length > 0 && (
@@ -263,7 +274,7 @@ function SheetBody({
             {exp.sources.map((s, i) => (
               <li key={i}>
                 <span className="font-medium capitalize text-ink-warm">
-                  {s.type.replaceAll("_", " ")}
+                  {sampleMode ? "Sample source" : s.type.replaceAll("_", " ")}
                 </span>
                 {s.attribution && <> · {s.attribution}</>}
                 {s.url && (

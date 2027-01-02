@@ -39,6 +39,9 @@ enum CompanionPlacePresentation {
   }
 
   static func sourceName(_ source: InformationSource) -> String {
+    if let attribution = source.attribution, attribution.lowercased().contains("fixture") {
+      return companionMapText("companion.source.sample", "示例来源（评估样例）")
+    }
     if let attribution = source.attribution, !attribution.isEmpty,
       source.type == .user || source.type == .fieldVisit || isChinese(attribution) || attribution.hasPrefix("@")
     {
@@ -88,7 +91,7 @@ enum CompanionPlacePresentation {
     case .verified(let count):
       let format = companionMapText("companion.place.sourceCount", "%d 类来源")
       return String(format: format, count)
-    case .appleMaps, .amap, .osm, .foursquare, .userCreated:
+    case .appleMaps, .amap, .osm, .foursquare, .userCreated, .sample:
       return level.label
     case .curated:
       guard let source = experience.sources.first else {
