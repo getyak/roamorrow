@@ -93,7 +93,7 @@ export function registerGuide(bot: Telegraf, services: Services) {
         "",
         "OpenAI transcribes voice notes. The AI provider receives your request and starting coordinates for recommendations. Choose the Old City to use a public pin instead.",
         "",
-        "Product analytics use a salted hash of your ID. /optout clears this session and turns off analytics until the bot restarts.",
+        "Product analytics use a salted hash of your ID. /optout clears this session and turns off analytics for this account; the choice is saved across restarts.",
         "",
         "Deletion requests · privacy@roamorrow.com",
         "https://roamorrow.com/privacy/policy",
@@ -105,10 +105,12 @@ export function registerGuide(bot: Telegraf, services: Services) {
   bot.command("optout", async (ctx) => {
     const id = ctx.from.id;
     const first = !isOptedOut(id);
-    optOut(id);
+    const saved = optOut(id);
     resetSession(id);
     await ctx.reply(
-      "Session cleared. Product analytics are off until the bot restarts. You can still use /nearby.",
+      saved
+        ? "Session cleared. Product analytics are off for this account (saved across restarts). You can still use /nearby."
+        : "Session cleared. Product analytics are off for now, but the preference could not be saved. Send /optout again after the bot restarts.",
       Markup.removeKeyboard(),
     );
     if (first) await track(id, "opted_out");
@@ -218,9 +220,15 @@ export function registerGuide(bot: Telegraf, services: Services) {
       return;
     }
     const feedback = {
-      did: ["experience_completed", "Thanks for sharing. Try /nearby for another idea."],
+      did: [
+        "experience_completed",
+        "Feedback only — this demo bot does not save a visit record. Try /nearby for another idea.",
+      ],
       skip: ["experience_skipped", "Skipped. Send a new request any time."],
-      report: ["experience_reported", "Thanks for flagging this suggestion."],
+      report: [
+        "experience_reported",
+        "Thanks — this demo bot records reports as feedback only; no case is opened.",
+      ],
     } as const;
     const [event, message] = feedback[action];
     await ctx.answerCbQuery(

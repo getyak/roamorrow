@@ -11,7 +11,9 @@
  * Sink is configurable: PostHog or stdout for dev.
  */
 
+import { join } from "node:path";
 import { anonUserId } from "./anon-id.js";
+import { createFileOptOutStore } from "./optout-store.js";
 
 export type EventName =
   | "session_start"
@@ -30,14 +32,25 @@ interface EventProps {
 const POSTHOG_KEY = process.env.POSTHOG_KEY;
 const POSTHOG_HOST = process.env.POSTHOG_HOST ?? "https://app.posthog.com";
 
-const optedOut = new Set<string>();
+// Privacy choice persists across restarts. Override the location in tests or
+// deployments with BOT_OPT_OUT_FILE (or BOT_DATA_DIR).
+const optOutStore = createFileOptOutStore(
+  process.env.BOT_OPT_OUT_FILE ?? join(process.env.BOT_DATA_DIR ?? ".bot-data", "opt-out.json"),
+);
+let optedOut = optOutStore.load();
 
 export function isOptedOut(userId: number): boolean {
   return optedOut.has(anonUserId(userId));
 }
 
-export function optOut(userId: number): void {
-  optedOut.add(anonUserId(userId));
+/** Returns false when the choice could not be written to disk. */
+export function optOut(userId: number): boolean {
+  const id = anonUserId(userId);
+  if (optedOut.has(id)) return true;
+  const next = new Set(optedOut);
+  next.add(id);
+  optedOut = next;
+  return optOutStore.save(optedOut);
 }
 
 export async function track(
