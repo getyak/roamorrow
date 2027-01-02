@@ -207,7 +207,11 @@ final class CompanionMapRefinementTests: XCTestCase {
         let fixtureSourceName = CompanionPlacePresentation.sourceName(
             InformationSource(type: .user, attribution: "curator: rubric fixture", verifiedAt: now))
         XCTAssertNotEqual(fixtureSourceName, "curator: rubric fixture")
-        XCTAssertFalse(fixtureSourceName.lowercased().contains("fixture"))
+        XCTAssertFalse(fixtureSourceName.lowercased().contains("rubric"))
+        XCTAssertEqual(
+            fixtureSourceName,
+            companionMapText("companion.source.sample", "示例来源（评估样例）"),
+            "Fixture sources must resolve to the localized sample label")
 
         let curated = experience(
             sources: [InformationSource(type: .wikivoyage, attribution: "Wikivoyage", verifiedAt: now)],

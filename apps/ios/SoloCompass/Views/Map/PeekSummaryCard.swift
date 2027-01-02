@@ -223,6 +223,10 @@ struct PeekSummaryCard: View {
     /// truncating. VoiceOver gets the full story: trust state (the detail
     /// hero's vocabulary) + signal count + based-on.
     private var confidenceFacts: (dotColor: Color, text: String, a11y: String) {
+        if experience.isEvaluationFixture {
+            let text = NSLocalizedString("sample.data.unverified", comment: "Sample data · not verified")
+            return (Color.secondary, text, text)
+        }
         let confidence = experience.confidence
         let state: (key: String, dot: Color) = {
             switch confidence.health {
@@ -467,7 +471,7 @@ struct PeekSummaryCard: View {
                     rideTimeChip(meters: meters)
                 }
             }
-            SoloScoreBadge(score: experience.soloScore, style: .compact)
+            SoloScoreBadge(score: experience.displaySoloScore, style: .compact)
         }
     }
 

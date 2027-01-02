@@ -589,6 +589,27 @@ public struct ExperienceDetailView: View {
     /// verified (green) / observing (grey) / questioned (amber).
     @ViewBuilder
     private var trustChip: some View {
+        if viewModel.experience.isEvaluationFixture {
+            HStack(spacing: 4) {
+                Image(systemName: "tray")
+                    .font(.system(size: 9))
+                Text(NSLocalizedString("sample.trust.chip", comment: "Sample data, not verified"))
+                    .font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(CT.textMutedAdaptive)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2.5)
+            .background(Capsule().fill(CT.cardAdaptive))
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(Text(NSLocalizedString("sample.data.unverified", comment: "Sample data · not verified")))
+        } else {
+            detailedTrustChip
+        }
+    }
+
+    @ViewBuilder
+    private var detailedTrustChip: some View {
         let health = viewModel.experience.confidence.health
         let signals = viewModel.experience.confidence.signals.totalCount
         let (labelKey, symbol, fg, bg): (String, String, Color, Color) = {
@@ -1236,7 +1257,7 @@ public struct ExperienceDetailView: View {
     /// Multi-source indicator shown when the experience was assembled from ≥2 distinct sources.
     @ViewBuilder
     private var multiSourceIndicator: some View {
-        if viewModel.experience.sources.count >= 2 {
+        if viewModel.experience.sources.count >= 2, !viewModel.experience.isEvaluationFixture {
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.seal.fill")
                     .font(.caption2)
@@ -1409,7 +1430,7 @@ public struct ExperienceDetailView: View {
                         .padding(6)
                         .background(Circle().fill(exp.category.color))
                     Spacer()
-                    SoloScoreBadge(score: exp.soloScore, style: .compact)
+                    SoloScoreBadge(score: exp.displaySoloScore, style: .compact)
                 }
                 Text(exp.title)
                     .font(.caption.bold())

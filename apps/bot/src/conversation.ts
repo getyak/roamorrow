@@ -118,15 +118,18 @@ export function registerGuide(bot: Telegraf, services: Services) {
 
   bot.command("optin", async (ctx) => {
     const id = ctx.from.id;
-    if (!isOptedOut(id)) {
-      await ctx.reply("Product analytics are already on for this account.");
+    const wasOptedOut = isOptedOut(id);
+    const saved = optIn(id);
+    if (!saved) {
+      await ctx.reply(
+        "Product analytics could not be re-enabled right now. Try /optin again later.",
+      );
       return;
     }
-    const saved = optIn(id);
     await ctx.reply(
-      saved
+      wasOptedOut
         ? "Product analytics are on again for this account."
-        : "Product analytics could not be re-enabled right now. Try /optin again later.",
+        : "Product analytics are already on for this account.",
     );
   });
 
@@ -193,7 +196,7 @@ export function registerGuide(bot: Telegraf, services: Services) {
     const text = ctx.message.text.trim();
     if (text.startsWith("/")) {
       await ctx.reply(
-        "Explore with /nearby, clear this session with /reset or read /privacy. Use /optout to turn off analytics.",
+        "Explore with /nearby, clear this session with /reset or read /privacy. Use /optout to turn off analytics and /optin to turn it back on.",
       );
       return;
     }

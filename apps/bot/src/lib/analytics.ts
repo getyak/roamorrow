@@ -37,9 +37,14 @@ const POSTHOG_HOST = process.env.POSTHOG_HOST ?? "https://app.posthog.com";
 const optOutStore = createFileOptOutStore(
   process.env.BOT_OPT_OUT_FILE ?? join(process.env.BOT_DATA_DIR ?? ".bot-data", "opt-out.json"),
 );
-let optedOut = optOutStore.load();
+const initial = optOutStore.load();
+let optedOut = initial.ids;
+// Fail closed: when the durable store could not be read, keep analytics off
+// until a save succeeds again rather than silently re-enabling everyone.
+let optOutStoreUnavailable = !initial.ok;
 
 export function isOptedOut(userId: number): boolean {
+  if (optOutStoreUnavailable) return true;
   return optedOut.has(anonUserId(userId));
 }
 
@@ -53,16 +58,21 @@ export function optOut(userId: number): boolean {
   }
   // Retry the write even when memory already holds the choice: a previous
   // failed save must not turn into a silent "success" on the next attempt.
-  return optOutStore.save(optedOut);
+  const saved = optOutStore.save(optedOut);
+  if (saved) optOutStoreUnavailable = false;
+  return saved;
 }
 
 /** Re-enable analytics after an opt-out. Returns false if it could not be saved. */
 export function optIn(userId: number): boolean {
+  if (optOutStoreUnavailable) return false;
   const id = anonUserId(userId);
-  if (!optedOut.has(id)) return true;
-  const next = new Set(optedOut);
-  next.delete(id);
-  optedOut = next;
+  if (optedOut.has(id)) {
+    const next = new Set(optedOut);
+    next.delete(id);
+    optedOut = next;
+  }
+  // Always retry the write so a previous failed save does not look like "already on".
   return optOutStore.save(optedOut);
 }
 

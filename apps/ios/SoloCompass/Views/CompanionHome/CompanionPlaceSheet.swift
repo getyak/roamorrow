@@ -264,7 +264,7 @@ struct CompanionPlaceSheet: View {
     let windows = visitTimeWindows
     let duration = visitDurationText
     let cautions = visitCautions
-    let omitted = chinese ? max(0, experience.realInconveniences.count - cautions.count) : 0
+    let omitted = max(0, experience.realInconveniences.count - cautions.count)
     if !windows.isEmpty || duration != nil || !cautions.isEmpty || omitted > 0 {
       VStack(alignment: .leading, spacing: 10) {
         if let nowLine = visitNowLine {
@@ -369,7 +369,9 @@ struct CompanionPlaceSheet: View {
       } else if !chinese || CompanionPlacePresentation.isChinese(raw) {
         note = raw
       } else {
-        note = CompanionPlacePresentation.timeNoteTranslations[raw]
+        // Untranslated notes stay visible as original material rather than
+        // silently disappearing from the Chinese card.
+        note = CompanionPlacePresentation.timeNoteTranslations[raw] ?? raw
       }
       guard let note, !note.isEmpty else { return hours }
       return "\(hours) · \(note)"

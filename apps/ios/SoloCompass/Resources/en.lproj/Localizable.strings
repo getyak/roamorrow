@@ -2920,7 +2920,10 @@
 "companion.place.addressMissing" = "Detailed address is missing. You can view the map pin.";
 "companion.place.hours" = "Opening hours (recorded information)";
 "companion.place.hoursMissing" = "Opening hours are not recorded. Confirm before going.";
-"companion.source.sample" = "Sample source (evaluation fixture)";
+"companion.source.sample" = "Sample source";
+"sample.trust.chip" = "Sample data";
+"sample.data.unverified" = "Sample data · not verified";
+"sample.confidence.reason" = "Sample data — not verified";
 "companion.place.sampleData" = "Sample data · demo only, not verified";
 "companion.place.sampleDataNote" = "Sample data: report counts and verification notes are demo copy, not real visit records.";
 "companion.place.bestTimes" = "Suggested local times";

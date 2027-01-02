@@ -178,6 +178,7 @@ curl -fsS http://127.0.0.1:4487/v1/harness/capabilities
 
 - 原生构建读取仓库根目录 `.env` 的 `SOLO_HARNESS_BASE_URL` 作为托管 HTTPS 地址，私有登录另存所选服务器。[构建脚本](../../scripts/generate_secrets.sh)还可写入 `FOURSQUARE_API_KEY`、`OPENWEATHER_API_KEY` 和 `SENTRY_DSN`。这些值会进入客户端，只使用允许分发的配置。[发布脚本](../../scripts/release/publish.py)另外清空 Foursquare、OpenWeather、Sentry 和模型凭据。
 - [网站](local-web.md)另用 Next.js、Mapbox 和 Supabase。变量见 [Web 模板](../../deploy/web.runtime-env.example)。`SUPABASE_SERVICE_ROLE_KEY` 只能留在服务端。原生账号服务使用自己的 PostgreSQL，不要给它同时配置 Supabase 认证。
+- [Telegram Bot](../../apps/bot/src/index.ts) 的分析退出偏好保存在 `BOT_DATA_DIR`（默认 `.bot-data/`）或 `BOT_OPT_OUT_FILE` 指定的文件；部署时请指向持久可写目录，并保持单进程写入（多实例并发写整份集合会互相覆盖）。
 - [Telegram Bot](../../apps/bot/src/index.ts) 启动时需要 `TELEGRAM_BOT_TOKEN`、语音转写用的 `OPENAI_API_KEY` 和文本模型配置。开发时文本模型可用 `DEEPSEEK_API_KEY`，也可设置 `ROAMORROW_MODEL_ORIGIN`、`ROAMORROW_MODEL_SERVICE=bot`、`ROAMORROW_MODEL_TOKEN`，与 API 的 `HARNESS_MODEL_BOT_TOKEN` 匹配。Web、Bot 和城市任务使用[各自的服务令牌](openai-harness-capabilities.md)。
 - [托管账号登录](../architecture/ADR-single-backend.md)可选 Apple 的 `HARNESS_APPLE_CLIENT_ID`。Google 登录使用 `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`HARNESS_TOKEN_KEY` 和 `HARNESS_GOOGLE_LOGIN_REDIRECT`，回调路径为 `/auth/v1/google/callback`。私有配对不需要这些凭据。
 - [Google 日历和邮件连接器](../../apps/api/internal/harness/config.go)还需单独的 `GOOGLE_REDIRECT_URI`（回调路径 `/v1/harness/google/callback`）和用户授权。托管模板的校验器不接收 Google OAuth 配置，需通过部署环境单独提供给 Go。

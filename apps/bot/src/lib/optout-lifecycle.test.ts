@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -43,4 +43,33 @@ test("a failed opt-out save is never reported as success, and retry persists it"
   assert.equal(analytics.optOut(5151), true, "retry succeeds once the store is writable");
   const restarted = await loadAnalytics(5);
   assert.equal(restarted.isOptedOut(5151), true);
+});
+
+test("a failed opt-in save is retried and only reported on success", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "roamorrow-analytics-"));
+  const file = join(dir, "opt-out.json");
+  process.env.BOT_OPT_OUT_FILE = file;
+  const analytics = await loadAnalytics(6);
+  assert.equal(analytics.optOut(6161), true);
+  // Block writes by putting a directory where the store file belongs.
+  rmSync(file);
+  mkdirSync(file);
+  assert.equal(analytics.optIn(6161), false, "a failed opt-in save must not look successful");
+  assert.equal(analytics.optIn(6161), false, "retry while blocked still reports failure");
+  rmSync(file, { recursive: true });
+  assert.equal(analytics.optIn(6161), true, "retry succeeds once the store is writable");
+  const restarted = await loadAnalytics(7);
+  assert.equal(restarted.isOptedOut(6161), false);
+});
+
+test("an unreadable store fails closed until a save succeeds", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "roamorrow-analytics-"));
+  const file = join(dir, "opt-out.json");
+  writeFileSync(file, "{broken", "utf8");
+  process.env.BOT_OPT_OUT_FILE = file;
+  const analytics = await loadAnalytics(8);
+  assert.equal(analytics.isOptedOut(8888), true, "unreadable store treats everyone as opted out");
+  assert.equal(analytics.optOut(8888), true, "saving repairs the store");
+  assert.equal(analytics.isOptedOut(8888), true);
+  assert.equal(analytics.isOptedOut(7777), false, "store is healthy again for other users");
 });

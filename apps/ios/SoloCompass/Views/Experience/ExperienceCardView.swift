@@ -76,7 +76,11 @@ public struct ExperienceCardView: View {
 
     @ViewBuilder
     private var sourceStrengthChip: some View {
+        let isSample = experience.isEvaluationFixture
         let (symbol, label, tint) : (String, String, Color) = {
+            if isSample {
+                return ("tray", NSLocalizedString("sample.trust.chip", comment: "Sample data, not verified"), .secondary)
+            }
             switch sourceStrength {
             case .verified: return ("checkmark.seal.fill", NSLocalizedString("card.source.verified", comment: "Cross-verified across multiple sources"), CT.accent)
             case .multi:    return ("link", NSLocalizedString("card.source.multi", comment: "Multiple sources agreeing"), CT.accent.opacity(0.7))
@@ -84,7 +88,7 @@ public struct ExperienceCardView: View {
             case .none:     return ("", "", .clear)
             }
         }()
-        if sourceStrength != .none {
+        if isSample || sourceStrength != .none {
             HStack(spacing: 4) {
                 Image(systemName: symbol)
                     .font(.system(size: 10, weight: .semibold))
@@ -324,7 +328,7 @@ public struct ExperienceCardView: View {
                 .accessibilityLabel(preferences.isFavorited(experience.id)
                     ? NSLocalizedString("card.favorite.remove", comment: "Remove from favorites")
                     : NSLocalizedString("card.favorite.add", comment: "Add to favorites"))
-                ConfidenceBadge(confidence: experience.confidence, compact: true)
+                ConfidenceBadge(confidence: experience.displayConfidence, compact: true)
                 recompileMenu
             }
 
@@ -347,7 +351,7 @@ public struct ExperienceCardView: View {
             }
 
             FlowLayout(spacing: 8) {
-                SoloScoreBadge(score: experience.soloScore, style: .compact)
+                SoloScoreBadge(score: experience.displaySoloScore, style: .compact)
                 // Category-specific scannable facts (Wi-Fi, signature, best
                 // light…). Placed right after the score so the detail that
                 // matters for *this* kind of place reads before distance/ETA.

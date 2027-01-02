@@ -10,26 +10,37 @@ test("opt-out survives a new store instance (bot restart)", () => {
   const dir = mkdtempSync(join(tmpdir(), "roamorrow-optout-"));
   const file = join(dir, "nested", "opt-out.json");
   const first = createFileOptOutStore(file);
-  assert.equal(first.load().size, 0);
+  assert.deepEqual([...first.load().ids], []);
+  assert.equal(first.load().ok, true);
   assert.equal(first.save(new Set(["hash-a", "hash-b"])), true);
 
   const restarted = createFileOptOutStore(file);
-  assert.deepEqual([...restarted.load()].sort(), ["hash-a", "hash-b"]);
+  const loaded = restarted.load();
+  assert.equal(loaded.ok, true);
+  assert.deepEqual([...loaded.ids].sort(), ["hash-a", "hash-b"]);
 });
 
-test("opt-out load ignores missing and corrupt files instead of throwing", () => {
+test("missing file is an empty but healthy store; corrupt or wrong-shape files fail closed", () => {
   const dir = mkdtempSync(join(tmpdir(), "roamorrow-optout-"));
   const missing = createFileOptOutStore(join(dir, "absent.json"));
-  assert.equal(missing.load().size, 0);
+  assert.equal(missing.load().ok, true);
+  assert.equal(missing.load().ids.size, 0);
 
   const corruptPath = join(dir, "corrupt.json");
   writeFileSync(corruptPath, "{not json", "utf8");
-  const corrupt = createFileOptOutStore(corruptPath);
-  assert.equal(corrupt.load().size, 0);
+  const corrupt = createFileOptOutStore(corruptPath).load();
+  assert.equal(corrupt.ok, false, "an unreadable store must fail closed, not reopen analytics");
+  assert.equal(corrupt.ids.size, 0);
 
   const wrongShapePath = join(dir, "shape.json");
-  writeFileSync(wrongShapePath, JSON.stringify({ optedOut: ["ok", 7, null, ""] }), "utf8");
-  assert.deepEqual([...createFileOptOutStore(wrongShapePath).load()], ["ok"]);
+  writeFileSync(wrongShapePath, JSON.stringify({ optedOut: "nope" }), "utf8");
+  assert.equal(createFileOptOutStore(wrongShapePath).load().ok, false);
+
+  const filteredPath = join(dir, "filtered.json");
+  writeFileSync(filteredPath, JSON.stringify({ optedOut: ["ok", 7, null, ""] }), "utf8");
+  const filtered = createFileOptOutStore(filteredPath).load();
+  assert.equal(filtered.ok, true);
+  assert.deepEqual([...filtered.ids], ["ok"]);
 });
 
 test("opt-out save reports failure when the target is not writable", () => {
