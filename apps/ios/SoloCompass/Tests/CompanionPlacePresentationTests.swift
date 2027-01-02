@@ -227,4 +227,23 @@ final class CompanionMapRefinementTests: XCTestCase {
             XCTAssertFalse(CompanionPlacePresentation.isChinese(source), "Source copy should stay English: \(source)")
         }
     }
+
+    func testPlaceTimeZoneResolvesCatalogCitiesAndLeavesUnknownToDeviceClock() {
+        XCTAssertEqual(CompanionPlacePresentation.placeTimeZone(cityCode: "tyo")?.identifier, "Asia/Tokyo")
+        XCTAssertEqual(CompanionPlacePresentation.placeTimeZone(cityCode: "TOKYO")?.identifier, "Asia/Tokyo")
+        XCTAssertEqual(CompanionPlacePresentation.placeTimeZone(cityCode: "nyc")?.identifier, "America/New_York")
+        XCTAssertNil(CompanionPlacePresentation.placeTimeZone(cityCode: "custom_123"))
+        XCTAssertNil(CompanionPlacePresentation.placeTimeZone(cityCode: ""))
+    }
+
+    func testBuiltInTimeNotesCarryReviewedChineseAndNeverInventFacts() {
+        XCTAssertFalse(CompanionPlacePresentation.timeNoteTranslations.isEmpty)
+        XCTAssertNotNil(
+            CompanionPlacePresentation.timeNoteTranslations["Weekday 10:00-13:00 and 15:00-18:00 near-empty single tables"])
+        XCTAssertNil(CompanionPlacePresentation.timeNoteTranslations["An unseen time note 404"])
+        for (source, translation) in CompanionPlacePresentation.timeNoteTranslations {
+            XCTAssertTrue(CompanionPlacePresentation.isChinese(translation), "Missing Chinese for: \(source)")
+            XCTAssertFalse(CompanionPlacePresentation.isChinese(source), "Source note should stay English: \(source)")
+        }
+    }
 }

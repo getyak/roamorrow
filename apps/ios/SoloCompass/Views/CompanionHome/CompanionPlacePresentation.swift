@@ -14,6 +14,25 @@ enum CompanionPlacePresentation {
       ?? companionMapText("companion.place.originalAvailable", "这处体验的资料尚未翻译，可展开查看原文与来源。")
   }
 
+  /// Destination IANA time zone when the city code is a known catalog city.
+  /// Returns nil for unknown or custom locations so callers can fall back to
+  /// the device clock and say so explicitly.
+  static func placeTimeZone(cityCode: String) -> TimeZone? {
+    let zones: [String: String] = [
+      "cmi": "Asia/Bangkok", "chiang-mai": "Asia/Bangkok",
+      "tyo": "Asia/Tokyo", "tokyo": "Asia/Tokyo", "kyoto": "Asia/Tokyo",
+      "nyc": "America/New_York", "new-york": "America/New_York",
+      "sfo": "America/Los_Angeles", "sf": "America/Los_Angeles", "san-francisco": "America/Los_Angeles",
+      "szx": "Asia/Shanghai", "shenzhen": "Asia/Shanghai", "cn-深圳市": "Asia/Shanghai",
+      "lis": "Europe/Lisbon", "lisbon": "Europe/Lisbon",
+      "vte": "Asia/Vientiane", "vientiane": "Asia/Vientiane",
+      "sgn": "Asia/Ho_Chi_Minh", "ho-chi-minh": "Asia/Ho_Chi_Minh",
+      "gru": "America/Sao_Paulo",
+    ]
+    let key = cityCode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    return zones[key].flatMap(TimeZone.init(identifier:))
+  }
+
   static func cityName(code: String, fallback: String) -> String {
     let normalized = code.lowercased()
     let aliases = [
@@ -192,6 +211,36 @@ enum CompanionPlacePresentation {
     "Menu do dia written on a whiteboard in Portuguese only": "每日菜单写在白板上，只有葡萄牙语。",
     "Silence during singing is strict; phone away": "演唱期间须保持安静，请收起手机。",
     "Second set fuller than first; arrive by 19:45 for the 20:00 set": "第二场比第一场更满；想听 20:00 场请 19:45 前到。",
+  ]
+
+  /// Audited Chinese renderings of built-in time-window notes. Unknown prose
+  /// stays untranslated rather than machine-completed.
+  static let timeNoteTranslations: [String: String] = [
+    "22:30-01:30 solo counter usually one seat open weeknights": "工作日 22:30–01:30 单人吧台通常还有一个空位",
+    "02:00-05:00 near-empty, solo tables all open": "02:00–05:00 几乎没人，单人桌都有空",
+    "23:00-01:00 post-theater rush, expect 10-min wait": "23:00–01:00 散场高峰，预计等 10 分钟",
+    "Weekday 10:00-16:00 fewest customers, mezzanine solo tables open": "工作日 10:00–16:00 客人最少，夹层单人桌有空",
+    "21:00 first set, 22:30 second set, both solo-friendly at counter": "21:00 首场、22:30 第二场，吧台都适合独自前往",
+    "05:30 open, window counter empty until 07:00": "05:30 开门，窗边吧台 07:00 前基本空着",
+    "00:00-05:00 usually walk-in, no queue": "00:00–05:00 通常直接入座，不用排队",
+    "Post-midnight is quieter than 20:00-23:00": "午夜后比 20:00–23:00 更安静",
+    "Weekday 10:00-13:00 and 15:00-18:00 near-empty single tables": "工作日 10:00–13:00 与 15:00–18:00 单人桌几乎空着",
+    "First 45 min after sunrise = quietest and softest light": "日出后 45 分钟内最安静、光线最柔和",
+    "Weekday 11:00-16:00 poetry room usually one bench free": "工作日 11:00–16:00 诗歌阅览室通常空着一个座位",
+    "Vesuvio balcony after 15:00": "15:00 后的 Vesuvio 二楼阳台",
+    "Weekday 14:00-16:00 counter always has at least 3 stools open": "工作日 14:00–16:00 吧台至少空着 3 个座位",
+    "Rainy weekday 13:00-17:00 back communal table has open seats": "雨天平日下午 13:00–17:00 后方长桌有空位",
+    "Weekday 08:00-10:00 quietest with soft morning fog": "工作日 08:00–10:00 最安静，晨雾轻柔",
+    "17:30 in for 18:14 sunset, terrace warm gold 25 min": "17:30 入场可赶上 18:14 日落，露台暖金色约 25 分钟",
+    "19:00-22:00 solo women regulars, well-lit street": "19:00–22:00 常有独自来的熟客，街道照明好",
+    "Open 24 hours; 12:00 lunch rush 20-min wait, all other hours walk-in": "24 小时营业；12:00 午餐高峰等约 20 分钟，其余时段直接入座",
+    "Open 24h; 02:00-05:00 zero queue": "24 小时营业；02:00–05:00 不用排队",
+    "12:30 lunch counter seat still open": "12:30 午餐时段吧台还有空位",
+    "19:00 evening before locals arrive": "19:00 当地人还没到，适合先来",
+    "Mid-morning weekday quietest; back café empty": "工作日上午中段最安静，后区咖啡座空着",
+    "Afternoon after 15:00 tourist lull": "15:00 后下午游客回落",
+    "12:00 or 14:45 avoid the 13:00 local rush": "12:00 或 14:45 可避开 13:00 的本地客流",
+    "First set 20:00, second set 22:00; arrive 15 min before": "首场 20:00、第二场 22:00；请提前 15 分钟到",
   ]
 
   static let summaries: [String: String] = [

@@ -2924,9 +2924,12 @@
 "companion.place.sampleData" = "Sample data · demo only, not verified";
 "companion.place.sampleDataNote" = "Sample data: report counts and verification notes are demo copy, not real visit records.";
 "companion.place.bestTimes" = "Suggested local times";
-"companion.place.nowInWindow" = "It is %@ now — inside the suggested window, a good time to head out.";
-"companion.place.nowNextLater" = "It is %@ now — outside the suggested window; better around %@.";
-"companion.place.nowNextTomorrow" = "It is %@ now — outside the suggested window; better tomorrow %@.";
+"companion.place.nowPrefixLocal" = "Local time %@ · ";
+"companion.place.nowPrefixDevice" = "Device time %@ · ";
+"companion.place.nowInside" = "inside the suggested window — a good time to head out.";
+"companion.place.nowLater" = "outside the suggested window; better around %@.";
+"companion.place.nowTomorrow" = "outside the suggested window; better tomorrow %@.";
+"companion.place.nowNotToday" = "today is not an applicable day for the recorded times.";
 "companion.place.duration" = "Typical visit";
 "companion.place.durationMinutes" = "About %d minutes";
 "companion.place.durationRange" = "About %d–%d minutes";

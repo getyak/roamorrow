@@ -64,6 +64,10 @@ public final class UserPreferences {
         var quietHoursStart: Int = 22
         var quietHoursEnd: Int = 8
         var seedImported: Bool = false
+        /// Bundled seed copy revision last applied to this store. Bump with
+        /// ExperienceRepository.seedContentVersion so corrected catalog copy
+        /// reaches returning users without a reinstall.
+        var seedContentVersion: Int = 0
         var swiftDataMirrored: Bool = false
         var hasAcceptedExploreConsent: Bool = false
         var exploreConsentGivenAt: Date?
@@ -131,7 +135,7 @@ public final class UserPreferences {
             case visitHistory, completedExperiences, favoritedExperiences, favoritedAt, pendingCheckIns
             case favoritedRouteIds, favoritedRouteAt
             case lastSelectedCity, hasCompletedOnboarding, notificationsEnabled
-            case quietHoursStart, quietHoursEnd, seedImported, swiftDataMirrored
+            case quietHoursStart, quietHoursEnd, seedImported, seedContentVersion, swiftDataMirrored
             case hasAcceptedExploreConsent, exploreConsentGivenAt, reviewPromptShown
             case includeMapInExport, visibleCategories, customTags
             case foursquareCallsToday, foursquareCallsTodayDate
@@ -274,6 +278,7 @@ public final class UserPreferences {
             self.quietHoursStart = try container.decodeIfPresent(Int.self, forKey: .quietHoursStart) ?? 22
             self.quietHoursEnd = try container.decodeIfPresent(Int.self, forKey: .quietHoursEnd) ?? 8
             self.seedImported = try container.decodeIfPresent(Bool.self, forKey: .seedImported) ?? false
+            self.seedContentVersion = try container.decodeIfPresent(Int.self, forKey: .seedContentVersion) ?? 0
             self.swiftDataMirrored = try container.decodeIfPresent(Bool.self, forKey: .swiftDataMirrored) ?? false
             self.hasAcceptedExploreConsent = try container.decodeIfPresent(Bool.self, forKey: .hasAcceptedExploreConsent) ?? false
             self.exploreConsentGivenAt = try container.decodeIfPresent(Date.self, forKey: .exploreConsentGivenAt)

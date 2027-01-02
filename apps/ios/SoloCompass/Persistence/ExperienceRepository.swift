@@ -44,9 +44,9 @@ public final class ExperienceRepository {
         // relying on the persisted seedImported flag hides them. Always run the
         // existingIds-diff pass in DEBUG — it's idempotent and cheap (< 50 rows).
         let force = ProcessInfo.processInfo.arguments.contains("-uiTestBypassLocationPrompt")
-        if !force, preferences?.seedImported == true { return 0 }
+        if !force, preferences?.seedImported == true { return refreshSeedContentIfNeeded() }
         #else
-        if preferences?.seedImported == true { return 0 }
+        if preferences?.seedImported == true { return refreshSeedContentIfNeeded() }
         #endif
 
         let seed = Self.loadBundledSeed() ?? ExperienceService.hardcodedSeed
@@ -77,12 +77,38 @@ public final class ExperienceRepository {
         #endif
         try? context.save()
         preferences?.seedImported = true
+        preferences?.seedContentVersion = Self.seedContentVersion
         Self.logger.info("seed import: added=\(added, privacy: .public), total_in_bundle=\(seed.count, privacy: .public)")
         #if DEBUG
         NSLog("RUBRIC_DBG seed import added=%d bundle_count=%d existing=%d", added, seed.count, existingById.count)
         fputs("RUBRIC_DBG seed import added=\(added) bundle_count=\(seed.count) existing=\(existingById.count)\n", stderr)
         #endif
         return added
+    }
+
+    /// Bump when bundled seed copy changes and already-imported rows must be
+    /// refreshed in place. Only bundled catalog entries are touched; traveler
+    /// aggregates (completion stats, tags) and user-created rows are kept.
+    static let seedContentVersion = 2
+
+    /// Refresh content of already-imported bundled rows once per catalog
+    /// version. Returns 0 (inserted row count) so callers keep their meaning.
+    private func refreshSeedContentIfNeeded() -> Int {
+        guard let preferences, preferences.seedContentVersion < Self.seedContentVersion else { return 0 }
+        let seed = Self.loadBundledSeed() ?? ExperienceService.hardcodedSeed
+        var existingById: [String: ExperienceRecord] = [:]
+        for record in allRecords() { existingById[record.id] = record }
+        var refreshed = 0
+        for exp in seed {
+            guard let record = existingById[exp.id] else { continue }
+            record.refreshSeedContent(from: ExperienceRecord(from: exp))
+            refreshed += 1
+        }
+        if refreshed > 0 { try? context.save() }
+        preferences.seedContentVersion = Self.seedContentVersion
+        Self.logger.info(
+            "seed content refresh: version=\(Self.seedContentVersion, privacy: .public), rows=\(refreshed, privacy: .public)")
+        return 0
     }
 
     private static func loadBundledSeed() -> [Experience]? {

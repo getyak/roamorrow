@@ -317,26 +317,53 @@ struct CompanionPlaceSheet: View {
     }
   }
 
-  /// One plain-language judgment from the recorded windows and the device clock:
-  /// whether now is a good time and, if not, when is. Never claims live hours.
+  /// One plain-language judgment from the recorded windows. Uses the
+  /// destination's local clock when the city is known, otherwise the device
+  /// clock — and says which clock it read. Never claims live opening hours.
   private var visitNowLine: String? {
     guard !experience.bestTimes.isEmpty else { return nil }
     let now = Date()
+    let zone = CompanionPlacePresentation.placeTimeZone(cityCode: experience.location.cityCode)
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = zone ?? .current
+    let hour = calendar.component(.hour, from: now)
+    let weekday = calendar.component(.weekday, from: now) - 1 // Sun=0
+    let month = calendar.component(.month, from: now)
+    let applicable = experience.bestTimes.filter { window in
+      if let days = window.dayOfWeek, !days.isEmpty, !days.contains(weekday) { return false }
+      if let seasons = window.season, !seasons.isEmpty, !seasons.contains(month) { return false }
+      return true
+    }
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.dateFormat = "HH:mm"
+    formatter.timeZone = zone ?? .current
     let clock = formatter.string(from: now)
-    if experience.isBestNow(at: now) {
-      return String(
-        format: companionMapText("companion.place.nowInWindow", "现在 %@ 正处建议时段内，可以着手安排。"), clock)
+    let prefix =
+      zone != nil
+      ? String(format: companionMapText("companion.place.nowPrefixLocal", "当地时间 %@ · "), clock)
+      : String(format: companionMapText("companion.place.nowPrefixDevice", "按设备时间 %@ · "), clock)
+    guard !applicable.isEmpty else {
+      return prefix + companionMapText("companion.place.nowNotToday", "今天不在记录的适用日期内。")
     }
-    guard let hint = experience.bestTimeHint(at: now) else { return nil }
-    if experience.nextBestWindowIsTomorrow(at: now) {
-      return String(
-        format: companionMapText("companion.place.nowNextTomorrow", "现在 %@ 不在建议时段内，更适合明天 %@。"), clock, hint)
+    if applicable.contains(where: { $0.contains(hour: hour) }) {
+      return prefix + companionMapText("companion.place.nowInside", "正处建议时段内，可以着手安排。")
     }
-    return String(
-      format: companionMapText("companion.place.nowNextLater", "现在 %@ 不在建议时段内，更适合 %@ 前后。"), clock, hint)
+    if let upcoming = applicable.filter({ $0.startHour > hour }).min(by: { $0.startHour < $1.startHour }) {
+      return prefix
+        + String(format: companionMapText("companion.place.nowLater", "不在建议时段内，更适合 %@ 前后。"),
+                 Self.windowRange(upcoming))
+    }
+    if let earliest = applicable.min(by: { $0.startHour < $1.startHour }) {
+      return prefix
+        + String(format: companionMapText("companion.place.nowTomorrow", "不在建议时段内，更适合明天 %@。"),
+                 Self.windowRange(earliest))
+    }
+    return nil
+  }
+
+  private static func windowRange(_ window: TimeWindow) -> String {
+    String(format: "%02d:00–%02d:00", window.startHour, window.endHour)
   }
 
   @ViewBuilder private func visitFitRow(_ label: String, _ value: String) -> some View {
@@ -359,11 +386,17 @@ struct CompanionPlaceSheet: View {
     let parts: [String] = experience.bestTimes.compactMap { window in
       guard window.startHour != window.endHour else { return nil }
       let hours = String(format: "%02d:00–%02d:00", window.startHour, window.endHour)
-      let note = (window.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-      if !note.isEmpty, !chinese || CompanionPlacePresentation.isChinese(note) {
-        return "\(hours) · \(note)"
+      let raw = (window.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      let note: String?
+      if raw.isEmpty {
+        note = nil
+      } else if !chinese || CompanionPlacePresentation.isChinese(raw) {
+        note = raw
+      } else {
+        note = CompanionPlacePresentation.timeNoteTranslations[raw]
       }
-      return hours
+      guard let note, !note.isEmpty else { return hours }
+      return "\(hours) · \(note)"
     }
     return parts.joined(separator: chinese ? "、" : "; ")
   }
