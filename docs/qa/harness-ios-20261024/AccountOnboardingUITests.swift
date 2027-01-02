@@ -156,6 +156,29 @@ final class AccountOnboardingUITests: XCTestCase {
         XCTAssertFalse(app.buttons["atlas.next"].exists)
     }
 
+    func testAtlasGlideAndScaleRecovery() {
+        app.terminate()
+        app.launchArguments += ["-uiTestAtlasDesign", "-uiTestBypassLocationPrompt"]
+        app.launch()
+        enterAsGuest()
+        let street = app.buttons["atlas.scale.street"]
+        let overview = app.buttons["atlas.scale.footprint"]
+        XCTAssertTrue(street.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        street.tap()
+        XCTAssertTrue(street.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        capture("atlas-street")
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.56, dy: 0.53))
+        let left = app.coordinate(withNormalizedOffset: CGVector(dx: 0.19, dy: 0.53))
+        center.press(forDuration: 0.06, thenDragTo: left, withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertTrue(street.wait(for: \.isSelected, toEqual: false, timeout: 5))
+        capture("atlas-after-flick")
+        left.press(forDuration: 0.06, thenDragTo: center, withVelocity: .fast, thenHoldForDuration: 0)
+        overview.tap()
+        XCTAssertTrue(overview.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        XCTAssertTrue(app.buttons["atlas.day"].isHittable)
+        capture("atlas-recentered")
+    }
+
     func testMemoryPeriodsAndStreetGuestPreview() {
         enterAsGuest()
         XCTAssertTrue(app.staticTexts["atlas.example"].waitForExistence(timeout: 25))

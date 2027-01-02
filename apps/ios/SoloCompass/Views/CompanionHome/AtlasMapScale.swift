@@ -71,3 +71,63 @@ struct AtlasMiniMapGeometry {
                       width: halfWidth * 2, height: halfHeight * 2)
     }
 }
+
+/// Pinch around the actual contact point. Keep world coordinates independent
+/// of the previous day, so a short trail does not limit how far we can zoom out.
+extension FootprintPostcardViewport {
+    func moved(by motion: TripMapMotion, size: CGSize) -> Self {
+        guard size.width > 0, motion.factor.isFinite, motion.factor > 0 else { return self }
+        let world = MKMapSize.world.width
+        let latitude = max(-85, min(85, MKMapPoint(x: x, y: y).coordinate.latitude))
+        let minimum = 80 * MKMapPointsPerMeterAtLatitude(latitude)
+        let width = min(world, max(minimum, span / motion.factor))
+        let center = CGPoint(x: size.width / 2, y: size.height / 2)
+        let anchor = motion.point ?? center
+        let dx = (anchor.x - center.x) * (span - width) - motion.translation.width * span
+        let dy = (anchor.y - center.y) * (span - width) - motion.translation.height * span
+        let nextX = (x + dx / size.width).truncatingRemainder(dividingBy: world)
+        let nextY = max(0, min(world, y + dy / size.width))
+        return Self(center: MKMapPoint(x: nextX < 0 ? nextX + world : nextX, y: nextY), span: width)
+    }
+}
+
+struct AtlasGlide: Equatable {
+    typealias Viewport = FootprintPostcardViewport
+    let from: Viewport
+    let to: Viewport
+
+    static func destination(_ released: Viewport, size: CGSize, remaining: CGSize, reduceMotion: Bool) -> Viewport {
+        let distance = hypot(remaining.width, remaining.height)
+        guard !reduceMotion, distance.isFinite, distance > 10 else { return released }
+        let amount = min(0.45, min(90, size.width * 0.22) / distance)
+        var motion = TripMapMotion()
+        motion.translation = CGSize(width: remaining.width * amount, height: remaining.height * amount)
+        return released.moved(by: motion, size: size)
+    }
+
+    func frame(at progress: Double) -> Viewport {
+        if progress <= 0 { return from }
+        if progress >= 1 { return to }
+        let t = 1 - pow(1 - progress, 3)
+        let dx = Viewport.wrapped(to.x - from.x)
+        let point = MKMapPoint(x: from.x + dx * t, y: from.y + (to.y - from.y) * t)
+        return Viewport(center: point, span: from.span * pow(to.span / from.span, t))
+    }
+}
+
+enum AtlasLocation {
+    static func accepts(_ sample: CLLocation, now: Date = .now) -> Bool {
+        CLLocationCoordinate2DIsValid(sample.coordinate) && abs(sample.coordinate.latitude) <= 85.05113
+            && sample.horizontalAccuracy > 0 && sample.horizontalAccuracy <= LocationService.maxAcceptableAccuracy
+            && (0..<LocationService.maxFixAge).contains(now.timeIntervalSince(sample.timestamp))
+    }
+
+    static func viewport(_ coordinate: CLLocationCoordinate2D, scale: AtlasMapScale, size: CGSize,
+                         top: CGFloat, bottom: CGFloat) -> FootprintPostcardViewport {
+        let meters: Double = scale == .street ? 520 : scale == .city ? 8_000 : 1_200
+        let span = meters * MKMapPointsPerMeterAtLatitude(coordinate.latitude)
+        let point = MKMapPoint(coordinate)
+        let offset = min(max((bottom - top) * 0.5, -size.height * 0.18), size.height * 0.18)
+        return .init(center: .init(x: point.x, y: point.y + offset * span / max(1, size.width)), span: span)
+    }
+}
